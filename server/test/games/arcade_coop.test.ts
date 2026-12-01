@@ -269,4 +269,22 @@ for (const [label, r1, r2, tickets] of [
   assert.equal(mod.call<{ error: string }>('arcade.coop_join', GAME(4), { code: room.code }).error, 'not_found', 'the code is released');
 }
 
+// A refused credit says why in rewards.refused, and the Relic still lands.
+{
+  const env = started(1);
+  env.mod.nk.onSql(/game\.earn_tickets/, () => [{ result: JSON.stringify({ error: 'daily_ticket_cap', capLeft: 0 }) }]);
+  play(env.m, 120);
+  env.m.loop([
+    { sender: P(1), opCode: OP.RESULT, data: { status: 'clear', level: 1, tick: 120, god: false } },
+    { sender: P(2), opCode: OP.RESULT, data: { status: 'clear', level: 1, tick: 120, god: false } },
+  ]);
+  const outcomes = env.m.dispatcher.sent<{ status: string; rewards: { tickets: number; relics: string[]; refused?: string } }>(OP.OUTCOME);
+  assert.equal(outcomes.length, 2);
+  for (const o of outcomes) {
+    assert.equal(o.body.rewards.tickets, 0);
+    assert.equal(o.body.rewards.refused, 'daily_ticket_cap', 'the seat is told its credit hit a cap');
+    assert.equal(o.body.rewards.relics.join(','), 'breakwater_coin');
+  }
+}
+
 console.log('arcade coop tests ok');
