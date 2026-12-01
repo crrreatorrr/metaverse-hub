@@ -2,6 +2,19 @@
 
 Client for a game page that was opened from the hub. The hub puts a one-time ticket in the URL fragment (`#t=`). `redeemTicket` strips that fragment immediately and exchanges it for a Nakama session using the server key only. Later calls use that session. With no ticket and no saved session, every method no-ops, so the game still runs on its own.
 
+Version 0.12.0 is backward compatible: every new field and option is optional, and a game that re-vendors without changing code keeps working (two answers change shape, noted below). Re-vendor every game.
+- **Request timeouts.** Every Nakama HTTP call the SDK makes (`init`, `redeemTicket`, `rpc`, session refresh, realtime `listMatches` and chat `history`) now gives up after `requestTimeoutMs` (default 15000 ms; realtime REST uses the realtime `requestTimeoutMs`, default 10000). Set it on `createHubSdk({ requestTimeoutMs })` or `createNakamaClient({ requestTimeoutMs })`, per call with `rpc(id, body, { timeoutMs })`; 0 turns it off. A timed-out request is aborted and rejects with `HubSdkError` code `timeout`, no `status`, `retryable === true` and `details.timeoutMs`. `feedback.submit` uploads never time out. A queued write that times out stays queued (the same key replays the stored answer), and `init`'s drain stops at the first timeout so a hung server holds `init` for one timeout, not one per queued row. `init` on a hung server now rejects with `timeout` (with a ticket) or resolves on the cached session after one timeout (without one), so a game can release its progress hold.
+- **Realtime connect timeout.** `createRealtime({ openTimeoutMs })` (default 15000; 0 = none) bounds `getToken()` plus the socket open. A first `connect()` that runs out rejects with `timeout`; a reconnect attempt that runs out counts as a failed attempt.
+- **`MatchHandle.send` returns a boolean** (it returned nothing): true when the message went out, false when it was dropped (the match is closed, or the socket is down and reconnecting). Pass `{ queue: true }` to keep a send made while reconnecting (up to 256 per match, oldest dropped first); it then returns true and goes out in order right after the re-join, before `onRejoin`. Callers that ignore the result keep working. `MatchHandle.state` (optional on the type) reads `'open'`, `'reconnecting'` or `'closed'`.
+- **`'open'` comes after the re-join.** After a reconnect the realtime state stays `'reconnecting'` until every match, channel and matchmaker ticket has been re-joined, then turns `'open'` (after each match's `onRejoin`). The re-join requests still go out meanwhile.
+- **Capping reconnects.** `reconnect.maxAttempts` was already there (default unlimited); `reconnect.giveUpAfterMs` (0.12.0) ends an outage after that much time. Either way the state goes `'closed'` and every match closes with `'rejoin_failed'`. With the default (no cap) a game never sees a close, so a game that shows a reconnect countdown should set one.
+- **No-session earn.** `earnTickets` with no live session resolves `{ balance: 0, capped: false, ok: false, reason: 'no_session' }` and sends nothing (it answered `{ balance: 0, capped: false }`). A server answer has no `ok` field. `deepEqual` checks on the old shape need the two new fields.
+- **God Mode.** `earnTickets(amount, reason, key, { godMode: true })` and `reportEvent(eventId, data, key, { godMode: true })` send `godMode: true` in the body. With the server flag `trust_godmode_tickets` on, `tickets.earn` refuses it with `god_mode` and `session.event` (also when `data.godMode === true`) still grants Relics but pays `tickets: 0`. Without the option the body is the same as before.
+- **`HubSdkError.details`.** Every field of a server error body other than `error` and `message` is kept on `details`, for example `verseCapLeft`, `relic_granted`, `tickets`, `retryAt`, and the cap fields (which also stay on `capLeft`, `sessionCapLeft`, `dailyCapLeft`). Realtime `rpc` errors carry `details` too. `error.retryable` says whether the same request may pass later (`timeout`, `rate_limited`, `too_soon`, `maintenance`, HTTP 408, 429 or 5xx), and `error.retryAt` reads `details.retryAt` as epoch ms (a value in seconds is converted).
+- **`too_soon` stays queued.** The outbox used to drop a `too_soon` refusal (the session is younger than the server minimum, flag `trust_min_session`) as final. It now keeps the row: the call still rejects with `too_soon` (`retryable`, `retryAt` when the server sends it); call again with the same key after `retryAt`, or the next `init` sends it.
+- `getOrCreateDeviceId()` returns the same id for the whole page when storage is blocked or full (it minted a new id per call).
+- `tickets` on a `reportEvent` answer: from this hub release the server also sends `tickets: 0` when the event has a Ticket rule that paid nothing this time.
+
 Version 0.11.0 adds one game id, `sproto-racer` (Sproto Racer, the plaza ring beside Sproto Open World's). It has no Relic and reports no earn event. A session still reads the Relics the account already owns: `init` puts ids this SDK knows in `relics` and newer ids in `otherRelics`, from `profile.get`. It also uses the cloud save (`save.get` / `save.put`, through `createProgressStore`; time-trial records stay under `SAVE_MAX_BYTES`) and feedback. Nothing else changes. Sproto Racer, which vendors 0.10.0, re-vendors to 0.11.0 so its own id is known.
 
 Version 0.10.0 adds one game id, `sproto-open-world` (Sproto Open World, the plaza ring beside Sproto Shooter's). It has no Relic and reports no events: it uses the session, the cloud save (`save.get` / `save.put`, through `createProgressStore`) and feedback. Nothing else changes; games that do not list the new id need only a re-vendor if they want the SDK in step.
@@ -194,14 +207,14 @@ init(gameId): Promise<{
   serverTime: number;
 }>
 
-reportEvent(eventId: string, data: object, key: string): Promise<{ granted?: RelicId; tickets?: number }>
+reportEvent(eventId: string, data: object, key: string, opts?: { godMode?: boolean }): Promise<{ granted?: RelicId; tickets?: number }>
 submitScore(boardId: string, value: number, meta?: object): Promise<ScoreResult | void>
 getSession?(): { token; playerId; game; ranked; expiresAt } | null
 refreshSession?(): Promise<HubSessionInfo | null>
 getLeaderboard?(boardId, { variant?, limit? }): Promise<{ boardId; variant; order; rows: { userId; name; value; rank }[]; me }>
 loadSave?(): Promise<{ data: object | null; updatedAt: number }>
 writeSave?(data: object): Promise<{ data: object | null; updatedAt: number }>
-earnTickets(amount: number, reason: string, key: string): Promise<{ balance: number; capped: boolean }>
+earnTickets(amount: number, reason: string, key: string, opts?: { godMode?: boolean }): Promise<{ balance: number; capped: boolean; ok?: false; reason?: 'no_session' }>
 exchange(tickets: number, key: string): Promise<{ verse: number; ticketsLeft: number; balance: number; receiptId: string; verseCapLeft?: number }>
 spendTickets(shopId: string, itemId: string, packs: number, key: string): Promise<{ shop_id: string; item_id: string; packs: number; units: number; spent: number; balance: number }>
 sellItem(shopId: string, itemId: string, packs: number, key: string): Promise<{ shop_id: string; item_id: string; packs: number; units: number; credited: number; balance: number }>
@@ -256,7 +269,7 @@ if (rt) {
     match.onMessage((msg) => handle(msg.opCode, msg.json()));
     match.onRejoin(() => match.send(OP_RESYNC));       // after a reconnect
     match.onClose((reason) => backToMenu(reason));      // 'left' | 'kicked' | 'ended' | 'rejoin_failed'
-    match.send(OP_HELLO, { v: NET_VERSION });           // synchronous; object → JSON, string → UTF-8, Uint8Array as is
+    match.send(OP_HELLO, { v: NET_VERSION });           // synchronous, returns false if dropped; object → JSON, string → UTF-8, Uint8Array as is
   });
   await rt.addMatchmaker({ query: '+properties.game:sproto +properties.v:3', minCount: 2, maxCount: 2, stringProperties: { game: 'sproto', v: '3' } });
 }
@@ -265,8 +278,8 @@ if (rt) {
 - `createRealtime({ serverUrl, getToken })` is the low-level constructor; `realtimeFromSdk(sdk)` wires `getToken` to the SDK's game session and refreshes it within 5 minutes of expiry.
 - Sharded worlds place players on the server: `rt.joinViaRpc('hub.join', {})` calls the RPC, reads `{ matchId }` and joins it. `rt.listMatches({ query: '+label.kind:pb_world +label.open:T' })` and `joinMatchByQuery` are there for listings.
 - Chat: `const ch = await rt.joinChat({ room: 'hub.1' })`, `ch.send({ text, color, effect })`, `ch.history({ limit: 30 })` (newest first), `ch.onMessage`. Rooms a session may join are decided by the server.
-- Reconnect: an unexpected close goes `reconnecting` with jittered exponential backoff, calls `getToken()` again, re-joins every open match (success fires `onRejoin`, failure closes it with `rejoin_failed`), re-joins chat channels and re-adds matchmaker tickets (the original ticket string keeps working for `removeMatchmaker`). Pending requests reject with `rt_disconnected`.
-- Errors are `HubSdkError` with codes such as `rt_closed`, `rt_timeout`, `rt_disconnected`, `no_session`, `match_not_found`, `match_rejected:<reason>`, `room_not_allowed`, `wrong_scope`, `chat_rate_limited`, `chat_muted`, `chat_duplicate`, `chat_rejected`. A server hook's `Error: <code> at …` message becomes `<code>`.
+- Reconnect: an unexpected close goes `reconnecting` with jittered exponential backoff (cap it with `reconnect.maxAttempts` or `reconnect.giveUpAfterMs`; then `closed`), calls `getToken()` again, re-joins every open match (success fires `onRejoin`, failure closes it with `rejoin_failed`), re-joins chat channels and re-adds matchmaker tickets (the original ticket string keeps working for `removeMatchmaker`). Pending requests reject with `rt_disconnected`. The state turns `open` again only after the re-joins (0.12.0). While reconnecting `match.send` returns false unless sent with `{ queue: true }`.
+- Errors are `HubSdkError` with codes such as `timeout` (connect or REST read, 0.12.0), `rt_closed`, `rt_timeout`, `rt_disconnected`, `no_session`, `match_not_found`, `match_rejected:<reason>`, `room_not_allowed`, `wrong_scope`, `chat_rate_limited`, `chat_muted`, `chat_duplicate`, `chat_rejected`. A server hook's `Error: <code> at …` message becomes `<code>`.
 - `friends` methods reject with `not_implemented` for now.
 
 The Vite dev server must proxy `/ws` with `ws: true` (see the config above). Production Caddy already does.

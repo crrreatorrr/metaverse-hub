@@ -151,7 +151,7 @@ async function connectAndMatch(): Promise<void> {
   // send(): synchronous enqueue with each encoding.
   const before = ws.sent.length;
   const ret = match.send(1, { x: 1 });
-  assert.equal(ret, undefined);
+  assert.equal(ret, true, '0.12.0: send reports that the message went out');
   match.send(2, 'hé');
   match.send(3, new Uint8Array([1, 2, 255]), { to: [match.presences[0]!], reliable: false });
   match.send(4);
@@ -244,7 +244,9 @@ async function connectAndMatch(): Promise<void> {
   const ws2 = FakeSocket.all[1]!;
   ws2.open();
   await tick();
-  assert.equal(rt.state, 'open');
+  // 0.12.0: 'open' waits for the re-joins; the match reads 'reconnecting' meanwhile.
+  assert.equal(rt.state, 'reconnecting');
+  assert.equal(match.state, 'reconnecting');
   const rejoin = ws2.last('match_join')!;
   assert.deepEqual(rejoin.match_join, { match_id: 'm1.node', metadata: { k: 'v' } });
   ws2.serverSend({ cid: rejoin.cid, match: { match_id: 'm1.node', presences: [], self: { user_id: 'u1', session_id: 's9', username: 'alice' } } });
@@ -258,6 +260,8 @@ async function connectAndMatch(): Promise<void> {
   const mmRe = ws2.last('matchmaker_add')!;
   ws2.serverSend({ cid: mmRe.cid, matchmaker_ticket: { ticket: 'T2' } });
   await tick();
+  assert.equal(rt.state, 'open', 'open once matches, channels and tickets are restored');
+  assert.equal(match.state, 'open');
   ws2.serverSend({ matchmaker_matched: { ticket: 'T2', match_id: 'arena.node', users: [], self: { presence: { user_id: 'u1' } } } });
   assert.equal(matched[0]!.ticket, 'T1', 'matched maps the re-added ticket back to the original');
   assert.equal(matched[0]!.matchId, 'arena.node');

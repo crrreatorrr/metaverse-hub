@@ -120,6 +120,24 @@ export interface InitResult {
 export interface EarnResult {
   balance: number;
   capped: boolean;
+  /**
+   * `false` when nothing was sent because there is no live hub session (standalone play, 0.12.0),
+   * with `reason: 'no_session'` and `balance: 0`. Absent on a server answer: the Tickets were
+   * recorded (check `capped`). Older SDKs answered `{ balance: 0, capped: false }` with no flag.
+   */
+  ok?: false;
+  reason?: 'no_session';
+}
+
+/** Options for `earnTickets` and `reportEvent` (0.12.0). */
+export interface EarnOptions {
+  /**
+   * The run was played in God Mode. Sent as `godMode: true` in the request body; with the server
+   * flag `trust_godmode_tickets` on, the server pays no Tickets for it (`tickets.earn` refuses with
+   * `god_mode`; `session.event` still grants Relics but pays `tickets: 0`). Omitted or false sends
+   * nothing extra, so the request is the same as from an older SDK.
+   */
+  godMode?: boolean;
 }
 
 export interface ExchangeResult {
@@ -169,6 +187,8 @@ export interface EventResult {
    * already paid today, a cap), in a standalone or mock session, and from a server that does
    * not send it. A replayed key returns the stored answer, so the same number comes back
    * without a second credit: show it, do not add it to a balance; read `getBalance` for that.
+   * From 0.12.0 servers also send `tickets: 0` when the event has a Ticket rule that paid nothing
+   * this time (already paid today, a cap, God Mode with `trust_godmode_tickets`).
    */
   tickets?: number;
   /**
@@ -198,7 +218,8 @@ export interface HubSdk {
    */
   redeemTicket(input: { game: GameId }): Promise<RedeemedSession>;
   init(gameId: GameId): Promise<InitResult>;
-  reportEvent(eventId: string, data: object, key: string): Promise<EventResult>;
+  /** `opts.godMode` (0.12.0): see `EarnOptions`. */
+  reportEvent(eventId: string, data: object, key: string, opts?: EarnOptions): Promise<EventResult>;
   /**
    * The server decides eligibility (ranked gate, god mode, bounds) and answers with a
    * `ScoreResult`. Errors throw `HubSdkError` (`session_closed`, `not_game_session`,
@@ -206,7 +227,14 @@ export interface HubSdk {
    * Standalone (no session) resolves with nothing.
    */
   submitScore(boardId: string, value: number, meta?: object): Promise<ScoreResult | void>;
-  earnTickets(amount: number, reason: string, key: string): Promise<EarnResult>;
+  /**
+   * Credit Tickets. With no live session it resolves `{ ok: false, reason: 'no_session', balance: 0,
+   * capped: false }` and sends nothing (0.12.0). `opts.godMode` (0.12.0): see `EarnOptions`.
+   * A `too_soon` refusal (the session is younger than the server's minimum) stays queued and
+   * rejects with `HubSdkError` `too_soon` (`retryable`, `retryAt` when the server names one):
+   * call again with the same key later, or the next `init` sends it.
+   */
+  earnTickets(amount: number, reason: string, key: string, opts?: EarnOptions): Promise<EarnResult>;
   exchange(tickets: number, key: string): Promise<ExchangeResult>;
   /** Buy `packs` from `shopId` at the server price per pack. The caller mints `key` once. */
   spendTickets(shopId: string, itemId: string, packs: number, key: string): Promise<SpendResult>;

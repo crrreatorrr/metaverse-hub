@@ -19,8 +19,23 @@ export function memoryKeyValue(): KeyValue {
   };
 }
 
+/**
+ * One in-memory fallback per kind for the page (0.12.0). Blocked storage used to get a fresh empty
+ * map on every call, so whatever was written through one handle was gone from the next.
+ */
+const fallbackStores: Partial<Record<'local' | 'session', KeyValue>> = {};
+
+function fallbackStore(kind: 'local' | 'session'): KeyValue {
+  let store = fallbackStores[kind];
+  if (!store) {
+    store = memoryKeyValue();
+    fallbackStores[kind] = store;
+  }
+  return store;
+}
+
 export function browserKeyValue(kind: 'local' | 'session'): KeyValue {
-  if (typeof window === 'undefined') return memoryKeyValue();
+  if (typeof window === 'undefined') return fallbackStore(kind);
   try {
     const store = kind === 'local' ? window.localStorage : window.sessionStorage;
     const probe = 'hub:storage-probe';
@@ -28,15 +43,34 @@ export function browserKeyValue(kind: 'local' | 'session'): KeyValue {
     store.removeItem(probe);
     return store;
   } catch {
-    return memoryKeyValue();
+    return fallbackStore(kind);
   }
 }
 
+/** Ids minted for a store whose write failed (quota, blocked), so the page keeps one id per store. */
+const unsavedIds = new WeakMap<KeyValue, string>();
+
+/**
+ * This browser's device id. With storage blocked or full it still returns the same id for the
+ * whole page load (0.12.0); it used to mint a new one on every call.
+ */
 export function getOrCreateDeviceId(storage: KeyValue = browserKeyValue('local')): string {
-  const existing = storage.getItem(DEVICE_ID_KEY);
+  let existing: string | null = null;
+  try {
+    existing = storage.getItem(DEVICE_ID_KEY);
+  } catch {
+    existing = null;
+  }
   if (existing) return existing;
+  const held = unsavedIds.get(storage);
+  if (held) return held;
   const id = crypto.randomUUID();
-  storage.setItem(DEVICE_ID_KEY, id);
+  try {
+    storage.setItem(DEVICE_ID_KEY, id);
+    if (storage.getItem(DEVICE_ID_KEY) !== id) unsavedIds.set(storage, id);
+  } catch {
+    unsavedIds.set(storage, id);
+  }
   return id;
 }
 

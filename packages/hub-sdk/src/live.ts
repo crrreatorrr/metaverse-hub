@@ -9,6 +9,7 @@ import {
   canonicalGameId,
   isBoardId,
   isRelicId,
+  type EarnResult,
   type EventResult,
   type ExchangeResult,
   type GameId,
@@ -55,6 +56,9 @@ interface LiveSession {
 }
 
 const memoryWrites = new Map<string, OutboxRecord>();
+
+/** `earnTickets` answer when there is no live session: nothing was sent (0.12.0). */
+export const NO_SESSION_EARN: Readonly<EarnResult> = Object.freeze({ balance: 0, capped: false, ok: false, reason: 'no_session' });
 
 function flatEffects(value: unknown): Record<string, number | boolean | string> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -253,8 +257,13 @@ function refreshRefused(error: unknown): boolean {
   return error.code === 'auth_failed' || error.code === 'bad_token' || error.code === 'unauthorized';
 }
 
-/** Codes a server can answer in a 2xx body that a later attempt of the same write can still pass. */
-const RETRY_CODES = new Set(['rate_limited', 'missing_ticket_key', 'missing_recovery_pepper']);
+/**
+ * Codes a later attempt of the same write can still pass: a 2xx `{error}` body such as
+ * `rate_limited` or `too_soon` (the session is younger than the server's minimum, 0.12.0), and the
+ * SDK's own request `timeout` (0.12.0; the server may or may not have applied it, and the same key
+ * replays the stored answer).
+ */
+const RETRY_CODES = new Set(['rate_limited', 'too_soon', 'timeout', 'missing_ticket_key', 'missing_recovery_pepper']);
 
 /**
  * The server answered this write with a final refusal in a 2xx `{error}` body:
@@ -515,7 +524,11 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       return;
     }
     let deadToken: string | null = null;
+    let timedOut = false;
     for (const queued of rows) {
+      // The server did not answer a row in time: it is unreachable or hung. The rest wait for the
+      // next init instead of each holding init for another request timeout (0.12.0).
+      if (timedOut) break;
       const own = typeof queued.gameId === 'string' && canonicalGameId(queued.gameId) === game;
       if (!own) {
         // Another game's row on an expired token can only land through its own game's rebind.
@@ -533,6 +546,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
           dropActive();
           continue;
         }
+        if (error instanceof HubSdkError && error.code === 'timeout') timedOut = true;
         warnRow(`outbox row ${queued.key} failed`, error);
       }
     }
@@ -686,13 +700,15 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       return withInventory(active ? profileOf(active, serverTime) : standalone(serverTime));
     },
 
-    async reportEvent(eventId, data, key) {
+    async reportEvent(eventId, data, key, opts) {
       if (!key) throw new HubSdkError('bad_key', 'Idempotency key is required');
       if (!data || typeof data !== 'object' || Array.isArray(data)) {
         throw new HubSdkError('bad_event', 'Event data must be an object');
       }
       if (!active) return {};
-      const result = await sendOnce(active, 'session.event', key, { eventId, data });
+      const body: Record<string, unknown> = { eventId, data };
+      if (opts?.godMode === true) body.godMode = true;
+      const result = await sendOnce(active, 'session.event', key, body);
       const answer =
         result && typeof result === 'object' ? (result as { granted?: unknown; tickets?: unknown; granted_items?: unknown }) : {};
       const out: EventResult = {};
@@ -785,19 +801,20 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
 
     async submitFeedback(input) {
       if (!active) throw new HubSdkError('standalone', 'Feedback needs a hub session');
-      const result = await client.rpc<{ id: string }>('feedback.submit', input, { token: active.token });
+      // Screenshots can be large on a slow link: the upload never times out (0.12.0).
+      const result = await client.rpc<{ id: string }>('feedback.submit', input, { token: active.token, timeoutMs: 0 });
       return { id: result.id };
     },
 
-    async earnTickets(amount, reason, key) {
+    async earnTickets(amount, reason, key, opts) {
       if (!key) throw new HubSdkError('bad_key', 'Idempotency key is required');
       if (!Number.isFinite(amount) || amount <= 0) throw new HubSdkError('bad_amount', 'Ticket amount must be positive');
       if (!reason) throw new HubSdkError('bad_reason', 'A reason is required');
-      if (!active) return { balance: 0, capped: false };
-      return sendOnce(active, 'tickets.earn', key, { amount: Math.floor(amount), reason }) as Promise<{
-        balance: number;
-        capped: boolean;
-      }>;
+      if (!active) return { ...NO_SESSION_EARN };
+      const body: Record<string, unknown> = { amount: Math.floor(amount), reason };
+      // Only a true flag is sent, so an ordinary earn has the same body as from an older SDK.
+      if (opts?.godMode === true) body.godMode = true;
+      return sendOnce(active, 'tickets.earn', key, body) as Promise<EarnResult>;
     },
 
     async exchange(tickets, key) {
