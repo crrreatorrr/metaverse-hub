@@ -233,8 +233,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     } catch {
       return;
     }
-    const send = (seq: number) =>
-      session.client.rpc<HubPetAck>('loadout.set_hub', { v: 1, pet: id, seq }, { token: session.token });
+    const send = async (seq: number) =>
+      session.client.rpc<HubPetAck>('loadout.set_hub', { v: 1, pet: id, seq }, { token: await plazaToken(session) });
     try {
       let ack = await send(Date.now());
       // Another device saved with a later clock: go one past its seq.
@@ -1168,10 +1168,12 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       // One timer covers the session and the ticket, so a hung request cannot leave the wipe up.
       const entered = await withTimeout((async () => {
         const session = await boot();
+        // The plaza can outlive its 2 h access token (or start with minutes left after a game),
+        // and nothing else refreshes it while the socket stays up.
         return session.client.rpc<PortalEnterResult>(
           'portal.enter',
           { game: portal.id, ranked: false },
-          { token: session.token },
+          { token: await plazaToken(session) },
         );
       })(), LAUNCH_TIMEOUT_MS);
       // The timer may have fired and cleared the wipe while this was still resolving.
