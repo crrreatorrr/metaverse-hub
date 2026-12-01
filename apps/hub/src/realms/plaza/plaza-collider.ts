@@ -46,11 +46,15 @@ export function buildPlazaCollider(clubScale = CLUB_INTERIOR_SCALE, open: readon
   ground.translate(0, -4, 0);
   parts.push(positionsOnly(ground));
 
+  // Keep the primary tree's original triangle layout: changing its ordering changes how the
+  // capsule settles between the Bar stools. The secondary tree also covers the visible bevels.
+  const tierSurfaces: BufferGeometry[] = [];
   let y = 0;
   for (const [rt, rb, h] of PLAZA_PEDESTAL_TIERS) {
-    const drum = new CylinderGeometry(rt, rb, h, PLAZA_PEDESTAL_SEGMENTS);
-    drum.translate(0, y + h / 2, 0);
+    const drum = new CylinderGeometry(rb, rb, h, 12).translate(0, y + h / 2, 0);
     parts.push(positionsOnly(drum));
+    const bevel = new CylinderGeometry(rt, rb, h, PLAZA_PEDESTAL_SEGMENTS).translate(0, y + h / 2, 0);
+    tierSurfaces.push(positionsOnly(bevel));
     y += h;
   }
 
@@ -89,7 +93,7 @@ export function buildPlazaCollider(clubScale = CLUB_INTERIOR_SCALE, open: readon
 
   // The five buildings and the posts of each entrance (building-colliders.ts), in their own tree:
   // see Collider.solids.
-  const solidParts: BufferGeometry[] = [];
+  const solidParts: BufferGeometry[] = tierSurfaces;
   for (const box of [...buildingBoxes(open), ...entrancePostBoxes([...PORTALS, ...STATUE_PORTALS])]) {
     const geo = new BoxGeometry(box.sx, box.sy, box.sz);
     geo.rotateY(box.rotY);
