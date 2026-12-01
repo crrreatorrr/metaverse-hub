@@ -1465,9 +1465,14 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           menu.setPets(profile.pets?.owned ?? null);
           adoptServerPet(profile.pets);
           note.textContent = 'This device is on the recovered guest.';
-          // The plaza socket belongs to the old guest: reconnect as the restored one.
+          // The plaza socket belongs to the old guest: reconnect as the restored one. Its chat
+          // channel went with it, and the new socket usually lands on the same room, so forget
+          // the room too or joinShardChat would skip the re-join (and keep the old guest's id).
           plaza?.close();
           plaza = null;
+          chat.detach();
+          chatChannel = null;
+          chatRoom = '';
           void startPlaza(session);
           code.hidden = true;
         } catch (error) {
@@ -1556,6 +1561,9 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     }
   }
 
+  /** The roster listener of the current plaza connection (a guest restore starts a new one). */
+  let offRoster: (() => void) | null = null;
+
   async function startPlaza(session: HubSession): Promise<void> {
     try {
       plaza = await connectPlaza({
@@ -1587,7 +1595,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         if (fresh.length) showRelics([...shownRelics, ...fresh]);
         showPlazaStatus(plazaState, plazaDetail);
       };
-      remoteWorld.onRoster(syncRoster);
+      offRoster?.();
+      offRoster = remoteWorld.onRoster(syncRoster);
       syncRoster();
     } catch (error) {
       plaza = null;
