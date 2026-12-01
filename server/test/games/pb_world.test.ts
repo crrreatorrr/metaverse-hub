@@ -105,6 +105,43 @@ assert.equal(world1.signal(JSON.stringify({ t: 'pm', to: B, from: 'x', fromName:
 world1.terminate(5);
 assert.ok(world1.dispatcher.sent<Body>(OP.KICK).some((b) => b.body.reason === 'shutdown'));
 
+// A second socket of the same user (another tab, or a reconnect before Nakama noticed the old
+// socket died) takes over: the "superseded" KICK and the match kick reach the OLD socket, and
+// the new one stays in and gets its welcome. The shell used to map the user id to the newest
+// presence before host.join, so the host's user-addressed KICK reached the new socket instead
+// and the old one stayed in the match as a ghost.
+{
+  const C = '55555555-5555-4555-8555-555555555555';
+  const SID_C = '66666666-6666-4666-8666-666666666666';
+  const world2 = mod.driver(first.worlds[1].matchId);
+  const vars = { vars: { scope: 'game', game: 'peoples-bitcoin', sid: SID_C } };
+  const oldTab = presence(C, 'Carol', 's-old');
+  const newTab = presence(C, 'Carol', 's-new');
+  world2.join([oldTab], vars);
+  world2.loop([{ sender: oldTab, opCode: OP.HELLO, data: { proto: 1, sim } }]);
+  assert.equal(world2.dispatcher.sent(OP.WELCOME).length, 1);
+  world2.dispatcher.clear();
+  world2.join([newTab], vars);
+  world2.loop([{ sender: newTab, opCode: OP.HELLO, data: { proto: 1, sim } }]);
+  world2.ticks(3);
+  const kicked = world2.dispatcher.sent<Body>(OP.KICK).filter((b) => b.body.reason === 'superseded');
+  assert.ok(kicked.length >= 1, 'the old socket is told it was superseded');
+  for (const k of kicked) {
+    assert.deepEqual(plain((k.to ?? []).map((p) => p.sessionId)), ['s-old'], 'superseded KICK goes to the old socket only');
+  }
+  assert.deepEqual(plain(world2.dispatcher.kicks.flat().map((p) => p.sessionId)), ['s-old'], 'the old socket is removed from the match');
+  assert.ok(
+    world2.dispatcher.sent(OP.WELCOME).some((b) => (b.to ?? []).some((p) => p.sessionId === 's-new')),
+    'the new socket is welcomed',
+  );
+  // Nakama then reports the old socket's leave; the new socket stays the player.
+  world2.leave([oldTab]);
+  world2.dispatcher.clear();
+  world2.ticks(3 * 20);
+  assert.match(world2.match.label, /"players":1/);
+  assert.ok(world2.dispatcher.sent(OP.DELTA).concat(world2.dispatcher.sent(OP.SNAPSHOT)).some((b) => (b.to ?? []).some((p) => p.sessionId === 's-new')), 'the new socket still gets world updates');
+}
+
 // Nakama 3.41 freezes the global after InitModule. The sim loads on the first world, so its
 // bundled zod must not write globalThis (it threw "Cannot add property __zod_globalConfig").
 // Goja throws on that write; node:vm runs the bundle sloppy and drops it, so check the source too.

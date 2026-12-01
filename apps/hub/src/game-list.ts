@@ -40,6 +40,18 @@ export function relicOfGame(id: GameId): RelicId | undefined {
   return RELIC_BY_GAME[id];
 }
 
+const COUNT_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve'];
+
+function countWord(n: number): string {
+  return COUNT_WORDS[n] ?? String(n);
+}
+
+/** The first-visit card's opening line, counted from the list so a new game cannot leave it stale. */
+export function guideLede(): string {
+  const withRelic = GAME_LIST.filter((game) => relicOfGame(game.id)).length;
+  return `${countWord(GAME_LIST.length)} games live here. ${countWord(withRelic)} of them give a Relic.`;
+}
+
 // ---------- Last game played (per browser), so Esc then Enter launches it again.
 
 export const LAST_GAME_KEY = 'hub:last-game';

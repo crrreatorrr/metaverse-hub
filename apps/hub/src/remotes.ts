@@ -48,6 +48,8 @@ interface NearSlot {
   pet: PetFollower;
   detailedPet: boolean;
   slot: number | null;
+  /** Who holds `slot`: a slot freed and re-used while this client was away is another player. */
+  userId: string | null;
   version: number;
   label: HTMLDivElement;
   /** Rendered height last frame and the vertical speed it implies, for the jump clip. */
@@ -138,7 +140,7 @@ export function createRemotes(scene: Scene, world: RemoteWorld, opts: RemotesOpt
     opts.hud.append(label);
     return {
       root: group, rig, pet: createPetFollower(root, opts.petCollision), detailedPet: near.length < 2,
-      slot: null, version: -1, label, lastY: null, vy: 0, lastPoseAt: null, descending: false, airborne: false,
+      slot: null, userId: null, version: -1, label, lastY: null, vy: 0, lastPoseAt: null, descending: false, airborne: false,
     };
   }
 
@@ -152,6 +154,7 @@ export function createRemotes(scene: Scene, world: RemoteWorld, opts: RemotesOpt
 
   function assign(slotObj: NearSlot, p: RemotePlayer): void {
     slotObj.slot = p.slot;
+    slotObj.userId = p.userId;
     slotObj.version = p.version;
     void slotObj.pet.setPet(slotObj.detailedPet && EQUIPPABLE_PET_IDS.includes(p.pet) ? p.pet : null).catch(console.warn);
     slotObj.lastY = null;
@@ -168,6 +171,7 @@ export function createRemotes(scene: Scene, world: RemoteWorld, opts: RemotesOpt
   function release(slotObj: NearSlot): void {
     if (slotObj.slot !== null) nearBySlot.delete(slotObj.slot);
     slotObj.slot = null;
+    slotObj.userId = null;
     void slotObj.pet.setPet(null);
     slotObj.root.visible = false;
     slotObj.label.hidden = true;
@@ -225,6 +229,13 @@ export function createRemotes(scene: Scene, world: RemoteWorld, opts: RemotesOpt
       const p = world.players.get(n.slot);
       if (!p || p.away) {
         release(n);
+        continue;
+      }
+      if (p.userId !== n.userId) {
+        // A snapshot after a long reconnect rebuilt the roster (every version back to 0) and
+        // another player now holds this slot: dress the avatar as them, not as the last holder.
+        petMotions.delete(n.slot);
+        assign(n, p);
         continue;
       }
       if (p.version !== n.version) {

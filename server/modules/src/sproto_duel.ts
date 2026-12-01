@@ -284,8 +284,11 @@ namespace SprotoDuel {
       if (seatOf(state, presence.userId) < 0) return { state: state, accept: false, rejectMessage: "not_a_player" };
       return { state: state, accept: true };
     },
-    matchJoin: function (_ctx, _logger, _nk, _dispatcher, _tick, state, joined) {
+    matchJoin: function (_ctx, _logger, _nk, dispatcher, _tick, state, joined) {
       for (var i = 0; i < joined.length; i++) {
+        // A second socket of the same player (reconnect, another tab) takes the seat; the old one goes.
+        var old = state.present[joined[i].userId];
+        if (old && old.sessionId !== joined[i].sessionId) dispatcher.matchKick([old]);
         state.present[joined[i].userId] = joined[i];
         delete state.leftTick[joined[i].userId];
       }
@@ -293,6 +296,9 @@ namespace SprotoDuel {
     },
     matchLeave: function (_ctx, _logger, _nk, _dispatcher, tick, state, left) {
       for (var i = 0; i < left.length; i++) {
+        // Only the seat's current socket leaving counts; a replaced socket's late leave does not.
+        var cur = state.present[left[i].userId];
+        if (!cur || cur.sessionId !== left[i].sessionId) continue;
         state.present[left[i].userId] = null;
         state.leftTick[left[i].userId] = tick;
       }
@@ -303,6 +309,8 @@ namespace SprotoDuel {
       for (var m = 0; m < messages.length; m++) {
         var msg = messages[m], from = msg.sender.userId, seat = seatOf(state, from);
         if (seat < 0) continue;
+        var live = state.present[from];
+        if (!live || live.sessionId !== msg.sender.sessionId) continue; // a replaced or departed socket
         var other = state.players[1 - seat];
         if (msg.opCode === OP_SIGNAL || msg.opCode === OP_RELAY) {
           var peer = state.present[other];

@@ -1,45 +1,42 @@
 import { pickerKey, type PickerState } from './arcade-picker';
-import { STORE_PET_PRICES } from './store-info';
+import {
+  CABINET_ANSWER,
+  SHIPPED_GREETINGS,
+  STORE_REFUSAL,
+  VERSE_ANSWER,
+  answerFor,
+  goodbyeFor,
+  greetingLines,
+  pickLine,
+  topicsFor,
+  type TalkContext,
+  type TalkTopicId,
+} from './sprotel-lines';
 
 /**
- * Sprotel Bitcoin's talk panel in the Bar. Pressing E in his trigger opens it; he answers from a
- * short fixed menu. The Verse store itself (M7 `store.purchase`) is not wired yet, so the store
- * topic says so plainly instead of offering a purchase.
+ * Sprotel Bitcoin's talk panel in the Bar. Pressing E in his trigger opens it.
+ * The four FAQ topics stay. Rumors, the door question, and a goodbye are added when
+ * the visit has context. The Verse store is still closed, and the refusal names no price.
  */
-export type TalkTopicId = 'store' | 'verse' | 'cabinet' | 'bye';
+export type { TalkTopicId } from './sprotel-lines';
 
 export interface TalkTopic {
   id: TalkTopicId;
   /** What the player asks. */
   ask: string;
-  /** What Sprotel answers. Empty for `bye`, which closes the panel. */
+  /** What Sprotel answers. Empty for `bye`, which closes the panel, and for lines chosen at ask time. */
   answer: string;
 }
 
 export const SPROTEL_NAME = 'Sprotel Bitcoin';
 
-export const SPROTEL_GREETINGS: readonly string[] = [
-  "Welcome to the Bar. What'll it be?",
-  'Pull up a stool. Glass is clean, mostly.',
-  "Back again? The cabinet's warm and the taps are cold.",
-];
+export const SPROTEL_GREETINGS: readonly string[] = SHIPPED_GREETINGS;
 
+/** Shipped FAQ. Still the menu when no visit context is passed in. */
 export const SPROTEL_TOPICS: readonly TalkTopic[] = [
-  {
-    id: 'store',
-    ask: 'What are you selling?',
-    answer: `The Verse store isn't open yet. When it is, I'll have Hopium Sproto for ${STORE_PET_PRICES.pet_hopium_sproto} Verse and Coom Sproto for ${STORE_PET_PRICES.pet_coom_sproto}. Save up.`,
-  },
-  {
-    id: 'verse',
-    ask: 'How do I earn Verse?',
-    answer: 'Win in the games and they pay you Tickets. Ten Tickets trade for one Verse, up to 50 Verse a day from each game.',
-  },
-  {
-    id: 'cabinet',
-    ask: "What's on the cabinet?",
-    answer: 'Sproto Arcade, Sproto Fighter and Sproto Coop Battle. Stand in front of it and press E, or A on a controller, to pick one.',
-  },
+  { id: 'store', ask: 'What are you selling?', answer: STORE_REFUSAL },
+  { id: 'verse', ask: 'How do I earn Verse?', answer: VERSE_ANSWER },
+  { id: 'cabinet', ask: "What's on the cabinet?", answer: CABINET_ANSWER },
   { id: 'bye', ask: 'See you.', answer: '' },
 ];
 
@@ -51,33 +48,68 @@ export function talkHelp(count: number, pad = false): string {
   return shown ? `${digits} or ↑ ↓ · Enter to ask · Esc to leave` : 'Esc to leave';
 }
 
-/** Greeting for this visit. `pick` is in [0, 1). */
-export function greeting(pick: number): string {
-  const index = Math.min(SPROTEL_GREETINGS.length - 1, Math.max(0, Math.floor(pick * SPROTEL_GREETINGS.length)));
-  return SPROTEL_GREETINGS[index]!;
+/**
+ * Greeting for this visit. `pick` is in [0, 1).
+ * With no context, one of the three shipped lines. With context, the return callback,
+ * then the act pool, and the shipped lines stay in the Act 1 fallback.
+ */
+export function greeting(pick: number, ctx?: TalkContext | null, last?: string): string {
+  if (!ctx) {
+    const index = Math.min(SPROTEL_GREETINGS.length - 1, Math.max(0, Math.floor(pick * SPROTEL_GREETINGS.length)));
+    return SPROTEL_GREETINGS[index]!;
+  }
+  const lines = greetingLines(ctx, last);
+  const pool = lines.length > 0 ? lines : SPROTEL_GREETINGS;
+  return pickLine(pool, pick, last);
 }
 
 export interface TalkStep {
   state: PickerState;
   /** Sprotel's new line, or null when the panel should close. Undefined when nothing changed. */
   line?: string | null;
+  /** `bye` is See you. `dismiss` is Esc or Q, which leaves without a goodbye. */
+  close?: 'bye' | 'dismiss';
 }
 
 /**
  * Keyboard for the talk panel, built on the cabinet picker's keys: 1–9 asks directly, arrows and
  * W/S move, Enter/Space/E asks, Esc/Q leaves. Asking a topic keeps the panel open; `bye` closes it.
+ * `resolve` replaces a topic's stored answer (rumors and doors are chosen at ask time).
  */
-export function talkKey(state: PickerState, code: string, topics: readonly TalkTopic[] = SPROTEL_TOPICS): TalkStep {
+export function talkKey(
+  state: PickerState,
+  code: string,
+  topics: readonly TalkTopic[] = SPROTEL_TOPICS,
+  resolve?: (topic: TalkTopic) => string,
+): TalkStep {
   const next = pickerKey(state, code, topics.length);
-  if (next.action.type === 'close') return { state: next.state, line: null };
-  if (next.action.type === 'choose') return ask(next.action.index, topics);
+  if (next.action.type === 'close') return { state: next.state, line: null, close: 'dismiss' };
+  if (next.action.type === 'choose') return ask(next.action.index, topics, resolve);
   return { state: next.state };
 }
 
-function ask(index: number, topics: readonly TalkTopic[]): TalkStep {
+function ask(index: number, topics: readonly TalkTopic[], resolve?: (topic: TalkTopic) => string): TalkStep {
   const topic = topics[index];
-  if (!topic || topic.id === 'bye') return { state: { open: false, index: 0 }, line: null };
-  return { state: { open: true, index }, line: topic.answer };
+  if (!topic || topic.id === 'bye') return { state: { open: false, index: 0 }, line: null, close: 'bye' };
+  const line = resolve ? resolve(topic) : topic.answer;
+  return { state: { open: true, index }, line };
+}
+
+/** First See you speaks. The next See you, or Esc, leaves. */
+export function farewellStep(close: 'bye' | 'dismiss' | undefined, alreadySpeaking: boolean): 'speak' | 'close' | 'stay' {
+  if (!close) return 'stay';
+  if (close === 'bye' && !alreadySpeaking) return 'speak';
+  return 'close';
+}
+
+export interface SprotelTalkOptions {
+  context?: () => TalkContext;
+  /** The return-callback greeting has been shown for this `#from=`. */
+  onCallbackPlayed?: () => void;
+  /** They asked who built this. */
+  onAskedCreator?: () => void;
+  /** The first visit's panel has closed. */
+  onVisited?: () => void;
 }
 
 export interface SprotelTalk {
@@ -90,10 +122,30 @@ export interface SprotelTalk {
   setPad(on: boolean): void;
 }
 
+function menuFor(ctx: TalkContext | null): TalkTopic[] {
+  if (!ctx) return SPROTEL_TOPICS.map((topic) => ({ ...topic }));
+  return topicsFor(ctx).map((topic) => ({
+    id: topic.id,
+    ask: topic.ask,
+    answer: topic.id === 'store' ? STORE_REFUSAL : topic.id === 'verse' ? VERSE_ANSWER : topic.id === 'cabinet' ? CABINET_ANSWER : '',
+  }));
+}
+
 /** DOM overlay at the bottom of the screen, styled like the cabinet picker. `onClose` runs once per close. */
-export function createSprotelTalk(onClose: () => void, parent: HTMLElement = document.body, random: () => number = Math.random): SprotelTalk {
+export function createSprotelTalk(
+  onClose: () => void,
+  parent: HTMLElement = document.body,
+  random: () => number = Math.random,
+  options: SprotelTalkOptions = {},
+): SprotelTalk {
   let state: PickerState = { open: false, index: 0 };
   let pad = false;
+  let farewell = false;
+  let visitedThisOpen = false;
+  let lastGreeting = '';
+  let lastGoodbye = '';
+  let lastAnswer = '';
+  let menu: TalkTopic[] = menuFor(null);
   const root = document.createElement('div');
   root.className = 'sprotel-talk';
   root.hidden = true;
@@ -113,15 +165,20 @@ export function createSprotelTalk(onClose: () => void, parent: HTMLElement = doc
   const list = document.createElement('div');
   list.style.cssText = 'display:grid;gap:6px';
   const help = document.createElement('div');
-  help.textContent = talkHelp(SPROTEL_TOPICS.length);
+  help.textContent = talkHelp(menu.length);
   help.style.cssText = 'margin-top:10px;font-size:12px;color:#b9a9c9';
   card.append(name, line, list, help);
   root.append(card);
   parent.append(root);
 
+  function readCtx(): TalkContext | null {
+    return options.context?.() ?? null;
+  }
+
   function paint(): void {
     list.replaceChildren();
-    SPROTEL_TOPICS.forEach((topic, index) => {
+    help.textContent = talkHelp(menu.length, pad);
+    menu.forEach((topic, index) => {
       const button = document.createElement('button');
       button.type = 'button';
       const selected = index === state.index;
@@ -130,26 +187,50 @@ export function createSprotelTalk(onClose: () => void, parent: HTMLElement = doc
       button.style.cssText = `text-align:left;padding:7px 10px;border-radius:6px;cursor:pointer;font:inherit;font-size:14px;color:inherit;background:${
         selected ? '#2a1636' : '#1b1024'
       };border:2px solid ${selected ? '#ffc233' : '#3b2a48'}`;
-      button.addEventListener('click', () => apply(ask(index, SPROTEL_TOPICS)));
+      button.addEventListener('click', () => apply(ask(index, menu, resolve)));
       list.append(button);
     });
   }
 
+  function resolve(topic: TalkTopic): string {
+    const ctx = readCtx();
+    if (!ctx) return topic.answer;
+    const spoken = answerFor(topic.id, ctx, random(), lastAnswer);
+    if (topic.id === 'wall') options.onAskedCreator?.();
+    lastAnswer = spoken;
+    return spoken;
+  }
+
   function apply(step: TalkStep): void {
-    if (step.line === null) {
+    const farewellAction = farewellStep(step.close, farewell);
+    if (farewellAction === 'speak') {
+      farewell = true;
+      const spoken = goodbyeFor(readCtx(), random(), lastGoodbye);
+      lastGoodbye = spoken;
+      line.textContent = spoken;
+      state = { open: true, index: Math.max(0, menu.length - 1) };
+      paint();
+      return;
+    }
+    if (farewellAction === 'close' || step.line === null) {
       hide();
       return;
     }
+    farewell = false;
     state = step.state;
     if (step.line !== undefined) line.textContent = step.line;
     paint();
   }
 
   function hide(): void {
-    if (!state.open) return;
+    if (!state.open && !farewell) return;
+    const markVisited = visitedThisOpen;
     state = { open: false, index: 0 };
+    farewell = false;
+    visitedThisOpen = false;
     root.hidden = true;
     onClose();
+    if (markVisited) options.onVisited?.();
   }
 
   return {
@@ -158,16 +239,23 @@ export function createSprotelTalk(onClose: () => void, parent: HTMLElement = doc
     },
     show() {
       if (state.open) return;
+      const ctx = readCtx();
+      menu = menuFor(ctx);
       state = { open: true, index: 0 };
-      line.textContent = greeting(random());
+      farewell = false;
+      visitedThisOpen = Boolean(ctx?.firstVisit);
+      const spoken = greeting(random(), ctx, lastGreeting);
+      lastGreeting = spoken;
+      line.textContent = spoken;
       paint();
       root.hidden = false;
+      if (ctx?.callbackFresh) options.onCallbackPlayed?.();
     },
     hide,
     setPad(on) {
       if (on === pad) return;
       pad = on;
-      help.textContent = talkHelp(SPROTEL_TOPICS.length, pad);
+      help.textContent = talkHelp(menu.length, pad);
     },
     handleKey(event) {
       if (!state.open) return false;
@@ -175,7 +263,7 @@ export function createSprotelTalk(onClose: () => void, parent: HTMLElement = doc
       if (event.ctrlKey || event.metaKey || event.altKey || /^F\d{1,2}$/.test(event.code)) return false;
       if (event.repeat) return true;
       event.preventDefault();
-      apply(talkKey(state, event.code));
+      apply(talkKey(state, event.code, menu, resolve));
       return true;
     },
   };
