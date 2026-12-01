@@ -127,6 +127,10 @@ assert.deepEqual(JSON.parse(boot[0]!.label), { game: 'hub', kind: 'hub', shard: 
   const resnap = m.dispatcher.sent<{ you: number; p: number[][] }>(2);
   assert.equal(resnap[0]!.body.you, 0);
   assert.deepEqual(plain(resnap[0]!.body.p.find((r) => r[0] === 0)), [0, 200, 178, 4200, 0, 1]);
+  // P1 travelled to nobu before leaving; back in the plaza within grace it is no longer "in game".
+  const backRoster = plain(m.dispatcher.sent<{ roster: { u: string; g: string }[] }>(2)[0]!.body.roster) as { u: string; g: string }[];
+  assert.equal(backRoster.find((e) => e.u === uid(1))!.g, '', 'a return within grace clears the game');
+  assert.equal(m.signal('status'), JSON.stringify({ shard: 7, players: 2, games: {} }));
   // The stale session's late leave is ignored.
   m.leave([P(1)]);
   assert.equal(JSON.parse(m.match.label).players, 2);

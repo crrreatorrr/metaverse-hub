@@ -386,6 +386,9 @@ namespace HubMatch {
       if (existing !== undefined && state.slots[existing]) {
         var p = state.slots[existing] as Player;
         if (!p.away && p.presence.sessionId !== pr.sessionId) dispatcher.matchKick([p.presence]);
+        // Back from a portal trip within grace: in the plaza again, not "in game". (A newer tab
+        // taking over a slot that was never away keeps its game.)
+        if (p.away) p.game = "";
         p.presence = pr;
         p.away = false;
         returning.push(p);
