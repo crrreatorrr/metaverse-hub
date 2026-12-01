@@ -19,7 +19,7 @@ import '@fontsource-variable/inter/wght.css';
 import '@fontsource/press-start-2p/latin-400.css';
 import '@fontsource/vt323/latin-400.css';
 import { createChat } from '../chat';
-import { connectPlaza, type Plaza, type PlazaStatus } from '../net/plaza';
+import { connectPlaza, plazaRetryDelay, type Plaza, type PlazaStatus } from '../net/plaza';
 import { animIndex } from '../net/protocol';
 import { createRemoteWorld } from '../net/remoteWorld';
 import { createRemotes } from '../remotes';
@@ -1557,7 +1557,15 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     }
   }
 
+  // A failed first plaza connection is retried with backoff while the tab is visible (it used to
+  // stay offline until a reload).
+  let plazaRetry: number | null = null;
+  let plazaRetries = 0;
   async function startPlaza(session: HubSession): Promise<void> {
+    if (plazaRetry !== null) {
+      window.clearTimeout(plazaRetry);
+      plazaRetry = null;
+    }
     try {
       plaza = await connectPlaza({
         realm: definition.id,
@@ -1569,6 +1577,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           void joinShardChat(session, info.room);
         },
       });
+      plazaRetries = 0;
       void joinShardChat(session, plaza.room);
       plaza.profile({ character: look.character, staff: look.staff, pet: activePet, name: look.name });
       // Another player's emote: a line over their head. Your own echo has no remote and is skipped
@@ -1595,7 +1604,22 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       plaza = null;
       showPlazaStatus('offline', 'Plaza offline: only you are here');
       console.error(error);
+      schedulePlazaRetry(session);
     }
+  }
+
+  function schedulePlazaRetry(session: HubSession): void {
+    if (plazaRetry !== null) return;
+    plazaRetry = window.setTimeout(() => {
+      plazaRetry = null;
+      if (plaza) return;
+      if (document.visibilityState === 'hidden') {
+        document.addEventListener('visibilitychange', () => schedulePlazaRetry(session), { once: true });
+        return;
+      }
+      plazaRetries += 1;
+      void startPlaza(session);
+    }, plazaRetryDelay(plazaRetries));
   }
 
   const botCount = import.meta.env.DEV ? Number(new URLSearchParams(window.location.search).get('bots') ?? 0) : 0;

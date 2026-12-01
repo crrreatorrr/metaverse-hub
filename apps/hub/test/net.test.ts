@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createMockRealtimeServer, type RealtimePresence } from '@metaverse/hub-sdk';
 import { loadModule } from '../../../server/test/unit/harness';
 import { createInterp } from '../src/net/interp';
-import { connectPlaza, sessionMatchKey } from '../src/net/plaza';
+import { connectPlaza, plazaRetryDelay, sessionMatchKey } from '../src/net/plaza';
 import { ANIMS, OP, TICK_RATE, byteToYaw, decodeRow, encodePose, parseDelta, parseRoster, parseSnapshot, yawToByte, zoneOf, type PoseRow } from '../src/net/protocol';
 import { createRemoteWorld } from '../src/net/remoteWorld';
 import { createLiveLeaderboardProvider, verseTotals } from '../src/leaderboards';
@@ -290,6 +290,43 @@ console.log('hub net tests ok');
   assert.ok(!statuses.includes('offline'));
   release(); const realm = await connecting;
   assert.equal(attempts, 2); assert.equal(realm.room, 'hub.sandbox.1'); realm.close();
+}
+
+// A re-placement that fails after the match ended is retried with backoff instead of given up.
+{
+  const server = createMockRealtimeServer();
+  let ending = false;
+  server.registerMatch('hub', { init: () => ({ state: {} }), loop: (_s, _m, d) => { if (ending) { ending = false; d.end(); } } });
+  let joins = 0;
+  let failing = 0;
+  server.registerRpc('hub.join', () => {
+    joins += 1;
+    if (failing > 0) {
+      failing -= 1;
+      throw new Error('hub_unavailable');
+    }
+    return { matchId: server.createMatch('hub'), shard: joins, room: `hub.${joins}` };
+  });
+  const delays: number[] = [];
+  const statuses: string[] = [];
+  const plaza = await connectPlaza({
+    realm: 'plaza',
+    realtime: server.connect({ userId: 'retry-user' }),
+    getToken: () => '',
+    onStatus: (st) => statuses.push(st),
+    wait: (ms) => { delays.push(ms); return Promise.resolve(); },
+  });
+  assert.equal(joins, 1);
+  failing = 2;
+  ending = true; server.tick(); await server.flush();
+  for (let i = 0; i < 50 && joins < 4; i++) { await new Promise(resolve => setTimeout(resolve, 1)); await server.flush(); }
+  assert.equal(joins, 4, 'two failed re-placements, then a third that lands');
+  assert.deepEqual(delays, [plazaRetryDelay(0), plazaRetryDelay(1)], 'backoff between the tries');
+  assert.ok(plaza.matchId, 'placed again');
+  assert.equal(plaza.room, 'hub.4');
+  assert.ok(statuses.includes('offline') && statuses.at(-1) === 'online');
+  assert.equal(plazaRetryDelay(99), 60000);
+  plaza.close();
 }
 
 // Client/server zone decisions agree throughout each realm's valid bands.
