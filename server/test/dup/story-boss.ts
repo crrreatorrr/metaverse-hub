@@ -152,10 +152,11 @@ function assertPaid(result: RpcResult, label: string): void {
   assert.equal(paid.granted, undefined, `${label} granted ${paid.granted}`);
 }
 
+/** A listed boss already paid today: 0083 answers tickets: 0 (the rule matched and paid nothing). */
 function assertUnpaid(result: RpcResult, label: string): void {
   const paid = body(result);
   assert.equal(paid.error, undefined, `${label} ${JSON.stringify(result.body)}`);
-  assert.equal(paid.tickets, undefined, `${label} credited ${String(paid.tickets)}`);
+  assert.equal(paid.tickets, 0, `${label} credited ${String(paid.tickets)}`);
   assert.equal(paid.granted, undefined, `${label} granted ${paid.granted}`);
 }
 
@@ -334,7 +335,7 @@ async function twoTabs(spec: BossSpec): Promise<void> {
     defeat(session.gameToken, spec, spec.boss, `tab-${index}`)
   )));
   const paid = results.filter((result) => body(result).tickets === PAY && !body(result).error);
-  const unpaid = results.filter((result) => body(result).error === undefined && body(result).tickets === undefined);
+  const unpaid = results.filter((result) => body(result).error === undefined && body(result).tickets === 0);
   assert.equal(paid.length, 1, JSON.stringify(results.map((result) => result.body)));
   assert.equal(unpaid.length, width - 1, JSON.stringify(results.map((result) => result.body)));
   assert.equal(ticketBalance(user, spec.game), PAY);
@@ -586,7 +587,7 @@ async function tinubuOnce(): Promise<void> {
   }, session.gameToken);
   assert.equal(body(again).error, undefined, JSON.stringify(again.body));
   assert.equal(body(again).granted, undefined, JSON.stringify(again.body));
-  assert.equal(body(again).tickets, undefined, JSON.stringify(again.body));
+  assert.equal(body(again).tickets, 0, JSON.stringify(again.body));
   assert.equal(relicClaims(user, 'tinubu_crown'), 1);
   assert.equal(mints(user, 'tinubu_crown'), 1);
   assert.equal(ticketBalance(user, 'sproto'), PAY);
@@ -609,7 +610,7 @@ async function capPath(kind: 'session_ticket_cap' | 'daily_ticket_cap'): Promise
   assert.equal(paid.error, kind, JSON.stringify(result.body));
   assert.equal(paid.relic_granted, true, JSON.stringify(result.body));
   assert.equal(paid.granted, undefined, JSON.stringify(result.body));
-  assert.equal(paid.tickets, undefined, JSON.stringify(result.body));
+  assert.equal(paid.tickets, 0, JSON.stringify(result.body));
   if (kind === 'session_ticket_cap') assert.equal(paid.sessionCapLeft, 0, JSON.stringify(result.body));
   else assert.equal(paid.dailyCapLeft, 10, JSON.stringify(result.body));
   assert.equal(relicClaims(user, 'tinubu_crown'), 1);
@@ -625,12 +626,10 @@ async function capPath(kind: 'session_ticket_cap' | 'daily_ticket_cap'): Promise
   assert.equal(body(replay).error, kind, JSON.stringify(replay.body));
   assert.equal(relicClaims(user, 'tinubu_crown'), 1);
   assert.equal(mints(user, 'tinubu_crown'), 1);
-  const stored = storedKey(user, `cap-${kind}`);
-  if (stored === 1) assert.equal(canonical(replay.body), canonical(result.body));
-  else {
-    assert.equal(stored, 0, 'cap reject stored something other than the first response');
-    assert.equal(body(replay).relic_granted, false, JSON.stringify(replay.body));
-  }
+  // 0083: the refusal is stored under its key, so the retry gets the first answer back
+  // (relic_granted: true), not a fresh claim that says false.
+  assert.equal(storedKey(user, `cap-${kind}`), 1, 'the cap refusal is stored under its key');
+  assert.equal(canonical(replay.body), canonical(result.body));
   assert.equal(ticketBalance(user, 'sproto'), beforeBalance);
   assert.equal(creditCount(user, 'sproto'), beforeCredits);
   const fresh = await call('session.event', {

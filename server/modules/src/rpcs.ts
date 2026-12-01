@@ -102,6 +102,13 @@ namespace HubRpc {
     if (typeof dailyLeft === "number" && isFinite(dailyLeft)) body.dailyCapLeft = dailyLeft;
     else if (typeof dailyLeft === "string" && dailyLeft !== "" && isFinite(Number(dailyLeft))) body.dailyCapLeft = Number(dailyLeft);
     if (typeof result.relic_granted === "boolean") body.relic_granted = result.relic_granted;
+    // 0.12.0 SDKs keep these on HubSdkError.details.
+    var extra = ["tickets", "verseCapLeft", "retryAt"];
+    for (var i = 0; i < extra.length; i++) {
+      var value = result[extra[i]];
+      if (typeof value === "number" && isFinite(value)) body[extra[i]] = value;
+      else if (typeof value === "string" && value !== "" && isFinite(Number(value))) body[extra[i]] = Number(value);
+    }
     return JSON.stringify(body);
   }
 
@@ -491,14 +498,19 @@ namespace HubRpc {
       seq = body.seq;
     }
     if (seq === null && Flags.on(nk, FLAG_EVENT_SEQ, session.userId, logger)) return fail("bad_event", "seq is required");
+    // God Mode (body.godMode from SDK 0.12.0, or data.godMode as games already send it): with
+    // trust_godmode_tickets on, the event pays no Tickets (tickets: 0). Relics and items are still
+    // granted, as documented. godMode is not part of the request hash.
+    var godMode = body.godMode === true || (data as { [key: string]: unknown }).godMode === true;
+    var noPay = godMode && Flags.on(nk, FLAG_GODMODE_TICKETS, session.userId, logger);
     HubFault.apply(ctx, nk, session.userId, "grant.before_rpc");
     var hashed: { [key: string]: unknown } = { eventId: eventId, data: data };
     if (seq !== null) hashed.seq = seq;
     var reqHash = nk.sha256Hash("session.event\n" + stable(hashed));
     var result = queryJson(
       nk,
-      "SELECT game.apply_event($1::uuid, $2::uuid, $3::text, $4::text, $5::jsonb, $6::text, $7::text, $8::bigint)::text AS result",
-      [session.userId, session.sid, session.game, eventId, JSON.stringify(data), key, reqHash, seq],
+      "SELECT game.apply_event($1::uuid, $2::uuid, $3::text, $4::text, $5::jsonb, $6::text, $7::text, $8::bigint, $9::boolean)::text AS result",
+      [session.userId, session.sid, session.game, eventId, JSON.stringify(data), key, reqHash, seq, noPay],
     );
     if (result.error) return failBody(result);
     HubFault.apply(ctx, nk, session.userId, "grant.after_commit");
@@ -543,7 +555,9 @@ namespace HubRpc {
    * it on (a missing game.server_flags row is off), because it would refuse some live clients:
    * - trust_event_seq: session.event must carry `seq` (monotonicity itself is already enforced
    *   in game.apply_event whenever a seq is sent).
-   * - trust_godmode_tickets: tickets.earn refuses a body that says godMode: true.
+   * - trust_godmode_tickets: tickets.earn refuses a body that says godMode: true (SDK 0.12.0
+   *   earnTickets(..., { godMode: true })), and session.event pays no Tickets for a God Mode event
+   *   (body.godMode or data.godMode; Relics still granted).
    * - trust_min_session: tickets.earn refuses an earn within MIN_SESSION_S of the session opening.
    */
   export var FLAG_EVENT_SEQ = "trust_event_seq";
@@ -672,7 +686,16 @@ namespace HubRpc {
     if (body.godMode === true && Flags.on(nk, FLAG_GODMODE_TICKETS, session.userId, _logger)) return fail("god_mode", "God mode earns no Tickets");
     if (Flags.on(nk, FLAG_MIN_SESSION, session.userId, _logger)) {
       var age = sessionAgeS(nk, session.sid);
-      if (age >= 0 && age < MIN_SESSION_S) return fail("too_soon", "This session is too new to earn Tickets");
+      if (age >= 0 && age < MIN_SESSION_S) {
+        // retryAt (epoch ms) tells a 0.12.0 SDK when the same key can be sent again.
+        var nowMs: number;
+        try {
+          nowMs = serverNowMs(nk);
+        } catch (_e) {
+          nowMs = Date.now();
+        }
+        return JSON.stringify({ error: "too_soon", message: "This session is too new to earn Tickets", retryAt: nowMs + Math.ceil((MIN_SESSION_S - age) * 1000) });
+      }
     }
     HubFault.apply(ctx, nk, session.userId, "earn.before_rpc");
     var reqHash = nk.sha256Hash("tickets.earn\n" + stable({ amount: amount, reason: reason }));
@@ -703,7 +726,8 @@ namespace HubRpc {
       "SELECT game.exchange_tickets($1::uuid, $2::uuid, $3::text, $4::numeric::bigint, $5::text, $6::text)::text AS result",
       [session.userId, session.sid, session.game, tickets, key, reqHash],
     );
-    if (result.error) return fail(String(result.error), String(result.error));
+    // failBody keeps verseCapLeft (and the cap fields) that fail() dropped.
+    if (result.error) return failBody(result);
     HubFault.apply(ctx, nk, session.userId, "exchange.after_commit");
     return ok(result);
   }
