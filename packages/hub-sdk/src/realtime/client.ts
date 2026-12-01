@@ -87,6 +87,11 @@ interface MatchEntry {
   closed: boolean;
   /** Sends made with `{ queue: true }` while the socket was down, flushed after the re-join (0.12.0). */
   queued: Record<string, unknown>[];
+  /**
+   * True once restore() re-joined this match after the latest drop: the match is live again
+   * (its onRejoin handlers may send) before the whole socket reports 'open'.
+   */
+  rejoined: boolean;
 }
 
 /** Most sends one match keeps for the re-join; older ones are dropped first. */
@@ -514,6 +519,7 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
           rawSend({ match_data_send: entry.queued[0] });
           entry.queued.shift();
         }
+        entry.rejoined = true;
         entry.rejoin.emit();
       } catch (error) {
         if (error instanceof HubSdkError && (error.code === 'rt_disconnected' || error.code === 'rt_closed')) throw error;
@@ -578,6 +584,7 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
       for (const entry of [...matches.values()]) closeMatch(entry, 'rejoin_failed');
       return;
     }
+    for (const entry of matches.values()) entry.rejoined = false;
     setState('reconnecting', { code, reason });
     const delay = Math.min(reconnectCfg.maxDelayMs, reconnectCfg.baseDelayMs * 2 ** attempt) * Math.random();
     attempt += 1;
@@ -615,11 +622,11 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
       get presences() { return entry.presences; },
       get state() {
         if (entry.closed) return 'closed';
-        return state === 'open' ? 'open' : 'reconnecting';
+        return state === 'open' || entry.rejoined ? 'open' : 'reconnecting';
       },
       send(opCode, data, opts) {
         if (entry.closed) return false;
-        const live = !!socket && socket.readyState === OPEN && state === 'open';
+        const live = !!socket && socket.readyState === OPEN && (state === 'open' || entry.rejoined);
         if (!live && !opts?.queue) return false;
         const body: Record<string, unknown> = {
           match_id: entry.matchId,
@@ -855,6 +862,7 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
         close: new Emitter(),
         closed: false,
         queued: [],
+        rejoined: false,
       };
       matches.set(matchId, entry);
       return matchHandle(entry);

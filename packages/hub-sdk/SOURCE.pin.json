@@ -24,7 +24,7 @@
     "src/pbShop.ts": "3bbeff5bcf3b6e2c724409eadce9907432e1e52b02988938ff5e6f2ebdfe0faf",
     "src/progress.ts": "c6ad1b176ae5ce9a981c65c051169cae27ba052d204d7e8c5f5b7093d877ec47",
     "src/realtime/chatRules.ts": "26913facb5c4c28c0a3529a4ecb6a3a50fadfe067736c74fb571184a9aa81b0e",
-    "src/realtime/client.ts": "e781a21e9c3b489c3a48d27c1835eaea5145a7e27b61e99c4e6295def50a5771",
+    "src/realtime/client.ts": "d8ba1cd9a95acabb1124e7b761deb667f4670a46dbb9aa46536064916d810bb6",
     "src/realtime/friends.ts": "d2b309fca509ab6e46def7d4be20e470d7d932f6eacef63287ce7697225f86ef",
     "src/realtime/mock.ts": "e476f22d8c78c0b1e0dc5cb0e7fc553bfd3534dd22d45920aeb903c8dfa049a7",
     "src/realtime/protocol.ts": "9f25c52103c82110eb518043395fed92a71f5c713f70c6e7369072ce988ea14e",
@@ -36,5 +36,5 @@
     "src/ticket.ts": "b01e1635c7031dd0e6855ecb22b99af1654395c41f0296863b627a31ded41033",
     "src/types.ts": "60dab580c0d1509218ce64acc470183738024549d9ef94c2649eb79975c252a3"
   },
-  "iifeSha256": "b73b273058594926e21897946bdba721ea7849c05349b6adcc4deb8b468a5cbe"
+  "iifeSha256": "019543fa747ab0ee238cb38a414e06d94fff396782fe2217733cd4f82d28fc3c"
 }

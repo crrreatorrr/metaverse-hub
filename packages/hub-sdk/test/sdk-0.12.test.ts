@@ -347,7 +347,12 @@ async function realtimeSendAndOpen(): Promise<void> {
   assert.equal(match.state, 'open');
   assert.equal(match.send(1, { a: 1 }), true);
   const order: string[] = [];
-  match.onRejoin(() => order.push('rejoin'));
+  let rejoinSend: boolean | undefined;
+  match.onRejoin(() => {
+    order.push('rejoin');
+    // A game asks for a resync from onRejoin: the match is back, so this must go out.
+    rejoinSend = match.send(9, { resync: true });
+  });
   rt.onState((s) => {
     if (s === 'open') order.push('open');
   });
@@ -370,7 +375,8 @@ async function realtimeSendAndOpen(): Promise<void> {
   ws2.serverSend({ cid: rejoin.cid, match: { match_id: 'm1', presences: [], self: { user_id: 'u1', session_id: 's2', username: 'a' } } });
   await tick();
   const flushed = ws2.sent.filter((e) => 'match_data_send' in e).map((e) => (e.match_data_send as { op_code: string; data: string }));
-  assert.deepEqual(flushed.map((b) => Buffer.from(b.data, 'base64').toString()), ['{"kept":1}', '{"kept":2}']);
+  assert.deepEqual(flushed.map((b) => Buffer.from(b.data, 'base64').toString()), ['{"kept":1}', '{"kept":2}', '{"resync":true}']);
+  assert.equal(rejoinSend, true, 'a send from onRejoin is sent, not dropped');
   assert.deepEqual(order, ['rejoin', 'open'], 'queued sends and onRejoin come before the state reads open');
   assert.equal(rt.state, 'open');
   assert.ok(states.includes('reconnecting'));
