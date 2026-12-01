@@ -533,4 +533,15 @@ function staffMatch(mod: LoadedModule, helloA: unknown, helloB: unknown, via: 'h
   assert.deepEqual(st.ownedStaffs[A], ['duel_staff_sproto']);
 }
 
+// A HELLO during play is ignored: a losing player cannot void the fight (no forfeit, no win
+// row) with a bad version, and cannot swap the staff START already locked in.
+{
+  const a = start();
+  a.m.loop([{ sender: a.pb, opCode: OP.HELLO, data: { v: 'not-the-version', staff: 'duel_staff_sproto' } }]);
+  assert.equal(a.m.dispatcher.sent(OP.CANCEL).length, 0, 'no cancel during play');
+  assert.equal((a.m.state as { phase: string }).phase, 'playing');
+  a.m.loop([{ sender: a.pa, opCode: OP.HELLO, data: { v: V, staff: 'duel_staff_sproto' } }]);
+  assert.equal((plain(a.m.state) as { staffs: Record<string, string> }).staffs[A], 'duel_staff_nobu', 'the staff stays as started');
+}
+
 console.log('sproto_arena tests ok');
