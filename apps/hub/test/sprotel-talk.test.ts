@@ -12,11 +12,12 @@ for (const topic of SPROTEL_TOPICS.slice(0, 3)) assert.ok(topic.answer.length > 
 assert.match(SPROTEL_TOPICS.find((topic) => topic.id === 'cabinet')!.answer, /Sproto Coop Battle/);
 assert.match(SPROTEL_TOPICS.find((topic) => topic.id === 'store')!.answer, /isn't open yet/);
 
-// A3: the prices Sprotel and the Pets menu promise are the store seed's, from one constant.
+// The Pets menu still promises the store seed's prices. Sprotel's spoken refusal does not.
 {
   const answer = SPROTEL_TOPICS.find((topic) => topic.id === 'store')!.answer;
-  assert.ok(answer.includes(`Hopium Sproto for ${STORE_PET_PRICES.pet_hopium_sproto} Verse`), answer);
-  assert.ok(answer.includes(`Coom Sproto for ${STORE_PET_PRICES.pet_coom_sproto}`), answer);
+  assert.doesNotMatch(answer, /\d/, answer);
+  assert.doesNotMatch(answer, /Hopium|Coom/, answer);
+  assert.match(answer, /priced in Verse/);
   assert.equal(storePriceLine('pet_hopium_sproto'), 'Store: 300 Verse');
   assert.equal(storePriceLine('pet_coom_sproto'), 'Store: 500 Verse');
   const seed = readFileSync(new URL('../../../server/modules/src/store.ts', import.meta.url), 'utf8');

@@ -150,6 +150,13 @@ function use(owned: string[], gates: GateFixture[] = SEEDED): void {
   assert.match(gateSql, /'hub_hatchery'/);
   for (const id of HATCHERY) assert.match(gateSql, new RegExp(id));
   assert.equal(gateSql.includes('hub_arcade_v_cabinet'), false);
+  const hints = migration('0082_hub_gate_hints');
+  assert.match(hints, /hub_arcade_vcoin_game/);
+  assert.match(hints, /hub_quantum_door/);
+  assert.match(hints, /hub_hatchery/);
+  assert.match(hints, /locked_hint_pool IS NULL/);
+  assert.equal(hints.includes('missing'), false);
+  for (const item of HATCHERY) assert.equal(hints.includes(item), false, item);
   const coin = migration('0035_hub_v_coin');
   assert.match(coin, /'peoples-bitcoin', 'pb\.quest_complete', 'hub_v_coin', '\{"questId":"quest_way_out"\}'/);
   assert.match(coin, /pb_space_goggles/);
