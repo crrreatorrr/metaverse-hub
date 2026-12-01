@@ -620,7 +620,9 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     if (controlsBlocked()) return;
     dragging = true;
     canvas.setPointerCapture(event.pointerId);
-    void canvas.requestPointerLock();
+    // Chrome rejects when the lock is refused (a click right after Esc released it, or a page
+    // that may not lock); drag-to-look still works. Safari returns undefined.
+    (canvas.requestPointerLock() as Promise<void> | undefined)?.catch(() => undefined);
   });
   window.addEventListener('pointerup', () => {
     dragging = false;
