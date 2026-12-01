@@ -3,7 +3,7 @@ import {
   TextureLoader, Vector3, type Material, type MeshStandardMaterial, type Texture,
 } from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { WORLD_ROOT, animated, glow, loadGLTF } from '../../v2/core';
+import { WORLD_ROOT, animated, filterEnvironmentSurface, glow, loadGLTF } from '../../v2/core';
 import { INTERIOR_ORIGIN, makeLeaderboardTexture, type InteriorBuild } from './interior';
 import { loadNeonSign } from './neon-sign';
 import { CLUB_MARKERS } from './club-interior-colliders';
@@ -86,6 +86,7 @@ function prepare(root: Object3D, lit: MeshStandardMaterial[], env: Texture | nul
       if (mat.transparent) mat.depthWrite = false;
       if (ADDITIVE.has(name)) mat.blending = AdditiveBlending;
       const std = mat as MeshStandardMaterial;
+      if (std.isMeshStandardMaterial) filterEnvironmentSurface(std);
       // Club-local reflections (steel bar top, gloss floor, bottles) instead of the plaza sky PMREM.
       if (env && std.isMeshStandardMaterial) { std.envMap = env; std.envMapIntensity = 1; std.needsUpdate = true; }
       if (HUM.has(name) && !lit.includes(std)) lit.push(std);

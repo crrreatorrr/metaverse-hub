@@ -23,6 +23,7 @@ const C = '00000000-0000-4000-8000-00000000000c';
 const SID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const OP = { HELLO: 1, WELCOME: 2, READY: 3, START: 4, INPUT: 5, RESULT: 7, LOBBY: 9, PING: 10, PONG: 11, INPUTS: 14, KEYFRAME: 17, SEAT: 18, ERROR: 19 };
 const RATE = 60;
+const COURSES = ['track01', 'track02', 'track03', 'track04', 'track05', 'track06', 'track07', 'track08', 'track09'];
 
 const session = (userId: string, game = GAME) => ({ userId, vars: { scope: 'game', game, sid: SID } });
 const server = {};
@@ -79,7 +80,7 @@ const labelOf = (m: MatchDriver) => JSON.parse(m.match.label) as Record<string, 
   assert.equal(proto.BUNDLE_SHA256, PIN.bundleSha256);
   assert.equal(proto.COMMIT, PIN.commit);
   assert.equal(proto.verifyRuntime(), null);
-  assert.deepEqual(plain(proto.courseIds()), ['track01', 'track02', 'track03', 'track04', 'track05', 'track06']);
+  assert.deepEqual(plain(proto.courseIds()), COURSES);
 
   // The game's own smoke race: 240 ticks of one kart, to the same state hash the game built the pin from.
   const sim = mod.global.RacerSim as { createMatch(o: object): { step(i: object): unknown }; stateHash(w: unknown): string };
@@ -141,11 +142,24 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
   assert.equal(v.match, 'sproto_racer');
   assert.equal(v.tickRate, 60);
   assert.equal(v.maxSeats, 6);
+  assert.deepEqual(plain(v.courses), COURSES);
   assert.equal(on.call<{ error?: string }>('racer.room_create', session(A), { simVersion: 'feedfacefeedface' }).error, 'sim_version_mismatch');
   assert.equal(on.call<{ error?: string }>('racer.room_create', session(A), { version: '2' }).error, 'version_mismatch');
   assert.equal(on.call<{ error?: string }>('racer.room_create', session(A), { courseId: 'track99' }).error, 'invalid_course');
   assert.equal(on.call<{ error?: string }>('racer.room_create', session(A), { mode: 'trial' }).error, 'bad_mode');
   assert.equal(on.call<{ error?: string }>('racer.room_create', session(A), '[1]').error, 'bad_json');
+}
+
+// The three new circuits must survive the public RPC and reach the authoritative match driver.
+{
+  const rooms = load('on');
+  for (const courseId of ['track07', 'track08', 'track09']) {
+    const made = rooms.call<{ matchId: string; error?: string }>('racer.room_create', session(A), {
+      version: PIN.netVersion, simVersion: PIN.simVersion, courseId,
+    });
+    assert.equal(made.error, undefined, JSON.stringify(made));
+    assert.equal(stateOf(rooms.driver(made.matchId)).courseId, courseId);
+  }
 }
 
 // A private room, start to finish.

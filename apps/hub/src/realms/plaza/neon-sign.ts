@@ -1,5 +1,5 @@
 import { AdditiveBlending, Box3, LOD, Mesh, MeshStandardMaterial, Vector3, type Object3D, type Texture } from 'three';
-import { WORLD_ROOT, animated, glow, loadGLTF } from '../../v2/core';
+import { WORLD_ROOT, animated, filterEnvironmentSurface, glow, loadGLTF } from '../../v2/core';
 
 /**
  * HarryPotterObamaSonic10Inu neon sign (I9-neon-sign.glb + -lod1).
@@ -38,6 +38,7 @@ export async function loadNeonSign(scale = 1, lod1Distance = 14): Promise<LOD> {
       const own = mats.map((m) => m.clone());
       mesh.material = Array.isArray(mesh.material) ? own : own[0];
       for (const mat of own) {
+        filterEnvironmentSurface(mat);
         if (mat.transparent) mat.depthWrite = false;
         if (ADDITIVE.has(name)) mat.blending = AdditiveBlending;
         if (FLICKER.has(name)) lit.push({ mat, base: mat.emissiveIntensity });

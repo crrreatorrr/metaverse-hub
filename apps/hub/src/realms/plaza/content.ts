@@ -27,6 +27,7 @@ import { championRows, presenceRows } from '../../m3/life';
 import type { NakamaClient } from '@metaverse/hub-sdk';
 import { STAND_Y } from '../../physics';
 import { buildPlazaCollider } from './plaza-collider';
+import { PLAZA_BENCHES, PLAZA_PALMS } from './prop-layout';
 import { BUILDING_SOLIDS, buildingAngle, type BuildingKey } from './building-colliders';
 import type { Collider } from './collider';
 import { instanced, part, upgradeToLod0 } from '../../v2/core';
@@ -162,29 +163,10 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
   const pedestal = buildPedestal(outdoor);
   for (const portal of [...PORTALS, ...STATUE_PORTALS]) outdoor.add(buildPlazaEntrance(portal));
 
-  const benchT: { p: [number, number, number]; r: number }[] = [];
-  for (const slot of slots) {
-    const a = slot.a + Math.PI / 5;
-    for (const r of [52, 80]) {
-      for (const da of [-0.08, 0.08]) {
-        benchT.push({ p: [Math.sin(a + da) * r, 0, -Math.cos(a + da) * r], r: -(a + da) + Math.PI });
-      }
-    }
-  }
-  const palmT: { p: [number, number, number]; r: number; s: number }[] = [];
-  for (let k = 0; k < 18; k += 1) {
-    const a = (k < 9 ? (slots[2]?.a ?? 0) + 0.3 : (slots[3]?.a ?? 0) + 0.42) + (k % 9) * 0.04;
-    palmT.push({
-      p: [Math.sin(a) * (122 + (k % 3) * 9), 0, -Math.cos(a) * (122 + (k % 3) * 9)],
-      r: k,
-      s: 0.8 + (k % 4) * 0.12,
-    });
-  }
-
   const [statue, benches, palms, billboard] = await Promise.all([
     part('S1-statue', { h: 30, yaw: -Math.PI / 2, glow: 0, level: 'lod1' }),
-    instanced('P2-bench', benchT, { h: 1.1, glow: 0 }),
-    instanced('B5-palm', palmT, { h: 20, glow: 0 }),
+    instanced('P2-bench', PLAZA_BENCHES, { h: 1.1, glow: 0 }),
+    instanced('B5-palm', PLAZA_PALMS, { h: 20, glow: 0 }),
     barBillboard(),
   ]);
   statue.position.y = pedestal.top;
@@ -195,9 +177,9 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
   const { rig, bob, avatar, shadow, shadowMat } = engine;
   // The dev sandbox gate stands in the middle of the castle, and a return from the sandbox lands
   // beside it, so the castle stays open on those visits.
-  const castleOpen = (import.meta.env.DEV && import.meta.env.VITE_REALM_GATE_SANDBOX === '1')
-    || parseRealmArrival(window.location.hash) === 'sandbox';
-  const collider = buildPlazaCollider(CLUB_INTERIOR_SCALE, castleOpen ? ['castle'] : []);
+  const sandboxGate = import.meta.env.DEV && import.meta.env.VITE_REALM_GATE_SANDBOX === '1';
+  const castleOpen = sandboxGate || parseRealmArrival(window.location.hash) === 'sandbox';
+  const collider = buildPlazaCollider(CLUB_INTERIOR_SCALE, castleOpen ? ['castle'] : [], sandboxGate);
   const tmp = new Vector3();
   let interior: ClubInteriorBuild | null = null;
   let interiorTask: Promise<void> | null = null;
@@ -521,7 +503,7 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     ctx.releasePointer();
     arcadePicker.show(id => Boolean(ctx.pageFor(id)));
   }
-  const gate = import.meta.env.DEV && import.meta.env.VITE_REALM_GATE_SANDBOX === '1'
+  const gate = sandboxGate
     ? await createRealmGate(ctx, { x: SANDBOX_GATE.x, z: SANDBOX_GATE.z, destination: '/realm/sandbox/', label: 'the sandbox', tint: '#000000', beam: false, core: false })
     : null;
   const interactions = [
@@ -757,13 +739,14 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
 }
 
 function skyline(): InstancedMesh {
+  const windows = windowsTex();
   const towers = new InstancedMesh(
     new BoxGeometry(1, 1, 1),
     new MeshStandardMaterial({
       color: '#140c26',
-      map: windowsTex(),
+      map: windows,
       emissive: '#ffffff',
-      emissiveMap: windowsTex(),
+      emissiveMap: windows,
       emissiveIntensity: 0.9,
       roughness: 0.6,
     }),

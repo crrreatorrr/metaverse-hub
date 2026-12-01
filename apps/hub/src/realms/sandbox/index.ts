@@ -1,5 +1,6 @@
 import { BoxGeometry, Mesh, MeshStandardMaterial } from 'three';
 import type { RealmDefinition } from '../../core/realm';
+import { SANDBOX_RETURN_GATE } from '../../core/gate-collider';
 import { createRealmGate } from '../../core/gates';
 import { STAND_Y } from '../../physics';
 import { buildSandboxCollider } from './collider';
@@ -24,7 +25,7 @@ export const sandboxRealm: RealmDefinition = {
       ctx.engine.scene.add(new Mesh(new BoxGeometry(1, 8, 280).translate(sign * 139.5, 4, 0), material));
       ctx.engine.scene.add(new Mesh(new BoxGeometry(280, 8, 1).translate(0, 4, sign * 139.5), material));
     }
-    const gate = await createRealmGate(ctx, { x: 0, z: -20, destination: '/hub/#realm=sandbox', label: 'the plaza' });
+    const gate = await createRealmGate(ctx, { ...SANDBOX_RETURN_GATE, destination: '/hub/#realm=sandbox', label: 'the plaza' });
     return {
       collider: buildSandboxCollider(),
       cameraFloor: () => 0.45,

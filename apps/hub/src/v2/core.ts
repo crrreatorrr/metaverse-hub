@@ -1,3 +1,5 @@
+import type { InstanceTransform } from './instance-transform';
+export type { InstanceTransform } from './instance-transform';
 import {
   Box3,
   BufferAttribute,
@@ -44,8 +46,20 @@ export function mountGlow(listener: (obj: Object3D) => void): void {
 }
 
 let loader: GLTFLoader | null = null;
+let surfaceAnisotropy = 1;
+
+/** Keep lettering and surface grain readable at the player's oblique viewing angles. */
+export function filterEnvironmentSurface(mat: MeshStandardMaterial): void {
+  for (const texture of [mat.map, mat.emissiveMap]) {
+    if (texture && texture.anisotropy < surfaceAnisotropy) {
+      texture.anisotropy = surfaceAnisotropy;
+      texture.needsUpdate = true;
+    }
+  }
+}
 
 export async function initLoaders(renderer: WebGLRenderer): Promise<void> {
+  surfaceAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
   const ktx2 = new KTX2Loader().setTranscoderPath(`${WORLD_ROOT}basis/`).detectSupport(renderer);
   const decoder = MeshoptDecoder as { ready?: Promise<unknown> };
   if (decoder.ready) await decoder.ready;
@@ -74,6 +88,7 @@ export function fixMaterials(root: Object3D, options: { glow?: number; metal?: n
     for (const material of mats) {
       if (!material || !(material as MeshStandardMaterial).isMeshStandardMaterial) continue;
       const standard = material as MeshStandardMaterial;
+      filterEnvironmentSurface(standard);
       standard.metalness = Math.min(standard.metalness, metal);
       standard.roughness = Math.max(standard.roughness, 0.38);
       standard.envMapIntensity = 0.7;
@@ -95,12 +110,6 @@ export interface PartOptions {
   dir?: string;
   /** lod1 until the player is close. Interior passes lod0. */
   level?: 'lod0' | 'lod1';
-}
-
-export interface InstanceTransform {
-  p: [number, number, number];
-  r?: number;
-  s?: number;
 }
 
 function normalised(sceneObj: Object3D, h: number, yaw: number): Group {

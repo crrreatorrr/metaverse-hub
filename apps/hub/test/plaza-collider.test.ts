@@ -2,6 +2,7 @@
 // are solid, and every entrance ring and the Bar's street door can still be walked to.
 import assert from 'node:assert/strict';
 import { BUILDING_SOLIDS, buildingBoxes, buildingDrums, buildingPoint, entrancePostBoxes, ENTRANCE_POST, ENTRANCE_POST_OFFSET, type BuildingKey } from '../src/realms/plaza/building-colliders';
+import { PLAZA_BENCHES, PLAZA_PALMS } from '../src/realms/plaza/prop-layout';
 import { PORTALS, PORTAL_DISTANCE, PORTAL_TRIGGER_RADIUS, STATUE_PORTALS } from '../src/realms/plaza/config';
 import { plazaSpawn, spawnFor, spawnForArrival } from '../src/realms/plaza/layout';
 import { buildPlazaCollider } from '../src/realms/plaza/plaza-collider';
@@ -198,6 +199,37 @@ for (const dt of [1 / 30, 1 / 60]) {
   const p = walker(far.x, far.z);
   walkTo(p, yard.x, yard.z, 1, 8);
   assert.ok(Math.hypot(p.position.x - far.x, p.position.z - far.z) < Math.hypot(fence.x - far.x, fence.z - far.z), 'walked through the picket fence');
+}
+
+// The render layouts drive these contacts. Approach from behind each bench, then pass its end.
+for (const dt of [0.05, 1 / 60, 1 / 144]) {
+  for (const bench of PLAZA_BENCHES) {
+    const yaw = bench.r ?? 0;
+    const at = (x: number, z: number) => ({
+      x: bench.p[0] + Math.cos(yaw) * x + Math.sin(yaw) * z,
+      z: bench.p[2] - Math.sin(yaw) * x + Math.cos(yaw) * z,
+    });
+    for (const side of [0, 1.65]) {
+      const start = at(-3, side);
+      const end = at(3, side);
+      const remaining = walkTo(walker(start.x, start.z), end.x, end.z, 0.24, 2, dt);
+      if (side === 0) assert.ok(remaining > 3, 'the bench back stops the capsule');
+      else assert.ok(remaining < 0.24, 'the route past the bench end is clear');
+    }
+  }
+  const palm = PLAZA_PALMS[0]!;
+  const treeScale = 20 * (palm.s ?? 1);
+  const x = palm.p[0] + treeScale * 0.02;
+  const z = palm.p[2] + treeScale * 0.09;
+  assert.ok(walkTo(walker(x, z + 4), x, z, 0.15, 2, dt) > 0.65, 'palm trunk stops the capsule');
+
+  // Along the open aisle beneath the first picnic table. Its near seat blocks a crosswise approach.
+  const start = buildingPoint('club', 14 - 5.5, 20 + 0.42 * 3.2);
+  const end = buildingPoint('club', 14 + 5.5, 20 + 0.42 * 3.2);
+  assert.ok(walkTo(walker(start.x, start.z), end.x, end.z, 0.2, 4, dt) < 0.2, 'picnic table aisle is clear');
+  const near = buildingPoint('club', 14, 20 - 5.2);
+  const seat = buildingPoint('club', 14, 20 - 0.95 * 3.2);
+  assert.ok(walkTo(walker(near.x, near.z), seat.x, seat.z, 0.15, 2, dt) > 0.8, 'picnic table seat is solid');
 }
 
 // Seeded random walks over the whole plaza at 20 to 144 fps: nobody falls, nobody ends up inside

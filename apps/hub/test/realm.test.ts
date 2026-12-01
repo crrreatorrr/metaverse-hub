@@ -29,13 +29,24 @@ assert.deepEqual(ids(sandboxHtml), ids(plazaHtml), 'both realm pages provide eve
 console.log('realm navigation and page contract ok');
 
 const collider = buildSandboxCollider();
-const player = createPlayerController(collider.bvh);
+const player = createPlayerController(collider.bvh, collider.solids);
 for (let side = 0; side < 4; side++) {
   const yaw = side * Math.PI / 2;
   player.spawn(0, STAND_Y, 0, yaw);
   for (let i=0; i<900; i++) player.step(1/60, { forward: 1, strafe: 0, sprint: true, jump: false, yaw }, { walk: 7.8, sprint: 16 });
   assert.ok(Math.max(Math.abs(player.position.x), Math.abs(player.position.z)) < 140, 'sandbox edge wall keeps poses in server bounds');
   assert.ok(Math.max(Math.abs(player.position.x), Math.abs(player.position.z)) > 130);
+}
+for (const x of [0, 1.65]) {
+  player.spawn(x, STAND_Y, -16);
+  for (let i = 0; i < 60; i++) {
+    player.step(1 / 60, { forward: 1, strafe: 0, sprint: true, jump: false, yaw: 0 }, { walk: 7.8, sprint: 16 });
+    if (x > 0 && Math.abs(player.position.z + 20) < 0.4) {
+      assert.ok(Math.abs(player.position.x - x) > 0.6, 'the capsule slides around the solid arch');
+    }
+  }
+  if (x === 0) assert.ok(player.position.z < -22, 'the portal centre admits a traveller');
+  else assert.ok(Math.abs(player.position.x - x) > 0.6, 'the arch diverts a direct approach');
 }
 collider.geometry.dispose();
 
