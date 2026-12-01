@@ -38,6 +38,7 @@ when merging; do not edit an applied migration's ID or statement body.
 | 0079 | `0079_feedback_check_prompt`: adds `prompt` and `model` to `game.feedback_run`, for the prompt box and model picker beside the feedback admin panel's Check button. Additive; existing runs read as no prompt and the worker's default model. Branch `claude/feedback-check-prompt` |
 | 0080 | `0080_feedback_run_live`: adds `activity` (the worker's report of what the agents are doing) and `steer` (the worker passes the owner's messages on) to `game.feedback_run`, and creates `game.feedback_run_message` for the messages the owner sends to a run in flight. Additive. Branch `claude/feedback-live-runs` |
 | 0081 | `0081_sproto_racer` (`games/sproto_racer.ts`): adds `sproto-racer` to the `game_session` and `auth_ticket` game checks, the `play_lease.surface` check and `game.claim_play_lease`'s surface list (0077's body otherwise unchanged). No Relic, Ticket, score or event rule. A session reads the account's existing Relics. Branch `cursor/register-sproto-racer-971f` |
+| 0082 | `0082_hub_gate_hints` (`games/hub_gate_hints.ts`): fills `locked_hint_pool` on `hub_arcade_vcoin_game`, `hub_quantum_door` and `hub_hatchery` when the pool is still NULL. Requirements and actions stay. Branch `cursor/hub-bar-dialogue-a3ac` |
 
 The two 0050 migrations merged independently. Their full IDs are ledger keys;
 renumbering either could orphan recorded history or replay an already applied

@@ -2,6 +2,7 @@ import { createRealmGate } from '../../core/gates';
 import { SANDBOX_GATE } from './layout';
 import { createArcadePicker } from '../../v2/arcade-picker';
 import { createSprotelTalk } from '../../v2/sprotel-talk';
+import { talkContext } from '../../v2/sprotel-lines';
 import { createLiveLeaderboardProvider, verseTotals, type VerseRow } from '../../leaderboards';
 import { parseRealmArrival, parseReturnGame } from '../../travel';
 import { ARCADE_GAMES, PORTALS, STATUE_PORTALS } from './config';
@@ -40,6 +41,18 @@ import { ARCADE_RETURN, atArcade } from './arcade-layout';
 import { INTERIOR_ORIGIN } from './interior';
 import { CLUB_INTERIOR_SCALE } from './club-interior-scale';
 import { SPROTEL_PROMPT } from './sprotel-npc';
+import { DOOR_SPEAKER, buildSagaDoors, examineDoor, nearSagaSpot, type SagaDoorBuild, type SagaDoorId } from './saga-doors';
+import {
+  PLAZA_WIZARD_SPOT,
+  buildClubPatrons,
+  buildOutsidePatrons,
+  nearPatronSpot,
+  outsidePatronNode,
+  patronLine,
+  patronVisible,
+  type PatronBuild,
+  type PatronId,
+} from './patrons';
 import { barBillboard } from './billboard';
 import { buildFloor, buildPedestal } from './plaza';
 import { loadSignFont } from '../../v2/signs';
@@ -200,6 +213,140 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
   let storeOpen = false;
   let arcade: ArcadeBuild | null = null;
   let owned = new Set<string>();
+  let ownedItems = new Set<string>();
+  let gateViews = new Map<string, { unlocked: boolean; lockedHintPool: string | null }>();
+  let follower: string | null = null;
+  let examinedDoor = false;
+  let callbackPlayed = false;
+  const returnGame = parseReturnGame(typeof window !== 'undefined' ? window.location.hash : '');
+  const visitedKey = 'hub.club.visited';
+  const askedKey = 'hub.club.asked-creator';
+  const readFlag = (key: string): boolean => {
+    try {
+      return localStorage.getItem(key) === '1';
+    } catch {
+      return false;
+    }
+  };
+  const writeFlag = (key: string): void => {
+    try {
+      localStorage.setItem(key, '1');
+    } catch {
+      // Private mode can refuse the write. The visit still plays.
+    }
+  };
+  let visited = readFlag(visitedKey);
+  let askedCreator = readFlag(askedKey);
+  const dismissedPatrons = new Set<PatronId>();
+  let sagaDoors: SagaDoorBuild | null = null;
+  let clubPatrons: PatronBuild | null = null;
+  let outsidePatrons: PatronBuild | null = null;
+  let doorText = '';
+  let doorLast = '';
+  let focusId = '';
+  let focusLine = '';
+  let focusAt = -99;
+  let greeterWasNear: PatronId | null = null;
+  outsidePatrons = buildOutsidePatrons();
+  outdoor.add(outsidePatrons.group);
+
+  function playerLocal(): { x: number; z: number } {
+    return {
+      x: (rig.position.x - INTERIOR_ORIGIN.x) / CLUB_INTERIOR_SCALE,
+      z: (rig.position.z - INTERIOR_ORIGIN.z) / CLUB_INTERIOR_SCALE,
+    };
+  }
+
+  function talkNow() {
+    return talkContext({
+      from: returnGame,
+      relics: owned,
+      items: ownedItems,
+      pet: follower,
+      examinedDoor,
+      firstVisit: !visited,
+      askedCreator,
+      callbackFresh: Boolean(returnGame) && !callbackPlayed,
+    });
+  }
+
+  function patronWorld() {
+    return {
+      from: returnGame,
+      act: talkNow().act,
+      belt: owned.has('tidebreaker_belt'),
+      ownsFourLights: talkNow().ownsFourLights,
+      dismissed: dismissedPatrons,
+    };
+  }
+
+  function doorNear(): SagaDoorId | null {
+    if (!inside) return null;
+    const local = playerLocal();
+    const ids: SagaDoorId[] = ['hub_arcade_vcoin_game', 'hub_quantum_door', 'hub_hatchery'];
+    for (const id of ids) {
+      if (nearSagaSpot(id, local.x, local.z)) return id;
+    }
+    return null;
+  }
+
+  function clubPatronNear(): PatronId | null {
+    if (!inside) return null;
+    const local = playerLocal();
+    const world = patronWorld();
+    const ids = ['little-blue', 'awakened', 'stool', 'foosball', 'darts'] as const;
+    for (const id of ids) {
+      if (!patronVisible(id, world)) continue;
+      if (nearPatronSpot(id, local.x, local.z)) return id;
+    }
+    return null;
+  }
+
+  function nearOutside(id: 'plaza-wizard' | 'grey-suit' | 'rugger', radius: number): boolean {
+    const node = outsidePatrons ? outsidePatronNode(outsidePatrons, id) : null;
+    if (!node || !node.visible) return false;
+    return horiz(node, rig.position.x, rig.position.y, rig.position.z) <= radius;
+  }
+
+  function entrancePatron(): PatronId | null {
+    if (inside) return null;
+    const world = patronWorld();
+    for (const id of ['grey-suit', 'rugger'] as const) {
+      if (patronVisible(id, world) && nearOutside(id, 2.2)) return id;
+    }
+    if (patronVisible('plaza-wizard', world)) {
+      const at = rig.position;
+      if (Math.hypot(at.x - PLAZA_WIZARD_SPOT.x, at.z - PLAZA_WIZARD_SPOT.z) <= PLAZA_WIZARD_SPOT.radius) return 'plaza-wizard';
+    }
+    return null;
+  }
+
+  function rollBark(id: string, next: () => string): string {
+    if (id !== focusId || elapsed - focusAt > 9) {
+      focusId = id;
+      focusAt = elapsed;
+      focusLine = next();
+    }
+    return focusLine;
+  }
+
+  function placeGreeters(): void {
+    const door = slots.find((slot) => slot.key === 'club')?.door;
+    if (!door || !outsidePatrons) return;
+    door.getWorldPosition(tmp);
+    const len = Math.hypot(tmp.x, tmp.z) || 1;
+    const inwardX = -tmp.x / len;
+    const inwardZ = -tmp.z / len;
+    const sideX = -inwardZ;
+    const sideZ = inwardX;
+    const originX = tmp.x;
+    const originZ = tmp.z;
+    for (const [id, side] of [['grey-suit', 1], ['rugger', -1]] as const) {
+      const node = outsidePatronNode(outsidePatrons, id);
+      if (!node) continue;
+      node.position.set(originX + inwardX * 3.6 + sideX * side * 2.4, 0, originZ + inwardZ * 3.6 + sideZ * side * 2.4);
+    }
+  }
   let jobBoard: ReturnType<typeof buildJobBoard> | null = null;
   const jobList = createJobList(ctx);
   jobList.setRelics(owned);
@@ -264,7 +411,9 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
       arcade.setBeltOwned(owned.has('tidebreaker_belt'));
       jobBoard = buildJobBoard();
       jobBoard.paint(owned);
-      built.group.add(arcade.group, jobBoard.root);
+      sagaDoors = buildSagaDoors();
+      clubPatrons = buildClubPatrons();
+      built.group.add(arcade.group, jobBoard.root, sagaDoors.group, clubPatrons.group);
       applyBoard();
       for (const listener of storeListeners) listener(built.storeAnchor);
     }).catch((error: unknown) => {
@@ -398,6 +547,18 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
       void upgradeToLod0(billboard);
     }
     zone = null;
+    placeGreeters();
+    const patronState = patronWorld();
+    if (clubPatrons) {
+      for (const id of ['little-blue', 'awakened', 'stool', 'foosball', 'darts'] as const) {
+        clubPatrons.setVisible(id, patronVisible(id, patronState));
+      }
+    }
+    if (outsidePatrons) {
+      for (const id of ['plaza-wizard', 'grey-suit', 'rugger'] as const) {
+        outsidePatrons.setVisible(id, !inside && patronVisible(id, patronState));
+      }
+    }
     if (arcadeReturn && !inside) {
       if (!interior) {
         ensureInterior();
@@ -453,6 +614,21 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
       // cabinet wins, so E plays the arcade instead of opening the store.
       if (inside && atArcade((player.x - INTERIOR_ORIGIN.x) / CLUB_INTERIOR_SCALE, (player.z - INTERIOR_ORIGIN.z) / CLUB_INTERIOR_SCALE)) zone = 'arcade';
     }
+    const looking = doorNear();
+    if (!looking) doorText = '';
+    else if (sagaDoors) {
+      const gate = gateViews.get(looking);
+      sagaDoors.setOpen(looking, Boolean(gate?.unlocked));
+    }
+    const speaker = (zone === null ? clubPatronNear() : null) ?? (zone === null || zone === 'door' ? entrancePatron() : null);
+    if (speaker) {
+      const act = patronState.act;
+      rollBark(speaker, () => patronLine(speaker, act, Math.random(), focusLine.includes(' · ') ? focusLine.slice(focusLine.indexOf(' · ') + 3) : focusLine));
+    }
+    const greeter = entrancePatron();
+    const walked = greeter === 'grey-suit' || greeter === 'rugger' ? greeter : null;
+    if (greeterWasNear && greeterWasNear !== walked) dismissedPatrons.add(greeterWasNear);
+    greeterWasNear = walked;
     living.update(elapsed, camera);
     hall.room.visible = hallOpen && !inside;
     hall.update(elapsed);
@@ -492,7 +668,18 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
 
   const arcadePicker = createArcadePicker(ARCADE_GAMES, game => ctx.travel(game));
   // Sprotel's talk panel. It opens on every open request and clears the store flag when it closes.
-  const sprotelTalk = createSprotelTalk(() => { storeOpen = false; });
+  const sprotelTalk = createSprotelTalk(() => { storeOpen = false; }, document.body, Math.random, {
+    context: talkNow,
+    onCallbackPlayed() { callbackPlayed = true; },
+    onAskedCreator() {
+      askedCreator = true;
+      writeFlag(askedKey);
+    },
+    onVisited() {
+      visited = true;
+      writeFlag(visitedKey);
+    },
+  });
   openListeners.push(() => {
     ctx.releasePointer();
     sprotelTalk.show();
@@ -507,6 +694,11 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     ? await createRealmGate(ctx, { x: SANDBOX_GATE.x, z: SANDBOX_GATE.z, destination: '/realm/sandbox/', label: 'the sandbox', tint: '#000000', beam: false, core: false })
     : null;
   const interactions = [
+    {
+      active: () => !inside && entrancePatron() !== null && (zone === null || zone === 'door'),
+      showLook: false,
+      prompt: () => focusLine || '…',
+    },
     { active: () => zone === 'loading', showLook: false, prompt: () => 'Loading the bar…' },
     { active: () => zone === 'door', prompt: () => 'Walk into the door to enter the bar' },
     { active: () => zone === 'exit', prompt: () => 'Walk through the exit to return to the plaza' },
@@ -518,6 +710,33 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
         storeOpen = true;
         for (const listener of openListeners) listener();
       }, prompt: () => storeOpen ? 'Talking to Sprotel Bitcoin' : `Press E · ${interior?.sprotel?.prompt ?? SPROTEL_PROMPT}` },
+    {
+      active: () => {
+        const id = doorNear();
+        return id !== null && zone !== 'arcade' && zone !== 'store' && zone !== 'jobs' && zone !== 'exit' && zone !== 'loading';
+      },
+      key: 'KeyE',
+      interact() {
+        const id = doorNear();
+        if (!id) return;
+        examinedDoor = true;
+        const result = examineDoor(id, {
+          owned: ownedItems,
+          gate: gateViews.get(id) ?? null,
+          pick: Math.random(),
+          last: doorLast,
+        });
+        doorLast = result.line;
+        doorText = `${DOOR_SPEAKER[id]} · ${result.line}`;
+        sagaDoors?.setOpen(id, result.open);
+      },
+      prompt: () => doorText || 'Press E · Look closer',
+    },
+    {
+      active: () => inside && zone === null && clubPatronNear() !== null,
+      showLook: false,
+      prompt: () => focusLine || '…',
+    },
   ];
   if (gate) { outdoor.add(gate.root); interactions.push(gate.interaction); }
   if (ARCADE_GAMES.some(game => game.id === parseReturnGame(window.location.hash))) arcadeReturn = true;
@@ -642,7 +861,20 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     sockets,
     get sceneDraws() { return sceneDraws; },
     setLook: engine.setLook,
-    setPet: engine.setPet,
+    setPet(id) {
+      follower = id;
+      return engine.setPet(id);
+    },
+    onInventory(inventory) {
+      ownedItems = new Set(inventory.items);
+      gateViews = new Map(inventory.gates.map((gate) => [gate.gateId, { unlocked: gate.unlocked, lockedHintPool: gate.lockedHintPool }]));
+      follower = inventory.pet;
+      if (sagaDoors) {
+        for (const [id, gate] of gateViews) {
+          if (id === 'hub_arcade_vcoin_game' || id === 'hub_quantum_door' || id === 'hub_hatchery') sagaDoors.setOpen(id, gate.unlocked);
+        }
+      }
+    },
     onRelicsChanged(ids) {
       owned = new Set(ids);
       jobList.setRelics(owned);

@@ -1327,6 +1327,11 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       showVerse(profile.verse ?? 0);
       menu.setPets(profile.pets?.owned ?? null);
       adoptServerPet(profile.pets);
+      content.onInventory?.({
+        items: profile.items ?? [],
+        gates: profile.gates ?? [],
+        pet: profile.pets?.active ?? null,
+      });
       const session = { client, token: auth.token, userId: auth.userId, deviceId, username };
       showTripCard(session, profile);
       await content.onSession?.(session);
@@ -1466,6 +1471,11 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           showVerse(profile.verse ?? 0);
           menu.setPets(profile.pets?.owned ?? null);
           adoptServerPet(profile.pets);
+          content.onInventory?.({
+            items: profile.items ?? [],
+            gates: profile.gates ?? [],
+            pet: profile.pets?.active ?? null,
+          });
           note.textContent = 'This device is on the recovered guest.';
           // The plaza socket belongs to the old guest: reconnect as the restored one. Its chat
           // channel went with it, and the new socket usually lands on the same room, so forget
