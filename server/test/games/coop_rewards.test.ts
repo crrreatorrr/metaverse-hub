@@ -431,4 +431,25 @@ function lastFor(pairMod: LoadedModule, userId: string) {
   assert.equal(calls[0]!.args[1], NEW_SID, 'the clear settles against the open session');
 }
 
+// Per-account receipt (OP 20): paid, already claimed, capped. rewards stays 0 on the wire.
+for (const [answer, status, tickets] of [
+  ['{"ok":true,"paid":true,"tickets":20,"sealed":true,"reason":"clear"}', 'paid', 20],
+  ['{"ok":true,"paid":false,"tickets":0,"sealed":true,"reason":"already_paid"}', 'already_claimed', 0],
+  ['{"error":"daily_ticket_cap","capLeft":0,"ok":false,"paid":false,"sealed":false,"tickets":0,"reason":"daily_ticket_cap"}', 'capped', 0],
+  ['{"ok":true,"paid":false,"tickets":0,"sealed":true,"reason":"afk"}', 'not_paid', 0],
+] as const) {
+  const rMod = loadCoop();
+  const run = start(rMod);
+  rMod.nk.onSql(/AT TIME ZONE/, () => [{ day: '2026-11-08' }]);
+  rMod.nk.onSql(/settle_coop_clear/, () => [{ result: answer }]);
+  killBoss(rMod, run.m);
+  const receipts = run.m.dispatcher.sent<{ t: string; status: string; tickets: number; boss: string; reason: string; rewards: number }>(20);
+  assert.equal(receipts.length, 1, `one receipt for ${status}`);
+  assert.equal(receipts[0]!.body.status, status);
+  assert.equal(receipts[0]!.body.tickets, tickets);
+  assert.equal(receipts[0]!.body.boss, '01-marina-bront');
+  assert.equal(receipts[0]!.body.rewards, 0);
+  assert.equal(receipts[0]!.to?.map((p) => p.userId).join(','), USER, 'only the account itself gets it');
+}
+
 console.log('coop rewards ok');

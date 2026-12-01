@@ -26,6 +26,10 @@
 //     17 PING / 18 PONG
 //     19 COMMAND   c->s god, stage, state, seed, earn, score, pause, snapshot,
 //                  result: always rejected. Banked mode never applies them.
+//     20 RECEIPT   s->c {t:"receipt", boss, status, tickets, reason, rewards:0}, to one account
+//                  after its boss clear settled: status paid | already_claimed | capped |
+//                  not_paid (reason says why). Informational: the balance comes from the
+//                  hub (tickets.balance); a client never adds it to anything. Older clients ignore it.
 //   Loop is 20 Hz with exactly 3 sim substeps (60 Hz). Snapshots are 10 Hz.
 //   15 Hz is only the contract ceiling (snapshotMaxHz), not a second rate.
 //   Room codes are 12-character locators with a 600 s TTL, not credentials.
@@ -60,6 +64,7 @@ namespace CoopProto {
   export var OP_PING = 17;
   export var OP_PONG = 18;
   export var OP_COMMAND = 19;
+  export var OP_RECEIPT = 20;
 
   export var TICK_RATE = 20;
   export var SUBSTEPS = 3;
