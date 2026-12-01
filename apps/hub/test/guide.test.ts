@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { GAME_IDS, RELIC_BY_GAME, TICKETS_PER_VERSE, VERSE_DAILY_CAP } from '@metaverse/hub-sdk';
-import { GAME_LIST, MATURE_QUESTION, gameInfo, needsMatureConfirm, parseLastGame, relicOfGame } from '../src/game-list';
+import { GAME_LIST, MATURE_QUESTION, gameInfo, guideLede, needsMatureConfirm, parseLastGame, relicOfGame } from '../src/game-list';
 import { EXPLAINER, ONBOARDING_STEPS, onboardingFinished, onboardingStep, type OnboardingState } from '../src/guide/onboarding';
 import { BAR_MARKER_LABEL, MARKER_FADE_FAR, MARKER_FADE_NEAR, markerOpacity, markerText, placeMarker, spreadMarkers } from '../src/guide/markers';
 import { TRIP_MAX_AGE_MS, encodeTrip, parseTrip, tripLines, tripSummary } from '../src/guide/trip';
@@ -18,6 +18,8 @@ import { escAction } from '../src/core/escape';
 {
   assert.deepEqual([...GAME_LIST.map((game) => game.id)].sort(), [...GAME_IDS].sort());
   assert.equal(GAME_LIST.length, 10);
+  // The first-visit card said "Nine games" after Sproto Racer made ten; it is counted now.
+  assert.equal(guideLede(), 'Ten games live here. Eight of them give a Relic.');
   for (const portal of PORTALS) {
     const info = gameInfo(portal.id);
     assert.equal(info?.label, portal.label, portal.id);
