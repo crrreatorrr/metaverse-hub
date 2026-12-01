@@ -386,9 +386,18 @@ export async function runHubGate(runner: Runner): Promise<void> {
       requireAll: true,
       required: ['hub_v_coin'],
       enabled: true,
-      hint: null,
+      hint: [
+        "The screen's dark. The coin slot isn't the usual shape.",
+        'INSERT V. ...Whatever that means.',
+        "It hums like it's waiting for someone in particular.",
+        'Regular coins just bounce back out.',
+        'Someone scratched a tiny letter next to the slot. Just one.',
+        '',
+      ].join('\n'),
     });
     assert.equal(hatch?.actionType, 'portal');
+    assert.match(hatch?.hint ?? '', /Eggs don't hatch because you knock/);
+    assert.match(door?.hint ?? '', /slot shaped like a heartbeat/);
     assert.equal(hatch?.target, 'hatchery');
     assert.equal(hatch?.requireAll, true);
     assert.deepEqual(hatch?.required, [...HATCHERY]);
