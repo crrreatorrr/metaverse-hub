@@ -1573,7 +1573,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       plaza.onEmote((event) => {
         const line = emoteLine(event.e);
         const who = remoteWorld.players.get(event.s);
-        if (line && who) overheads.show(who.userId, line);
+        // An ignored player's emotes stay hidden like their chat lines.
+        if (line && who && !chat.isIgnored(who.userId)) overheads.show(who.userId, line);
       });
       showPlazaStatus('online', '');
       const syncRoster = () => {
