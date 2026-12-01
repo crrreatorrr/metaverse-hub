@@ -1,4 +1,5 @@
 import { EXPLAINER, ONBOARDING_STEPS, type OnboardingView } from './onboarding';
+import { guideLede } from '../game-list';
 import { createCardTimer } from './trip-timer';
 import { markerOpacity, markerText, placeMarker, spreadMarkers, type MarkerMargins, type Waypoint } from './markers';
 
@@ -53,7 +54,7 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
   card.hidden = true;
   card.setAttribute('aria-label', 'Getting started');
   const cardTitle = el('h2', 'guide-title', 'Welcome to the plaza');
-  const cardLede = el('p', 'guide-lede', 'Nine games live here. Eight of them give a Relic.');
+  const cardLede = el('p', 'guide-lede', guideLede());
   const steps = el('ol', 'guide-steps');
   const stepNodes = ONBOARDING_STEPS.map((step, index) => {
     const item = el('li', 'guide-step');

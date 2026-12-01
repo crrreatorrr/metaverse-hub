@@ -593,6 +593,9 @@ namespace SprotoArena {
         var raw = text(nk, m.data);
         switch (m.opCode) {
           case OP_HELLO: {
+            // HELLO belongs to the start handshake. Once playing, a bad version must not void the
+            // fight (no forfeit, no win row) and the staff START locked in must not change.
+            if (state.phase !== "joining" && state.phase !== "accept") break;
             var h = parse(raw);
             if (!isObj(h) || String(h["v"]) !== state.v || state.v !== NET_VERSION) {
               cancel(ctx, nk, d, tick, state, "version_mismatch", seat);

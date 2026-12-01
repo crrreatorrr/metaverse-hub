@@ -19,6 +19,15 @@ export function initialDwell(): PortalDwell {
 }
 
 /**
+ * A dwell already spent in `id`: the player stays in that entrance without entering it again
+ * until they step out. Used when the plaza comes back from the page cache with the player still
+ * standing in the ring they left through.
+ */
+export function heldDwell(id: GameId | null): PortalDwell {
+  return id ? { id, elapsed: PORTAL_ENTER_DWELL, held: true } : initialDwell();
+}
+
+/**
  * One step of the portal dwell. `ready` is true on the single frame the wait finishes.
  * Leaving the entrance clears it. The plaza resets the dwell while a text field is focused.
  */

@@ -749,9 +749,10 @@ namespace CoopMatch {
     }
   }
 
-  function kick(d: nkruntime.MatchDispatcher, state: State, userId: string): void {
+  /** Kick the user's current socket unless it is `keep` (the socket asking to take over). */
+  function kick(d: nkruntime.MatchDispatcher, state: State, userId: string, keep: nkruntime.Presence): void {
     var old = state.present[userId];
-    if (old) d.matchKick([old]);
+    if (old && old.sessionId !== keep.sessionId) d.matchKick([old]);
   }
 
   function viewBody(state: State, account: AccountRec, kind: string): { [key: string]: unknown } {
@@ -794,6 +795,10 @@ namespace CoopMatch {
       reject(d, presence, "match_ended");
       return;
     }
+    // matchJoin maps the user to their newest socket; a HELLO still in flight from a replaced
+    // socket must not take the account back from it.
+    var current = state.present[presence.userId];
+    if (current && current.sessionId !== presence.sessionId) return;
     if (!CoopProto.versionsMatch(msg["protocol"], msg["fingerprint"])) {
       reject(d, presence, "version_mismatch");
       return;
@@ -846,7 +851,7 @@ namespace CoopMatch {
     } else if (account.sessionId !== presence.sessionId || generationBehind(state, account)) {
       reclaimed = account.devices.length > 0;
       if (account.sessionId !== presence.sessionId) {
-        kick(d, state, presence.userId);
+        kick(d, state, presence.userId, presence);
         account.sessionId = presence.sessionId;
         account.generation += 1;
         if (account.generation > 4294967295) account.generation = 1;
@@ -1695,7 +1700,7 @@ namespace CoopMatch {
         var presence = presences[i];
         var account = state.accounts[presence.userId];
         if (account && account.sessionId && account.sessionId !== presence.sessionId) {
-          kick(d, state, presence.userId);
+          kick(d, state, presence.userId, presence);
           account.sessionId = presence.sessionId;
           account.generation += 1;
           if (account.generation > 4294967295) account.generation = 1;

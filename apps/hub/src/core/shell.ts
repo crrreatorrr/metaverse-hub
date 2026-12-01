@@ -39,7 +39,7 @@ import { portalPosition } from '../layout';
 import { STAND_Y, createPlayerController, type MoveInput } from '../physics';
 import { gate } from '../login';
 import '../style.css';
-import { initialDwell, loginReturnPath, portalContaining, portalUrl, stepPortalDwell, type PortalDwell } from '../travel';
+import { heldDwell, initialDwell, loginReturnPath, portalContaining, portalUrl, stepPortalDwell, type PortalDwell } from '../travel';
 
 import { createEngine } from './engine';
 import { createCameraFollow } from './camera-follow';
@@ -233,8 +233,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     } catch {
       return;
     }
-    const send = (seq: number) =>
-      session.client.rpc<HubPetAck>('loadout.set_hub', { v: 1, pet: id, seq }, { token: session.token });
+    const send = async (seq: number) =>
+      session.client.rpc<HubPetAck>('loadout.set_hub', { v: 1, pet: id, seq }, { token: await plazaToken(session) });
     try {
       let ack = await send(Date.now());
       // Another device saved with a later clock: go one past its seq.
@@ -620,7 +620,9 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     if (controlsBlocked()) return;
     dragging = true;
     canvas.setPointerCapture(event.pointerId);
-    void canvas.requestPointerLock();
+    // Chrome rejects when the lock is refused (a click right after Esc released it, or a page
+    // that may not lock); drag-to-look still works. Safari returns undefined.
+    (canvas.requestPointerLock() as Promise<void> | undefined)?.catch(() => undefined);
   });
   window.addEventListener('pointerup', () => {
     dragging = false;
@@ -1168,10 +1170,12 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       // One timer covers the session and the ticket, so a hung request cannot leave the wipe up.
       const entered = await withTimeout((async () => {
         const session = await boot();
+        // The plaza can outlive its 2 h access token (or start with minutes left after a game),
+        // and nothing else refreshes it while the socket stays up.
         return session.client.rpc<PortalEnterResult>(
           'portal.enter',
           { game: portal.id, ranked: false },
-          { token: session.token },
+          { token: await plazaToken(session) },
         );
       })(), LAUNCH_TIMEOUT_MS);
       // The timer may have fired and cleared the wipe while this was still resolving.
@@ -1463,9 +1467,14 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           menu.setPets(profile.pets?.owned ?? null);
           adoptServerPet(profile.pets);
           note.textContent = 'This device is on the recovered guest.';
-          // The plaza socket belongs to the old guest: reconnect as the restored one.
+          // The plaza socket belongs to the old guest: reconnect as the restored one. Its chat
+          // channel went with it, and the new socket usually lands on the same room, so forget
+          // the room too or joinShardChat would skip the re-join (and keep the old guest's id).
           plaza?.close();
           plaza = null;
+          chat.detach();
+          chatChannel = null;
+          chatRoom = '';
           void startPlaza(session);
           code.hidden = true;
         } catch (error) {
@@ -1554,6 +1563,9 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     }
   }
 
+  /** The roster listener of the current plaza connection (a guest restore starts a new one). */
+  let offRoster: (() => void) | null = null;
+
   async function startPlaza(session: HubSession): Promise<void> {
     try {
       plaza = await connectPlaza({
@@ -1585,7 +1597,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         if (fresh.length) showRelics([...shownRelics, ...fresh]);
         showPlazaStatus(plazaState, plazaDetail);
       };
-      remoteWorld.onRoster(syncRoster);
+      offRoster?.();
+      offRoster = remoteWorld.onRoster(syncRoster);
       syncRoster();
     } catch (error) {
       plaza = null;
@@ -1640,11 +1653,12 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   }
 
   // Back from a game through the browser's page cache: the page resumes mid-trip, with the
-  // wipe still up and `traveling` set. Clear both so the plaza is usable again.
+  // wipe still up and `traveling` set. Clear both so the plaza is usable again. The player still
+  // stands in the ring they left through: a fresh dwell would send them back in after 1 s.
   window.addEventListener('pageshow', (event) => {
     if (!event.persisted) return;
     traveling = false;
-    dwell = initialDwell();
+    dwell = heldDwell(portalContaining(PORTALS, player.position.x, player.position.z)?.id ?? null);
     wipe.classList.remove('on');
   });
 

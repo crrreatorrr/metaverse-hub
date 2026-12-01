@@ -310,9 +310,24 @@ namespace PbWorld {
       var verdict = host.joinAttempt(bare(presence), ctx.vars || null);
       return verdict.accept ? { state: state, accept: true } : { state: state, accept: false, rejectMessage: verdict.reason || "rejected" };
     },
-    matchJoin: function (_ctx, logger, nk, _d, _tick, state, presences) {
+    matchJoin: function (_ctx, logger, nk, d, _tick, state, presences) {
       var host = hostOf(state, nk, logger);
-      for (var i = 0; i < presences.length; i++) state.presences[presences[i].userId] = presences[i];
+      // A second socket of the same user takes over. The host addresses its "superseded" KICK
+      // by user id, which dispatch() would route to the NEW presence once it is mapped below,
+      // and the old socket would stay in the match. So the shell retires the old socket here:
+      // host.leave() first (the host then sees no live socket and queues no KICK), then the
+      // KICK and the match kick go to the old presence itself.
+      var superseded: nkruntime.Presence[] = [];
+      for (var i = 0; i < presences.length; i++) {
+        var old = state.presences[presences[i].userId];
+        if (old && old.sessionId !== presences[i].sessionId) superseded.push(old);
+        state.presences[presences[i].userId] = presences[i];
+      }
+      if (superseded.length) {
+        host.leave(superseded.map(bare));
+        d.broadcastMessage(PbSim.constants().OP.KICK, JSON.stringify({ reason: "superseded" }), superseded, null, true);
+        d.matchKick(superseded);
+      }
       // WELCOME and the first snapshot go out with the next loop (at most 200 ms).
       host.join(presences.map(bare));
       return { state: state };
