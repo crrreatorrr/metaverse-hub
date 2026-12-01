@@ -8,7 +8,7 @@ import { BAR_MARKER_LABEL, MARKER_FADE_FAR, MARKER_FADE_NEAR, markerOpacity, mar
 import { TRIP_MAX_AGE_MS, encodeTrip, parseTrip, tripLines, tripSummary } from '../src/guide/trip';
 import { ARCADE_GAMES, PORTALS, SPAWN_DISTANCE } from '../src/realms/plaza/config';
 import { portalPosition } from '../src/layout';
-import { initialDwell, stepPortalDwell } from '../src/travel';
+import { heldDwell, initialDwell, stepPortalDwell } from '../src/travel';
 import { gameUrl } from '../src/games';
 import { createCardTimer } from '../src/guide/trip-timer';
 import { escAction } from '../src/core/escape';
@@ -71,6 +71,28 @@ import { escAction } from '../src/core/escape';
     if (step.ready) fired += 1;
   }
   assert.equal(fired, 2, 'stepping out and back in asks again');
+}
+
+// ---------- Back from a game through the page cache: the player still stands in the ring they
+// entered. The restored dwell is already spent, so the plaza does not send them straight back in;
+// stepping out and back in enters again.
+{
+  let state = heldDwell('nobu');
+  let fired = 0;
+  for (let frame = 0; frame < 300; frame += 1) {
+    const step = stepPortalDwell(state, 'nobu', 1 / 60);
+    state = step.state;
+    if (step.ready) fired += 1;
+  }
+  assert.equal(fired, 0, 'no re-entry while standing in the ring after a page-cache restore');
+  state = stepPortalDwell(state, null, 1 / 60).state;
+  for (let frame = 0; frame < 120; frame += 1) {
+    const step = stepPortalDwell(state, 'nobu', 1 / 60);
+    state = step.state;
+    if (step.ready) fired += 1;
+  }
+  assert.equal(fired, 1, 'stepping out and back in enters again');
+  assert.deepEqual(heldDwell(null), initialDwell(), 'outside every ring the dwell starts fresh');
 }
 
 // ---------- D1: onboarding reducer.

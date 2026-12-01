@@ -39,7 +39,7 @@ import { portalPosition } from '../layout';
 import { STAND_Y, createPlayerController, type MoveInput } from '../physics';
 import { gate } from '../login';
 import '../style.css';
-import { initialDwell, loginReturnPath, portalContaining, portalUrl, stepPortalDwell, type PortalDwell } from '../travel';
+import { heldDwell, initialDwell, loginReturnPath, portalContaining, portalUrl, stepPortalDwell, type PortalDwell } from '../travel';
 
 import { createEngine } from './engine';
 import { createCameraFollow } from './camera-follow';
@@ -1642,11 +1642,12 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   }
 
   // Back from a game through the browser's page cache: the page resumes mid-trip, with the
-  // wipe still up and `traveling` set. Clear both so the plaza is usable again.
+  // wipe still up and `traveling` set. Clear both so the plaza is usable again. The player still
+  // stands in the ring they left through: a fresh dwell would send them back in after 1 s.
   window.addEventListener('pageshow', (event) => {
     if (!event.persisted) return;
     traveling = false;
-    dwell = initialDwell();
+    dwell = heldDwell(portalContaining(PORTALS, player.position.x, player.position.z)?.id ?? null);
     wipe.classList.remove('on');
   });
 
