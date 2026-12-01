@@ -471,7 +471,9 @@ namespace HubRpc {
   export function sessionEvent(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     rejectAnonymousWrite(ctx, "session.event");
     var session = requireGame(ctx);
-    var body = parse(payload);
+    // Boss-fight replay logs ride in `data` and run to 30 KB (sproto-duel); the default 8192 refused
+    // them as bad_json, a final refusal the SDK outbox drops, so the win paid nothing.
+    var body = parse(payload, EVENT_MAX_CHARS);
     var eventId = text(body, "eventId");
     var key = text(body, "key");
     var data = body.data;
@@ -545,6 +547,24 @@ namespace HubRpc {
    * - trust_min_session: tickets.earn refuses an earn within MIN_SESSION_S of the session opening.
    */
   export var FLAG_EVENT_SEQ = "trust_event_seq";
+  /**
+   * trust_pb_server_economy: a peoples-bitcoin game session may not call tickets.earn,
+   * tickets.spend or tickets.sell. People's Bitcoin banks, buys and sells only inside its online
+   * world (games/pb_world.ts, HubEconomy), which checks the inventory; the client RPCs check none,
+   * so with the flag off a PB session can mint pb_* earns or sell items it does not own (up to the
+   * session and daily caps). Off until an operator turns it on, because the dup suite
+   * (server/test/dup/shop.ts) still drives the PB shop through the client RPCs.
+   */
+  export var FLAG_PB_SERVER_ECONOMY = "trust_pb_server_economy";
+  export var PB_GAME = "peoples-bitcoin";
+  /** session.event body limit, in UTF-16 units: room for a 64 KB replay log. */
+  export var EVENT_MAX_CHARS = 65536;
+  /** Largest Ticket amount a tickets.earn or tickets.exchange body may name (as verse.exchange). */
+  export var MAX_TICKET_AMOUNT = 1000000;
+
+  function pbServerOnly(nk: nkruntime.Nakama, session: { userId: string; game: string }, logger: nkruntime.Logger): boolean {
+    return session.game === PB_GAME && Flags.on(nk, FLAG_PB_SERVER_ECONOMY, session.userId, logger);
+  }
   export var FLAG_GODMODE_TICKETS = "trust_godmode_tickets";
   export var FLAG_MIN_SESSION = "trust_min_session";
   export var MIN_SESSION_S = 20;
@@ -639,14 +659,16 @@ namespace HubRpc {
     var key = text(body, "key");
     var reason = text(body, "reason");
     if (!key || key.length > 80) return fail("bad_key", "Idempotency key is required");
-    if (typeof body.amount !== "number" || !isFinite(body.amount) || body.amount <= 0) {
-      return fail("bad_amount", "Ticket amount must be positive");
+    // Floored first: 0.5 would credit 0 and answer success, and 1e300 overflowed ::bigint (HTTP 500).
+    var amount = typeof body.amount === "number" && isFinite(body.amount) ? Math.floor(body.amount) : 0;
+    if (amount < 1 || amount > MAX_TICKET_AMOUNT) {
+      return fail("bad_amount", "Ticket amount must be a positive whole number");
     }
     if (!reason || reason.length > 64) return fail("bad_reason", "Reason must be 1 to 64 characters");
     // srv_* reasons are granted by match handlers through HubEconomy only (Contract C6).
     // Shooter boss clears are settled inside the server. A client cannot name that reason.
     if (reason.indexOf("srv_") === 0 || ShooterRewards.clientBlocked(reason) || CoopRewards.clientBlocked(reason)) return fail("server_reason", "This reason is granted by the server");
-    var amount = Math.floor(body.amount);
+    if (pbServerOnly(nk, session, _logger)) return fail("server_reason", "This game's Tickets are granted by its server");
     if (body.godMode === true && Flags.on(nk, FLAG_GODMODE_TICKETS, session.userId, _logger)) return fail("god_mode", "God mode earns no Tickets");
     if (Flags.on(nk, FLAG_MIN_SESSION, session.userId, _logger)) {
       var age = sessionAgeS(nk, session.sid);
@@ -672,7 +694,7 @@ namespace HubRpc {
     var key = text(body, "key");
     var raw = typeof body.tickets === "number" ? body.tickets : body.amount;
     if (!key || key.length > 80) return fail("bad_key", "Idempotency key is required");
-    if (typeof raw !== "number" || !isFinite(raw) || raw <= 0) return fail("bad_amount", "Exchange amount must be positive");
+    if (typeof raw !== "number" || !isFinite(raw) || raw <= 0 || raw > MAX_TICKET_AMOUNT) return fail("bad_amount", "Exchange amount must be positive");
     var tickets = Math.floor(raw);
     HubFault.apply(ctx, nk, session.userId, "exchange.before_rpc");
     var reqHash = nk.sha256Hash("tickets.exchange\n" + stable({ tickets: tickets }));
@@ -772,6 +794,7 @@ namespace HubRpc {
   export function ticketsSpend(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     var shop = shopBody(ctx, payload);
     if (typeof shop === "string") return shop;
+    if (pbServerOnly(nk, shop.session, _logger)) return fail("server_only", "This shop is run by the game's server");
     var reqHash = nk.sha256Hash("tickets.spend\n" + stable({ game: shop.session.game, shop_id: shop.shopId, item_id: shop.itemId, packs: shop.packs }));
     var result = queryJson(
       nk,
@@ -785,6 +808,7 @@ namespace HubRpc {
   export function ticketsSell(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     var shop = shopBody(ctx, payload);
     if (typeof shop === "string") return shop;
+    if (pbServerOnly(nk, shop.session, _logger)) return fail("server_only", "This shop is run by the game's server");
     var reqHash = nk.sha256Hash("tickets.sell\n" + stable({ game: shop.session.game, shop_id: shop.shopId, item_id: shop.itemId, packs: shop.packs }));
     var result = queryJson(
       nk,

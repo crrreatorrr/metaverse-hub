@@ -50,6 +50,19 @@ namespace CoopRewards {
     return name === BANKED_REASON || name === BANKED_EVENT || name === BOARD_ID;
   }
 
+  /** True when `sid` is this account's open Coop game session (the predicate settle_coop_clear pays under). */
+  export function sessionOpen(nk: nkruntime.Nakama, userId: string, sid: string): boolean {
+    try {
+      var rows = nk.sqlQuery(
+        "SELECT 1 AS open FROM game.game_session WHERE session_id = $1::uuid AND user_id = $2::uuid AND game_id = $3 AND state = 'open' AND lease_until > now()",
+        [sid, userId, GAME_ID],
+      );
+      return !!rows && rows.length > 0;
+    } catch (_e) {
+      return false;
+    }
+  }
+
   export function allowedBoss(id: string): boolean {
     for (var i = 0; i < BOSSES.length; i++) if (BOSSES[i] === id) return true;
     return false;

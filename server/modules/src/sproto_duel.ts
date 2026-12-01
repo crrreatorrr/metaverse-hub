@@ -194,19 +194,34 @@ namespace SprotoDuel {
   /** Close the match: pay the verified winner, or refund. `winnerSeat` null means refund. */
   function close(nk: nkruntime.Nakama, logger: nkruntime.Logger, dispatcher: nkruntime.MatchDispatcher, ctx: nkruntime.Context,
     tick: number, state: DuelState, winnerSeat: number | null, reason: string): void {
-    var deltas: { [userId: string]: number } = {};
-    var status = winnerSeat === null ? "refunded" : "settled";
+    var outcome: { [key: string]: unknown } = { status: winnerSeat === null ? "refunded" : "settled", winnerSeat: winnerSeat, reason: reason, wager: state.wager, stake: STAKE, deltas: {} };
     if (state.wager) {
       var r = winnerSeat === null
         ? sql(nk, "SELECT game.sproto_wager_refund($1, $2)::text AS r", [ctx.matchId, reason])
         : sql(nk, "SELECT game.sproto_wager_settle($1, $2::uuid, $3)::text AS r", [ctx.matchId, state.players[winnerSeat], reason]);
-      if (r && r["error"]) logger.error("sproto wager close failed " + JSON.stringify(r));
-      status = r && typeof r["status"] === "string" ? String(r["status"]) : status;
-      for (var i = 0; i < state.players.length; i++) {
-        deltas[state.players[i]] = status === "settled" ? (i === winnerSeat ? STAKE : -STAKE) : 0;
-      }
+      if (!r || r["error"]) logger.error("sproto wager close failed " + JSON.stringify(r));
+      var shown = wagerOutcome(state.players, winnerSeat, r);
+      outcome.status = shown.status;
+      outcome.deltas = shown.deltas;
+      if (shown.wagerError) outcome.wagerError = true;
     }
-    finish(dispatcher, tick, state, { status: status, winnerSeat: winnerSeat, reason: reason, wager: state.wager, stake: STAKE, deltas: deltas });
+    finish(dispatcher, tick, state, outcome);
+  }
+
+  /**
+   * What the clients are told a wager close did. Stakes show as moved (+STAKE / -STAKE) only when
+   * the settle answer says the pot was paid: an {error} answer (no_wager, not_a_player) or no answer
+   * moved nothing, so every delta is 0 and the outcome carries wagerError. Exported for tests.
+   */
+  export function wagerOutcome(players: string[], winnerSeat: number | null, r: { [key: string]: unknown } | null): { status: string; deltas: { [userId: string]: number }; wagerError: boolean } {
+    var failed = !r || !!r["error"];
+    var status = winnerSeat === null ? "refunded" : "settled";
+    if (!failed && typeof r!["status"] === "string") status = String(r!["status"]);
+    var deltas: { [userId: string]: number } = {};
+    for (var i = 0; i < players.length; i++) {
+      deltas[players[i]] = !failed && status === "settled" && winnerSeat !== null ? (i === winnerSeat ? STAKE : -STAKE) : 0;
+    }
+    return { status: status, deltas: deltas, wagerError: failed };
   }
 
   function cancel(nk: nkruntime.Nakama, dispatcher: nkruntime.MatchDispatcher, ctx: nkruntime.Context, tick: number, state: DuelState,
