@@ -407,4 +407,28 @@ function lastFor(pairMod: LoadedModule, userId: string) {
   assert.equal(lastFor(bothMod, OTHER)?.args[9], 'clear');
 }
 
+{
+  // Ticket QA: the player goes back through the portal mid-match (game.open_portal closes the
+  // first session) and rejoins with the new one. Later clears settle against the new, open sid;
+  // a stale tab rejoining with the closed sid does not take it back.
+  const NEW_SID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const reMod = loadCoop();
+  reMod.nk.onSql(/FROM game\.game_session WHERE session_id = \$1::uuid AND user_id = \$2::uuid AND game_id = \$3 AND state = 'open'/, (args) => (String((args as unknown[])[0]) === NEW_SID ? [{ open: 1 }] : []));
+  const run = start(reMod);
+  assert.equal(stateOf(run.m).hubSid[USER], SID);
+  const fresh = { ...game(), vars: { ...game().vars, sid: NEW_SID } };
+  assert.equal(run.m.joinAttempt(presence(USER, 'ada', `s-${USER}-2`), fresh).accept, true);
+  assert.equal(stateOf(run.m).hubSid[USER], NEW_SID, 'the newer open session replaces the closed one');
+  assert.equal(run.m.joinAttempt(presence(USER, 'ada', `s-${USER}-3`), game()).accept, true);
+  assert.equal(stateOf(run.m).hubSid[USER], NEW_SID, 'a closed sid does not displace an open one');
+  run.m.joinAttempt(presence(USER, 'ada', `s-${USER}-4`), { ...fresh, vars: { scope: 'game', game: 'sproto', sid: SID } });
+  assert.equal(stateOf(run.m).hubSid[USER], NEW_SID, 'another game\'s token is ignored');
+  reMod.nk.onSql(/AT TIME ZONE/, () => [{ day: '2026-11-08' }]);
+  reMod.nk.onSql(/settle_coop_clear/, () => [{ result: '{"ok":true,"paid":true,"tickets":20,"sealed":true,"reason":"clear"}' }]);
+  killBoss(reMod, run.m);
+  const calls = settles(reMod);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.args[1], NEW_SID, 'the clear settles against the open session');
+}
+
 console.log('coop rewards ok');

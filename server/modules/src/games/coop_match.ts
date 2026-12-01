@@ -281,12 +281,22 @@ namespace CoopMatch {
     }
   }
 
-  function rememberSid(state: State, userId: string, ctx: nkruntime.Context): void {
+  /**
+   * The hub game session each account's boss clears settle against. A player who goes back
+   * through the portal mid-match gets a new session (game.open_portal closes the old one) and
+   * rejoins with it, so a newer sid replaces the stored one when that sid is still open; keeping
+   * the first sid sealed every later clear as session_closed, unpaid. A stale tab rejoining with
+   * a closed sid does not displace an open one.
+   */
+  function rememberSid(nk: nkruntime.Nakama, state: State, userId: string, ctx: nkruntime.Context): void {
     maps(state);
     var vars = ctx.vars || null;
-    if (!userId || !vars) return;
+    if (!userId || !vars || !scopeOk(ctx) || ctx.userId !== userId) return;
     var sid = vars["sid"] || "";
-    if (!sid || state.hubSid[userId]) return;
+    if (!UUID.test(sid)) return;
+    var held = state.hubSid[userId] || "";
+    if (held === sid) return;
+    if (held && !CoopRewards.sessionOpen(nk, userId, sid)) return;
     state.hubSid[userId] = sid;
   }
 
@@ -1664,7 +1674,7 @@ namespace CoopMatch {
 
     matchJoinAttempt: function (ctx, _logger, nk, _d, _tick, state, presence, metadata) {
       thaw(state);
-      if (presence && presence.userId) rememberSid(state, presence.userId, ctx);
+      if (presence && presence.userId) rememberSid(nk, state, presence.userId, ctx);
       if (!open(ctx)) return { state: ret(state).state, accept: false, rejectMessage: "capacity_dark" };
       if (state.phase === "done" || state.broken) return { state: ret(state).state, accept: false, rejectMessage: "match_ended" };
       if (!scopeOk(ctx)) return { state: ret(state).state, accept: false, rejectMessage: "wrong_scope" };
