@@ -12,8 +12,11 @@ import {
   exchangeErrorText,
   exchangeOffer,
   offerLabel,
+  serverAnswered,
+  settleWhenAnswered,
   walletFromAnswer,
 } from '../src/wallet';
+import { HubSdkError } from '@metaverse/hub-sdk';
 
 assert.deepEqual([TICKETS_PER_VERSE, VERSE_DAILY_CAP], [10, 50]);
 
@@ -98,6 +101,37 @@ assert.ok(WALLET_RATE_LINE.includes('10 Tickets = 1 Verse') && WALLET_RATE_LINE.
 for (const code of ['exchange_off', 'verse_cap', 'insufficient_tickets', 'below_rate', 'rate_limited', 'anything_else']) {
   const text = exchangeErrorText(code);
   assert.ok(text.length > 10 && !text.includes('_'), text);
+}
+
+// A client-side timeout keeps the key, but the late answer settles it, so the same amount later
+// is a new exchange instead of a replay of the old stored answer.
+{
+  assert.equal(serverAnswered(new HubSdkError('verse_cap', 'cap')), true);
+  assert.equal(serverAnswered(new HubSdkError('timeout', 'slow', undefined, undefined, undefined, undefined, { timeoutMs: 15000 })), false, 'an SDK timeout is not an answer');
+  assert.equal(serverAnswered(new HubSdkError('rpc_failed', 'bad gateway', 502)), false);
+  assert.equal(serverAnswered(new TypeError('offline')), false);
+  let made = 0;
+  const keys = createExchangeKeys(() => `late-${made += 1}`);
+  const key = keys.keyFor('nobu', 100);
+  let land!: (value: { verse: number }) => void;
+  const request = settleWhenAnswered(keys, 'nobu', 100, new Promise<{ verse: number }>((resolve) => { land = resolve; }));
+  // The wallet's own timeout fires first: the key must survive for a retry.
+  assert.equal(keys.keyFor('nobu', 100), key, 'still pending while the request is in flight');
+  land({ verse: 10 });
+  await request;
+  await Promise.resolve();
+  assert.notEqual(keys.keyFor('nobu', 100), key, 'the late success settled the stale key');
+
+  const timedOut = createExchangeKeys(() => `t-${made += 1}`);
+  const tkey = timedOut.keyFor('nobu', 100);
+  await settleWhenAnswered(timedOut, 'nobu', 100, Promise.reject(new HubSdkError('timeout', 'slow'))).catch(() => undefined);
+  await Promise.resolve();
+  assert.equal(timedOut.keyFor('nobu', 100), tkey, 'an SDK timeout keeps the key for a replay');
+  const refused = createExchangeKeys(() => `r-${made += 1}`);
+  const rkey = refused.keyFor('nobu', 100);
+  await settleWhenAnswered(refused, 'nobu', 100, Promise.reject(new HubSdkError('verse_cap', 'cap'))).catch(() => undefined);
+  await Promise.resolve();
+  assert.notEqual(refused.keyFor('nobu', 100), rkey, 'a refusal is an answer');
 }
 
 console.log('wallet ok');

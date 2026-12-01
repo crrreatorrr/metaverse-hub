@@ -34,7 +34,7 @@ import { createPlanarSpeed } from './planar-speed';
 import { createFallGuard } from './fall-guard';
 import { DEFAULT_PET_ID, EQUIPPABLE_PET_IDS } from '../v2/pets';
 import { GAME_URLS, gameUrl, type GameUrlContext } from '../games';
-import { createExchangeKeys, exchangeErrorText, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletState } from '../wallet';
+import { createExchangeKeys, exchangeErrorText, serverAnswered, settleWhenAnswered, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletState } from '../wallet';
 import { portalPosition } from '../layout';
 import { STAND_Y, createPlayerController, type MoveInput } from '../physics';
 import { gate } from '../login';
@@ -506,17 +506,20 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     const key = exchangeKeys.keyFor(game, tickets);
     try {
       const session = await sessionPromise;
-      const answer = await withTimeout(
+      // The key settles when the request finishes, even after this wait has timed out.
+      const request = settleWhenAnswered(
+        exchangeKeys,
+        game,
+        tickets,
         session.client.rpc<ExchangeAnswer>('verse.exchange', { game, tickets, key }, { token: await plazaToken(session) }),
-        LAUNCH_TIMEOUT_MS,
       );
-      exchangeKeys.settle(game, tickets);
+      const answer = await withTimeout(request, LAUNCH_TIMEOUT_MS);
       showVerse(answer.verse);
       return { ok: true, answer };
     } catch (error) {
-      // An error body from the RPC (no HTTP status) is the server's answer: the request is finished.
-      if (error instanceof HubSdkError && error.status === undefined) {
-        exchangeKeys.settle(game, tickets);
+      // An error body from the RPC is the server's answer: the request is finished. A request
+      // timeout (SDK 0.12.0) has no HTTP status either but is not an answer.
+      if (error instanceof HubSdkError && serverAnswered(error)) {
         return { ok: false, text: exchangeErrorText(error.code) };
       }
       console.warn('[wallet] exchange did not finish', error);
