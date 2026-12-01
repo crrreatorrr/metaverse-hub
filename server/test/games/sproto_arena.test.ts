@@ -379,6 +379,23 @@ function assertNoOnlineMint(a: Arena, body: { paid: Record<string, number>; bala
   assert.equal(m.joinAttempt(presence(C), { vars: vars(SID_A) }).rejectMessage, 'match_full');
   m.loop([{ sender: presence(A, 'alice'), opCode: OP.HELLO, data: { v: V } }, { sender: presence(B, 'bob'), opCode: OP.HELLO, data: { v: V } }]);
   assert.equal(m.dispatcher.sent(OP.START).length, 2);
+  // An accepted join attempt that never becomes a join (the tab closed mid-join) does not hold the
+  // second seat: after the hold, someone else can take it.
+  {
+    const D = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const E = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const F = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const held = mod.call<{ matchId: string; code: string }>('sproto.room_create', { userId: D, username: 'dee', vars: vars(SID_A) }, { v: V });
+    const hm = mod.driver(held.matchId);
+    hm.join([presence(D, 'dee')], { vars: vars(SID_A) });
+    assert.equal(hm.joinAttempt(presence(E, 'eve'), { vars: vars(SID_B) }).accept, true);
+    assert.equal(hm.joinAttempt(presence(F), { vars: vars(SID_A) }).rejectMessage, 'match_full', 'a join in flight keeps the seat');
+    hm.ticks(16 * TICK);
+    assert.equal(hm.joinAttempt(presence(F), { vars: vars(SID_A) }).accept, true, 'an abandoned join frees the seat');
+    assert.equal(plain((hm.state as { players: string[] }).players).join(','), [D, F].join(','));
+    hm.join([presence(F)], { vars: vars(SID_A) });
+    assert.equal(hm.joinAttempt(presence(E, 'eve'), { vars: vars(SID_B) }).rejectMessage, 'match_full', 'a joined seat is never freed this way');
+  }
   // A room nobody joins expires.
   const lonely = mod.call<{ matchId: string }>('sproto.room_create', { userId: C, vars: vars(SID_A) }, { v: V });
   const lm = mod.driver(lonely.matchId);
