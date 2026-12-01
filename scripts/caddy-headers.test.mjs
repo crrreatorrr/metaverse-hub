@@ -19,6 +19,15 @@ import { brotliCompressSync, gzipSync } from 'node:zlib';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const caddy = process.env.CADDY_BIN || 'caddy';
 
+// Content-Security-Policy (checked without caddy too): both hosts import it, and it holds only
+// directives the current pages already meet, so it cannot block a script, style or socket.
+export const CSP = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'";
+{
+  const text = readFileSync(join(root, 'deploy/Caddyfile'), 'utf8');
+  assert.equal(text.split(`\t\tContent-Security-Policy "${CSP}"\n`).length - 1, 2, 'the apex and play hosts both send the CSP');
+  assert.doesNotMatch(CSP, /script-src|default-src|connect-src|style-src/, 'no directive that could block game code');
+}
+
 if (spawnSync(caddy, ['version'], { stdio: 'ignore' }).status !== 0) {
   console.log('[caddy-headers] skipped: no caddy binary (set CADDY_BIN)');
   process.exit(0);
@@ -138,6 +147,12 @@ try {
     const ok = got.status === 200 && got.enc === enc && got.cc === cc;
     if (!ok) failed++;
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${host}${path} -> ${JSON.stringify(got)}${ok ? '' : ` want enc=${enc} cc=${cc}`}`);
+  }
+  for (const [host, path] of [['hub.test', '/hub/'], ['play.hub.test', '/sproto-arcade/'], ['play.hub.test', '/hpos10i/index.Ab12cd.wasm']]) {
+    const res = await get(host, path);
+    const ok = res.headers['content-security-policy'] === CSP;
+    if (!ok) failed++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${host}${path} csp -> ${res.headers['content-security-policy'] ?? null}`);
   }
   const gz = await get('hub.test', '/world/v2/pet.glb', 'gzip');
   assert.equal(gz.headers['content-encoding'], 'gzip');

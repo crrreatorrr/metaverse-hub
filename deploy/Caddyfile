@@ -24,6 +24,14 @@
 	}
 }
 
+# Content-Security-Policy, set in the apex and play site header blocks below, for every page.
+# It holds only directives the current plaza and games already meet: no other origin may frame
+# them (none is framed; the hub navigates to games), no <base> may re-point relative URLs, and
+# no <object>/<embed> plugin loads. script-src, style-src, connect-src and the rest stay open on
+# purpose: the games use inline scripts, Google Fonts, blob: workers (KTX2/Basis), data: images,
+# WebAssembly and wss:// to Nakama, and each game's list must be written and checked in a
+# browser before it is enforced. scripts/caddy-headers.test.mjs pins this value.
+
 # Empty on purpose: COOP/COEP stay unset unless that game's toggle is 1.
 (coop_0) {
 	header {
@@ -115,6 +123,7 @@
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
 		Strict-Transport-Security "max-age=15552000; includeSubDomains"
+		Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'"
 		-Server
 	}
 
@@ -202,6 +211,7 @@ play.{$DOMAIN} {
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
 		Strict-Transport-Security "max-age=15552000; includeSubDomains"
+		Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'"
 		-Server
 	}
 
