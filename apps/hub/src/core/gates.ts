@@ -1,9 +1,10 @@
 import type { FrameState, RealmContext } from './realm';
+import { REALM_GATE_HEIGHT } from './gate-collider';
 import { buildPortal } from './portal';
 
 /** Full-page crossing frees the departed realm's assets and keeps tab/account storage. */
 export async function createRealmGate(ctx: RealmContext, opts: { x: number; z: number; destination: string; label: string; tint?: string; beam?: boolean; core?: boolean }) {
-  const root = await buildPortal(opts.tint ?? '#a5a5a5', 5, { beam: opts.beam, core: opts.core });
+  const root = await buildPortal(opts.tint ?? '#a5a5a5', REALM_GATE_HEIGHT, { beam: opts.beam, core: opts.core });
   root.position.set(opts.x, 0, opts.z);
   ctx.engine.scene.add(root);
   let near = false;

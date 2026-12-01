@@ -2,12 +2,15 @@ import { BoxGeometry, BufferGeometry, CylinderGeometry } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Collider } from '../../collider';
+import { gateCollider } from '../../core/gate-collider';
+import { SANDBOX_GATE } from './layout';
+import { propColliders } from './prop-colliders';
 import { CLUB_COLLIDERS } from './club-interior-colliders';
 import { CLUB_INTERIOR_SCALE, scaleClubBounds } from './club-interior-scale';
 import { BELT_PLINTH_BOX } from './arcade-layout';
 import { BAR_BILLBOARD, BAR_BILLBOARD_BOXES } from './billboard-layout';
 import { buildingBoxes, buildingDrums, entrancePostBoxes, type BuildingKey } from './building-colliders';
-import { PORTALS, STATUE_PORTALS } from './config';
+import { PLAZA_PEDESTAL_SEGMENTS, PLAZA_PEDESTAL_TIERS, PORTALS, STATUE_PORTALS } from './config';
 
 function positionsOnly(source: BufferGeometry): BufferGeometry {
   const geo = source.index ? source.toNonIndexed() : source.clone();
@@ -37,16 +40,15 @@ function addBox(
  * place for the capsule sim; this one matches the 220 m plaza and the Bar.
  * `open` leaves out a building's solids (the dev sandbox gate stands inside the castle).
  */
-export function buildPlazaCollider(clubScale = CLUB_INTERIOR_SCALE, open: readonly BuildingKey[] = []): Collider {
+export function buildPlazaCollider(clubScale = CLUB_INTERIOR_SCALE, open: readonly BuildingKey[] = [], sandboxGate = false): Collider {
   const parts: BufferGeometry[] = [];
   const ground = new CylinderGeometry(400, 400, 8, 24);
   ground.translate(0, -4, 0);
   parts.push(positionsOnly(ground));
 
-  const tiers: readonly (readonly [number, number, number])[] = [[25, 25, 1.3], [21.5, 21.5, 1.3], [18, 18, 1.3]];
   let y = 0;
-  for (const [rt, rb, h] of tiers) {
-    const drum = new CylinderGeometry(rt, rb, h, 12);
+  for (const [rt, rb, h] of PLAZA_PEDESTAL_TIERS) {
+    const drum = new CylinderGeometry(rt, rb, h, PLAZA_PEDESTAL_SEGMENTS);
     drum.translate(0, y + h / 2, 0);
     parts.push(positionsOnly(drum));
     y += h;
@@ -99,6 +101,8 @@ export function buildPlazaCollider(clubScale = CLUB_INTERIOR_SCALE, open: readon
     geo.translate(drum.x, drum.height / 2, drum.z);
     solidParts.push(positionsOnly(geo));
   }
+  for (const prop of propColliders(open)) solidParts.push(positionsOnly(prop));
+  if (sandboxGate) solidParts.push(positionsOnly(gateCollider(SANDBOX_GATE.x, SANDBOX_GATE.z)));
   const solids = mergeGeometries(solidParts, false);
 
   const geometry = mergeGeometries(parts, false);

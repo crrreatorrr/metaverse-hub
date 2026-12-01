@@ -58,6 +58,9 @@ export const ARCADE_GAMES = [
 
 export const PORTAL_STANDOFF = 7.5;
 export const SPAWN_DISTANCE = 42;
+/** Shared by the visible plaza steps and capsule surfaces, in metres (top radius, base radius, height). */
+export const PLAZA_PEDESTAL_TIERS = [[24, 25, 1.3], [20.5, 21.5, 1.3], [17, 18, 1.3]] as const;
+export const PLAZA_PEDESTAL_SEGMENTS = 64;
 export const MONUMENT_RADIUS = 4.2;
 export const PEDESTAL_HEIGHT = 1.45;
 export const CURB_RADIUS = 28.5;

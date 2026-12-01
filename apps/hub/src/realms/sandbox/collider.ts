@@ -1,3 +1,4 @@
+import { gateCollider, SANDBOX_RETURN_GATE } from '../../core/gate-collider';
 import { BoxGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBVH } from 'three-mesh-bvh';
@@ -12,5 +13,5 @@ export function buildSandboxCollider(): Collider {
   const geometry = mergeGeometries(parts, false);
   for (const part of parts) part.dispose();
   if (!geometry) throw new Error('Sandbox collider could not be built');
-  return { geometry, bvh: new MeshBVH(geometry) };
+  return { geometry, bvh: new MeshBVH(geometry), solids: new MeshBVH(gateCollider(SANDBOX_RETURN_GATE.x, SANDBOX_RETURN_GATE.z)) };
 }

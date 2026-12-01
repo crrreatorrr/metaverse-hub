@@ -23,6 +23,7 @@ import {
   TubeGeometry,
   Vector3,
 } from 'three';
+import { CLUB_PALMS, CLUB_TABLES, hillPalms, kennelBones } from './prop-layout';
 import type { PortalConfig } from '../../config';
 import { portalPosition } from '../../layout';
 import { animated, bakeInstanceColors, glow, groundY, instanced, neonMat, part } from '../../v2/core';
@@ -207,16 +208,7 @@ export async function greenHill(): Promise<{ group: Group; depth: number; portal
   const tw = terrSize.x;
   const td = terrSize.z;
   // The palms' placement needs the terrain size, so their fetch starts here, before the meshes below.
-  const palms = instanced('G3-palm', [
-    { p: [-tw / 2 + 3, 34, 4] },
-    { p: [-tw / 2 + 10, 30, 12], r: 1 },
-    { p: [tw / 2 - 6, 34, -4], r: 2 },
-    { p: [tw / 2 + 2, 0, td / 2 + 8], r: 0.5, s: 1.1 },
-    { p: [-tw / 2 - 6, 0, td / 2 + 6], r: 2.4, s: 1.2 },
-    { p: [tw / 2 + 14, 0, 6], r: 1.5 },
-    { p: [-tw / 2 - 16, 0, -4], r: 0.3 },
-    { p: [4, 34, -td / 2 + 6], r: 2.2 },
-  ], { h: 16 });
+  const palms = instanced('G3-palm', hillPalms(tw, td), { h: 16 });
   g.add(at(plateauL, -tw / 2 - 6, 0, -td / 2 + 4, 0.3));
   g.add(at(plateauR, tw / 2 + 5, 0, -td / 4, -0.2));
   g.add(at(loopTrack(14), -tw / 4, 33.5, -td / 4, 0));
@@ -319,20 +311,8 @@ export async function club(): Promise<{ group: Group; depth: number; door: Group
     part('B1-building', { h: 27, yaw: 0, glow: 0.22 }),
     part('B2-tree', { h: 40, glow: 0.12 }),
     part('B3-tailfin', { h: 30, yaw: Y, glow: 0.25 }),
-    instanced('B4-table', [
-      { p: [14, 0, 20] },
-      { p: [24, 0, 22], r: 0.2 },
-      { p: [18, 0, 30], r: -0.1 },
-      { p: [30, 0, 32], r: 0.3 },
-      { p: [6, 0, 30], r: 0.1 },
-    ], { h: 3.2 }),
-    instanced('B5-palm', [
-      { p: [-40, 0, -2] },
-      { p: [-36, 0, -16], r: 1, s: 0.9 },
-      { p: [48, 0, 14], r: 2 },
-      { p: [46, 0, -8], r: 0.4, s: 1.1 },
-      { p: [-20, 0, -22], r: 1.2 },
-    ], { h: 26 }),
+    instanced('B4-table', CLUB_TABLES, { h: 3.2 }),
+    instanced('B5-palm', CLUB_PALMS, { h: 26 }),
   ]);
   g.add(at(building, -17, 0, 8));
   g.add(at(tree, 10, 0, -2, 0.6));
@@ -468,12 +448,7 @@ export async function kennel(): Promise<{ group: Group; depth: number; portalZ: 
   ring.position.set(-hw / 2 + 2, 0.2, hd / 2 + 22);
   g.add(glow(ring));
   // Placement needs the house size, so the bones load after it (small, LOD0 only).
-  g.add(await instanced('K2-bone', [
-    { p: [hw / 2 + 10, 0, hd / 2 + 6], r: 0.6 },
-    { p: [hw / 2 + 4, 0, -hd / 4], r: 2 },
-    { p: [-hw / 2 - 10, 0, -6], r: 1.1 },
-    { p: [hw / 2 - 2, 0, hd / 2 + 20], r: -0.4 },
-  ], { h: 3.4, useLod1: false, glow: 0.3 }));
+  g.add(await instanced('K2-bone', kennelBones(hw, hd), { h: 3.4, useLod1: false, glow: 0.3 }));
   return { group: g, depth: hd, portalZ: hd / 2 + 6 };
 }
 

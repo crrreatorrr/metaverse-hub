@@ -1,5 +1,5 @@
 import { AdditiveBlending, Box3, Color, CylinderGeometry, DoubleSide, Group, Mesh, MeshStandardMaterial, PlaneGeometry, ShaderMaterial, TorusGeometry, Vector3 } from 'three';
-import { WORLD_ROOT, animated, glow, loadGLTF, neonMat } from '../v2/core';
+import { WORLD_ROOT, animated, filterEnvironmentSurface, glow, loadGLTF, neonMat } from '../v2/core';
 
 export async function buildPortal(tint: string, h = 8, opts: { beam?: boolean; core?: boolean } = {}): Promise<Group> {
   const src = (await loadGLTF(`${WORLD_ROOT}assets/portal-gate.glb`)).scene.clone(true);
@@ -20,6 +20,7 @@ export async function buildPortal(tint: string, h = 8, opts: { beam?: boolean; c
     if (!mesh.isMesh) return;
     const source = mesh.material as MeshStandardMaterial;
     const material = source.clone();
+    filterEnvironmentSurface(material);
     material.color = tc.clone().lerp(new Color('#ffffff'), 0.15);
     material.emissive = tc.clone();
     material.emissiveMap = material.map;
