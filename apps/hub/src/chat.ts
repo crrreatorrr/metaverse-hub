@@ -1,4 +1,4 @@
-import { HubSdkError, type ChatChannel, type ChatMessage } from '@metaverse/hub-sdk';
+import { CHAT_TEXT_MAX, HubSdkError, type ChatChannel, type ChatMessage } from '@metaverse/hub-sdk';
 
 /**
  * Public chat, RuneScape style: Enter opens the box, Enter sends, and the
@@ -12,7 +12,8 @@ import { HubSdkError, type ChatChannel, type ChatMessage } from '@metaverse/hub-
  * Commands: /ignore name, /unignore name (this browser only), /report name.
  */
 
-export const CHAT_MAX_LENGTH = 80;
+/** The server's limit (CHAT_TEXT_MAX, 120). The box used to cut lines at 80. */
+export const CHAT_MAX_LENGTH = CHAT_TEXT_MAX;
 const LOG_LINES = 40;
 const IDLE_MS = 12_000;
 const HISTORY_LINES = 30;
@@ -98,6 +99,45 @@ export function parseChat(input: string): ParsedChat {
   return { color, effect, text: rest.slice(0, CHAT_MAX_LENGTH) };
 }
 
+interface Speaker {
+  userId: string;
+  messageId: string;
+  text: string;
+}
+
+/**
+ * Who a name in /ignore or /report means. The name a line is shown under (the roster's display
+ * name) wins over an account name, so a player whose display name is another player's account
+ * name is the one targeted: that is the name the log shows. Then the plaza roster, then account
+ * names of recent speakers.
+ */
+export function createSpeakerBook(): {
+  note(message: { senderId: string; messageId: string; username: string }, shown: string, text: string): void;
+  find(name: string, roster?: (name: string) => string | null): Speaker | { userId: string; messageId: ''; text: '' } | null;
+} {
+  const byShown = new Map<string, Speaker>();
+  const byAccount = new Map<string, Speaker>();
+  return {
+    note(message, shown, text) {
+      const spoke = { userId: message.senderId, messageId: message.messageId, text };
+      byShown.set(shown.toLowerCase(), spoke);
+      byAccount.set(message.username.toLowerCase(), spoke);
+    },
+    find(name, roster) {
+      const lower = name.toLowerCase();
+      const shown = byShown.get(lower);
+      if (shown) return shown;
+      const listed = roster?.(name) ?? null;
+      if (listed) {
+        // Keep the reported line when the roster player is a recent speaker.
+        for (const spoke of byAccount.values()) if (spoke.userId === listed) return spoke;
+        return { userId: listed, messageId: '', text: '' };
+      }
+      return byAccount.get(lower) ?? null;
+    },
+  };
+}
+
 export interface ChatOptions {
   /** Name in front of chat log lines. */
   name: () => string;
@@ -131,6 +171,8 @@ export interface Chat {
   setPad(on: boolean): void;
   /** Float a line over your own head without sending or logging it (an emote). */
   floatOwn(parsed: ParsedChat): void;
+  /** True when this browser ignores that player (/ignore): hide their emote bubbles too. */
+  isIgnored(userId: string): boolean;
 }
 
 export function createChat(options: ChatOptions): Chat {
@@ -223,15 +265,15 @@ export function createChat(options: ChatOptions): Chat {
   let connection: ChatConnection | null = null;
   let unsubscribe: (() => void) | null = null;
   const ignored = loadIgnored();
-  const speakers = new Map<string, { userId: string; messageId: string; text: string }>();
+  const speakers = createSpeakerBook();
 
   function command(raw: string): boolean {
     const match = /^\/(ignore|unignore|report)\s+(.+)$/i.exec(raw.trim());
     if (!match) return false;
     const verb = match[1]!.toLowerCase();
     const name = match[2]!.trim();
-    const spoke = speakers.get(name.toLowerCase());
-    const userId = spoke?.userId ?? connection?.resolveName(name) ?? null;
+    const spoke = speakers.find(name, (n) => connection?.resolveName(n) ?? null);
+    const userId = spoke?.userId ?? null;
     if (!userId) {
       addLine(null, `No player called ${name} here.`, 'system');
       return true;
@@ -279,16 +321,14 @@ export function createChat(options: ChatOptions): Chat {
     const parsed: ParsedChat = {
       color: asColor(message.content.color),
       effect: asEffect(message.content.effect),
-      text: String(message.content.text ?? '').slice(0, 120),
+      text: String(message.content.text ?? '').slice(0, CHAT_TEXT_MAX),
     };
     if (!parsed.text) return;
     const mine = message.senderId === connection?.selfId;
     // A channel line carries the account name. Show the name the roster shows (the display name the
     // player chose), and let /ignore and /report find the speaker by either.
     const shown = mine ? options.name() : connection?.nameOf?.(message.senderId) || message.username;
-    const spoke = { userId: message.senderId, messageId: message.messageId, text: parsed.text };
-    speakers.set(message.username.toLowerCase(), spoke);
-    if (!mine) speakers.set(shown.toLowerCase(), spoke);
+    if (!mine) speakers.note(message, shown, parsed.text);
     addLine(shown, parsed.text, live ? 'public' : 'history');
     if (!live) return;
     if (mine) float(parsed);
@@ -365,6 +405,9 @@ export function createChat(options: ChatOptions): Chat {
     hide: () => close(false),
     floatOwn(parsed: ParsedChat) {
       float(parsed);
+    },
+    isIgnored(userId: string) {
+      return ignored.has(userId);
     },
     setPad(on: boolean) {
       prompt.textContent = on ? 'Press View to chat' : 'Press Enter to chat';

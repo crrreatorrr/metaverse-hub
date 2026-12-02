@@ -19,6 +19,7 @@ export {
   isRelicId,
 } from '../types';
 export type {
+  EarnOptions,
   EarnResult,
   EventResult,
   ExchangeResult,
@@ -61,8 +62,10 @@ export type { MintTicketOptions, TicketClaims } from '../ticket';
 export { createHubSdk, installHubSdk } from '../createHubSdk';
 export type { HubSdkEnv } from '../createHubSdk';
 export { HubSdkError } from '../errors';
+export type { HubSdkErrorDetails } from '../errors';
 export { HUB_OUTBOX_DB } from '../live';
 export {
+  DEFAULT_REQUEST_TIMEOUT_MS,
   LOCAL_NAKAMA,
   createNakamaClient,
   tokenExpiryMs,

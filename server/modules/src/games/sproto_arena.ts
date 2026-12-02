@@ -45,6 +45,8 @@ namespace SprotoArena {
   /** A private room with nobody else in it closes after this. */
   export var ROOM_TIMEOUT_S = 300;
   export var RECONNECT_S = 10;
+  /** How long an accepted private-room join attempt holds the second seat without joining. */
+  export var JOIN_HOLD_S = 15;
   export var STALL_S = 10;
   export var MAX_PLAY_S = 8 * 60;
   export var MIN_PLAY_S = 15;
@@ -105,6 +107,11 @@ namespace SprotoArena {
     present: { [userId: string]: nkruntime.Presence | null };
     leftTick: { [userId: string]: number };
     hello: { [userId: string]: boolean };
+    /**
+     * Private-room seats taken by an accepted join attempt that has not become a join yet, by tick.
+     * Optional: states from before it have none.
+     */
+    pendingJoin?: { [userId: string]: number };
     createdTick: number;
     startedTick: number;
     lastInputTick: number;
@@ -484,16 +491,32 @@ namespace SprotoArena {
       return { state: state, tickRate: TICK_RATE, label: label(state) };
     },
 
-    matchJoinAttempt: function (ctx, _logger, nk, _d, _tick, state, presence, _metadata) {
+    matchJoinAttempt: function (ctx, _logger, nk, _d, tick, state, presence, _metadata) {
       if (state.phase === "done") return { state: state, accept: false, rejectMessage: state.endReason || "match_over" };
       var vars = ctx.vars || null;
       if (!vars || vars["scope"] !== "game" || vars["game"] !== GAME_ID) return { state: state, accept: false, rejectMessage: "wrong_scope" };
       var uid = presence.userId;
       var busy = SprotoMm.liveMatch(nk, uid);
       if (busy && ctx.matchId && busy !== ctx.matchId) return { state: state, accept: false, rejectMessage: "already_in_match" };
+      // A seat an accepted attempt took but whose join never came (the tab closed mid-join) is
+      // freed after JOIN_HOLD_S, so it cannot hold a private room shut.
+      var pending = state.pendingJoin || {};
+      for (var held in pending) {
+        if (held === uid || tick - pending[held] < JOIN_HOLD_S * TICK_RATE || state.present[held]) continue;
+        var heldSeat = state.players.indexOf(held);
+        if (heldSeat > 0 && state.phase === "joining") {
+          state.players.splice(heldSeat, 1);
+          delete state.names[held];
+          delete state.sids[held];
+          delete state.ranked[held];
+        }
+        delete pending[held];
+      }
+      state.pendingJoin = pending;
       var seat = state.players.indexOf(uid);
       if (seat < 0) {
         if (!state.isPrivate || state.players.length >= 2 || state.phase !== "joining") return { state: state, accept: false, rejectMessage: "match_full" };
+        pending[uid] = tick;
         state.players.push(uid);
         state.names[uid] = HubMatch.cleanName(presence.username, 32);
       }
@@ -513,6 +536,7 @@ namespace SprotoArena {
         var seat = state.players.indexOf(p.userId);
         if (seat < 0) continue;
         var back = state.leftTick[p.userId] !== undefined;
+        if (state.pendingJoin) delete state.pendingJoin[p.userId];
         state.present[p.userId] = p;
         delete state.leftTick[p.userId];
         if (!state.names[p.userId]) state.names[p.userId] = HubMatch.cleanName(p.username, 32);

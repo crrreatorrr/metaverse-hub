@@ -11,6 +11,12 @@ export interface HubSdkEnv {
    */
   serverUrl?: string;
   serverKey?: string;
+  /**
+   * Per-request timeout in ms for the Nakama client the SDK builds from `serverUrl` (0.12.0).
+   * Default 15000; 0 turns it off. A timed-out call rejects with a retryable `HubSdkError` code
+   * `timeout`. Feedback uploads never time out. An injected `client` keeps its own setting.
+   */
+  requestTimeoutMs?: number;
   /** Injected Nakama client. When set, the SDK uses the live path. */
   client?: NakamaClient;
   /** Keep the in-memory mock even if a server URL or client is set. */

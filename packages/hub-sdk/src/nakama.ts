@@ -1,4 +1,4 @@
-import { HubSdkError } from './errors';
+import { HubSdkError, errorDetails, timeoutError } from './errors';
 import { base64UrlToBytes } from './ticket';
 
 /**
@@ -17,7 +17,15 @@ export const LOCAL_NAKAMA: {
 export interface NakamaRpcOptions {
   token?: string;
   keepalive?: boolean;
+  /**
+   * Abort this request after this many ms with a retryable `HubSdkError('timeout')` (0.12.0).
+   * Defaults to the client's `requestTimeoutMs`. 0 means no timeout (feedback uploads).
+   */
+  timeoutMs?: number;
 }
+
+/** Default per-request timeout for Nakama HTTP calls (0.12.0). */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
 export interface CustomAuthResult {
   token: string;
@@ -41,6 +49,12 @@ export interface NakamaClientOptions {
   serverUrl: string;
   serverKey?: string;
   fetchImpl?: typeof fetch;
+  /**
+   * Per-request timeout in ms for auth, refresh and RPC calls (0.12.0). Default 15000. A request with
+   * no answer by then is aborted and rejects with a retryable `HubSdkError` code `timeout`
+   * (`details.timeoutMs`). 0 turns the timeout off.
+   */
+  requestTimeoutMs?: number;
   /** Ignored. The client sends the server key only. */
   [extra: string]: unknown;
 }
@@ -149,21 +163,53 @@ export function userIdFromToken(token: string): string {
   }
 }
 
+function timeoutOf(value: number | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
 export function createNakamaClient(options: NakamaClientOptions): NakamaClient {
   const serverUrl = options.serverUrl.replace(/\/$/, '');
   const serverKey = options.serverKey ?? LOCAL_NAKAMA.serverKey;
   const fetchImpl = options.fetchImpl ?? fetch;
+  const defaultTimeout = timeoutOf(options.requestTimeoutMs, DEFAULT_REQUEST_TIMEOUT_MS);
+
+  /** fetch + read the body under one timeout. A hung server rejects with `timeout`. */
+  async function send(url: string, init: RequestInit, ms: number): Promise<{ response: Response; text: string }> {
+    if (!ms) {
+      const response = await fetchImpl(url, init);
+      return { response, text: await response.text() };
+    }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller?.abort();
+        reject(timeoutError('Hub request', ms));
+      }, ms);
+    });
+    try {
+      return await Promise.race([
+        (async () => {
+          const response = await fetchImpl(url, controller ? { ...init, signal: controller.signal } : init);
+          return { response, text: await response.text() };
+        })(),
+        expired,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   async function postAuth(path: string, body: object): Promise<CustomAuthResult> {
-    const response = await fetchImpl(`${serverUrl}${path}`, {
+    const { response, text } = await send(`${serverUrl}${path}`, {
       method: 'POST',
       headers: {
         Authorization: `Basic ${btoa(`${serverKey}:`)}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
-    });
-    const text = await response.text();
+    }, defaultTimeout);
     if (!response.ok) throw new HubSdkError('auth_failed', text || `HTTP ${response.status}`, response.status);
     const parsed = JSON.parse(text) as { token?: string; refresh_token?: string; refreshToken?: string };
     if (!parsed.token) throw new HubSdkError('auth_failed', 'Auth did not return a token');
@@ -202,14 +248,21 @@ export function createNakamaClient(options: NakamaClientOptions): NakamaClient {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (!opts?.token) throw new HubSdkError('unauthorized', 'Missing session');
       headers.Authorization = `Bearer ${opts.token}`;
-      const response = await fetchImpl(`${serverUrl}/v2/rpc/${encodeURIComponent(id)}?${params}`, {
+      const { response, text } = await send(`${serverUrl}/v2/rpc/${encodeURIComponent(id)}?${params}`, {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
         keepalive: opts?.keepalive,
-      });
-      const text = await response.text();
-      if (!response.ok) throw new HubSdkError('rpc_failed', text || `HTTP ${response.status}`, response.status);
+      }, timeoutOf(opts?.timeoutMs, defaultTimeout));
+      if (!response.ok) {
+        let details: Record<string, unknown> | undefined;
+        try {
+          details = errorDetails(JSON.parse(text));
+        } catch {
+          details = undefined;
+        }
+        throw new HubSdkError('rpc_failed', text || `HTTP ${response.status}`, response.status, undefined, undefined, undefined, details);
+      }
       const parsed = (text ? JSON.parse(text) : {}) as T & {
         error?: string;
         message?: string;
@@ -222,7 +275,7 @@ export function createNakamaClient(options: NakamaClientOptions): NakamaClient {
         const sessionCapLeft = num(parsed.sessionCapLeft);
         const dailyCapLeft = num(parsed.dailyCapLeft);
         const capLeft = num(parsed.capLeft) ?? sessionCapLeft ?? dailyCapLeft;
-        throw new HubSdkError(parsed.error, parsed.message || parsed.error, undefined, capLeft, sessionCapLeft, dailyCapLeft);
+        throw new HubSdkError(parsed.error, parsed.message || parsed.error, undefined, capLeft, sessionCapLeft, dailyCapLeft, errorDetails(parsed));
       }
       return parsed;
     },

@@ -34,8 +34,10 @@ namespace Maint {
 
   /** JSON error for an RPC, or null when new matches are allowed. */
   export function deny(nk: nkruntime.Nakama): string | null {
-    if (!on(nk)) return null;
-    return JSON.stringify({ error: "maintenance", message: "Maintenance. Try again after the restart." });
+    var state = read(nk);
+    if (!state) return null;
+    // retryAt (epoch ms, the drain deadline) is read by SDK 0.12.0 as HubSdkError.retryAt.
+    return JSON.stringify({ error: "maintenance", message: "Maintenance. Try again after the restart.", retryAt: state.deadline * 1000 });
   }
 
   function serverOnly(ctx: nkruntime.Context): string | null {

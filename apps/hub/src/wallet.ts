@@ -146,3 +146,37 @@ export function createExchangeKeys(newKey: () => string): {
     },
   };
 }
+
+/**
+ * True when `error` is the server's answer to the request (a refusal in the reply body), so the
+ * request is finished and its key can go. A network failure, an HTTP error and a request
+ * timeout (the SDK's `timeout`, which has no HTTP status either) are not answers: the server
+ * may still apply the request, so the key must stay for a replay.
+ */
+export function serverAnswered(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const { code, status, name } = error as { code?: unknown; status?: unknown; name?: unknown };
+  if (name !== 'HubSdkError' || typeof code !== 'string') return false;
+  return status === undefined && code !== 'timeout' && code !== 'rpc_failed';
+}
+
+/**
+ * Settle the exchange key when the request itself finishes, not when the caller stops waiting.
+ * The wallet gives up after a client-side timeout while the request may still land; the key
+ * used to stay pending after that late success, so the same amount offered later (another day)
+ * replayed the old stored answer instead of exchanging.
+ */
+export function settleWhenAnswered<T>(
+  keys: { settle(game: GameId, tickets: number): void },
+  game: GameId,
+  tickets: number,
+  request: Promise<T>,
+): Promise<T> {
+  request.then(
+    () => keys.settle(game, tickets),
+    (error: unknown) => {
+      if (serverAnswered(error)) keys.settle(game, tickets);
+    },
+  );
+  return request;
+}

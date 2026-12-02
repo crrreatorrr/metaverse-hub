@@ -244,7 +244,8 @@ async function main(): Promise<void> {
     await h.sdk.reportEvent(HubEvent.GameBeaten, {}, 'k');
     assert.equal(h.local.getItem('hub:relics'), null);
     const earned = await h.sdk.earnTickets(10, 'win', 'e');
-    assert.deepEqual(earned, { balance: 0, capped: false });
+    // 0.12.0: standalone says nothing was sent.
+    assert.deepEqual(earned, { balance: 0, capped: false, ok: false, reason: 'no_session' });
     h.sdk.exit('menu');
     assert.deepEqual(h.assigned, []);
   }
@@ -890,7 +891,7 @@ async function deadCachedSession(): Promise<void> {
     assert.notEqual(result.playerId, 'user-31');
     assert.equal(sdk.getSession?.(), null);
     assert.equal(session.getItem('hub:sproto-fighter:session'), null, 'the dead session is not cached any more');
-    assert.deepEqual(await sdk.earnTickets(5, 'win', `after-${failure}`), { balance: 0, capped: false });
+    assert.deepEqual(await sdk.earnTickets(5, 'win', `after-${failure}`), { balance: 0, capped: false, ok: false, reason: 'no_session' });
     assert.equal(sent.includes(`after-${failure}`), false);
     // The next init without a ticket stays standalone without asking the server again.
     profile = 'ok';

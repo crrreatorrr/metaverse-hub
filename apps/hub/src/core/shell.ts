@@ -19,7 +19,7 @@ import '@fontsource-variable/inter/wght.css';
 import '@fontsource/press-start-2p/latin-400.css';
 import '@fontsource/vt323/latin-400.css';
 import { createChat } from '../chat';
-import { connectPlaza, type Plaza, type PlazaStatus } from '../net/plaza';
+import { connectPlaza, plazaRetryDelay, type Plaza, type PlazaStatus } from '../net/plaza';
 import { animIndex } from '../net/protocol';
 import { createRemoteWorld } from '../net/remoteWorld';
 import { createRemotes } from '../remotes';
@@ -34,7 +34,7 @@ import { createPlanarSpeed } from './planar-speed';
 import { createFallGuard } from './fall-guard';
 import { DEFAULT_PET_ID, EQUIPPABLE_PET_IDS } from '../v2/pets';
 import { GAME_URLS, gameUrl, type GameUrlContext } from '../games';
-import { createExchangeKeys, exchangeErrorText, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletState } from '../wallet';
+import { createExchangeKeys, exchangeErrorText, serverAnswered, settleWhenAnswered, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletState } from '../wallet';
 import { portalPosition } from '../layout';
 import { STAND_Y, createPlayerController, type MoveInput } from '../physics';
 import { gate } from '../login';
@@ -506,17 +506,20 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     const key = exchangeKeys.keyFor(game, tickets);
     try {
       const session = await sessionPromise;
-      const answer = await withTimeout(
+      // The key settles when the request finishes, even after this wait has timed out.
+      const request = settleWhenAnswered(
+        exchangeKeys,
+        game,
+        tickets,
         session.client.rpc<ExchangeAnswer>('verse.exchange', { game, tickets, key }, { token: await plazaToken(session) }),
-        LAUNCH_TIMEOUT_MS,
       );
-      exchangeKeys.settle(game, tickets);
+      const answer = await withTimeout(request, LAUNCH_TIMEOUT_MS);
       showVerse(answer.verse);
       return { ok: true, answer };
     } catch (error) {
-      // An error body from the RPC (no HTTP status) is the server's answer: the request is finished.
-      if (error instanceof HubSdkError && error.status === undefined) {
-        exchangeKeys.settle(game, tickets);
+      // An error body from the RPC is the server's answer: the request is finished. A request
+      // timeout (SDK 0.12.0) has no HTTP status either but is not an answer.
+      if (error instanceof HubSdkError && serverAnswered(error)) {
         return { ok: false, text: exchangeErrorText(error.code) };
       }
       console.warn('[wallet] exchange did not finish', error);
@@ -1573,10 +1576,18 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     }
   }
 
+  // A failed first plaza connection is retried with backoff while the tab is visible (it used to
+  // stay offline until a reload).
+  let plazaRetry: number | null = null;
+  let plazaRetries = 0;
   /** The roster listener of the current plaza connection (a guest restore starts a new one). */
   let offRoster: (() => void) | null = null;
 
   async function startPlaza(session: HubSession): Promise<void> {
+    if (plazaRetry !== null) {
+      window.clearTimeout(plazaRetry);
+      plazaRetry = null;
+    }
     try {
       plaza = await connectPlaza({
         realm: definition.id,
@@ -1588,6 +1599,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           void joinShardChat(session, info.room);
         },
       });
+      plazaRetries = 0;
       void joinShardChat(session, plaza.room);
       plaza.profile({ character: look.character, staff: look.staff, pet: activePet, name: look.name });
       // Another player's emote: a line over their head. Your own echo has no remote and is skipped
@@ -1595,7 +1607,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       plaza.onEmote((event) => {
         const line = emoteLine(event.e);
         const who = remoteWorld.players.get(event.s);
-        if (line && who) overheads.show(who.userId, line);
+        // An ignored player's emotes stay hidden like their chat lines.
+        if (line && who && !chat.isIgnored(who.userId)) overheads.show(who.userId, line);
       });
       showPlazaStatus('online', '');
       const syncRoster = () => {
@@ -1614,7 +1627,22 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       plaza = null;
       showPlazaStatus('offline', 'Plaza offline: only you are here');
       console.error(error);
+      schedulePlazaRetry(session);
     }
+  }
+
+  function schedulePlazaRetry(session: HubSession): void {
+    if (plazaRetry !== null) return;
+    plazaRetry = window.setTimeout(() => {
+      plazaRetry = null;
+      if (plaza) return;
+      if (document.visibilityState === 'hidden') {
+        document.addEventListener('visibilitychange', () => schedulePlazaRetry(session), { once: true });
+        return;
+      }
+      plazaRetries += 1;
+      void startPlaza(session);
+    }, plazaRetryDelay(plazaRetries));
   }
 
   const botCount = import.meta.env.DEV ? Number(new URLSearchParams(window.location.search).get('bots') ?? 0) : 0;

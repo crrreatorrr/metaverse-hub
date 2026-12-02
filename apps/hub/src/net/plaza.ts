@@ -11,11 +11,18 @@ export function sessionMatchKey(realm: RealmId): string {
 const SEND_EVERY_MS = 1000 / TICK_RATE;
 const KEEPALIVE_MS = 1000;
 
+/** Backoff before the n-th retry (0-based) of a failed placement or first connection. */
+export const PLAZA_RETRY_MS = [2000, 5000, 10000, 20000, 30000, 60000] as const;
+
+export function plazaRetryDelay(n: number): number {
+  return PLAZA_RETRY_MS[Math.max(0, Math.min(PLAZA_RETRY_MS.length - 1, Math.floor(n)))]!;
+}
+
 export type PlazaStatus = 'connecting' | 'online' | 'reconnecting' | 'offline' | 'elsewhere' | 'waiting';
 
 export interface PlazaOptions {
   realm: RealmId;
-  /** Injectable limit-window wait for deterministic tests. */
+  /** Injectable wait (the rate-limit window and the re-placement backoff) for deterministic tests. */
   wait?: (ms: number) => Promise<void>;
   getToken: () => string | Promise<string>;
   serverUrl?: string;
@@ -85,11 +92,43 @@ export async function connectPlaza(opts: PlazaOptions): Promise<Plaza> {
   }
   let placing: Promise<void> | null = null;
   const status = (s: PlazaStatus, detail = '') => opts.onStatus?.(s, detail);
+  const wait = opts.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  /** Set once the first placement worked: later failures retry here instead of giving up. */
+  let started = false;
+  let retries = 0;
+  let retrying = false;
+
+  /**
+   * Re-place with backoff until a shard takes us or the plaza closes. A failed re-placement after
+   * a match ended used to leave the player alone in the plaza for good.
+   */
+  function placeLater(): void {
+    if (closed || match || retrying || !started) return;
+    retrying = true;
+    const delay = plazaRetryDelay(retries);
+    retries += 1;
+    void wait(delay).then(() => {
+      retrying = false;
+      if (closed || match) return;
+      void replace();
+    });
+  }
+
+  function replace(): Promise<void> {
+    return place().then(
+      () => {
+        retries = 0;
+      },
+      () => placeLater(),
+    );
+  }
 
   rt.onState((state) => {
     if (closed) return;
     if (state === 'reconnecting') status('reconnecting', 'Reconnecting to the plaza…');
     else if (state === 'open' && match) status('online', '');
+    // Back online with no match (a placement failed while the socket was down): place again.
+    else if (state === 'open' && started && !placing) void replace();
     else if (state === 'closed') status('offline', 'Plaza offline');
   });
 
@@ -130,7 +169,7 @@ export async function connectPlaza(opts: PlazaOptions): Promise<Plaza> {
         return;
       }
       if (reason === 'left') return;
-      void place().catch(() => undefined);
+      void replace();
     });
   }
 
@@ -153,7 +192,7 @@ export async function connectPlaza(opts: PlazaOptions): Promise<Plaza> {
         lastError = error;
         if (error instanceof HubSdkError && error.code === 'rate_limited') {
           status('waiting', 'Traveling too quickly. Please wait a minute…');
-          await (opts.wait ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms))))(60000);
+          await wait(60000);
           if (closed) return;
           attempt -= 1;
           continue;
@@ -181,8 +220,16 @@ export async function connectPlaza(opts: PlazaOptions): Promise<Plaza> {
   }
 
   status('connecting', 'Joining the plaza…');
-  await rt.connect();
-  await place();
+  try {
+    await rt.connect();
+    await place();
+  } catch (error) {
+    // The caller retries the whole connection; do not leave this socket behind.
+    closed = true;
+    if (!opts.realtime) rt.disconnect();
+    throw error;
+  }
+  started = true;
 
   return {
     realtime: rt,

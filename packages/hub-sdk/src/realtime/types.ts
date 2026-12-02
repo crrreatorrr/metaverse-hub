@@ -12,12 +12,26 @@ export interface RealtimeOptions {
   serverUrl?: string;
   /** Called before every connect and reconnect; return a valid (refreshed) session token. */
   getToken: () => string | Promise<string>;
-  /** Default { maxAttempts: Infinity, baseDelayMs: 500, maxDelayMs: 15000 }, full jitter. false = never reconnect. */
-  reconnect?: false | { maxAttempts?: number; baseDelayMs?: number; maxDelayMs?: number };
+  /**
+   * Default { maxAttempts: Infinity, baseDelayMs: 500, maxDelayMs: 15000, giveUpAfterMs: Infinity },
+   * full jitter. false = never reconnect. While it retries, `state` is `'reconnecting'` (onState
+   * reports each `attempt`); a match stays joined and its `state` reads `'reconnecting'`. When
+   * `maxAttempts` failed tries or `giveUpAfterMs` of outage (0.12.0) run out, state goes `'closed'`
+   * and every match closes with `'rejoin_failed'`. Games that show a countdown should set one of the caps.
+   */
+  reconnect?: false | { maxAttempts?: number; baseDelayMs?: number; maxDelayMs?: number; giveUpAfterMs?: number };
   /** Nakama status presence (friends see you online). Default false. */
   appearOnline?: boolean;
-  /** Per-request timeout for cid-correlated calls. Default 10000. */
+  /** Per-request timeout for cid-correlated calls and REST reads (listMatches, chat history; 0.12.0). Default 10000. */
   requestTimeoutMs?: number;
+  /**
+   * Budget for one connect attempt, `getToken()` plus the socket open (0.12.0). Default 15000;
+   * 0 = none. A first connect() that runs out rejects with `HubSdkError` code `timeout`; a reconnect
+   * that runs out counts as a failed attempt.
+   */
+  openTimeoutMs?: number;
+  /** Clock for `reconnect.giveUpAfterMs`. Default Date.now. */
+  now?: () => number;
   WebSocketImpl?: new (url: string) => WebSocket;
   fetchImpl?: typeof fetch;
   timers?: { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout };
@@ -50,11 +64,26 @@ export interface MatchHandle {
   readonly self: RealtimePresence;
   /** Other presences, kept current. */
   readonly presences: readonly RealtimePresence[];
-  /** object → JSON text, string → UTF-8, Uint8Array as is. `to` omitted = whole match (server decides for authoritative matches). */
-  send(opCode: number, data?: string | Uint8Array | object, opts?: { to?: readonly RealtimePresence[]; reliable?: boolean }): void;
+  /**
+   * `'open'`, `'reconnecting'` (the socket is down and the client is re-joining) or `'closed'`
+   * (onClose has fired). Optional so older test doubles still typecheck (0.12.0).
+   */
+  readonly state?: 'open' | 'reconnecting' | 'closed';
+  /**
+   * object → JSON text, string → UTF-8, Uint8Array as is. `to` omitted = whole match (server decides for authoritative matches).
+   * Returns true when the message went out, false when it was dropped: the match is closed, or the
+   * socket is down (reconnecting) and `queue` was not set (0.12.0; it returned nothing before, and
+   * callers that ignore the result keep working). With `queue: true` a send made while
+   * reconnecting is kept (up to 256 per match, oldest dropped first), returns true, and goes out in
+   * order right after the re-join, before `onRejoin` fires; it is discarded if the match closes.
+   */
+  send(opCode: number, data?: string | Uint8Array | object, opts?: { to?: readonly RealtimePresence[]; reliable?: boolean; queue?: boolean }): boolean;
   onMessage(cb: (msg: MatchData) => void): Unsubscribe;
   onPresence(cb: (event: { joins: RealtimePresence[]; leaves: RealtimePresence[] }) => void): Unsubscribe;
-  /** Fired after a reconnect when re-joining this matchId succeeded; ask the server for a resync. */
+  /**
+   * Fired after a reconnect when re-joining this matchId succeeded; ask the server for a resync.
+   * From 0.12.0 the realtime `state` turns `'open'` only after every match and channel re-joined.
+   */
   onRejoin(cb: () => void): Unsubscribe;
   onClose(cb: (reason: MatchCloseReason) => void): Unsubscribe;
   leave(): Promise<void>;

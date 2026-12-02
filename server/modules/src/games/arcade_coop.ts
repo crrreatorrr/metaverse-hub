@@ -249,20 +249,26 @@ namespace ArcadeCoop {
     return seat.received > 0 && seat.nonZero >= 0.5 * seat.received;
   }
 
-  /** Pays one seat. Errors (a cap, a closed session) pay nothing and are logged, never thrown. */
-  function paySeat(nk: nkruntime.Nakama, logger: nkruntime.Logger, state: State, matchId: string, seat: Seat): { tickets: number; relics: string[] } {
-    var out = { tickets: 0, relics: [] as string[] };
+  /**
+   * Pays one seat. Errors (a cap, a closed session) pay nothing and are logged, never thrown; the
+   * seat's OP_OUTCOME then says why in `rewards.refused` (for example `daily_ticket_cap`,
+   * `session_ticket_cap`, `session_closed`, or `error` when the call itself failed).
+   */
+  function paySeat(nk: nkruntime.Nakama, logger: nkruntime.Logger, state: State, matchId: string, seat: Seat): { tickets: number; relics: string[]; refused?: string } {
+    var out: { tickets: number; relics: string[]; refused?: string } = { tickets: 0, relics: [] as string[] };
     var who = { userId: seat.userId, sid: seat.sid, game: GAME_ID };
     var scope = "arcade-coop:" + shortHash(nk, matchId) + ":L" + String(state.level);
     try {
       var earned = HubEconomy.earn(nk, who, TICKETS, CLEAR_REASON, scope + ":clear");
-      if (!earned.error) {
-        // game.earn_tickets answers {balance, capped}; a capped credit may be partial, so it reads as 0 here.
-        out.tickets = earned.capped === true ? 0 : TICKETS;
-      } else {
+      // game.take_ticket_credit refuses a credit that does not fit a cap (no partial credit), so a
+      // success always paid TICKETS.
+      if (!earned.error) out.tickets = TICKETS;
+      else {
+        out.refused = String(earned.error);
         logger.info("arcade coop tickets refused " + String(earned.error) + " user " + seat.userId);
       }
     } catch (e) {
+      out.refused = "error";
       logger.warn("arcade coop tickets failed " + String(e));
     }
     if (state.level === 1) {
@@ -308,7 +314,7 @@ namespace ArcadeCoop {
     var payable = agree && first.status === "clear" && !reason && state.level >= 1 && state.level <= LEVELS;
     for (var p = 0; p < present.length; p++) {
       var seat = present[p];
-      var rewards = { tickets: 0, relics: [] as string[] };
+      var rewards: { tickets: number; relics: string[]; refused?: string } = { tickets: 0, relics: [] as string[] };
       var seatReason = reason;
       if (payable && !afkOk(seat)) seatReason = "afk";
       else if (payable) rewards = paySeat(nk, logger, state, matchId, seat);

@@ -386,7 +386,21 @@ namespace CoopMatch {
     }
   }
 
-  function applyPay(ctx: nkruntime.Context, nk: nkruntime.Nakama, logger: nkruntime.Logger, state: State): void {
+  /**
+   * One account's settle answer as the player-facing receipt (OP_RECEIPT). The match never sends a
+   * Ticket total to add up: `tickets` is what this clear paid, for the end-of-fight line only.
+   */
+  export function receiptOf(boss: string, result: { [key: string]: unknown }): { [key: string]: unknown } {
+    var reason = String(result.reason || result.error || "");
+    var status = "not_paid";
+    if (result.paid === true) status = "paid";
+    else if (reason === "already_paid") status = "already_claimed";
+    else if (reason === "session_ticket_cap" || reason === "daily_ticket_cap") status = "capped";
+    var tickets = result.paid === true && typeof result.tickets === "number" ? result.tickets : 0;
+    return { t: "receipt", boss: boss, status: status, tickets: tickets, reason: status === "paid" ? "" : reason, rewards: 0 };
+  }
+
+  function applyPay(ctx: nkruntime.Context, nk: nkruntime.Nakama, logger: nkruntime.Logger, state: State, d?: nkruntime.MatchDispatcher): void {
     maps(state);
     var facts = state.payFacts;
     var session = state.session;
@@ -457,6 +471,15 @@ namespace CoopMatch {
       );
       if (result.error === "empty_result") return;
       logger.info("coop settle " + facts.canonicalBossId + " paid " + String(result.paid) + " tickets " + String(result.tickets) + " reason " + String(result.reason || result.error || "") + " user " + row.accountId);
+      // Per-account receipt (paid / already claimed / capped). A fault after commit below must not
+      // hide it, so it goes first; a lost socket simply misses it (the balance is the truth).
+      if (d && state.present[row.accountId]) {
+        try {
+          send(d, state.present[row.accountId], CoopProto.OP_RECEIPT, receiptOf(facts.canonicalBossId, result));
+        } catch (sendErr) {
+          logger.warn("coop receipt send failed " + String(sendErr));
+        }
+      }
       if (result.paid === true) HubFault.apply(ctx, nk, row.accountId, "coop.after_commit");
     }
     if (!pending) state.paid[key] = 1;
@@ -1819,7 +1842,7 @@ namespace CoopMatch {
         settle(state, beforeStage, beforeMode);
         if (beforeMode === "play" && state.session.state.mode === "clear") flushWeaponTiers(nk, logger, state);
         try {
-          applyPay(ctx, nk, logger, state);
+          applyPay(ctx, nk, logger, state, d);
         } catch (payErr) {
           var payMessage = String(payErr);
           if (payMessage.indexOf("fault_injected") < 0) logger.error("sproto_coop settle " + payMessage);

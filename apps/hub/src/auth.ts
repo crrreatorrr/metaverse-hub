@@ -42,10 +42,23 @@ export class AuthError extends Error {
   constructor(
     readonly field: 'username' | 'email' | 'password' | 'form',
     message: string,
+    /** HTTP status of the answer, when there was one. */
+    readonly status?: number,
   ) {
     super(message);
   }
 }
+
+/**
+ * The server refused the refresh token itself (expired, revoked, unknown account): a 4xx other
+ * than 408 or 429. Anything else (offline, throttled, a 5xx) says nothing about the token.
+ */
+export function refreshRefused(error: unknown): boolean {
+  if (!(error instanceof AuthError) || error.status === undefined) return false;
+  return error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+}
+
+export const RETRY_LATER = 'The hub server is busy. Try again in a moment.';
 
 const OFFLINE = "Can't reach the hub server. Try again, or continue as a guest.";
 
@@ -102,7 +115,7 @@ async function nakamaPost(path: string, body: object, authorization: string): Pr
   } catch {
     message = '';
   }
-  if (response.status >= 500 && !message) throw new AuthError('form', OFFLINE);
+  if (response.status >= 500 && !message) throw new AuthError('form', OFFLINE, response.status);
   throw nakamaError(response.status, message);
 }
 
@@ -111,10 +124,11 @@ function nakamaError(status: number, message: string): AuthError {
   if (/email is already in use/i.test(message)) return new AuthError('email', 'That email already has an account.');
   if (/password must be/i.test(message)) return new AuthError('password', `Use at least ${PASSWORD_MIN} characters.`);
   if (status === 401 || status === 404 || /invalid credentials|not found/i.test(message)) {
-    return new AuthError('form', 'Wrong username or password.');
+    return new AuthError('form', 'Wrong username or password.', status);
   }
-  if (status >= 500) return new AuthError('form', OFFLINE);
-  return new AuthError('form', message || 'Something went wrong. Try again.');
+  if (status >= 500) return new AuthError('form', OFFLINE, status);
+  if (status === 408 || status === 429) return new AuthError('form', RETRY_LATER, status);
+  return new AuthError('form', message || 'Something went wrong. Try again.', status);
 }
 
 function signedIn(session: NakamaSession, username: string): SignedIn {
@@ -188,7 +202,11 @@ export async function resume(): Promise<SignedIn | null> {
     const session = await nakamaPost('/v2/account/session/refresh', { token: stored.refreshToken }, basicAuth());
     return signedIn(session, stored.username);
   } catch (error) {
-    if (error instanceof AuthError && error.message === OFFLINE) throw error;
+    // Only a refused refresh token ends the remembered account. A 429, a 408 or a 5xx used to log
+    // the player out too; now the account stays and the next try refreshes it.
+    if (!refreshRefused(error)) {
+      throw error instanceof AuthError ? error : new AuthError('form', OFFLINE);
+    }
     forgetAccount();
     return null;
   }
