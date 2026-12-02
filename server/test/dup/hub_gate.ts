@@ -897,7 +897,8 @@ export async function runHubGate(runner: Runner): Promise<void> {
     const second = await fire(session, 'sproto.boss_defeated', { boss: 'tinubu', elapsed: 4 });
     assert.equal(second.body.error, undefined, JSON.stringify(second.body));
     assert.equal(second.body.granted, undefined, JSON.stringify(second.body));
-    assert.equal(ticketsOf(second.body), undefined, JSON.stringify(second.body));
+    // 0083: a paying rule that already paid today answers tickets: 0. A boss with no rule omits the field.
+    assert.equal(ticketsOf(second.body), 0, JSON.stringify(second.body));
     assert.equal(ticketBalance(user, 'sproto'), 20);
     assert.equal(relicClaims(user, 'tinubu_crown'), 1);
     assert.equal(windowAmount(user, 'boss:sproto:tinubu'), 1);
@@ -938,7 +939,8 @@ export async function runHubGate(runner: Runner): Promise<void> {
     assert.equal(ticketBalance(user, 'sproto-fighter'), 20);
     const second = await fire(session, 'fighter.boss_defeated', { boss: 'rivet' });
     assert.equal(second.body.error, undefined, JSON.stringify(second.body));
-    assert.equal(ticketsOf(second.body), undefined, JSON.stringify(second.body));
+    // 0083: a paying rule that already paid today answers tickets: 0. A boss with no rule omits the field.
+    assert.equal(ticketsOf(second.body), 0, JSON.stringify(second.body));
     assert.equal(ticketBalance(user, 'sproto-fighter'), 20);
     assert.equal(windowAmount(user, 'boss:sproto-fighter:rivet'), 1);
     assert.equal(verseBalance(user), 0);
