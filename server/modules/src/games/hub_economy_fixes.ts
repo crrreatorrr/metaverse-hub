@@ -1,5 +1,7 @@
 // Ticket and wager fixes from the 2026-12-01 sweeps (migration 0083). The hub's own; it sits in
 // games/ only so it registers through HubSchema.register like the other numbered files.
+// The id is a string literal: the duplication ledger reads ids from source, and a constant
+// is applied by Nakama but left recorded when an earlier migration is replayed.
 //
 // 1. game.sproto_wager_hold (Sproto Fighter online wagers): the pair's daily limit counted
 //    refunded wagers, so two players whose matches kept failing (a dropped socket, a server
@@ -18,12 +20,8 @@
 //    The 8-argument function is dropped first, so callers with 8 arguments (rpcs.ts, grantEvent)
 //    resolve to the new one through the default.
 // No stored row changes.
-namespace HubEconomyFixes {
-  export var MIGRATION = "0083_ticket_wager_fixes";
-}
-
 HubSchema.register({
-  id: HubEconomyFixes.MIGRATION,
+  id: "0083_ticket_wager_fixes",
   statements: [
     "DROP FUNCTION IF EXISTS game.apply_event(uuid, uuid, text, text, jsonb, text, text, bigint)",
     `CREATE OR REPLACE FUNCTION game.apply_event(

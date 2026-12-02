@@ -4,6 +4,9 @@
 // - session.event passes p_no_pay for God Mode while trust_godmode_tickets is on.
 // - Error bodies keep verseCapLeft, tickets and retryAt (too_soon, maintenance).
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadModule } from './harness';
 
 const U = '00000000-0000-4000-8000-0000000012a1';
@@ -33,6 +36,10 @@ function applyCalls(mod: ReturnType<typeof load>) {
   assert.ok(row, '0083 registered');
   assert.equal(ids.filter((id) => id.startsWith('0083_')).length, 1);
   assert.ok(ids.indexOf('0083_ticket_wager_fixes') > ids.indexOf('0081_sproto_racer'));
+  // migrationIds() only sees a string-literal id. A constant is applied by Nakama
+  // and then left recorded when an earlier migration is replayed, so the boot refuses.
+  const economy = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../modules/src/games/hub_economy_fixes.ts'), 'utf8');
+  assert.match(economy, /HubSchema\.register\(\s*\{\s*id:\s*"0083_ticket_wager_fixes"/);
   const sql = row.statements.join('\n');
   assert.match(row.statements[0]!, /^DROP FUNCTION IF EXISTS game\.apply_event\(uuid, uuid, text, text, jsonb, text, text, bigint\)$/);
   assert.match(sql, /p_seq bigint DEFAULT NULL,\s*p_no_pay boolean DEFAULT false/);

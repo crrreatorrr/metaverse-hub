@@ -3937,6 +3937,9 @@ namespace HubSchema {
   // for sproto-racer. No Relic, Ticket or score row. A session reads the account's existing Relics.
   // 0082_hub_gate_hints is registered from src/games/hub_gate_hints.ts. It fills locked_hint_pool
   // on the three saga gates when the pool is still NULL. It does not change requirements.
+  // 0083_ticket_wager_fixes is registered from src/games/hub_economy_fixes.ts. It stops the Fighter
+  // pair limit counting refunded wagers, and game.apply_event stores a cap refusal, answers
+  // tickets: 0 when a paying rule paid nothing, and takes p_no_pay. No stored row changes.
   // 0078_shooter_campaign_sidearms is registered from src/games/shooter_verification_lifecycle_schema.ts.
   // Shooter #158 added sidearms and melee to the campaign sim, so it moves that allowlist onto
   // fd97966 / 63c65024 and the campaign fingerprint from 73c6eb0f to dfb46fb6 in issue, private
