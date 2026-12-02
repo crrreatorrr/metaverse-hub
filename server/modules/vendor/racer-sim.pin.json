@@ -1,7 +1,7 @@
 {
   "kind": "sproto-racer-sim-pin",
   "repo": "crrreatorrr/Sproto-Racer",
-  "commit": "f8784e5e3384af5f48e158d0cb20ce8b9966915b",
+  "commit": "128af95225b2da89b930f81a45c2962179a45c40",
   "bundlePath": "build/racer-sim.js",
   "bundleBytes": 438449,
   "game": "sproto-racer",

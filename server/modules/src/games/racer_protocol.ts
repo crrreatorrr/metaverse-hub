@@ -21,7 +21,7 @@ namespace RacerProto {
   export var KIND = "sproto_racer";
   export var MODE = "race";
   export var REPO = "crrreatorrr/Sproto-Racer";
-  export var COMMIT = "f8784e5e3384af5f48e158d0cb20ce8b9966915b";
+  export var COMMIT = "128af95225b2da89b930f81a45c2962179a45c40";
   export var BUNDLE_SHA256 = "b0da64f254400498d3919a1cc22b9ce6e2d38d37ce177ab6c24a588ce4c00fb9";
   export var SIM_VERSION = "3016e0d02dbd1c72";
   export var NET_VERSION = "3";
