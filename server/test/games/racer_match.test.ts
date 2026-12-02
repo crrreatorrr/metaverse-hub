@@ -481,19 +481,18 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
   assert.equal(stateOf(m).phase, 'starting');
   assert.deepEqual(json<{ race: { seats: { kind: string }[] } }>(sent, OP.START)[0]!.race.seats.map((s) => s.kind), ['remote', 'remote', 'remote', 'remote', 'remote', 'remote']);
 
-  // Six players and nobody drives: no kart ever finishes, so the host never ends the race. The hub does, after 15 minutes.
+  // Six players and nobody drives: no kart ever finishes. The sim's own race time limit (Sproto Racer
+  // sim 3016e0d02dbd1c72, RACE_TIME_LIMIT_SECONDS 600) ends the race with results, well before the
+  // hub's 15-minute race_timeout would.
   sent.length = 0;
-  assert.ok(m.ticks(119 + 15 * 60 * RATE));
-  assert.equal(stateOf(m).phase, 'race');
-  assert.equal(stateOf(m).ended, false);
-  assert.ok(m.ticks(1));
-  assert.equal(stateOf(m).ended, true);
-  assert.equal(stateOf(m).endReason, 'race_timeout');
-  const told = sent.filter((s) => s.opCode === OP.ERROR);
-  assert.equal(told.length, 1);
-  assert.equal(told[0]!.to.length, 6);
-  assert.equal(JSON.parse(told[0]!.text!).error, 'race_timeout');
-  assert.equal(m.loop([]), false);
+  assert.ok(m.ticks(119 + 590 * RATE));
+  assert.equal(stateOf(m).phase, 'race', 'still racing just before the time limit');
+  assert.equal(sent.filter((s) => s.opCode === OP.RESULT).length, 0);
+  assert.ok(m.ticks(20 * RATE));
+  assert.equal(stateOf(m).phase, 'finished', 'the time limit ends the race');
+  const results = sent.filter((s) => s.opCode === OP.RESULT);
+  assert.ok(results.length >= 1, 'everyone is sent the results');
+  assert.equal(sent.filter((s) => s.opCode === OP.ERROR).length, 0, 'no race_timeout error');
 
   // A matched account that does not turn up loses its place after 15 s.
   const pair = on.matchmake(six.slice(0, 2).map((p) => ({ presence: p, properties: props })));
