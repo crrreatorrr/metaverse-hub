@@ -713,11 +713,9 @@ namespace RacerMatch {
             continue;
           }
           var data = message.opCode === RacerProto.OP_HELLO ? helloOf(nk, room, sender.userId, message.data) : RacerProto.bytesOf(message.data);
+          // A player back after the finish gets RESULT with the welcome back: the vendored host
+          // sends it (match-host.js, Sproto-Racer bd45b0f), so the shell no longer does.
           room.host.receive(sender.userId, message.opCode, data);
-          // RESULT went out once, when the race ended. A player who was away then gets it with the welcome back.
-          if (message.opCode === RacerProto.OP_HELLO && room.host.phase === "finished" && room.host.results && ownsSeat(room, sender.userId)) {
-            sendTo(room, sender.userId, RacerProto.OP_RESULT, JSON.stringify(room.host.results));
-          }
         }
         room.host.tick();
         var over = clocks(state, room, logger, matchId);
