@@ -13,8 +13,11 @@ export interface RealmContext {
   engine: Engine;
   /** Sprotel's shelf (pets.store, pets.buy) on the hub session. Absent in realms without a shop. */
   petStore?: PetStoreApi;
-  /** A pet was bought at the shelf: `owned` is the account's pet list from the server. */
-  onPetBought?(id: string, owned: readonly string[]): void;
+  /**
+   * A pet was bought at the shelf: `owned` is the account's pet list from the server. `deploy` is
+   * false when the answer arrived after the shelf closed.
+   */
+  onPetBought?(id: string, owned: readonly string[], deploy: boolean): void;
   pageFor(id: GameId): string | null;
   travel(game: { id: GameId; label: string; color: string }): void;
   releasePointer(): void;

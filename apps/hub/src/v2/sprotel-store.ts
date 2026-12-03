@@ -170,8 +170,14 @@ export interface SprotelStoreOptions {
   api: PetStoreApi;
   /** The shelf closed (Esc, the last row, or `hide`). */
   onClose: () => void;
-  /** A purchase went through: `owned` is the account's pet list from the server. */
-  onBought?: (id: string, owned: readonly string[]) => void;
+  /**
+   * A purchase went through: `owned` is the account's pet list from the server. `present` is false
+   * when the answer arrived after the shelf closed, so the pet is owned but not put out to follow
+   * over whatever the player chose since.
+   */
+  onBought?: (id: string, owned: readonly string[], present: boolean) => void;
+  /** Folder of the UI icons, with its trailing slash (the plaza passes `<base>world/ui/`). */
+  icons: string;
 }
 
 export interface SprotelStore {
@@ -196,6 +202,8 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
   let pad = false;
   /** Bumped on every show and hide, so a late answer for an earlier visit is dropped. */
   let visit = 0;
+  /** Bumped on every purchase attempt, so the refresh after a refusal never undoes a later attempt. */
+  let attempt = 0;
 
   const root = document.createElement('div');
   root.className = 'sprotel-store';
@@ -229,7 +237,7 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
 
   function icon(file: string, size: number): HTMLImageElement {
     const img = document.createElement('img');
-    img.src = `${import.meta.env.BASE_URL}world/ui/icon-${file}.png`;
+    img.src = `${options.icons}icon-${file}.png`;
     img.alt = '';
     img.draggable = false;
     img.style.cssText = `width:${size}px;height:${size}px;image-rendering:pixelated;flex:none`;
@@ -301,12 +309,13 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
 
   async function buy(index: number, item: StoreItem): Promise<void> {
     const at = visit;
+    const mine = ++attempt;
     buying = index;
     paint();
     const result = await options.api.buy(item.id, item.price);
     if (at !== visit) {
       // The shelf closed while the request was out. The purchase still counts.
-      if (result.ok) options.onBought?.(item.id, result.owned);
+      if (result.ok) options.onBought?.(item.id, result.owned, false);
       return;
     }
     buying = -1;
@@ -318,14 +327,14 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
       };
       say(boughtLine(item));
       paint();
-      options.onBought?.(item.id, result.owned);
+      options.onBought?.(item.id, result.owned, true);
       return;
     }
     say(result.text);
     paint();
     // A refusal usually means the shelf or the wallet changed: show what the server has now.
     const fresh = await options.api.load();
-    if (at !== visit || !fresh) return;
+    if (at !== visit || mine !== attempt || !fresh) return;
     store = fresh;
     paint();
   }

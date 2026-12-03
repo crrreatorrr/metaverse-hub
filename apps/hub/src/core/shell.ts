@@ -154,10 +154,11 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     releasePointer() { keys.clear(); releasePointer(); },
     isBlocked: () => traveling || menu.open || chat.open,
     petStore: { load: loadPetStore, buy: buyPet },
-    onPetBought(id, owned) {
-      // The Pets page shows it owned at once, and the new pet starts following.
-      menu.setPets(owned);
-      deployPet(id);
+    onPetBought(id, owned, deploy) {
+      // The Pets page shows it owned at once. The new pet starts following unless the answer came
+      // after the shelf closed: by then the player may have deployed another one.
+      showOwnedPets(owned);
+      if (deploy) deployPet(id);
     },
   });
   const world = Object.defineProperties(Object.create(engine), Object.getOwnPropertyDescriptors(content)) as typeof engine & RealmContent;
@@ -534,6 +535,13 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     }
   }
 
+  /** The account's pets as the server last listed them, for the Pets menu. */
+  let ownedPets: readonly string[] | null = null;
+  function showOwnedPets(owned: readonly string[] | null): void {
+    ownedPets = owned;
+    menu.setPets(owned);
+  }
+
   // Sprotel's shelf (pets.store, pets.buy). Both calls use the hub session; the server decides the price.
   const petBuyKeys = new Map<string, string>();
 
@@ -545,7 +553,11 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         session.client.rpc<StoreAnswer>('pets.store', {}, { token: await plazaToken(session) }),
         LAUNCH_TIMEOUT_MS,
       );
-      return storeFromAnswer(answer);
+      const shelf = storeFromAnswer(answer);
+      // A purchase whose answer was lost still shows as owned here: let the Pets menu deploy it.
+      const missed = shelf.items.filter((item) => item.owned && ownedPets && !ownedPets.includes(item.id)).map((item) => item.id);
+      if (missed.length && ownedPets) showOwnedPets([...ownedPets, ...missed]);
+      return shelf;
     } catch (error) {
       console.warn('[store] could not load the shelf', error);
       return null;
@@ -1380,7 +1392,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       const { client, deviceId, auth, username, profile } = early ?? (await prefetchSession());
       showRelics(profile.relics);
       showVerse(profile.verse ?? 0);
-      menu.setPets(profile.pets?.owned ?? null);
+      showOwnedPets(profile.pets?.owned ?? null);
       adoptServerPet(profile.pets);
       content.onInventory?.({
         items: profile.items ?? [],
@@ -1524,7 +1536,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           const profile = await session.client.rpc<ProfileResult>('profile.get', {}, { token: session.token });
           showRelics(profile.relics);
           showVerse(profile.verse ?? 0);
-          menu.setPets(profile.pets?.owned ?? null);
+          showOwnedPets(profile.pets?.owned ?? null);
           adoptServerPet(profile.pets);
           content.onInventory?.({
             items: profile.items ?? [],

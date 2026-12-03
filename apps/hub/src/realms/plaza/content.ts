@@ -695,7 +695,8 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     ? createSprotelStore({
         api: ctx.petStore,
         onClose: () => sprotelTalk.resume(STORE_DONE),
-        onBought: (id, ownedPets) => ctx.onPetBought?.(id, ownedPets),
+        onBought: (id, ownedPets, present) => ctx.onPetBought?.(id, ownedPets, present),
+        icons: `${import.meta.env.BASE_URL}world/ui/`,
       })
     : null;
   openListeners.push(() => {
