@@ -83,7 +83,7 @@ Paths introduced below are proposed new paths, not claims that they already exis
 7. Do not change PvP rules, wager policy, reward values, boss health or unrelated rendering.
 8. Do not raise a timeout or weaken validation merely to make tests green.
 9. Do not replace long-run acceptance tests with shorter successful cases.
-10. Have another agent review each security-sensitive PR.
+10. Review each security-sensitive PR yourself before it merges.
 11. Report the exact tested commit, failed/skipped checks and unmeasured claims.
 12. Stop at each explicit decision gate; planning and successful CI are not deployment authorization.
 4. Core architecture

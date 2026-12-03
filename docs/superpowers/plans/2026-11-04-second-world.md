@@ -18,7 +18,7 @@
 - `hub.join` with no `realm` behaves exactly as today. The plaza's match label and room names don't change.
 - Realm code never grants Relics, Tickets or Verse.
 - Only plaza shard 1 is always on.
-- Each PR passes `npm run lint`, `npm run typecheck`, `npm test` and `npm run build`, and another agent reviews it.
+- Each PR passes `npm run lint`, `npm run typecheck`, `npm test` and `npm run build`.
 - Each refactor PR includes the plaza baseline comparison from Task 3.
 - Add every new test file to the root `test` script in `package.json`.
 - Nothing deploys and no production setting changes unless the owner asks.

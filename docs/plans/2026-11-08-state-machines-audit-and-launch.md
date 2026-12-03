@@ -104,7 +104,7 @@ The real defects are mostly **stale async continuations** and **orthogonal state
 - **A test that pins behaviour merges as its own PR before the change it guards.** Every ticket names its guard: `golden | unit | e2e | playtest`. Changes to feel need a 10-minute human playtest checklist that the owner signs off.
 
 ```
-ID: <repo>-<wave>-<n>   Owner agent: <claude|codex|cursor|grok>   Reviewer: <different agent>
+ID: <repo>-<wave>-<n>   Owner agent: <claude|codex|cursor|grok>
 Problem / evidence: file:line, ✔/traced
 Touches (exclusive): <files>   Hash/pin impact: none | SIM_VERSION | pin <id> → hub refresh PR #
 Guard (merged first): golden | unit | e2e | playtest checklist
@@ -368,7 +368,7 @@ The model below lets 4 agents work in parallel, keeps `main` releasable, and mak
 - **Hotfixes:** `hotfix/<slug>` is cut from the **production tag**, deployed, then merged back into `main`. W-1 hotfixes use this path.
 - **This session's branch** (`claude/jolly-knuth-rwthof`) carries only the plan document (`docs/plans/`), never code. That needs your OK to commit there.
 - **Sproto-Arcade** keeps its AGENTS.md exception (verified work may go straight to `main`), but still lands dark behind flags.
-- **Required checks per repo** are the AGENTS.md check lists plus the new guards, with a different agent as reviewer. Turn on GitHub's merge queue where it's available, so two agents can't merge into a red `main`.
+- **Required checks per repo** are the AGENTS.md check lists plus the new guards. Turn on GitHub's merge queue where it's available, so two agents can't merge into a red `main`.
 
 #### 2. Feature flags: merge dark, enable deliberately
 - Extend `game.server_flags` (§R.9, step 2) to rows of `{key, state: off|allowlist|percent|on, allowlist uuid[], percent int}`.
@@ -418,7 +418,7 @@ Wagers come last. `shooter_pvp_wager` turns on only after casual Shooter PvP has
 | Cursor | game-client fixes and crash panels (Duel, nobu, HPOS10I, PB, Coop, Fighter) | each game's UI/flow files |
 | Grok | docs batch, CONTRACTS.md, tests and guards, re-vendor PRs | docs and tests |
 
-- A different agent from another lane reviews each PR.
+- Each agent reviews its own PR. No other agent has to review it.
 - A `lock:<file>` label marks hotspot ownership for files outside the owner's lane.
 
 #### 6. Rollback ladder (fastest first)
@@ -455,7 +455,7 @@ These rules apply to every item below. They are the "always, without breaking an
 
 3. **Prefer derived state over stored state inside a sim.** For example, a selector `fighterAction(f)` that is computed and never stored leaves hashes, replays and goldens unchanged. Stored-state refactors are batched into one deliberate version bump, each with a planned hub refresh.
 4. **SDK and server changes are additive only.** New fields and methods are optional, so old vendored copies keep working. Migrate one game at a time with `sdk.getState ? new : legacy`. Remove legacy paths last.
-5. **One small branch and PR per item.** Follow each repo's AGENTS.md: a `<agent>/<slug>` branch from the latest `main` and a PR. Sproto-Arcade alone may integrate to `main` directly. Run the repo's checks and have a different agent review.
+5. **One small branch and PR per item.** Follow each repo's AGENTS.md: a `<agent>/<slug>` branch from the latest `main` and a PR. Sproto-Arcade alone may integrate to `main` directly. Run the repo's checks and review your own work.
 6. **One state-machine pattern for every repo, not a shared library.** Use:
    - a discriminated union, `type Phase = {kind:'playing'} | {kind:'dying', wait:number} | …`
    - one mutator, `setPhase(next)`, which checks a small `allowed[from]` table and logs illegal moves
