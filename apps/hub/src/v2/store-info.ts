@@ -27,6 +27,14 @@ export function ticketPriceLine(id: TicketPetId): string {
   return `Sprotel's shelf: ${TICKET_PET_PRICES[id]} Tickets`;
 }
 
+/** Pets-menu line for a shelf pet the account already owns: where it came from, without the price. */
+export const TICKET_PET_OWNED_LINE = "From Sprotel's shelf";
+
+/** The Pets menu's line under a pet's name: where to get it, or `ownedFrom` once it is owned. */
+export function petSourceLine(pet: { from: string; ownedFrom?: string }, owned: boolean): string {
+  return owned && pet.ownedFrom ? pet.ownedFrom : pet.from;
+}
+
 export function storePriceLine(id: StorePetId): string {
   return `Store: ${STORE_PET_PRICES[id]} Verse`;
 }

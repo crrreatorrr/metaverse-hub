@@ -96,6 +96,10 @@ export const STORE_EMPTY = 'Nothing on the shelf today. Come back later.';
 export const STORE_BROWSE = 'Pick one. Tickets from any game count.';
 export const STORE_CLOSED = 'The shelf is not open yet. You can look.';
 export const STORE_DONE = 'Anything else?';
+/** Said while a purchase request is out, in place of the line that asked for the second press. */
+export const STORE_BUYING = 'One moment…';
+/** The purchase call broke before any answer. The shelf is read again, so the rows show what happened. */
+export const STORE_BUY_FAILED = 'That did not go through. Have another look.';
 
 export function ownedLine(item: StoreItem): string {
   return `${item.name} is already yours. Deploy it from the Pets menu.`;
@@ -105,8 +109,15 @@ export function shortLine(item: StoreItem, state: StoreState): string {
   return `${item.name} costs ${ticketsText(item.price)}. You have ${ticketsText(state.tickets)}. Win in the games to earn more.`;
 }
 
-export function confirmLine(item: StoreItem, pad = false): string {
-  return `${item.name} for ${ticketsText(item.price)}? ${pad ? 'Press A' : 'Press Enter'} again to buy.`;
+/** `pointer`: the row was clicked or tapped, so the second press is named as another click or tap. */
+export function confirmLine(item: StoreItem, pad = false, pointer = false): string {
+  const again = pointer ? 'Choose it again' : pad ? 'Press A again' : 'Press Enter again';
+  return `${item.name} for ${ticketsText(item.price)}? ${again} to buy.`;
+}
+
+/** What Sprotel says over a shelf that was just read. */
+export function browseLine(state: StoreState): string {
+  return !state.items.length ? STORE_EMPTY : state.buyingEnabled ? STORE_BROWSE : STORE_CLOSED;
 }
 
 export function boughtLine(item: StoreItem): string {
@@ -198,12 +209,23 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
   let store: StoreState = EMPTY;
   let loaded = false;
   let armed = -1;
-  let buying = -1;
+  /**
+   * Id of the pet whose purchase request is still out, or null. It outlives a close and a reopen,
+   * so one request is out at a time whatever the player does with the panel.
+   */
+  let pending: string | null = null;
+  /** True once this visit has shown a read of the shelf. */
+  let shown = false;
   let pad = false;
   /** Bumped on every show and hide, so a late answer for an earlier visit is dropped. */
   let visit = 0;
-  /** Bumped on every purchase attempt, so the refresh after a refusal never undoes a later attempt. */
-  let attempt = 0;
+  /**
+   * Bumped on every shelf read and every purchase, so a read is shown only when nothing newer has
+   * started: an answer from before a purchase never paints over what the purchase did.
+   */
+  let reads = 0;
+  /** The line on screen. */
+  let said = '';
 
   const root = document.createElement('div');
   root.className = 'sprotel-store';
@@ -267,7 +289,7 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
       label.textContent = `${index + 1}  ${item.name}`;
       label.style.cssText = 'flex:1;min-width:0';
       const price = document.createElement('span');
-      price.textContent = priceLabel(item, store, armed === index, buying === index);
+      price.textContent = priceLabel(item, store, armed === index, pending === item.id);
       price.style.cssText = `white-space:nowrap;font-size:13px;color:${
         status === 'owned' ? '#8fe3a1' : status === 'buy' ? '#ffcf6b' : '#b9a9c9'
       }`;
@@ -282,43 +304,100 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
   }
 
   function say(text: string): void {
+    said = text;
     line.textContent = text;
   }
 
   function choose(index: number): void {
-    if (buying >= 0) return;
+    if (pending) return;
     const code = index === state.index ? 'Enter' : `Digit${index + 1}`;
-    apply(storeKey({ open: true, index: state.index }, code, store, armed));
+    apply(storeKey({ open: true, index: state.index }, code, store, armed), true);
   }
 
-  function apply(step: StoreStep): void {
+  /** `pointer`: the step came from a click or tap on a row, not from a key. */
+  function apply(step: StoreStep, pointer = false): void {
     if (step.action === 'close') {
       hide();
       return;
     }
+    const disarmed = armed >= 0 && step.armed < 0 && step.action === 'none';
     state = step.state;
     armed = step.armed;
     const item = step.index === undefined ? undefined : store.items[step.index];
     if (item && step.action === 'say') {
       const status = itemStatus(item, store);
       say(status === 'owned' ? ownedLine(item) : status === 'short' ? shortLine(item, store) : STORE_CLOSED);
-    } else if (item && step.action === 'arm') say(confirmLine(item, pad));
-    else if (item && step.action === 'buy') void buy(step.index!, item);
+    } else if (item && step.action === 'arm') say(confirmLine(item, pad, pointer));
+    else if (item && step.action === 'buy') void buy(item);
+    // Moving the highlight takes back the first press: the line stops asking for the second.
+    else if (disarmed) say(browseLine(store));
     paint();
   }
 
-  async function buy(index: number, item: StoreItem): Promise<void> {
+  /**
+   * Reads the shelf and hands the answer to `use` (null: no answer). `use` runs in the same step
+   * as the check that the answer is still wanted: the shelf has not closed since, and no newer
+   * read or purchase has started.
+   */
+  async function read(use: (fresh: StoreState | null) => void): Promise<void> {
     const at = visit;
-    const mine = ++attempt;
-    buying = index;
+    const mine = ++reads;
+    let fresh: StoreState | null = null;
+    try {
+      fresh = await options.api.load();
+    } catch {
+      // Shown as no answer.
+    }
+    if (at === visit && mine === reads) use(fresh);
+  }
+
+  /**
+   * Shows a newer read in place. The highlight stays on the same pet (or on the last row), and a
+   * first press is taken back when its row is no longer the same offer, so the second press never
+   * buys at a price the line did not name.
+   */
+  function adopt(fresh: StoreState): void {
+    const browsing = said === browseLine(store);
+    const held = store.items[state.index];
+    const was = armed >= 0 ? store.items[armed] : undefined;
+    const row = held ? fresh.items.findIndex((item) => item.id === held.id) : -1;
+    const now = was ? fresh.items.findIndex((item) => item.id === was.id) : -1;
+    const offer = fresh.items[now];
+    store = fresh;
+    loaded = true;
+    // A highlighted pet that left the shelf leaves the highlight where it was.
+    state = { open: true, index: !held ? fresh.items.length : row >= 0 ? row : Math.min(state.index, fresh.items.length) };
+    if (was && offer && offer.price === was.price && itemStatus(offer, fresh) === 'buy') armed = now;
+    else if (was) {
+      armed = -1;
+      say(browseLine(fresh));
+    } else if (browsing) say(browseLine(fresh));
+  }
+
+  async function buy(item: StoreItem): Promise<void> {
+    const at = visit;
+    // A read still out is from before this purchase: its answer is not shown.
+    reads += 1;
+    pending = item.id;
+    say(STORE_BUYING);
     paint();
-    const result = await options.api.buy(item.id, item.price);
+    let result: BuyResult;
+    try {
+      result = await options.api.buy(item.id, item.price);
+    } catch {
+      result = { ok: false, text: STORE_BUY_FAILED };
+    }
+    pending = null;
     if (at !== visit) {
       // The shelf closed while the request was out. The purchase still counts.
       if (result.ok) options.onBought?.(item.id, result.owned, false);
+      // Reopened since: what it shows may be from before the answer, so read it again.
+      if (state.open) {
+        paint();
+        void load();
+      }
       return;
     }
-    buying = -1;
     if (result.ok) {
       store = {
         ...store,
@@ -333,21 +412,32 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
     say(result.text);
     paint();
     // A refusal usually means the shelf or the wallet changed: show what the server has now.
-    const fresh = await options.api.load();
-    if (at !== visit || mine !== attempt || !fresh) return;
-    store = fresh;
-    paint();
+    await read((fresh) => {
+      if (!fresh) return;
+      adopt(fresh);
+      // The answer was lost but the purchase went through: say so instead of the refusal.
+      const now = fresh.items.find((row) => row.id === item.id);
+      if (now?.owned) say(ownedLine(now));
+      paint();
+    });
   }
 
-  async function load(): Promise<void> {
-    const at = visit;
-    const fresh = await options.api.load();
-    if (at !== visit) return;
-    loaded = fresh !== null;
-    store = fresh ?? EMPTY;
-    state = { open: true, index: 0 };
-    say(!fresh ? STORE_OFFLINE : !fresh.items.length ? STORE_EMPTY : fresh.buyingEnabled ? STORE_BROWSE : STORE_CLOSED);
-    paint();
+  /** The visit's first read sets the panel up; a later one updates it in place. */
+  function load(): Promise<void> {
+    return read((fresh) => {
+      // A failed re-read keeps what is on screen.
+      if (shown && !fresh) return;
+      if (fresh && loaded) adopt(fresh);
+      else {
+        loaded = fresh !== null;
+        store = fresh ?? EMPTY;
+        state = { open: true, index: 0 };
+        armed = -1;
+        say(fresh ? browseLine(fresh) : STORE_OFFLINE);
+      }
+      shown = true;
+      paint();
+    });
   }
 
   function hide(): void {
@@ -355,7 +445,6 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
     visit += 1;
     state = { open: false, index: 0 };
     armed = -1;
-    buying = -1;
     root.hidden = true;
     options.onClose();
   }
@@ -370,8 +459,8 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
       state = { open: true, index: 0 };
       store = EMPTY;
       loaded = false;
+      shown = false;
       armed = -1;
-      buying = -1;
       say(STORE_LOADING);
       paint();
       root.hidden = false;
@@ -390,7 +479,7 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
       if (event.repeat) return true;
       event.preventDefault();
       // A purchase in flight finishes before anything else is chosen. Esc still steps back.
-      if (buying >= 0 && event.code !== 'Escape' && event.code !== 'KeyQ') return true;
+      if (pending && event.code !== 'Escape' && event.code !== 'KeyQ') return true;
       apply(storeKey(state, event.code, store, armed));
       return true;
     },
