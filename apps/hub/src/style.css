@@ -2245,6 +2245,12 @@ button:disabled {
   color: #8ea2d8;
 }
 
+/* `.menu button` sets `color: inherit` and outranks a single class, so the label colour is set
+   from `.menu`: without it the label is cream, low on the yellow and invisible on the cream hover. */
+.menu .pet-deploy {
+  color: var(--ink);
+}
+
 .pet-deploy {
   flex: none;
   padding: 5px 7px 4px;

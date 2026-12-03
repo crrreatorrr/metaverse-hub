@@ -10,7 +10,7 @@ import type { MoveStick } from './core/gamepad';
 import type { GameId } from '@metaverse/hub-sdk';
 import { relicOfGame, type GameInfo } from './game-list';
 import { WALLET_CLOSED_LABEL, WALLET_CLOSED_TEXT, WALLET_OFFLINE_TEXT, WALLET_RATE_LINE, applyExchange, exchangeOffer, offerLabel, type ExchangeAnswer, type WalletState } from './wallet';
-import { HELD_NOTE, HELD_PET_NOTE, grantBadge, isHeld, storePriceLine, ticketPriceLine } from './v2/store-info';
+import { HELD_NOTE, HELD_PET_NOTE, TICKET_PET_OWNED_LINE, grantBadge, isHeld, petSourceLine, storePriceLine, ticketPriceLine } from './v2/store-info';
 
 export type MenuTab = 'games' | 'items' | 'avatar' | 'edit' | 'relics' | 'sims' | 'pets' | 'wallet';
 
@@ -44,6 +44,8 @@ interface PetInfo {
   id: string;
   name: string;
   from: string;
+  /** Shown in place of `from` once the pet is owned (a price is no use by then). */
+  ownedFrom?: string;
   /** Owned whenever this Relic is claimed. */
   relic?: RelicId;
 }
@@ -51,7 +53,7 @@ interface PetInfo {
 /** Hub pet catalog, mirrored from `server/modules/src/pets.ts` and docs/m6-server-prep.md. */
 const PETS: readonly PetInfo[] = [
   { id: DEFAULT_PET_ID, name: 'Spark', from: 'Free starter companion' },
-  { id: 'pet_pepe_bull', name: 'Pepe Bull', from: ticketPriceLine('pet_pepe_bull') },
+  { id: 'pet_pepe_bull', name: 'Pepe Bull', from: ticketPriceLine('pet_pepe_bull'), ownedFrom: TICKET_PET_OWNED_LINE },
   { id: 'pet_fighter', name: 'Fighter Pet', from: 'Relic: Tidebreaker Belt', relic: 'tidebreaker_belt' },
   { id: 'pet_mecha', name: 'Mecha Pet', from: 'Relic: Breakwater Coin', relic: 'breakwater_coin' },
   { id: 'pet_president', name: 'President Pet', from: 'Relic: Genesis Block Shard', relic: 'genesis_shard' },
@@ -666,7 +668,7 @@ export function createMenu(options: MenuOptions): Menu {
       const icon = el('span', 'pet-icon');
       icon.append(pixelIcon(has ? 'pet' : 'lock'));
       const text = el('div', 'pet-text');
-      text.append(el('strong', '', pet.name), el('span', 'pet-from', pet.from));
+      text.append(el('strong', '', pet.name), el('span', 'pet-from', petSourceLine(pet, has)));
       card.append(icon, text);
       if (deployable(pet)) {
         const deploy = el('button', 'pet-deploy', on ? 'Following' : 'Deploy');
