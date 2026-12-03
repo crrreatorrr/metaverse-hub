@@ -34,6 +34,7 @@ import { createPlanarSpeed } from './planar-speed';
 import { createFallGuard } from './fall-guard';
 import { DEFAULT_PET_ID, EQUIPPABLE_PET_IDS } from '../v2/pets';
 import { GAME_URLS, gameUrl, type GameUrlContext } from '../games';
+import { buyErrorText, storeFromAnswer, type BuyAnswer, type BuyResult, type StoreAnswer, type StoreState } from '../v2/sprotel-store';
 import { createExchangeKeys, exchangeErrorText, serverAnswered, settleWhenAnswered, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletState } from '../wallet';
 import { portalPosition } from '../layout';
 import { STAND_Y, createPlayerController, type MoveInput } from '../physics';
@@ -152,6 +153,13 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     },
     releasePointer() { keys.clear(); releasePointer(); },
     isBlocked: () => traveling || menu.open || chat.open,
+    petStore: { load: loadPetStore, buy: buyPet },
+    onPetBought(id, owned, deploy) {
+      // The Pets page shows it owned at once. The new pet starts following unless the answer came
+      // after the shelf closed: by then the player may have deployed another one.
+      showOwnedPets(owned);
+      if (deploy) deployPet(id);
+    },
   });
   const world = Object.defineProperties(Object.create(engine), Object.getOwnPropertyDescriptors(content)) as typeof engine & RealmContent;
   const PORTALS = content.portals ?? [];
@@ -171,7 +179,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   fallGuard.reset(initial.x, initial.y, initial.z);
   // Hub pet (M6). The Pets menu deploys one: it is saved with loadout.set_hub and comes back in
   // profile.get as pets.active, which wins once the profile loads. This browser keeps a copy for offline
-  // development visits. New accounts and offline visits start with Pepe Bull. ?pet=<id> previews art in DEV.
+  // development visits. New accounts and offline visits start with Spark. ?pet=<id> previews art in DEV.
   const PET_KEY = 'hub:pet';
   const petParam = new URLSearchParams(window.location.search).get('pet');
   let activePet: string | null = import.meta.env.DEV ? petParam ?? loadStoredPet() : DEFAULT_PET_ID;
@@ -523,6 +531,62 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         return { ok: false, text: exchangeErrorText(error.code) };
       }
       console.warn('[wallet] exchange did not finish', error);
+      return { ok: false, text: SERVER_SILENT_TEXT };
+    }
+  }
+
+  /** The account's pets as the server last listed them, for the Pets menu. */
+  let ownedPets: readonly string[] | null = null;
+  function showOwnedPets(owned: readonly string[] | null): void {
+    ownedPets = owned;
+    menu.setPets(owned);
+  }
+
+  // Sprotel's shelf (pets.store, pets.buy). Both calls use the hub session; the server decides the price.
+  const petBuyKeys = new Map<string, string>();
+
+  async function loadPetStore(): Promise<StoreState | null> {
+    if (!sessionPromise) return null;
+    try {
+      const session = await sessionPromise;
+      const answer = await withTimeout(
+        session.client.rpc<StoreAnswer>('pets.store', {}, { token: await plazaToken(session) }),
+        LAUNCH_TIMEOUT_MS,
+      );
+      const shelf = storeFromAnswer(answer);
+      // A purchase whose answer was lost still shows as owned here: let the Pets menu deploy it.
+      const missed = shelf.items.filter((item) => item.owned && ownedPets && !ownedPets.includes(item.id)).map((item) => item.id);
+      if (missed.length && ownedPets) showOwnedPets([...ownedPets, ...missed]);
+      return shelf;
+    } catch (error) {
+      console.warn('[store] could not load the shelf', error);
+      return null;
+    }
+  }
+
+  async function buyPet(id: string, price: number): Promise<BuyResult> {
+    if (!sessionPromise) return { ok: false, text: SERVER_SILENT_TEXT };
+    // The key is kept until the server answers, so a retry after a dropped connection replays this purchase.
+    const slot = `${id}:${price}`;
+    const key = petBuyKeys.get(slot) ?? crypto.randomUUID();
+    petBuyKeys.set(slot, key);
+    try {
+      const session = await sessionPromise;
+      const request = session.client.rpc<BuyAnswer>('pets.buy', { pet: id, price, key }, { token: await plazaToken(session) });
+      // The key settles when the request finishes, even after this wait has timed out.
+      request.then(
+        () => petBuyKeys.delete(slot),
+        (error: unknown) => { if (serverAnswered(error)) petBuyKeys.delete(slot); },
+      );
+      const answer = await withTimeout(request, LAUNCH_TIMEOUT_MS);
+      return {
+        ok: true,
+        tickets: typeof answer.tickets === 'number' ? Math.max(0, Math.floor(answer.tickets)) : 0,
+        owned: Array.isArray(answer.owned) ? answer.owned.filter((pet): pet is string => typeof pet === 'string') : [id],
+      };
+    } catch (error) {
+      if (error instanceof HubSdkError && serverAnswered(error)) return { ok: false, text: buyErrorText(error.code) };
+      console.warn('[store] purchase did not finish', error);
       return { ok: false, text: SERVER_SILENT_TEXT };
     }
   }
@@ -1328,7 +1392,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       const { client, deviceId, auth, username, profile } = early ?? (await prefetchSession());
       showRelics(profile.relics);
       showVerse(profile.verse ?? 0);
-      menu.setPets(profile.pets?.owned ?? null);
+      showOwnedPets(profile.pets?.owned ?? null);
       adoptServerPet(profile.pets);
       content.onInventory?.({
         items: profile.items ?? [],
@@ -1472,7 +1536,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           const profile = await session.client.rpc<ProfileResult>('profile.get', {}, { token: session.token });
           showRelics(profile.relics);
           showVerse(profile.verse ?? 0);
-          menu.setPets(profile.pets?.owned ?? null);
+          showOwnedPets(profile.pets?.owned ?? null);
           adoptServerPet(profile.pets);
           content.onInventory?.({
             items: profile.items ?? [],

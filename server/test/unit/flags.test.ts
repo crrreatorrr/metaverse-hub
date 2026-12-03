@@ -145,8 +145,9 @@ function withFlags(rows: Record<string, Row>): { mod: LoadedModule; Flags: Flags
   assert.equal(Flags.on(mod.nk, 'relic_unhold', U1, mod.logger, { onReadError: true }), false, 'a missing row stays off');
 }
 
-// Apart from the registered default-off seeds and 0062_hub_exchange_open (one migration statement,
-// applied once), runtime code never writes game.server_flags.
+// Apart from the registered default-off seeds and the two openers (0062_hub_exchange_open and
+// 0084_pet_ticket_store, one migration statement each, applied once), runtime code never writes
+// game.server_flags.
 {
   const mod = loadModule();
   const HubSchema = mod.global.HubSchema as { all(): { id: string; statements: string[] }[] };
@@ -158,9 +159,10 @@ function withFlags(rows: Record<string, Row>): { mod: LoadedModule; Flags: Flags
   const runtimeSource = mod.source
     .replace(/0042_server_flags[\s\S]*?ON CONFLICT \(key\) DO NOTHING/, '')
     .replace(/0049_sproto_duel_wager_flag[\s\S]*?ON CONFLICT \(key\) DO NOTHING/, '')
-    .replace(/0062_hub_exchange_open[\s\S]*?ON CONFLICT \(key\) DO UPDATE SET state = 'on', updated_at = now\(\)/, '');
+    .replace(/0062_hub_exchange_open[\s\S]*?ON CONFLICT \(key\) DO UPDATE SET state = 'on', updated_at = now\(\)/, '')
+    .replace(/0084_pet_ticket_store[\s\S]*?ON CONFLICT \(key\) DO UPDATE SET state = 'on', updated_at = now\(\)/, '');
   const opens = HubSchema.all().filter((migration) => /server_flags/.test(migration.statements.join('\n')) && !/^004[29]_/.test(migration.id));
-  assert.deepEqual(plain(opens.map((migration) => migration.id)), ['0062_hub_exchange_open'], 'only 0062 changes a flag after its seed');
+  assert.deepEqual(plain(opens.map((migration) => migration.id)), ['0062_hub_exchange_open', '0084_pet_ticket_store'], 'only 0062 and 0084 change a flag after its seed');
   assert.ok(!/(INSERT INTO|UPDATE|DELETE FROM) game\.server_flags/.test(runtimeSource), 'no runtime writes to server_flags');
 }
 

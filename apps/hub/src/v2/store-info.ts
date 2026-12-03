@@ -13,6 +13,20 @@ export const STORE_PET_PRICES = {
 
 export type StorePetId = keyof typeof STORE_PET_PRICES;
 
+/**
+ * Pets Sprotel sells for Tickets today (pets.buy), mirrored from `ticketsPrice` in
+ * server/data/follower-pets.json. The server's price is the one charged; a test keeps these equal.
+ */
+export const TICKET_PET_PRICES = {
+  pet_pepe_bull: 10,
+} as const;
+
+export type TicketPetId = keyof typeof TICKET_PET_PRICES;
+
+export function ticketPriceLine(id: TicketPetId): string {
+  return `Sprotel's shelf: ${TICKET_PET_PRICES[id]} Tickets`;
+}
+
 export function storePriceLine(id: StorePetId): string {
   return `Store: ${STORE_PET_PRICES[id]} Verse`;
 }

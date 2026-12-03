@@ -3940,6 +3940,8 @@ namespace HubSchema {
   // 0083_ticket_wager_fixes is registered from src/games/hub_economy_fixes.ts. It stops the Fighter
   // pair limit counting refunded wagers, and game.apply_event stores a cap refusal, answers
   // tickets: 0 when a paying rule paid nothing, and takes p_no_pay. No stored row changes.
+  // 0084_pet_ticket_store is registered from src/games/hub_pet_store.ts. It adds the pet_store
+  // Ticket ledger kind and game.buy_pet_tickets (pets.buy), and turns the pet_buying flag on.
   // 0078_shooter_campaign_sidearms is registered from src/games/shooter_verification_lifecycle_schema.ts.
   // Shooter #158 added sidearms and melee to the campaign sim, so it moves that allowlist onto
   // fd97966 / 63c65024 and the campaign fingerprint from 73c6eb0f to dfb46fb6 in issue, private

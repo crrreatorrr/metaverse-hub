@@ -51,6 +51,14 @@ function rpcPetCatalog(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkr
   return guard(HubPets.catalog, ctx, logger, nk, payload);
 }
 
+function rpcPetStore(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubRpc.petStore, ctx, logger, nk, payload);
+}
+
+function rpcPetBuy(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubRpc.petBuy, ctx, logger, nk, payload);
+}
+
 function rpcSessionClaim(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
   return guard(HubLease.claim, ctx, logger, nk, payload);
 }
@@ -275,6 +283,8 @@ function InitModule(
   initializer.registerRpc("verse.board", rpcVerseBoard);
   initializer.registerRpc("account.claim", rpcAccountClaim);
   initializer.registerRpc("pets.catalog", rpcPetCatalog);
+  initializer.registerRpc("pets.store", rpcPetStore);
+  initializer.registerRpc("pets.buy", rpcPetBuy);
   initializer.registerRpc("loadout.set_hub", rpcLoadoutSetHub);
   initializer.registerRpc("session.claim", rpcSessionClaim);
   initializer.registerRpc("session.heartbeat", rpcSessionHeartbeat);

@@ -800,6 +800,82 @@ namespace HubRpc {
     return ok(result);
   }
 
+  /** Catalog pets sold for Tickets: a whole positive ticketsPrice and no Relic (server/data/follower-pets.json). */
+  function petShelf(): { id: string; name: string; price: number }[] {
+    var rows = HubPets.FOLLOWERS as { id: string; name: string; ticketsPrice: number; relic: string }[];
+    var out: { id: string; name: string; price: number }[] = [];
+    for (var i = 0; i < rows.length; i++) {
+      var price = rows[i].ticketsPrice;
+      if (rows[i].relic || typeof price !== "number" || !isFinite(price) || price <= 0 || Math.floor(price) !== price) continue;
+      out.push({ id: rows[i].id, name: rows[i].name, price: price });
+    }
+    return out;
+  }
+
+  /** Tickets across the account's game wallets: what pets.buy can draw on. */
+  function ticketTotal(nk: nkruntime.Nakama, userId: string): number {
+    var rows = nk.sqlQuery(
+      "SELECT COALESCE(sum(balance), 0)::text AS result FROM game.tickets_balance"
+        + " WHERE user_id = $1::uuid AND game_id = ANY(string_to_array($2::text, ','))",
+      [userId, WALLET_GAMES.join(",")],
+    );
+    var total = rows && rows.length ? Number(rows[0].result) : 0;
+    return isFinite(total) && total > 0 ? Math.floor(total) : 0;
+  }
+
+  /**
+   * pets.store (hub scope, read only): Sprotel's shelf. Each pet sold for Tickets with its price
+   * and whether this account owns it, the account's Tickets across all game wallets, and whether
+   * buying is open (the pet_buying flag, turned on by 0084_pet_ticket_store).
+   */
+  export function petStore(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, _payload: string): string {
+    var userId = requireHub(ctx);
+    var owned = HubPets.profilePets(nk, userId).owned;
+    var shelf = petShelf();
+    var items: { [key: string]: unknown }[] = [];
+    for (var i = 0; i < shelf.length; i++) {
+      items.push({ id: shelf[i].id, name: shelf[i].name, price: shelf[i].price, owned: owned.indexOf(shelf[i].id) >= 0 });
+    }
+    return ok({ items: items, tickets: ticketTotal(nk, userId), buyingEnabled: Flags.on(nk, "pet_buying", userId, logger) });
+  }
+
+  /**
+   * pets.buy (hub scope): buy one shelf pet with Tickets. The price debited is the server
+   * catalog's; `price` is what the player was shown, and a mismatch is refused before anything
+   * moves. The SQL is game.buy_pet_tickets (0084): same economy lock and idempotency table as the
+   * exchange. A game-scope token is refused, so a game page cannot spend the account's Tickets.
+   */
+  export function petBuy(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+    rejectAnonymousWrite(ctx, "pets.buy");
+    var userId = requireHub(ctx);
+    // A missing row or a read error is off: nothing is sold.
+    if (!Flags.on(nk, "pet_buying", userId, logger)) return fail("store_closed", "The pet shelf is not open yet");
+    var body = parse(payload);
+    var key = text(body, "key");
+    var pet = text(body, "pet");
+    if (!key || key.length > 80) return fail("bad_key", "Idempotency key is required");
+    var shelf = petShelf();
+    var price = 0;
+    for (var i = 0; i < shelf.length; i++) if (shelf[i].id === pet) price = shelf[i].price;
+    if (!price) return fail("unknown_item", "Unknown item");
+    if (body.price !== price) return JSON.stringify({ error: "price_changed", message: "price_changed", price: price });
+    var reqHash = nk.sha256Hash("pets.buy\n" + stable({ pet: pet, price: price }));
+    var result = queryJson(
+      nk,
+      "SELECT game.buy_pet_tickets($1::uuid, $2::text, $3::numeric::bigint, $4::text, $5::text)::text AS result",
+      [userId, pet, price, key, reqHash],
+    );
+    if (result.error) {
+      var failed: { [key: string]: unknown } = { error: String(result.error), message: String(result.error) };
+      if (typeof result.tickets === "number") failed.tickets = result.tickets;
+      return JSON.stringify(failed);
+    }
+    logger.info("pet bought " + pet + " user " + userId);
+    // Also refreshes the owner-readable pets/owned snapshot.
+    result.owned = HubPets.profilePets(nk, userId).owned;
+    return ok(result);
+  }
+
   function shopBody(ctx: nkruntime.Context, payload: string): { session: { userId: string; game: string; sid: string }; shopId: string; itemId: string; packs: number; key: string } | string {
     var session = requireGame(ctx);
     var body = parse(payload);

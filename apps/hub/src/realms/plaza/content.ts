@@ -2,6 +2,7 @@ import { createRealmGate } from '../../core/gates';
 import { SANDBOX_GATE } from './layout';
 import { createArcadePicker } from '../../v2/arcade-picker';
 import { createSprotelTalk } from '../../v2/sprotel-talk';
+import { STORE_DONE, STORE_OPEN_LINE, createSprotelStore } from '../../v2/sprotel-store';
 import { talkContext } from '../../v2/sprotel-lines';
 import { createLiveLeaderboardProvider, verseTotals, type VerseRow } from '../../leaderboards';
 import { parseRealmArrival, parseReturnGame } from '../../travel';
@@ -633,7 +634,10 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     hall.room.visible = hallOpen && !inside;
     hall.update(elapsed);
     // Leaving Sprotel's trigger or the Bar closes the store flag; the talk panel follows it.
-    if (!storeOpen && sprotelTalk.open) sprotelTalk.hide();
+    if (!storeOpen && sprotelTalk.open) {
+      sprotelStore?.hide();
+      sprotelTalk.hide();
+    }
     bar.root.visible = liveBoards && inside;
     bar.update(elapsed);
     if (barTabs) barTabs.hidden = !inside || liveBoards;
@@ -679,7 +683,22 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
       visited = true;
       writeFlag(visitedKey);
     },
+    // "What are you selling?" opens the shelf over the talk panel when the plaza has one.
+    onStore() {
+      if (!sprotelStore) return null;
+      sprotelStore.show();
+      return STORE_OPEN_LINE;
+    },
   });
+  // Sprotel's shelf: pets for Tickets. Stepping back returns to the talk panel.
+  const sprotelStore = ctx.petStore
+    ? createSprotelStore({
+        api: ctx.petStore,
+        onClose: () => sprotelTalk.resume(STORE_DONE),
+        onBought: (id, ownedPets, present) => ctx.onPetBought?.(id, ownedPets, present),
+        icons: `${import.meta.env.BASE_URL}world/ui/`,
+      })
+    : null;
   openListeners.push(() => {
     ctx.releasePointer();
     sprotelTalk.show();
@@ -939,11 +958,12 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     waypoints,
     atLauncher: () => zone === 'arcade',
     interactions,
-    handleKey: event => jobList.handleKey(event) || sprotelTalk.handleKey(event) || arcadePicker.handleKey(event),
+    handleKey: event => jobList.handleKey(event) || Boolean(sprotelStore?.handleKey(event)) || sprotelTalk.handleKey(event) || arcadePicker.handleKey(event),
     overlayOpen: () => jobList.open || arcadePicker.open || sprotelTalk.open,
     setPadPrompts(on) {
       arcadePicker.setPad(on);
       sprotelTalk.setPad(on);
+      sprotelStore?.setPad(on);
     },
     async onSession(session) {
       // The Verse board fills in when it arrives; the plaza socket does not wait for it.
