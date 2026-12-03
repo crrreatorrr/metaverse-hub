@@ -16,7 +16,7 @@
     "size": 0.6,
     "followSpeed": 8,
     "idleAnimation": "idle",
-    "ticketsPrice": 0,
+    "ticketsPrice": 10,
     "relic": ""
   },
   {

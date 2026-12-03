@@ -268,7 +268,7 @@ console.log('hub match tests ok');
   assert.equal(pets.nk.storage.has(`pets/owned/${uid(9001)}`), false, 'the join writes no entitlement snapshot');
   const st = m.state as { slots: { pet: string }[] };
   assert.equal(st.slots[0]!.pet, 'pet_wizard');
-  assert.equal(st.slots[1]!.pet, 'pet_pepe_bull');
+  assert.equal(st.slots[1]!.pet, 'pet_starter');
 
   // OP_PROFILE in the loop: no SQL and no storage read.
   const sqlBefore = pets.nk.sqlCalls.length;

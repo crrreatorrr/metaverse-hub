@@ -23,7 +23,10 @@ const CLEARANCE_BOXES: Record<string, Record<string, readonly number[]>> = CLEAR
 type PetEntry = (typeof PETS_DATA.pets)[keyof typeof PETS_DATA.pets];
 interface Pulse { node: string; material: string; min: number; max: number; hz: number }
 
-export const DEFAULT_PET_ID = 'pet_pepe_bull';
+/** Spark, the free starter: what a new account and an offline visit follow. */
+export const DEFAULT_PET_ID = 'pet_starter';
+/** Pepe Bull, sold at Sprotel's shelf for Tickets. Its clips need their own ground clearance and cadence. */
+export const BULL_PET_ID = 'pet_pepe_bull';
 
 export const PET_ASSET_IDS = Object.keys(PETS_DATA.pets) as (keyof typeof PETS_DATA.pets)[];
 export type PetAssetId = (typeof PET_ASSET_IDS)[number];
@@ -274,7 +277,7 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       const height = id === 'pet_sproto_pup' ? PETS_DATA.contract.height_m.sproto_pup : PETS_DATA.contract.height_m.sproto;
       for (const level of levels) {
         level.root.scale.setScalar((definition?.size ?? height) / height);
-        if (id === DEFAULT_PET_ID) level.root.position.y += BULL_GROUND_CLEARANCE;
+        if (id === BULL_PET_ID) level.root.position.y += BULL_GROUND_CLEARANCE;
         else if (CLEARANCE_BOXES[id] && id !== 'pet_mecha') level.root.position.y += GROUND_CLEARANCE;
       }
       group.addLevel(levels[0].root, 0);
@@ -370,7 +373,7 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
         } else if (current !== 'sit' && current !== 'sit_enter') idleFor = 0;
       }
       // The Bull and Mecha loops are authored to play at full cadence at normal plaza speeds.
-      const pace = speed * (active === DEFAULT_PET_ID || active === 'pet_mecha' ? PET_SCALE : 1);
+      const pace = speed * (active === BULL_PET_ID || active === 'pet_mecha' ? PET_SCALE : 1);
       const rate = current === 'follow_run' ? pace / RUN_REF : current === 'follow_walk' ? pace / WALK_REF : 1;
       const timeScale = current === 'follow_run' || current === 'follow_walk' ? Math.min(RATE_MAX, Math.max(RATE_MIN, rate)) : 1;
       // Advance both LODs through a fade, then carry the visible loop phase across LOD switches.
@@ -388,7 +391,7 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
           if (level.beam && level.beamScaleY !== undefined) level.beam.scale.y = level.beamScaleY;
           level.mixer.update(dt);
           level.bootSupport?.(dt, groundBoots);
-          if (active === DEFAULT_PET_ID) {
+          if (active === BULL_PET_ID) {
             const weight = action?.getEffectiveWeight() ?? 1;
             // A shallow arc keeps the hooves clear while changing gait.
             level.root.position.y = BULL_GROUND_CLEARANCE + BULL_BLEND_LIFT * 4 * weight * (1 - weight);

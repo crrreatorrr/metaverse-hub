@@ -16,7 +16,8 @@ import {
 /**
  * Sprotel Bitcoin's talk panel in the Bar. Pressing E in his trigger opens it.
  * The four FAQ topics stay. Rumors, the door question, and a goodbye are added when
- * the visit has context. The Verse store is still closed, and the refusal names no price.
+ * the visit has context. "What are you selling?" hands over to his shelf (sprotel-store.ts) when the
+ * plaza provides one; without it he gives the closed-store refusal, which names no price.
  */
 export type { TalkTopicId } from './sprotel-lines';
 
@@ -110,12 +111,19 @@ export interface SprotelTalkOptions {
   onAskedCreator?: () => void;
   /** The first visit's panel has closed. */
   onVisited?: () => void;
+  /**
+   * They asked what he sells. Return the line he says while the shelf opens over this panel, or
+   * null to keep the refusal. The panel stays open underneath until `resume` or `hide`.
+   */
+  onStore?: () => string | null;
 }
 
 export interface SprotelTalk {
   readonly open: boolean;
   show(): void;
   hide(): void;
+  /** The shelf closed: show the panel again, with `line` as what he says. */
+  resume(line?: string): void;
   /** Returns true when the panel consumed the key. */
   handleKey(event: KeyboardEvent): boolean;
   /** Show controller prompts (true) or keyboard prompts (false). */
@@ -141,6 +149,8 @@ export function createSprotelTalk(
   let state: PickerState = { open: false, index: 0 };
   let pad = false;
   let farewell = false;
+  /** The shelf is open over this panel: it is hidden and takes no keys, but the talk is not over. */
+  let suspended = false;
   let visitedThisOpen = false;
   let lastGreeting = '';
   let lastGoodbye = '';
@@ -193,6 +203,14 @@ export function createSprotelTalk(
   }
 
   function resolve(topic: TalkTopic): string {
+    if (topic.id === 'store') {
+      const handover = options.onStore?.() ?? null;
+      if (handover !== null) {
+        suspended = true;
+        root.hidden = true;
+        return handover;
+      }
+    }
     const ctx = readCtx();
     if (!ctx) return topic.answer;
     const spoken = answerFor(topic.id, ctx, random(), lastAnswer);
@@ -227,6 +245,7 @@ export function createSprotelTalk(
     const markVisited = visitedThisOpen;
     state = { open: false, index: 0 };
     farewell = false;
+    suspended = false;
     visitedThisOpen = false;
     root.hidden = true;
     onClose();
@@ -243,6 +262,7 @@ export function createSprotelTalk(
       menu = menuFor(ctx);
       state = { open: true, index: 0 };
       farewell = false;
+      suspended = false;
       visitedThisOpen = Boolean(ctx?.firstVisit);
       const spoken = greeting(random(), ctx, lastGreeting);
       lastGreeting = spoken;
@@ -252,13 +272,20 @@ export function createSprotelTalk(
       if (ctx?.callbackFresh) options.onCallbackPlayed?.();
     },
     hide,
+    resume(spoken) {
+      if (!state.open || !suspended) return;
+      suspended = false;
+      if (spoken !== undefined) line.textContent = spoken;
+      paint();
+      root.hidden = false;
+    },
     setPad(on) {
       if (on === pad) return;
       pad = on;
       help.textContent = talkHelp(menu.length, pad);
     },
     handleKey(event) {
-      if (!state.open) return false;
+      if (!state.open || suspended) return false;
       // Browser shortcuts (reload, dev tools, F-keys) pass through untouched.
       if (event.ctrlKey || event.metaKey || event.altKey || /^F\d{1,2}$/.test(event.code)) return false;
       if (event.repeat) return true;

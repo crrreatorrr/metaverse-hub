@@ -11,11 +11,11 @@ mod.nk.onSql(/FROM game.relic_claim WHERE user_id/, args => [{ result: JSON.stri
 mod.nk.onSql(/AT TIME ZONE/, () => [{ result: '2026-11-10T00:00:00Z' }]);
 const equip = (pet: string | null, seq: number, extra = {}) => mod.call<{ ok?: boolean; reason?: string; error?: string; slots?: { pet: string | null } }>('loadout.set_hub', ctx, { pet, seq, ...extra });
 assert.equal(equip('pet_nobu', 1).reason, 'not_owned');
-assert.equal(equip('pet_nobu', 1).slots?.pet, 'pet_pepe_bull', 'fresh accounts start with the bull');
-assert.equal(equip('pet_pepe_bull', 1).ok, true);
+assert.equal(equip('pet_nobu', 1).slots?.pet, 'pet_starter', 'fresh accounts start with Spark');
+assert.equal(equip('pet_pepe_bull', 1).reason, 'not_owned', 'the bull is no longer free: it is bought from the store');
 assert.equal(equip('pet_starter', 2).ok, true);
 const owned = mod.nk.storage.get(`pets/owned/${userId}`)!;
-assert.deepEqual(plain(owned.value.ids), ['pet_pepe_bull', 'pet_starter']);
+assert.deepEqual(plain(owned.value.ids), ['pet_starter']);
 assert.equal(owned.permissionRead, 1);
 assert.equal(owned.permissionWrite, 0);
 const loadout = mod.nk.storage.get(`loadout/hub/${userId}`)!;
@@ -32,7 +32,7 @@ assert.equal(mod.call<{ error: string }>('loadout.set_hub', { userId: other, var
 assert.equal(mod.call<{ error: string }>('loadout.set_hub', {}, { pet: null, seq: 1 }).error, 'unauthorized');
 conesTip = true;
 assert.equal(equip('pet_nobu', 4).ok, true);
-assert.deepEqual(plain(mod.nk.storage.get(`pets/owned/${userId}`)!.value.ids), ['pet_nobu', 'pet_pepe_bull', 'pet_starter']);
+assert.deepEqual(plain(mod.nk.storage.get(`pets/owned/${userId}`)!.value.ids), ['pet_nobu', 'pet_starter']);
 
 // Reload / realm join hydrates the equipped pet without waiting for a client profile message.
 // The match reads relics for the whole join in one batch (HubMatch.lookupRelics), answered here in that shape.
@@ -70,4 +70,55 @@ const catalog = mod.call<{ buyingEnabled: boolean; pets: { id: string; relic: st
 assert.equal(catalog.buyingEnabled, false);
 assert.equal(catalog.pets.length, 10);
 assert.equal(catalog.pets.find(pet => pet.id === 'pet_nobu')!.relic, 'cones_tip');
-assert.ok(catalog.pets.every(pet => pet.ticketsPrice === 0));
+assert.deepEqual(catalog.pets.filter(pet => pet.ticketsPrice !== 0).map(pet => [pet.id, pet.ticketsPrice, pet.relic]), [['pet_pepe_bull', 10, '']], 'only the bull is priced');
+
+// Sprotel's shelf: pets.store lists it, pets.buy pays with Tickets (SQL is game.buy_pet_tickets, covered on Postgres).
+{
+  interface Shelf { items: { id: string; name: string; price: number; owned: boolean }[]; tickets: number; buyingEnabled: boolean }
+  interface Bought { error?: string; item?: string; price?: number; tickets?: number; owned?: string[] }
+  const shop = loadModule();
+  const buyer = '00000000-0000-4000-8000-000000000003';
+  const hub = { userId: buyer, vars: { scope: 'hub' } };
+  let flag = 'off';
+  let bought = false;
+  let held = 4;
+  shop.nk.onSql('FROM game.server_flags', () => [{ result: JSON.stringify({ state: flag, allowlist: [], percent: 0 }) }]);
+  shop.nk.onSql(/FROM game.item_owned WHERE user_id = \$1/, () => [{ result: JSON.stringify(bought ? ['pet_pepe_bull'] : []) }]);
+  shop.nk.onSql(/sum\(balance\)/, () => [{ result: String(held) }]);
+  shop.nk.onSql(/^SELECT game\.buy_pet_tickets/, (args) => {
+    if (held < Number(args[2])) return [{ result: JSON.stringify({ error: 'insufficient_tickets', tickets: held }) }];
+    held -= Number(args[2]);
+    bought = true;
+    return [{ result: JSON.stringify({ item: args[1], price: args[2], tickets: held, purchaseId: '00000000-0000-4000-8000-0000000000aa' }) }];
+  });
+  const buys = () => shop.nk.sqlCalls.filter(call => /^SELECT game\.buy_pet_tickets/.test(call.sql));
+  const buy = (body: Record<string, unknown>, ctx: Record<string, unknown> = hub) => shop.call<Bought>('pets.buy', ctx, body);
+  const clearFlags = () => { for (const key of [...shop.nk.localcache.keys()]) if (String(key).startsWith('flag:')) shop.nk.localcache.delete(key); };
+
+  const closed = shop.call<Shelf>('pets.store', hub, {});
+  assert.deepEqual(plain(closed), { items: [{ id: 'pet_pepe_bull', name: 'Pepe Bull', price: 10, owned: false }], tickets: 4, buyingEnabled: false });
+  assert.equal(buy({ pet: 'pet_pepe_bull', price: 10, key: 'k1' }).error, 'store_closed');
+  flag = 'on';
+  clearFlags();
+  assert.equal(shop.call<Shelf>('pets.store', hub, {}).buyingEnabled, true);
+  assert.equal(buy({ pet: 'pet_pepe_bull', price: 10, key: 'k1' }, { userId: buyer, vars: { scope: 'game' } }).error, 'not_hub_session');
+  assert.equal(buy({ pet: 'pet_pepe_bull', price: 10, key: 'k1' }, {}).error, 'unauthorized');
+  assert.equal(buy({ pet: 'pet_pepe_bull', price: 10 }).error, 'bad_key');
+  assert.equal(buy({ pet: 'pet_nobu', price: 10, key: 'k1' }).error, 'unknown_item', 'a Relic pet is not on the shelf');
+  assert.equal(buy({ pet: 'pet_starter', price: 0, key: 'k1' }).error, 'unknown_item', 'a free pet is not on the shelf');
+  assert.deepEqual(plain(buy({ pet: 'pet_pepe_bull', price: 1, key: 'k1' })), { error: 'price_changed', message: 'price_changed', price: 10 });
+  assert.equal(buys().length, 0, 'nothing reached the purchase function yet');
+  const short = buy({ pet: 'pet_pepe_bull', price: 10, key: 'k1' });
+  assert.deepEqual([short.error, short.tickets], ['insufficient_tickets', 4]);
+  held = 25;
+  const done = buy({ pet: 'pet_pepe_bull', price: 10, key: 'k2' });
+  assert.deepEqual([done.item, done.price, done.tickets], ['pet_pepe_bull', 10, 15]);
+  assert.deepEqual(plain(done.owned), ['pet_pepe_bull', 'pet_starter']);
+  const sent = buys().at(-1)!;
+  assert.deepEqual(plain(sent.args.slice(0, 4)), [buyer, 'pet_pepe_bull', 10, 'k2'], 'the debit is the catalog price for this account');
+  assert.match(String(sent.args[4]), /^[0-9a-f]{64}$/);
+  assert.deepEqual(plain(shop.call<Shelf>('pets.store', hub, {}).items), [{ id: 'pet_pepe_bull', name: 'Pepe Bull', price: 10, owned: true }]);
+  shop.nk.onSql(/AT TIME ZONE/, () => [{ result: '2026-12-02T00:00:00Z' }]);
+  assert.equal(shop.call<{ ok?: boolean }>('loadout.set_hub', hub, { pet: 'pet_pepe_bull', seq: 1 }).ok, true, 'a bought bull can be deployed');
+  console.log('pet store tests ok');
+}

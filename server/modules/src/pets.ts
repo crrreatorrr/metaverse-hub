@@ -24,14 +24,16 @@ namespace HubPets {
     live: boolean;
     /** True only for the exchange / four-relic backfill migration. */
     backfill: boolean;
-    /** True only for pets M7 store.purchase grants. */
+    /** True only for pets a store sells: M7 store.purchase (Verse) or pets.buy (Tickets). */
     store: boolean;
   }
 
-  var DEFAULT_PET = "pet_pepe_bull";
+  // Spark, the free starter every account owns. Pepe Bull was the default until 0084: it is now
+  // sold for Tickets (pets.buy) and owned only through an item_owned row.
+  var DEFAULT_PET = "pet_starter";
 
   var PETS: PetDef[] = [
-    { id: DEFAULT_PET, relic: "", live: false, backfill: false, store: false, free: true },
+    { id: "pet_pepe_bull", relic: "", live: false, backfill: false, store: true },
     { id: "pet_fighter", relic: "tidebreaker_belt", live: false, backfill: false, store: false },
     { id: "pet_mecha", relic: "breakwater_coin", live: false, backfill: false, store: false },
     { id: "pet_president", relic: "genesis_shard", live: false, backfill: false, store: false },
@@ -54,7 +56,7 @@ namespace HubPets {
     { id: "pet_sproto_pup", relic: "", live: true, backfill: false, store: false },
   ];
 
-  // Missing flag rows default off. No purchase RPC or wallet mutation is provided.
+  // Missing flag rows default off. This module moves no Tickets: buying is pets.buy (rpcs.ts).
   export function catalog(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, _payload: string): string {
     if (!ctx.userId || !UUID.test(ctx.userId)) return fail("unauthorized");
     return JSON.stringify({ pets: FOLLOWERS, buyingEnabled: Flags.on(nk, "pet_buying", ctx.userId, logger) });
@@ -88,7 +90,7 @@ namespace HubPets {
     }
     var store = 0;
     for (var s = 0; s < PETS.length; s++) if (PETS[s].store) store++;
-    if (PETS.length !== 21 || live !== 7 || backfill !== 2 || relics !== 9 || store !== 2) throw new Error("pet_count");
+    if (PETS.length !== 21 || live !== 7 || backfill !== 2 || relics !== 9 || store !== 3) throw new Error("pet_count");
     var pup = petById("pet_sproto_pup");
     if (!seen["pet_sproto_pup"] || pup.backfill || pup.store || pup.relic || !pup.live) throw new Error("pup_grant");
     var baby = petById("pet_baby_sproto");
@@ -101,6 +103,8 @@ namespace HubPets {
     if (!hopium.store || !coom.store || hopium.live || hopium.backfill || coom.live || coom.backfill) {
       throw new Error("store_grant");
     }
+    var bull = petById("pet_pepe_bull");
+    if (!bull.store || bull.free || bull.relic || bull.live || bull.backfill) throw new Error("store_grant");
     if (petById("pet_speed_sproto").relic !== "hpos10i_core") throw new Error("derived_grant");
     if (petById("pet_nobu").relic !== "cones_tip") throw new Error("derived_grant");
     if (petById("pet_duelist_sproto").relic !== "tinubu_crown") throw new Error("derived_grant");
@@ -198,7 +202,7 @@ namespace HubPets {
 
   /**
    * The only pet-ownership check. profilePets and setHub both call this.
-   * Starter pets are free, relic summons come from relic_claim, and earned pets come from item_owned.
+   * Spark is free, relic summons come from relic_claim, and earned or bought pets come from item_owned.
    */
   function ownedSet(nk: nkruntime.Nakama, userId: string, materialize?: boolean): { [id: string]: boolean } {
     var have: { [id: string]: boolean } = { pet_starter: true };

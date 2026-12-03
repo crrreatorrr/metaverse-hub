@@ -3,6 +3,7 @@ import type { Sprite, Vector3 } from 'three';
 import type { Engine, EngineOptions } from './engine';
 import type { Collider } from '../collider';
 import type { PortalConfig } from '../config';
+import type { PetStoreApi } from '../v2/sprotel-store';
 
 import type { RealmId } from './realm-id';
 export { REALM_IDS, type RealmId } from './realm-id';
@@ -10,6 +11,10 @@ export interface SpawnPoint { x: number; y: number; z: number; yaw: number }
 export interface FrameState { moving: boolean; sprint: boolean; position: Vector3 }
 export interface RealmContext {
   engine: Engine;
+  /** Sprotel's shelf (pets.store, pets.buy) on the hub session. Absent in realms without a shop. */
+  petStore?: PetStoreApi;
+  /** A pet was bought at the shelf: `owned` is the account's pet list from the server. */
+  onPetBought?(id: string, owned: readonly string[]): void;
   pageFor(id: GameId): string | null;
   travel(game: { id: GameId; label: string; color: string }): void;
   releasePointer(): void;

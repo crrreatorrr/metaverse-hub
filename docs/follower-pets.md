@@ -15,15 +15,39 @@ height, follow speed, idle clip, reserved Tickets price, and unlock relic:
 
 | Pet | Unlock | Art |
 | --- | --- | --- |
-| Spark | Free starter for every account | Primitive orb |
+| Spark | Free starter for every account, and the default follower | Primitive orb |
+| Pepe Bull | Sprotel's shelf in the Bar: 10 Tickets (`pets.buy`) | Pepe Bull model |
 | Nobu | Cone's Tip (`cones_tip`) | Existing Nobu model |
 | Speed Sproto | HPOS10I Core (`hpos10i_core`) | Existing Speed Sproto model |
 
-Every non-starter choice in the panel requires its relic. Existing item grants,
-legacy pet entitlements, store contracts, Tickets and Verse are preserved. This
-change does not add economy writes or buy buttons. `pets.catalog` exposes the
-reserved price fields and `pet_buying` feature flag; absent rows default off. No
-flag rows are enabled or seeded by this change, and no purchase RPC is provided.
+Every other non-starter choice in the panel requires its relic. `pets.catalog` exposes the price
+fields and the `pet_buying` feature flag; an absent row is off.
+
+### Sprotel's shelf
+
+A catalog pet with a `ticketsPrice` above zero and no relic is sold for Tickets. Pepe Bull is the
+first, at 10 Tickets, and it is no longer a free starter: the only way to own it is to buy it.
+
+- Talk to Sprotel Bitcoin in the Bar and ask "What are you selling?". His shelf opens over the talk
+  panel, in the same card: one row per pet with its price, the account's Tickets, and a last row
+  to step back. Buying takes two presses on the row. A bought pet starts following at once.
+- `pets.store {}` (hub scope, read only) lists the shelf, whether each pet is owned, the account's
+  Tickets across all game wallets, and `buyingEnabled`.
+- `pets.buy { pet, price, key }` (hub scope) buys one. `price` is what the player saw and must
+  equal the catalog's, which is the amount debited. Tickets sit in one wallet per game, so
+  `game.buy_pet_tickets` (migration `0084_pet_ticket_store`) takes the price from the account's
+  wallets, largest balance first, under the `economy:<user>` lock, then writes the `item_owned`
+  row (`source = 'store'`) and its `item_ledger` purchase row. Each debit is a `tickets_ledger`
+  row of kind `pet_store` sharing the purchase id. No Verse moves. Answers: `insufficient_tickets`,
+  `already_owned`, `price_changed`, `unknown_item`, `store_closed`, `not_hub_session`.
+- 0084 turns `pet_buying` on. To close the shelf:
+  `UPDATE game.server_flags SET state = 'off', updated_at = now() WHERE key = 'pet_buying'`.
+  It stays closed across restarts.
+- An account that had the bull following it before this change has no claim to it now: with no
+  loadout row it follows Spark, and a stored bull loadout shows no pet until one is deployed.
+
+Tests: `server/test/pg/pet_store.test.ts` (real Postgres), `server/test/unit/follower-pets.test.ts`
+and `apps/hub/test/sprotel-store.test.ts`.
 
 On profile/equip reads, Nakama derives ownership from trusted relic/item records
 and adds the free starter, then materializes the owned ids in `pets/owned` with
