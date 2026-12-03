@@ -39,5 +39,4 @@ Claude Code, Codex, Cursor and Grok Bot all work on this repo.
 - Don't edit files that another active task is changing.
 - Before choosing a migration number, check `docs/migration-allocations.md` and open PRs; unmerged reservations also count.
 - Run the checks before opening a pull request, and report any you could not run.
-- A different agent reviews the work: `agent-task review <path>`, or `/codex:adversarial-review` in
-  Claude Code.
+- Review your own work before opening a pull request. No other agent has to review it.
