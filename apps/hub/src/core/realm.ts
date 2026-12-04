@@ -18,6 +18,8 @@ export interface RealmContext {
    * false when the answer arrived after the shelf closed.
    */
   onPetBought?(id: string, owned: readonly string[], deploy: boolean): void;
+  /** Puts a line in this player's own chat log, for news that has no panel open to say it. */
+  notice?(text: string): void;
   pageFor(id: GameId): string | null;
   travel(game: { id: GameId; label: string; color: string }): void;
   releasePointer(): void;

@@ -31,6 +31,10 @@ first, at 10 Tickets, and it is no longer a free starter: the only way to own it
 - Talk to Sprotel Bitcoin in the Bar and ask "What are you selling?". His shelf opens over the talk
   panel, in the same card: one row per pet with its price, the account's Tickets, and a last row
   to step back. Buying takes two presses on the row. A bought pet starts following at once.
+- The client waits 10 seconds for `pets.buy`. If the server finishes the purchase after that, the
+  shelf still shows it as bought. If the shelf closed before the answer came, the pet is owned but
+  not put out to follow: a line in the player's chat log, or on the shelf if it was reopened, says
+  to deploy it from the Pets menu.
 - `pets.store {}` (hub scope, read only) lists the shelf, whether each pet is owned, the account's
   Tickets across all game wallets, and `buyingEnabled`.
 - `pets.buy { pet, price, key }` (hub scope) buys one. `price` is what the player saw and must

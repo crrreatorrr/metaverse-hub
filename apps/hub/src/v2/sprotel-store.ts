@@ -38,9 +38,24 @@ export interface BuyAnswer {
   owned?: string[];
 }
 
+/** A purchase the server finished: the Tickets left and the account's pets. */
+export interface Bought {
+  ok: true;
+  tickets: number;
+  owned: readonly string[];
+}
+
 export type BuyResult =
-  | { ok: true; tickets: number; owned: readonly string[] }
-  | { ok: false; text: string };
+  | Bought
+  | {
+      ok: false;
+      text: string;
+      /**
+       * Set when the wait for the answer ran out with the request still with the server. It
+       * resolves with the purchase if the server finishes it after all, and with null if not.
+       */
+      late?: Promise<Bought | null>;
+    };
 
 /** What the plaza gives the shelf: both calls use the hub session. */
 export interface PetStoreApi {
@@ -124,6 +139,11 @@ export function boughtLine(item: StoreItem): string {
   return `${item.name} is yours. It is following you now.`;
 }
 
+/** A purchase that finished after the shelf closed: the pet is owned but was not put out to follow. */
+export function landedLine(item: StoreItem): string {
+  return `${item.name} is yours. Deploy it from the Pets menu.`;
+}
+
 /** Sentence for a refused purchase. `code` is the server's error code. */
 export function buyErrorText(code: string): string {
   switch (code) {
@@ -187,6 +207,8 @@ export interface SprotelStoreOptions {
    * over whatever the player chose since.
    */
   onBought?: (id: string, owned: readonly string[], present: boolean) => void;
+  /** Says a line outside the shelf: a purchase finished while it was closed. */
+  announce?: (text: string) => void;
   /** Folder of the UI icons, with its trailing slash (the plaza passes `<base>world/ui/`). */
   icons: string;
 }
@@ -224,8 +246,8 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
    * started: an answer from before a purchase never paints over what the purchase did.
    */
   let reads = 0;
-  /** The line on screen. */
-  let said = '';
+  /** Pets whose purchase this shelf has already reported, so a late answer does not report it twice. */
+  const settled = new Set<string>();
 
   const root = document.createElement('div');
   root.className = 'sprotel-store';
@@ -304,14 +326,15 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
   }
 
   function say(text: string): void {
-    said = text;
     line.textContent = text;
   }
 
   function choose(index: number): void {
-    if (pending) return;
     const code = index === state.index ? 'Enter' : `Digit${index + 1}`;
-    apply(storeKey({ open: true, index: state.index }, code, store, armed), true);
+    const step = storeKey({ open: true, index: state.index }, code, store, armed);
+    // A purchase in flight finishes before anything else is chosen. Stepping back is still allowed.
+    if (pending && step.action !== 'close') return;
+    apply(step, true);
   }
 
   /** `pointer`: the step came from a click or tap on a row, not from a key. */
@@ -357,7 +380,6 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
    * buys at a price the line did not name.
    */
   function adopt(fresh: StoreState): void {
-    const browsing = said === browseLine(store);
     const held = store.items[state.index];
     const was = armed >= 0 ? store.items[armed] : undefined;
     const row = held ? fresh.items.findIndex((item) => item.id === held.id) : -1;
@@ -371,7 +393,7 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
     else if (was) {
       armed = -1;
       say(browseLine(fresh));
-    } else if (browsing) say(browseLine(fresh));
+    }
   }
 
   async function buy(item: StoreItem): Promise<void> {
@@ -388,22 +410,49 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
       result = { ok: false, text: STORE_BUY_FAILED };
     }
     pending = null;
+    land(item, at, result);
+    if (result.ok || !result.late) return;
+    // The wait ran out, but the request is still with the server. If it buys the pet after all,
+    // that is reported like an answer in time, unless a retry has reported it by then. A retry
+    // still out is left to report it: its own answer, or the read after it, comes later than this.
+    const late = await result.late.catch(() => null);
+    if (late && pending !== item.id && !settled.has(item.id)) land(item, at, late);
+  }
+
+  /**
+   * Acts on the answer to a purchase sent during visit `at`. The answer can come long after: the
+   * shelf may have closed, or closed and reopened, since.
+   */
+  function land(item: StoreItem, at: number, result: BuyResult): void {
+    if (result.ok) settled.add(item.id);
     if (at !== visit) {
-      // The shelf closed while the request was out. The purchase still counts.
+      // The shelf closed while the request was out. The purchase still counts, but the pet is not
+      // put out to follow over whatever the player chose since.
       if (result.ok) options.onBought?.(item.id, result.owned, false);
-      // Reopened since: what it shows may be from before the answer, so read it again.
-      if (state.open) {
-        paint();
-        void load();
+      if (!state.open) {
+        if (result.ok) options.announce?.(landedLine(item));
+        return;
       }
+      // Reopened since: what it shows may be from before the answer, so read it again, then say
+      // what became of the purchase.
+      paint();
+      void load((fresh) => {
+        const now = fresh?.items.find((row) => row.id === item.id);
+        if (result.ok) {
+          // With no fresh read to show it, the purchase is marked on what is on screen.
+          if (!fresh) own(item, result.tickets);
+          say(landedLine(item));
+        } else if (now?.owned) say(ownedLine(now));
+        // A first press made since keeps its question on the line.
+        else if (fresh && armed < 0) say(result.text);
+      });
       return;
     }
     if (result.ok) {
-      store = {
-        ...store,
-        tickets: result.tickets,
-        items: store.items.map((row) => (row.id === item.id ? { ...row, owned: true } : row)),
-      };
+      // A read still out is from before the purchase finished: its answer is not shown.
+      reads += 1;
+      armed = -1;
+      own(item, result.tickets);
       say(boughtLine(item));
       paint();
       options.onBought?.(item.id, result.owned, true);
@@ -412,23 +461,31 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
     say(result.text);
     paint();
     // A refusal usually means the shelf or the wallet changed: show what the server has now.
-    await read((fresh) => {
-      if (!fresh) return;
-      adopt(fresh);
+    void load((fresh) => {
       // The answer was lost but the purchase went through: say so instead of the refusal.
-      const now = fresh.items.find((row) => row.id === item.id);
+      const now = fresh?.items.find((row) => row.id === item.id);
       if (now?.owned) say(ownedLine(now));
-      paint();
     });
   }
 
-  /** The visit's first read sets the panel up; a later one updates it in place. */
-  function load(): Promise<void> {
+  /** Marks a bought pet on the shelf as it stands, with the Tickets the server says are left. */
+  function own(item: StoreItem, tickets: number): void {
+    store = {
+      ...store,
+      tickets,
+      items: store.items.map((row) => (row.id === item.id ? { ...row, owned: true } : row)),
+    };
+  }
+
+  /**
+   * The visit's first read sets the panel up; a later one updates it in place. `after` runs once
+   * the read is on screen and before it is painted, with null for a read that got no answer.
+   */
+  function load(after?: (fresh: StoreState | null) => void): Promise<void> {
     return read((fresh) => {
-      // A failed re-read keeps what is on screen.
-      if (shown && !fresh) return;
       if (fresh && loaded) adopt(fresh);
-      else {
+      // A failed re-read keeps what is on screen.
+      else if (!shown || fresh) {
         loaded = fresh !== null;
         store = fresh ?? EMPTY;
         state = { open: true, index: 0 };
@@ -436,6 +493,7 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
         say(fresh ? browseLine(fresh) : STORE_OFFLINE);
       }
       shown = true;
+      after?.(fresh);
       paint();
     });
   }
@@ -478,9 +536,10 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
       if (event.ctrlKey || event.metaKey || event.altKey || /^F\d{1,2}$/.test(event.code)) return false;
       if (event.repeat) return true;
       event.preventDefault();
-      // A purchase in flight finishes before anything else is chosen. Esc still steps back.
-      if (pending && event.code !== 'Escape' && event.code !== 'KeyQ') return true;
-      apply(storeKey(state, event.code, store, armed));
+      const step = storeKey(state, event.code, store, armed);
+      // A purchase in flight finishes before anything else is chosen. Esc, Q and the last row still step back.
+      if (pending && step.action !== 'close') return true;
+      apply(step);
       return true;
     },
   };

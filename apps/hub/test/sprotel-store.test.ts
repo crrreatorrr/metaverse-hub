@@ -9,17 +9,21 @@ import {
   STORE_EMPTY,
   STORE_OFFLINE,
   STORE_OPEN_LINE,
+  boughtLine,
   browseLine,
   buyErrorText,
   confirmLine,
   createSprotelStore,
   itemStatus,
+  landedLine,
+  ownedLine,
   priceLabel,
   shortLine,
   storeFromAnswer,
   storeHelp,
   storeKey,
   ticketsText,
+  type Bought,
   type BuyResult,
   type StoreState,
 } from '../src/v2/sprotel-store';
@@ -151,6 +155,8 @@ function panel() {
   /** What each purchase asked for. */
   const asked: [string, number][] = [];
   const bought: [string, boolean][] = [];
+  /** Lines said outside the shelf. */
+  const announced: string[] = [];
   const host = new FakeElement();
   const store = createSprotelStore({
     api: {
@@ -159,12 +165,13 @@ function panel() {
     },
     onClose: () => {},
     onBought: (id, _owned, present) => bought.push([id, present]),
+    announce: (text) => announced.push(text),
     icons: 'ui/',
   }, host as unknown as HTMLElement);
   const card = (host.children[0] as FakeElement).children[0] as FakeElement;
   const [head, line, list] = card.children as FakeElement[];
   return {
-    store, loads, buys, loadFails, buyFails, asked, bought,
+    store, loads, buys, loadFails, buyFails, asked, bought, announced,
     key: (code: string) => store.handleKey({ code, preventDefault() {} } as unknown as KeyboardEvent),
     line: () => line!.textContent,
     purse: () => (head!.children[1] as FakeElement).textContent,
@@ -175,7 +182,7 @@ function panel() {
   };
 }
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-const paid: BuyResult = { ok: true, tickets: 3, owned: ['pet_pepe_bull', 'pet_starter'] };
+const paid: Bought = { ok: true, tickets: 3, owned: ['pet_pepe_bull', 'pet_starter'] };
 const ownedShelf = shelf(3, { items: [{ ...bull, owned: true }] });
 
 // Moving the highlight takes back the first press, and the line stops asking for the second.
@@ -279,6 +286,18 @@ const ownedShelf = shelf(3, { items: [{ ...bull, owned: true }] });
   await settle();
   assert.deepEqual(p.bought, [['pet_pepe_bull', false]]);
   assert.equal(p.loads.length, 1, 'a closed shelf reads nothing');
+  assert.deepEqual(p.announced, [landedLine(bull)], 'with no shelf to say it, the news goes to the chat log');
+  // A refusal for a shelf that has closed is not news.
+  const q = panel();
+  q.store.show();
+  q.loads[0]!(shelf(13));
+  await settle();
+  q.key('Enter');
+  q.key('Enter');
+  q.key('Escape');
+  q.buys[0]!({ ok: false, text: buyErrorText('rate_limited') });
+  await settle();
+  assert.deepEqual([q.bought, q.announced, q.loads.length], [[], [], 1]);
 }
 
 // Closed and reopened while the purchase was out: the reopened shelf is read again once it lands,
@@ -301,7 +320,8 @@ const ownedShelf = shelf(3, { items: [{ ...bull, owned: true }] });
   await settle();
   p.loads[1]!(shelf(13));
   await settle();
-  assert.deepEqual([p.purse(), p.rows()[0], p.line()], ['3 Tickets', '1  Pepe BullOwned', STORE_BROWSE]);
+  assert.deepEqual([p.purse(), p.rows()[0], p.line()], ['3 Tickets', '1  Pepe BullOwned', landedLine(bull)], 'the reopened shelf says the purchase landed');
+  assert.deepEqual(p.announced, [], 'said on the shelf, so not in the chat log too');
 }
 
 // The same, with a request still out while the reopened shelf is on screen: nothing more is sent
@@ -354,7 +374,23 @@ const ownedShelf = shelf(3, { items: [{ ...bull, owned: true }] });
   assert.equal(p.loads.length, 3);
   p.loads[2]!(ownedShelf);
   await settle();
-  assert.deepEqual([p.purse(), p.rows()[0]], ['3 Tickets', '1  Pepe BullOwned']);
+  assert.deepEqual([p.purse(), p.rows()[0], p.line()], ['3 Tickets', '1  Pepe BullOwned', ownedLine(bull)]);
+  // The earlier request was refused and the pet is still for sale: the reopened shelf says why.
+  const r = panel();
+  r.store.show();
+  r.loads[0]!(shelf(13));
+  await settle();
+  r.key('Enter');
+  r.key('Enter');
+  r.key('Escape');
+  r.store.show();
+  r.loads[1]!(shelf(13));
+  await settle();
+  r.buys[0]!({ ok: false, text: buyErrorText('rate_limited') });
+  await settle();
+  r.loads[2]!(shelf(13));
+  await settle();
+  assert.deepEqual([r.rows()[0], r.line()], ['1  Pepe Bull10 Tickets', buyErrorText('rate_limited')]);
   // A re-read that fails keeps what is on screen.
   const q = panel();
   q.store.show();
@@ -565,7 +601,7 @@ const ownedShelf = shelf(3, { items: [{ ...bull, owned: true }] });
   assert.equal(r.buys.length, 1, 'that press only arms the pet now on the row');
 }
 
-// Reopened while buying, and the re-read finds the shelf emptied: the line says so.
+// Reopened while buying, and the re-read finds the shelf emptied: the refusal is said over it.
 {
   const p = panel();
   p.store.show();
@@ -582,7 +618,354 @@ const ownedShelf = shelf(3, { items: [{ ...bull, owned: true }] });
   await settle();
   p.loads[2]!(shelf(13, { items: [] }));
   await settle();
-  assert.deepEqual([p.rows(), p.line()], [["1  That's all."], STORE_EMPTY]);
+  assert.deepEqual([p.rows(), p.line()], [["1  That's all."], 'x']);
+}
+
+// While a purchase is out nothing else is chosen, but the last row still steps back like Esc.
+{
+  const p = panel();
+  p.store.show();
+  p.loads[0]!(shelf(13));
+  await settle();
+  p.key('Enter');
+  p.key('Enter');
+  p.key('ArrowDown');
+  assert.equal(p.at(), 0, 'the highlight stays put');
+  p.row(1).click();
+  assert.equal(p.store.open, false, 'a click on the last row steps back');
+  p.store.show();
+  p.loads[1]!(shelf(13));
+  await settle();
+  assert.match(p.rows()[0]!, /Buying…/);
+  p.key('Digit2');
+  assert.equal(p.store.open, false, 'so does its number');
+  // On a reopened shelf that is still loading, the only row is the way back.
+  p.store.show();
+  assert.deepEqual(p.rows(), ["1  That's all."]);
+  p.key('Enter');
+  assert.equal(p.store.open, false);
+  assert.equal(p.buys.length, 1);
+}
+
+// The wait for the answer ran out, the refresh still shows the pet for sale, and then the server
+// finishes the purchase after all: the shelf shows it, as if the answer had come in time.
+const silent = 'The hub server is not answering. Try again in a moment.';
+const lateAnswer = () => {
+  let land!: (value: Bought | null) => void;
+  let fail!: () => void;
+  const late = new Promise<Bought | null>((resolve, reject) => { land = resolve; fail = () => reject(new Error('late broke')); });
+  return { late, land, fail };
+};
+{
+  const p = panel();
+  const slow = lateAnswer();
+  p.store.show();
+  p.loads[0]!(shelf(13));
+  await settle();
+  p.key('Enter');
+  p.key('Enter');
+  p.buys[0]!({ ok: false, text: silent, late: slow.late });
+  await settle();
+  p.loads[1]!(shelf(13));
+  await settle();
+  assert.deepEqual([p.purse(), p.rows()[0], p.line()], ['13 Tickets', '1  Pepe Bull10 Tickets', silent]);
+  p.key('Enter');
+  assert.match(p.rows()[0]!, /Confirm/, 'a first press made in the meantime');
+  slow.land(paid);
+  await settle();
+  assert.deepEqual([p.purse(), p.rows()[0], p.line(), p.bought], ['3 Tickets', '1  Pepe BullOwned', boughtLine(bull), [['pet_pepe_bull', true]]]);
+  p.key('ArrowDown');
+  assert.equal(p.line(), boughtLine(bull), 'that first press is gone with the purchase: moving on has nothing to take back');
+  p.key('ArrowUp');
+  p.key('Enter');
+  assert.equal(p.buys.length, 1);
+  // The late answer beats the refresh: the refresh is from before it and is dropped.
+  const q = panel();
+  const slower = lateAnswer();
+  q.store.show();
+  q.loads[0]!(shelf(13));
+  await settle();
+  q.key('Enter');
+  q.key('Enter');
+  q.buys[0]!({ ok: false, text: silent, late: slower.late });
+  await settle();
+  slower.land(paid);
+  await settle();
+  q.loads[1]!(shelf(13));
+  await settle();
+  assert.deepEqual([q.purse(), q.rows()[0], q.line()], ['3 Tickets', '1  Pepe BullOwned', boughtLine(bull)]);
+}
+
+// A retry takes over from the late answer: the purchase is reported once, by the retry.
+{
+  const p = panel();
+  const slow = lateAnswer();
+  p.store.show();
+  p.loads[0]!(shelf(13));
+  await settle();
+  p.key('Enter');
+  p.key('Enter');
+  p.buys[0]!({ ok: false, text: silent, late: slow.late });
+  await settle();
+  p.key('Enter');
+  p.key('Enter');
+  assert.equal(p.buys.length, 2);
+  slow.land(paid);
+  await settle();
+  assert.deepEqual([p.bought, p.rows()[0]], [[], '1  Pepe BullBuying…'], 'the retry is the one being waited on');
+  p.buys[1]!(paid);
+  await settle();
+  assert.deepEqual([p.bought, p.rows()[0], p.line()], [[['pet_pepe_bull', true]], '1  Pepe BullOwned', boughtLine(bull)]);
+}
+
+// The refresh already showed the pet owned, and then the late answer comes: the purchase is
+// reported as it would have been in time, whichever of the two the server answers first.
+{
+  const p = panel();
+  const slow = lateAnswer();
+  p.store.show();
+  p.loads[0]!(shelf(13));
+  await settle();
+  p.key('Enter');
+  p.key('Enter');
+  p.buys[0]!({ ok: false, text: silent, late: slow.late });
+  await settle();
+  p.loads[1]!(ownedShelf);
+  await settle();
+  assert.equal(p.line(), ownedLine(bull));
+  slow.land(paid);
+  await settle();
+  assert.deepEqual([p.line(), p.bought, p.announced], [boughtLine(bull), [['pet_pepe_bull', true]], []]);
+}
+
+// The late answer finds the shelf closed, or closed and reopened: the pet is owned, not put out
+// to follow, and the player is told where it is.
+{
+  const p = panel();
+  const slow = lateAnswer();
+  p.store.show();
+  p.loads[0]!(shelf(13));
+  await settle();
+  p.key('Enter');
+  p.key('Enter');
+  p.buys[0]!({ ok: false, text: silent, late: slow.late });
+  await settle();
+  p.key('Escape');
+  slow.land(paid);
+  await settle();
+  assert.deepEqual([p.bought, p.announced], [[['pet_pepe_bull', false]], [landedLine(bull)]]);
+  const q = panel();
+  const slower = lateAnswer();
+  q.store.show();
+  q.loads[0]!(shelf(13));
+  await settle();
+  q.key('Enter');
+  q.key('Enter');
+  q.buys[0]!({ ok: false, text: silent, late: slower.late });
+  await settle();
+  q.key('Escape');
+  q.store.show();
+  q.loads[2]!(shelf(13));
+  await settle();
+  slower.land(paid);
+  await settle();
+  assert.equal(q.loads.length, 4, 'the reopened shelf is read again');
+  q.loads[3]!(ownedShelf);
+  await settle();
+  assert.deepEqual([q.purse(), q.rows()[0], q.line(), q.bought, q.announced], ['3 Tickets', '1  Pepe BullOwned', landedLine(bull), [['pet_pepe_bull', false]], []]);
+}
+
+// A late answer that never comes, or breaks, changes nothing.
+{
+  for (const end of ['null', 'break'] as const) {
+    const p = panel();
+    const slow = lateAnswer();
+    p.store.show();
+    p.loads[0]!(shelf(13));
+    await settle();
+    p.key('Enter');
+    p.key('Enter');
+    p.buys[0]!({ ok: false, text: silent, late: slow.late });
+    await settle();
+    p.loads[1]!(shelf(13));
+    await settle();
+    if (end === 'null') slow.land(null);
+    else slow.fail();
+    await settle();
+    assert.deepEqual([p.purse(), p.rows()[0], p.line(), p.bought], ['13 Tickets', '1  Pepe Bull10 Tickets', silent, []]);
+  }
+}
+
+// A refusal for a request from an earlier visit, with a first press made on the reopened shelf
+// before its refresh answers: the line keeps asking for the second press.
+{
+  const p = panel();
+  p.store.show();
+  p.loads[0]!(shelf(13));
+  await settle();
+  p.key('Enter');
+  p.key('Enter');
+  p.key('Escape');
+  p.store.show();
+  p.loads[1]!(shelf(13));
+  await settle();
+  p.buys[0]!({ ok: false, text: buyErrorText('rate_limited') });
+  await settle();
+  p.key('Enter');
+  assert.equal(p.line(), confirmLine(bull));
+  p.loads[2]!(shelf(13));
+  await settle();
+  assert.deepEqual([p.rows()[0], p.line()], ['1  Pepe BullConfirm · 10 Tickets', confirmLine(bull)]);
+}
+
+// Two pets on the shelf: buying the second does not drop a late answer for the first.
+{
+  const cat = { id: 'pet_cat', name: 'Cat', price: 2, owned: false };
+  const both = (tickets: number): StoreState => ({ items: [bull, cat], tickets, buyingEnabled: true });
+  const p = panel();
+  const slow = lateAnswer();
+  p.store.show();
+  p.loads[0]!(both(13));
+  await settle();
+  p.key('Enter');
+  p.key('Enter');
+  p.buys[0]!({ ok: false, text: silent, late: slow.late });
+  await settle();
+  p.loads[1]!(both(13));
+  await settle();
+  p.key('ArrowDown');
+  p.key('Enter');
+  p.key('Enter');
+  assert.deepEqual(p.asked, [['pet_pepe_bull', 10], ['pet_cat', 2]]);
+  slow.land(paid);
+  await settle();
+  assert.deepEqual([p.rows()[0], p.rows()[1], p.bought], ['1  Pepe BullOwned', '2  CatBuying…', [['pet_pepe_bull', true]]]);
+  p.buys[1]!({ ok: true, tickets: 1, owned: ['pet_pepe_bull', 'pet_cat'] });
+  await settle();
+  assert.deepEqual([p.purse(), p.rows()[1], p.bought], ['1 Ticket', '2  CatOwned', [['pet_pepe_bull', true], ['pet_cat', true]]]);
+}
+
+// The retry answered first and bought the pet: the late answer to the first try adds nothing.
+{
+  const p = panel();
+  const slow = lateAnswer();
+  p.store.show();
+  p.loads[0]!(shelf(13));
+  await settle();
+  p.key('Enter');
+  p.key('Enter');
+  p.buys[0]!({ ok: false, text: silent, late: slow.late });
+  await settle();
+  p.key('Enter');
+  p.key('Enter');
+  p.buys[1]!(paid);
+  await settle();
+  slow.land(paid);
+  await settle();
+  assert.deepEqual([p.bought, p.line(), p.announced], [[['pet_pepe_bull', true]], boughtLine(bull), []]);
+}
+
+// The retry failed too, and the refresh after it was from before the server finished: the late
+// answer to the first try is still shown.
+{
+  const p = panel();
+  const slow = lateAnswer();
+  p.store.show();
+  p.loads[0]!(shelf(13));
+  await settle();
+  p.key('Enter');
+  p.key('Enter');
+  p.buys[0]!({ ok: false, text: silent, late: slow.late });
+  await settle();
+  p.key('Enter');
+  p.key('Enter');
+  p.buys[1]!({ ok: false, text: silent });
+  await settle();
+  assert.equal(p.loads.length, 3);
+  p.loads[2]!(shelf(13));
+  await settle();
+  assert.deepEqual([p.rows()[0], p.line()], ['1  Pepe Bull10 Tickets', silent]);
+  slow.land(paid);
+  await settle();
+  assert.deepEqual([p.purse(), p.rows()[0], p.line(), p.bought], ['3 Tickets', '1  Pepe BullOwned', boughtLine(bull), [['pet_pepe_bull', true]]]);
+}
+
+// Reopened while the request was out, the wait ran out, and the refresh showed the pet owned:
+// the late answer still reports the purchase, as it does when it comes before the refresh.
+{
+  const p = panel();
+  const slow = lateAnswer();
+  p.store.show();
+  p.loads[0]!(shelf(13));
+  await settle();
+  p.key('Enter');
+  p.key('Enter');
+  p.key('Escape');
+  p.store.show();
+  p.loads[1]!(shelf(13));
+  await settle();
+  p.buys[0]!({ ok: false, text: silent, late: slow.late });
+  await settle();
+  p.loads[2]!(ownedShelf);
+  await settle();
+  assert.equal(p.line(), ownedLine(bull));
+  slow.land(paid);
+  await settle();
+  assert.equal(p.loads.length, 4);
+  p.loads[3]!(ownedShelf);
+  await settle();
+  assert.deepEqual([p.bought, p.line(), p.announced], [[['pet_pepe_bull', false]], landedLine(bull), []]);
+}
+
+// A purchase lands on a reopened shelf and the read after it gets no answer: the shelf still
+// says so, and marks the pet on what it was showing.
+{
+  const p = panel();
+  p.store.show();
+  p.loads[0]!(shelf(13));
+  await settle();
+  p.key('Enter');
+  p.key('Enter');
+  p.key('Escape');
+  p.store.show();
+  p.loads[1]!(shelf(13));
+  await settle();
+  p.buys[0]!(paid);
+  await settle();
+  p.loads[2]!(null);
+  await settle();
+  assert.deepEqual([p.purse(), p.rows()[0], p.line()], ['3 Tickets', '1  Pepe BullOwned', landedLine(bull)]);
+  // The reopened shelf had not shown anything yet: it has no rows to mark, but says the news.
+  const q = panel();
+  q.store.show();
+  q.loads[0]!(shelf(13));
+  await settle();
+  q.key('Enter');
+  q.key('Enter');
+  q.key('Escape');
+  q.store.show();
+  q.buys[0]!(paid);
+  await settle();
+  q.loads[1]!(shelf(13));
+  q.loadFails[2]!();
+  await settle();
+  assert.deepEqual([q.purse(), q.rows(), q.line()], ['', ["1  That's all."], landedLine(bull)]);
+  // A refusal with no read after it leaves the reopened shelf as it was.
+  const r = panel();
+  r.store.show();
+  r.loads[0]!(shelf(13));
+  await settle();
+  r.key('Enter');
+  r.key('Enter');
+  r.key('Escape');
+  r.store.show();
+  r.loads[1]!(shelf(13));
+  await settle();
+  r.buys[0]!({ ok: false, text: buyErrorText('rate_limited') });
+  await settle();
+  r.loads[2]!(null);
+  await settle();
+  assert.deepEqual([r.rows()[0], r.line()], ['1  Pepe Bull10 Tickets', STORE_BROWSE]);
 }
 
 console.log('sprotel-store ok');
