@@ -34,7 +34,7 @@ import { createPlanarSpeed } from './planar-speed';
 import { createFallGuard } from './fall-guard';
 import { DEFAULT_PET_ID, EQUIPPABLE_PET_IDS } from '../v2/pets';
 import { GAME_URLS, gameUrl, type GameUrlContext } from '../games';
-import { buyErrorText, storeFromAnswer, type BuyAnswer, type BuyResult, type StoreAnswer, type StoreState } from '../v2/sprotel-store';
+import { buyErrorText, storeFromAnswer, type Bought, type BuyAnswer, type BuyResult, type StoreAnswer, type StoreState } from '../v2/sprotel-store';
 import { createExchangeKeys, exchangeErrorText, serverAnswered, settleWhenAnswered, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletState } from '../wallet';
 import { portalPosition } from '../layout';
 import { STAND_Y, createPlayerController, type MoveInput } from '../physics';
@@ -55,7 +55,7 @@ import { ONBOARDING_SEEN_KEY, onboardingFinished, onboardingStep, type Onboardin
 import { TRIP_KEY, encodeTrip, parseTrip, tripLines, tripSummary } from '../guide/trip';
 import { parseReturnGame } from '../travel';
 import { canEmote, emoteForKey, emoteLine, type EmoteId } from '../emotes';
-import { LAUNCH_TIMEOUT_MS, OFFLINE_STATUS_TEXT, SERVER_SILENT_TEXT, SESSION_RETRY_MS, launchErrorText, restoreErrorText, withTimeout } from './launch-errors';
+import { LAUNCH_TIMEOUT_MS, LaunchTimeoutError, OFFLINE_STATUS_TEXT, SERVER_SILENT_TEXT, SESSION_RETRY_MS, launchErrorText, restoreErrorText, withTimeout } from './launch-errors';
 import type { RealmDefinition, RealmContent } from './realm';
 
 /** loadout.set_hub reply (server/modules/src/pets.ts `ack`). */
@@ -160,6 +160,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       showOwnedPets(owned);
       if (deploy) deployPet(id);
     },
+    notice: (text) => chat.system(text),
   });
   const world = Object.defineProperties(Object.create(engine), Object.getOwnPropertyDescriptors(content)) as typeof engine & RealmContent;
   const PORTALS = content.portals ?? [];
@@ -570,6 +571,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     const slot = `${id}:${price}`;
     const key = petBuyKeys.get(slot) ?? crypto.randomUUID();
     petBuyKeys.set(slot, key);
+    let bought: Promise<Bought> | undefined;
     try {
       const session = await sessionPromise;
       const request = session.client.rpc<BuyAnswer>('pets.buy', { pet: id, price, key }, { token: await plazaToken(session) });
@@ -578,15 +580,17 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         () => petBuyKeys.delete(slot),
         (error: unknown) => { if (serverAnswered(error)) petBuyKeys.delete(slot); },
       );
-      const answer = await withTimeout(request, LAUNCH_TIMEOUT_MS);
-      return {
+      bought = request.then((answer): Bought => ({
         ok: true,
         tickets: typeof answer.tickets === 'number' ? Math.max(0, Math.floor(answer.tickets)) : 0,
         owned: Array.isArray(answer.owned) ? answer.owned.filter((pet): pet is string => typeof pet === 'string') : [id],
-      };
+      }));
+      return await withTimeout(bought, LAUNCH_TIMEOUT_MS);
     } catch (error) {
       if (error instanceof HubSdkError && serverAnswered(error)) return { ok: false, text: buyErrorText(error.code) };
       console.warn('[store] purchase did not finish', error);
+      // The wait ran out with the request still with the server: the shelf is told if it lands after all.
+      if (bought && error instanceof LaunchTimeoutError) return { ok: false, text: SERVER_SILENT_TEXT, late: bought.catch(() => null) };
       return { ok: false, text: SERVER_SILENT_TEXT };
     }
   }
