@@ -16,6 +16,7 @@ const CoopRewards = mod.global.CoopRewards as {
   FINGERPRINT_0071: string;
   FINGERPRINT_0072: string;
   FINGERPRINT_0073: string;
+  FINGERPRINT_0075: string;
   BOSSES: string[];
 };
 const CoopProto = mod.global.CoopProto as { FINGERPRINT: string };
@@ -23,6 +24,7 @@ const NEW = CoopRewards.FINGERPRINT;
 const OLD = CoopRewards.FINGERPRINT_0041;
 const MECHA = CoopRewards.FINGERPRINT_0072;
 const TRANSFORM = CoopRewards.FINGERPRINT_0073;
+const WIRE = CoopRewards.FINGERPRINT_0075;
 const pin = JSON.parse(readFileSync(fileURLToPath(new URL('../../modules/vendor/coop-sim.pin.json', import.meta.url)), 'utf8')) as { contentSha256: string };
 assert.equal(NEW, CoopProto.FINGERPRINT);
 assert.equal(NEW, pin.contentSha256);
@@ -174,6 +176,25 @@ assert.equal(stored(transformUser, B1)?.fingerprint, TRANSFORM);
 assert.equal(tickets(pg, transformUser, GAME), 20);
 const afterWire = settle(transformUser, transformSession, B2, 'room-wire', 'enc-wire', NEW);
 assert.deepEqual([afterWire.paid, afterWire.tickets, afterWire.fingerprint], [true, 20, NEW]);
+
+// Upgrade the live wire-era function, then replay the same settlement under the roster pin.
+pg.run(`DO $previous$ DECLARE src text; BEGIN
+  src := pg_get_functiondef('game.settle_coop_clear(uuid,uuid,text,text,text,date,bigint,bigint,smallint,text,integer,integer,text,text,text)'::regprocedure);
+  src := replace(src, '  -- Historic Coop fingerprint 0075: ' || quote_literal('${WIRE}') || chr(10), '');
+  EXECUTE replace(src, quote_literal('${NEW}'), quote_literal('${WIRE}'));
+END $previous$`);
+const wireUser = addUser(pg, 'coop_wire_veteran');
+const wireSession = openGameSession(pg, wireUser, GAME);
+const wireReceipt = settle(wireUser, wireSession, B1, 'wire1', 'enc1', WIRE);
+assert.equal(wireReceipt.paid, true);
+pg.run("DELETE FROM game.schema_migrations WHERE id = '0086_coop_roster_fingerprint'");
+assert.deepEqual(pg.reload().logger.lines.filter(line => line.level === 'error'), []);
+assert.equal(functionBody(), bodyBefore);
+assert.deepEqual(settle(wireUser, wireSession, B1, 'wire1', 'enc1', NEW), wireReceipt);
+assert.equal(stored(wireUser, B1)?.fingerprint, WIRE);
+assert.equal(settle(wireUser, wireSession, B2, 'wire2', 'enc2', WIRE).reason, 'bad_version');
+assert.equal(settle(wireUser, wireSession, B2, 'wire3', 'enc3', NEW).paid, true);
+assert.equal(tickets(pg, wireUser, GAME), 40);
 
 pg.audit();
 console.log('pg coop settle fingerprint ok');

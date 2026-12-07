@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { loadModule, presence, type LoadedModule, type MatchDriver, type Presence } from '../unit/harness';
 
-const FP = '3fddedd1b65c0e2d71600e54822e0db5c66b45ac765535b7d0e88c2cf262e97b';
+const FP = '3699a75333ca158af854c9b68ab2ed8817823958833a24642ff3440a05fe08b5';
 const PROTO = 1;
 const USERS = [0, 1, 2, 3].map((n) => `00000000-0000-4000-8000-00000000001${n}`);
 const OP = { HELLO: 1, WELCOME: 2, READY: 3, START: 4, INPUT: 10, SNAPSHOT: 11, REJECT: 13, RESUME: 14 };

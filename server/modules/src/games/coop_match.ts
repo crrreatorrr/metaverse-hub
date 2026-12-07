@@ -860,11 +860,10 @@ namespace CoopMatch {
       reject(d, presence, cpuLoadouts.reason);
       return;
     }
-    if (msg["fighter"] !== undefined) {
-      if (CoopProto.fighterIndex(String(msg["fighter"])) < 0) {
-        reject(d, presence, "fighter");
-        return;
-      }
+    if ((msg["fighter"] !== undefined && CoopProto.fighterIndex(String(msg["fighter"])) < 0) ||
+        !CoopProto.validLoadoutFighters(loadouts.picks) || !CoopProto.validLoadoutFighters(cpuLoadouts.picks)) {
+      reject(d, presence, "fighter");
+      return;
     }
     if (msg["weapon"] !== undefined) {
       if (CoopProto.weaponIndex(String(msg["weapon"])) < 0) {
