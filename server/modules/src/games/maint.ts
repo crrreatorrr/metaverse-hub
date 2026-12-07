@@ -1,5 +1,5 @@
 // Drain RPCs for deploy-server.sh. The http key calls them (no user id).
-// maint.begin refuses new duel, arena, coop, Shooter and Racer matches until maint.end
+// maint.begin refuses new duel, arena, coop and Racer matches until maint.end
 // or the deadline. Matches that already exist keep running. coop.resume stays open.
 // The plaza and People's Bitcoin worlds are not hard matches.
 
@@ -71,14 +71,13 @@ namespace Maint {
     return JSON.stringify({ ok: true });
   }
 
-  type Kind = "duel" | "arena" | "coop" | "shooter" | "racer";
+  type Kind = "duel" | "arena" | "coop" | "racer";
 
   // The kind of a listed match, read from its label. Nakama 3.41 gives a module a match's id,
   // size and label and nothing else: no handler name. "" is a match the drain does not wait
-  // for (the plaza, People's Bitcoin worlds, arcade coop). null is the wager sweep, which is
-  // the server's own timer and not a match anybody plays.
+  // for (the plaza, People's Bitcoin worlds, arcade coop).
   // A duel's label has a game and no kind (sproto_duel.ts matchInit), so it is told by the game.
-  function kindOf(label: string): Kind | "" | null {
+  function kindOf(label: string): Kind | "" {
     var parsed: { kind?: unknown; game?: unknown } | null = null;
     try {
       parsed = JSON.parse(label) as { kind?: unknown; game?: unknown } | null;
@@ -89,9 +88,7 @@ namespace Maint {
     var kind = typeof parsed.kind === "string" ? parsed.kind : "";
     if (kind === SprotoArena.KIND) return "arena";
     if (kind === CoopProto.KIND) return "coop";
-    if (kind === ShooterProto.KIND) return "shooter";
     if (kind === RacerProto.KIND) return "racer";
-    if (kind === ShooterWagers.SWEEP_MATCH) return null;
     if (!kind && parsed.game === SprotoDuel.GAME_ID) return "duel";
     return "";
   }
@@ -99,7 +96,7 @@ namespace Maint {
   export function live(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama, _payload: string): string {
     var denied = serverOnly(ctx);
     if (denied) return denied;
-    var kinds = { duel: 0, arena: 0, coop: 0, shooter: 0, racer: 0 };
+    var kinds = { duel: 0, arena: 0, coop: 0, racer: 0 };
     var hard = 0;
     var soft = 0;
     var listed = nk.matchList(1000, true, null, null, null, null) || [];
@@ -110,7 +107,7 @@ namespace Maint {
       if (kind) {
         kinds[kind] += 1;
         hard += 1;
-      } else if (kind === "") {
+      } else {
         soft += 1;
       }
     }

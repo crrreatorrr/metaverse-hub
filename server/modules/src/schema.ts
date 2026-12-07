@@ -3893,11 +3893,11 @@ namespace HubSchema {
   // 0043_hpos10i_core_live (after the game files' 0039-0041 and 0042_server_flags).
   // 0036 is reserved for NOBU treats and is not registered here. 0031 and 0032 keep those ids.
   // 0038 stays unregistered: an unmerged shooter patch proposed it, and this phase does not take it.
-  // 0039_sproto_shooter_coop is registered from src/games/sproto_shooter.ts. It widens game_session
+  // 0039_sproto_shooter_coop is registered from src/games/shooter_applied_migrations.ts, like every
+  // applied Sproto Shooter migration below that names no other file. It widens game_session
   // and auth_ticket only, and the new checks still list vcoin.
-  // 0040_shooter_boss_receipt is registered from src/games/shooter_rewards.ts. It adds the
-  // shooter run, digest, and receipt tables and the internal settle function. It does not
-  // add a client event_rule. 0036 and 0038 stay unused.
+  // 0040_shooter_boss_receipt adds the shooter run, digest, and receipt tables and the internal
+  // settle function. It does not add a client event_rule. 0036 and 0038 stay unused.
   // 0041_coop_boss_receipt is registered from src/games/coop_rewards.ts. It adds the coop
   // eligibility and receipt tables and the internal settle function. It does not add a
   // client event_rule, and it does not change V Coin or any other game's payout.
@@ -3913,23 +3913,20 @@ namespace HubSchema {
   // 0062_hub_exchange_open is the hub's (MIGRATIONS above): it turns the hub_exchange flag on.
   // 0063_coop_settle_fingerprint is registered from src/games/coop_rewards.ts. It swaps the
   // fingerprint literal in game.settle_coop_clear for the vendored Coop sim's; no row changes.
-  // 0065_shooter_campaign_fingerprint is registered from src/games/shooter_rewards.ts. It swaps
-  // the fingerprint literal in game.settle_shooter_clear for the vendored campaign sim's; no row changes.
-  // 0066_shooter_campaign_artifact is registered from src/games/shooter_verification_lifecycle_schema.ts.
-  // It moves the live verification allowlist onto that same vendored bundle; no row or wager change.
-  // 0067_shooter_campaign_bundle is registered from the same file. It moves that allowlist onto the
-  // shared-gameplay campaign bundle; the fingerprint stays 73c6eb0f. No row or wager change.
-  // 0068_shooter_campaign_allowlist is registered from the same file. It moves that allowlist onto
-  // the bundle the campaign client accepted at 2608511e / 735b6da5. No row or wager change.
-  // 0069_shooter_campaign_level_bundle is registered from the same file. It moves that allowlist
-  // onto the campaign bundle rebuilt from Shooter main 7db4fc4f / ab175aae. The fingerprint stays
-  // 73c6eb0f. No row or wager change.
-  // 0070_shooter_campaign_later_levels is registered from the same file. It moves that allowlist
-  // onto the campaign bundle rebuilt from 1fd01820 / 7ba57e42 (Levels 7-10). The fingerprint stays
-  // 73c6eb0f. The client at 0d604fe8 names that commit and sha. No row or wager change.
-  // 0076_shooter_campaign_boot_split is registered from the same file. It moves that allowlist onto
-  // the campaign bundle rebuilt from ccaa836d / bcfdba3e (bytes unchanged apart from the baked
-  // commit). The fingerprint stays 73c6eb0f. The client at 3cf28f37 names that commit and sha.
+  // 0065_shooter_campaign_fingerprint swaps the fingerprint literal in game.settle_shooter_clear
+  // for the then-vendored campaign sim's; no row changes.
+  // 0066_shooter_campaign_artifact moves the live verification allowlist onto that same vendored
+  // bundle; no row or wager change.
+  // 0067_shooter_campaign_bundle moves that allowlist onto the shared-gameplay campaign bundle;
+  // the fingerprint stays 73c6eb0f. No row or wager change.
+  // 0068_shooter_campaign_allowlist moves that allowlist onto the bundle the campaign client
+  // accepted at 2608511e / 735b6da5. No row or wager change.
+  // 0069_shooter_campaign_level_bundle moves that allowlist onto the campaign bundle rebuilt from
+  // Shooter main 7db4fc4f / ab175aae. The fingerprint stays 73c6eb0f. No row or wager change.
+  // 0070_shooter_campaign_later_levels moves that allowlist onto the campaign bundle rebuilt from
+  // 1fd01820 / 7ba57e42 (Levels 7-10). The fingerprint stays 73c6eb0f. No row or wager change.
+  // 0076_shooter_campaign_boot_split moves that allowlist onto the campaign bundle rebuilt from
+  // ccaa836d / bcfdba3e (bytes unchanged apart from the baked commit). The fingerprint stays 73c6eb0f.
   // 0077_sproto_open_world is registered from src/games/sproto_open_world.ts. It widens game_session,
   // auth_ticket, play_lease.surface and game.claim_play_lease for sproto-open-world. No Relic,
   // Ticket or score row.
@@ -3942,11 +3939,11 @@ namespace HubSchema {
   // tickets: 0 when a paying rule paid nothing, and takes p_no_pay. No stored row changes.
   // 0084_pet_ticket_store is registered from src/games/hub_pet_store.ts. It adds the pet_store
   // Ticket ledger kind and game.buy_pet_tickets (pets.buy), and turns the pet_buying flag on.
-  // 0078_shooter_campaign_sidearms is registered from src/games/shooter_verification_lifecycle_schema.ts.
-  // Shooter #158 added sidearms and melee to the campaign sim, so it moves that allowlist onto
-  // fd97966 / 63c65024 and the campaign fingerprint from 73c6eb0f to dfb46fb6 in issue, private
-  // work, verified settlement and the legacy settle_shooter_clear. Shooter main after #159 names
-  // that commit and sha. No row or wager change.
+  // 0078_shooter_campaign_sidearms moves that allowlist onto fd97966 / 63c65024 and the campaign
+  // fingerprint from 73c6eb0f to dfb46fb6 in issue, private work, verified settlement and the
+  // legacy settle_shooter_clear. No row or wager change.
+  // 0085_shooter_wager_refund is registered from src/games/shooter_applied_migrations.ts. With the
+  // Shooter matches gone, it refunds every Shooter wager still held, once. It drops no table or row.
   // The runner refuses an unapplied id below the highest recorded one, so PRs merge and deploy in id order.
   var REGISTERED: SchemaMigration[] = [];
 

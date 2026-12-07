@@ -6,15 +6,17 @@
 //   percent, plus allowlist members, so testers keep access while the rollout widens.
 // - Unknown key, missing row or bad state: off. A failed read returns the caller's
 //   onReadError (default false). Readers of `maint` pass { onReadError: true }.
-// - Cohorts are independent per key: a nested rollout (wager inside pvp) gates on both flags.
+// - Cohorts are independent per key: a nested rollout (one flag inside another) gates on both flags.
 // - One row read per key per FLAG_CACHE_MS on the node (localcache); errors are not cached.
 // The SQL runs against Postgres in server/test/dup/migrations.ts.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { loadModule, plain, type LoadedModule } from './harness';
 
-// 0042 also seeded relic_unhold. Nothing reads it: 0061_relic_unhold releases unconditionally.
-const LAUNCH = ['shooter_pvp', 'shooter_pvp_wager', 'shooter_pvp_ranked', 'hub_exchange', 'verse_store', 'diagnostics_prompt', 'maint'];
+// 0042 also seeded relic_unhold and three Sproto Shooter PvP flags. Nothing reads them: 0061_relic_unhold
+// releases unconditionally, and the Shooter is gone.
+const LAUNCH = ['hub_exchange', 'verse_store', 'diagnostics_prompt', 'maint'];
+const INERT = ['relic_unhold', 'shooter_pvp', 'shooter_pvp_wager', 'shooter_pvp_ranked'];
 const U1 = '11111111-1111-4111-8111-111111111111';
 const U2 = '22222222-2222-4222-8222-222222222222';
 
@@ -56,7 +58,7 @@ function withFlags(rows: Record<string, Row>): { mod: LoadedModule; Flags: Flags
   assert.match(sql, /percent BETWEEN 0 AND 100/);
   assert.match(sql, /updated_at timestamptz NOT NULL DEFAULT now\(\)/);
   assert.match(sql, /ON CONFLICT \(key\) DO NOTHING/, 'a replay keeps flags the owner already changed');
-  for (const key of [...LAUNCH, 'relic_unhold']) assert.match(sql, new RegExp(`\\('${key}', 'off'\\)`), `${key} seeded off`);
+  for (const key of [...LAUNCH, ...INERT]) assert.match(sql, new RegExp(`\\('${key}', 'off'\\)`), `${key} seeded off`);
   assert.deepEqual(plain((mod.global.Flags as FlagsNs).LAUNCH_FLAGS), LAUNCH);
 }
 
@@ -74,30 +76,30 @@ function withFlags(rows: Record<string, Row>): { mod: LoadedModule; Flags: Flags
 
 // allowlist.
 {
-  const { Flags, mod } = withFlags({ shooter_pvp: { state: 'allowlist', allowlist: [U1.toUpperCase()] } });
-  assert.equal(Flags.on(mod.nk, 'shooter_pvp', U1), true, 'allowlist match ignores uuid case');
-  assert.equal(Flags.on(mod.nk, 'shooter_pvp', U2), false);
-  assert.equal(Flags.on(mod.nk, 'shooter_pvp', ''), false);
+  const { Flags, mod } = withFlags({ diagnostics_prompt: { state: 'allowlist', allowlist: [U1.toUpperCase()] } });
+  assert.equal(Flags.on(mod.nk, 'diagnostics_prompt', U1), true, 'allowlist match ignores uuid case');
+  assert.equal(Flags.on(mod.nk, 'diagnostics_prompt', U2), false);
+  assert.equal(Flags.on(mod.nk, 'diagnostics_prompt', ''), false);
 }
 
 // percent: stable buckets, about the right share, 0 and 100 exact, allowlist still in.
 {
   const users = Array.from({ length: 4000 }, () => randomUUID());
   const { Flags, mod } = withFlags({
-    shooter_pvp: { state: 'percent', percent: 25 },
-    shooter_pvp_ranked: { state: 'percent', percent: 25 },
+    diagnostics_prompt: { state: 'percent', percent: 25 },
+    maint: { state: 'percent', percent: 25 },
     hub_exchange: { state: 'percent', percent: 0, allowlist: [U1] },
     verse_store: { state: 'percent', percent: 100 },
   });
   for (const u of users.slice(0, 50)) {
-    const b = Flags.bucket('shooter_pvp', u);
+    const b = Flags.bucket('diagnostics_prompt', u);
     assert.ok(Number.isInteger(b) && b >= 0 && b < 100, `bucket ${b}`);
-    assert.equal(Flags.bucket('shooter_pvp', u), b, 'bucket is stable');
-    assert.equal(Flags.on(mod.nk, 'shooter_pvp', u), b < 25);
+    assert.equal(Flags.bucket('diagnostics_prompt', u), b, 'bucket is stable');
+    assert.equal(Flags.on(mod.nk, 'diagnostics_prompt', u), b < 25);
   }
-  const share = users.filter((u) => Flags.on(mod.nk, 'shooter_pvp', u)).length / users.length;
+  const share = users.filter((u) => Flags.on(mod.nk, 'diagnostics_prompt', u)).length / users.length;
   assert.ok(share > 0.21 && share < 0.29, `25% flag admitted ${(share * 100).toFixed(1)}%`);
-  const both = users.filter((u) => Flags.on(mod.nk, 'shooter_pvp', u) && Flags.on(mod.nk, 'shooter_pvp_ranked', u)).length / users.length;
+  const both = users.filter((u) => Flags.on(mod.nk, 'diagnostics_prompt', u) && Flags.on(mod.nk, 'maint', u)).length / users.length;
   assert.ok(both < 0.12, `buckets are per key, not one cohort for every flag (${(both * 100).toFixed(1)}% in both)`);
   assert.equal(users.some((u) => Flags.on(mod.nk, 'hub_exchange', u)), false, '0% admits nobody');
   assert.equal(Flags.on(mod.nk, 'hub_exchange', U1), true, 'allowlist members stay in at any percent');
@@ -128,8 +130,8 @@ function withFlags(rows: Record<string, Row>): { mod: LoadedModule; Flags: Flags
     throw new Error('db down');
   });
   const F = broken.global.Flags as FlagsNs;
-  assert.equal(F.on(broken.nk, 'shooter_pvp', U1, broken.logger), false, 'read error is off by default');
-  assert.equal(F.on(broken.nk, 'shooter_pvp', U1), false);
+  assert.equal(F.on(broken.nk, 'diagnostics_prompt', U1, broken.logger), false, 'read error is off by default');
+  assert.equal(F.on(broken.nk, 'diagnostics_prompt', U1), false);
   assert.equal(calls, 2, 'errors are not cached');
   assert.ok(broken.logger.lines.some((l) => l.level === 'warn' && /flag/.test(l.message)));
   // Per-call safe default: maint readers treat a failed read as maintenance on.

@@ -1,6 +1,6 @@
 // Sproto Open World (crrreatorrr/Sproto-Open-World).
 //
-// Plaza ring beside the Range (Sproto Shooter). Browser action RPG: staff and magic, quests, bosses.
+// Plaza ring in front of the Bar, beside Sproto Racer. Browser action RPG: staff and magic, quests, bosses.
 // No Relic, no client Ticket earn, no leaderboard and no client events. It uses only the portal
 // ticket (game session), the generic save.get / save.put, session.close, the play lease, presence
 // and feedback. It registers no RPC or match of its own.

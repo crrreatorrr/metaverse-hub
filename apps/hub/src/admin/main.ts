@@ -122,7 +122,6 @@ const GAME_LABEL: Record<string, string> = {
   sproto: 'Sproto Duel',
   'sproto-fighter': 'Sproto Fighter',
   'sproto-arcade': 'Sproto Arcade',
-  'sproto-shooter': 'Sproto Shooter',
   'sproto-coop-battle': 'Sproto Coop Battle',
   'sproto-open-world': 'Sproto Open World',
   'sproto-racer': 'Sproto Racer',

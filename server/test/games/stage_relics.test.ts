@@ -1,5 +1,6 @@
-// Marina Anchor (Coop stage 1) and Dragon Scale (Shooter Wave Mode wave 1): migration 0045, the
-// client event path, and the banked Coop grant in CoopMatch.applyPay. The grant is earn-once in SQL
+// Marina Anchor (Coop stage 1): migration 0045, the client event path, and the banked Coop grant
+// in CoopMatch.applyPay. 0045 also added the Dragon Scale rule for Sproto Shooter, which no
+// session can reach now. The grant is earn-once in SQL
 // (game.claim_event_relic); this file checks who the match asks for it and that Tickets stay apart.
 import assert from 'node:assert/strict';
 import { loadModule, plain, presence, type LoadedModule, type MatchDriver } from '../unit/harness';
@@ -115,7 +116,6 @@ function fakeClaims(mod: LoadedModule): Set<string> {
   assert.equal(/tickets_ledger|earn_tickets|take_ticket_credit/.test(sql), false);
   const StageRelics = mod.global.StageRelics as Record<string, unknown>;
   assert.equal(StageRelics.COOP_RELIC, 'marina_anchor');
-  assert.equal(StageRelics.SHOOTER_RELIC, 'dragon_scale');
   assert.equal(StageRelics.COOP_BOSS, (mod.global.CoopRewards as { BOSSES: string[] }).BOSSES[0]);
 }
 
@@ -125,15 +125,16 @@ function fakeClaims(mod: LoadedModule): Set<string> {
   mod.nk.onSql(/apply_event/, (args) => {
     const data = JSON.parse(String(args[4])) as Record<string, unknown>;
     if (args[2] === 'sproto-coop-battle' && args[3] === 'coop.stage_clear' && data.stage === 1) return [{ result: '{"granted":"marina_anchor","granted_items":[]}' }];
-    if (args[2] === 'sproto-shooter' && args[3] === 'shooter.wave_clear' && data.wave === 1) return [{ result: '{"granted":"dragon_scale","granted_items":[]}' }];
     return [{ result: '{"granted_items":[]}' }];
   });
   const ctx = (game: string) => ({ userId: USER, vars: { scope: 'game', game, sid: SID, ranked: '0' } });
   const coop = mod.call<{ granted?: string; error?: string }>('session.event', ctx('sproto-coop-battle'), { eventId: 'coop.stage_clear', key: 'c1', data: { stage: 1, godMode: true } });
   assert.equal(coop.error, undefined);
   assert.equal(coop.granted, 'marina_anchor');
+  const calls = mod.nk.sqlCalls.length;
   const shooter = mod.call<{ granted?: string; error?: string }>('session.event', ctx('sproto-shooter'), { eventId: 'shooter.wave_clear', key: 's1', data: { wave: 1, godMode: true } });
-  assert.equal(shooter.granted, 'dragon_scale');
+  assert.equal(shooter.granted, undefined, 'a sproto-shooter token no longer earns the Dragon Scale');
+  assert.equal(mod.nk.sqlCalls.slice(calls).some((call) => /apply_event/.test(call.sql)), false);
   assert.equal(mod.call<{ error?: string }>('session.event', ctx('sproto-coop-battle'), { eventId: 'coop.boss_clear', key: 'c2', data: { stage: 1 } }).error, 'server_reason');
   const storage = mod.nk.storage.get(`metaverse/game_beaten:sproto-coop-battle/${USER}`) as { value?: { relicId?: string } } | undefined;
   assert.equal(storage?.value?.relicId, 'marina_anchor');

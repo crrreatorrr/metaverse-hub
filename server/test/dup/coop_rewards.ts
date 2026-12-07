@@ -187,8 +187,6 @@ export async function runCoopRewards(test: TestFn): Promise<void> {
     assert.equal(event.body.tickets, undefined);
     const score = await call('score.submit', { boardId: 'coop_stage_clear_ms_v1', value: 10, meta: { boss: BOSSES[0] } }, session.gameToken);
     assert.equal(score.body.error, 'bad_board');
-    const shooter = await call('tickets.earn', { amount: 20, reason: 'srv_shooter_boss_clear', key: 'shooter-still-blocked' }, session.gameToken);
-    assert.equal(shooter.body.error, 'server_reason');
     const duel = await openGame(session.hub.token, 'sproto');
     const duelPay = await call('session.event', { eventId: 'sproto.boss_defeated', key: 'duel-still-pays', data: { boss: 'sahil' } }, duel.gameToken);
     assert.equal(Number(duelPay.body.tickets), PAY, JSON.stringify(duelPay.body));

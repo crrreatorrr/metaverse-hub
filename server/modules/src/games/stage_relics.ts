@@ -1,4 +1,4 @@
-// Two live Relics for the Bar's newer games (owner decision, November 2026).
+// A live Relic for the Bar's Coop game (owner decision, November 2026).
 //
 //   marina_anchor  Sproto Coop Battle (sproto-coop-battle). Clearing stage 1, Tidebreak Marina
 //                  (boss 01-marina-bront). The client reports `coop.stage_clear` with
@@ -7,17 +7,16 @@
 //                  except an account that was out (all of its seats dead) when the boss fell.
 //                  That exception covers the server grant only: the client report above is not
 //                  verified, so the Coop client must not send it for a player who was out.
-//   dragon_scale   Sproto Shooter (sproto-shooter). Clearing wave 1 of Wave Mode. The client reports
-//                  `shooter.wave_clear` with `{ "wave": 1 }`. There is no server evidence for Wave
-//                  Mode, so this is a client report only.
 //
-// Both are live grants (grant_hold = false), like the Breakwater Coin. God Mode counts: the rule is a
-// subset match, so extra fields such as `godMode` do not block it. Neither pays Tickets, counts toward
-// the Four Lights, the Hall of Champions or the Four Lights pet, or unlocks an item in another game.
-// `coop.boss_clear` and `shooter.boss_clear` stay server-only (CoopRewards / ShooterRewards).
+// It is a live grant (grant_hold = false), like the Breakwater Coin. God Mode counts: the rule is a
+// subset match, so extra fields such as `godMode` do not block it. It pays no Tickets, does not count
+// toward the Four Lights, the Hall of Champions or the Four Lights pet, and unlocks no item in another
+// game. `coop.boss_clear` stays server-only (CoopRewards).
 //
 // Migration 0045 follows main's 0042_server_flags (0043 and 0044 are claimed by open PRs). It widens the Relic checks and
-// game_beaten (claim_event_relic writes a game_beaten row on a live grant) and adds the two rules.
+// game_beaten (claim_event_relic writes a game_beaten row on a live grant) and adds two rules: this one
+// and dragon_scale for Sproto Shooter's Wave Mode. Sproto Shooter has no game sessions now, so nobody
+// earns a new Dragon Scale; accounts keep the one they have.
 namespace StageRelics {
   export var COOP_GAME = "sproto-coop-battle";
   export var COOP_RELIC = "marina_anchor";
@@ -25,11 +24,6 @@ namespace StageRelics {
   export var COOP_STAGE = 1;
   /** Canonical boss of Coop stage 1 (CoopRewards.BOSSES[0]). */
   export var COOP_BOSS = "01-marina-bront";
-
-  export var SHOOTER_GAME = "sproto-shooter";
-  export var SHOOTER_RELIC = "dragon_scale";
-  export var SHOOTER_EVENT = "shooter.wave_clear";
-  export var SHOOTER_WAVE = 1;
 
   /**
    * Server grant for a banked Coop stage-1 clear. Same SQL path as a client report

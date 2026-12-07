@@ -127,13 +127,13 @@ const session = (game: string) => ({ userId: USER, vars: { scope: 'game', game, 
   mod.nk.onSql(/FROM game\.relic_claim/, () => [{ result: JSON.stringify(owned) }]);
   mod.nk.onSql(/verse_wallet/, () => [{ result: JSON.stringify({ balance: 0, earned: [] }) }]);
   const racer = mod.call<{ relics: string[]; error?: string }>('profile.get', session(GAME), {});
-  const shooter = mod.call<{ relics: string[] }>('profile.get', session('sproto-shooter'), {});
+  const coop = mod.call<{ relics: string[] }>('profile.get', session('sproto-coop-battle'), {});
   assert.equal(racer.error, undefined, JSON.stringify(racer));
   assert.deepEqual(plain(racer.relics), owned);
-  assert.deepEqual(plain(shooter.relics), owned);
+  assert.deepEqual(plain(coop.relics), owned);
   mod.nk.onSql(/apply_event/, () => [{ result: JSON.stringify({ granted_items: [] }) }]);
   assert.equal(mod.call<{ granted?: string }>('session.event', session(GAME), { eventId: 'racer.placeholder_grant', key: 'r1', data: { placeholder: true } }).granted, undefined);
-  assert.equal(mod.call<{ error?: string }>('score.submit', session(GAME), { boardId: 'shooter_story_clear_ms_v1', value: 10, meta: {} }).error, 'bad_board');
+  assert.equal(mod.call<{ error?: string }>('score.submit', session(GAME), { boardId: 'coop_stage_clear_ms_v1', value: 10, meta: {} }).error, 'bad_board');
   const HubRpc = mod.global.HubRpc as { WALLET_GAMES: string[] };
   assert.equal(HubRpc.WALLET_GAMES.includes(GAME), false);
   mod.nk.onSql('FROM game.server_flags', (args) => (String(args[0]) === 'hub_exchange' ? [{ result: JSON.stringify({ state: 'on', allowlist: [], percent: 0 }) }] : []));

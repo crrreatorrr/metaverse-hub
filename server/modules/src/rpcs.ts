@@ -1,6 +1,6 @@
 namespace HubRpc {
   // vcoin is the coming-soon arcade session. It is not an alias of sproto-arcade.
-  var GAMES: { [id: string]: boolean } = { hpos10i: true, nobu: true, "peoples-bitcoin": true, sproto: true, "sproto-fighter": true, "sproto-arcade": true, vcoin: true, "sproto-shooter": true, "sproto-coop-battle": true, "sproto-open-world": true, "sproto-racer": true };
+  var GAMES: { [id: string]: boolean } = { hpos10i: true, nobu: true, "peoples-bitcoin": true, sproto: true, "sproto-fighter": true, "sproto-arcade": true, vcoin: true, "sproto-coop-battle": true, "sproto-open-world": true, "sproto-racer": true };
   var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
   export function fail(code: string, message: string): string {
@@ -486,7 +486,7 @@ namespace HubRpc {
     var data = body.data;
     var seq: number | null = null;
     if (!eventId || eventId.length > 80) return fail("bad_event", "Event id is required");
-    if (ShooterRewards.clientBlocked(eventId) || CoopRewards.clientBlocked(eventId)) return fail("server_reason", "This event is granted by the server");
+    if (CoopRewards.clientBlocked(eventId)) return fail("server_reason", "This event is granted by the server");
     if (!key || key.length > 80) return fail("bad_key", "Idempotency key is required");
     if (!data || typeof data !== "object" || Object.prototype.toString.call(data) === "[object Array]") {
       return fail("bad_event", "Event data must be an object");
@@ -680,8 +680,8 @@ namespace HubRpc {
     }
     if (!reason || reason.length > 64) return fail("bad_reason", "Reason must be 1 to 64 characters");
     // srv_* reasons are granted by match handlers through HubEconomy only (Contract C6).
-    // Shooter boss clears are settled inside the server. A client cannot name that reason.
-    if (reason.indexOf("srv_") === 0 || ShooterRewards.clientBlocked(reason) || CoopRewards.clientBlocked(reason)) return fail("server_reason", "This reason is granted by the server");
+    // Coop boss clears are settled inside the server. A client cannot name that reason.
+    if (reason.indexOf("srv_") === 0 || CoopRewards.clientBlocked(reason)) return fail("server_reason", "This reason is granted by the server");
     if (pbServerOnly(nk, session, _logger)) return fail("server_reason", "This game's Tickets are granted by its server");
     if (body.godMode === true && Flags.on(nk, FLAG_GODMODE_TICKETS, session.userId, _logger)) return fail("god_mode", "God mode earns no Tickets");
     if (Flags.on(nk, FLAG_MIN_SESSION, session.userId, _logger)) {
@@ -732,7 +732,11 @@ namespace HubRpc {
     return ok(result);
   }
 
-  /** The eight games with a Ticket wallet, in the Wallet tab's order. vcoin, sproto-open-world and sproto-racer have none. */
+  /**
+   * The eight Ticket wallets, in the Wallet tab's order. vcoin, sproto-open-world and sproto-racer have none.
+   * sproto-shooter has no game sessions now. Its wallet stays so the Tickets players hold there can still become Verse
+   * here and pay for pets (game.buy_pet_tickets draws from it too).
+   */
   export var WALLET_GAMES: string[] = ["hpos10i", "nobu", "peoples-bitcoin", "sproto", "sproto-fighter", "sproto-arcade", "sproto-shooter", "sproto-coop-battle"];
   export var VERSE_DAILY_CAP = 50;
   export var TICKETS_PER_VERSE = 10;
