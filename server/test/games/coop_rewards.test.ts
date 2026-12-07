@@ -10,7 +10,7 @@ const USER = '00000000-0000-4000-8000-000000000000';
 const SID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 // Coop #26: four seats per match, so one account holds four of its devices.
 const DEVICES = ['k1', 'k2', 'gp0', 'gp1'];
-const FP = '3fddedd1b65c0e2d71600e54822e0db5c66b45ac765535b7d0e88c2cf262e97b';
+const FP = '3699a75333ca158af854c9b68ab2ed8817823958833a24642ff3440a05fe08b5';
 const OP = { HELLO: 1, READY: 3 };
 
 function game(userId = USER) {
@@ -89,6 +89,7 @@ const CoopRewards = mod.global.CoopRewards as {
   FINGERPRINT_0071: string;
   FINGERPRINT_0072: string;
   FINGERPRINT_0073: string;
+  FINGERPRINT_0075: string;
   PAY: number;
   SWEEP: number;
   BOSSES: string[];
@@ -195,7 +196,10 @@ const present = { accountId: USER, slots: 4, presentAtStart: 1, nonNeutral: 4, n
   assert.equal(wire[0]!.statements.length, 1);
   const wireSwap = wire[0]!.statements[0]!;
   assert.ok(wireSwap.includes(`previous_label constant text := quote_literal('${CoopRewards.FINGERPRINT_0073}')`));
-  assert.ok(wireSwap.includes(`current_label constant text := quote_literal('${CoopRewards.FINGERPRINT}')`));
+  assert.ok(wireSwap.includes(`current_label constant text := quote_literal('${CoopRewards.FINGERPRINT_0075}')`));
+  const rosterSwap = all.find(row => row.id === '0086_coop_roster_fingerprint')!.statements[0]!;
+  assert.ok(rosterSwap.includes(`previous_label constant text := quote_literal('${CoopRewards.FINGERPRINT_0075}')`));
+  assert.ok(rosterSwap.includes(`current_label constant text := quote_literal('${CoopRewards.FINGERPRINT}')`));
   assert.ok(wireSwap.includes("replay_guard constant text := '  -- Historic Coop fingerprint 0073: '"));
   assert.ok(wireSwap.includes('replace(src, previous_label, current_label)'));
   assert.equal(/tickets|earn_window|coop_receipt|UPDATE|DELETE|INSERT/.test(wireSwap), false, 'the migration rewrites no row and no amount');
