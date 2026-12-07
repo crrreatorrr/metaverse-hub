@@ -52,7 +52,7 @@ Checked `origin/main` at `70e6c89` (PR #212, Hub Bar story dialogue, is merged).
 | Sprotel might be read as a guide who explains the cage | He hints, deflects, and will not name a builder. `WALL_LINES` and the `wall` topic in `sprotel-lines.ts` | Live. He is not drawn as a creator, and he leads only the arrival / last-call pair |
 | Hall plaque should not count missing keys | The plaque paints `SEALED · OWN ALL 4 RELICS` (`hallOfChampions.ts`) | Live for what is on screen. Proposed replacement is in [EXISTING_CUTSCENES.md](EXISTING_CUTSCENES.md). The still does not paint the words |
 | Gate hints may mention "INSERT V" and a scratched letter | Those lines shipped in `LOCKED_HINTS` (`saga-doors.ts`) | Lines stay. Pictures show a blank slot |
-| The player is "the bald wizard" | The default body is `wizard`, and the account can pick any entry in `CHARACTERS`, including duel bosses and shooter machines | No fixed player. Generic wizard stand-in in CS-01 only |
+| The player is "the bald wizard" | The default body is `wizard`, and the account can pick any entry in `CHARACTERS`, including duel bosses and the Mixamo machines | No fixed player. Generic wizard stand-in in CS-01 only |
 | Verse store quotes prices | `STORE_REFUSAL` names no price | Live refusal |
 | A fragment in the hub names the Egregore as maker | `apps/hub/src/sims/script.json` does not contain that name. The finale says the inner voice was Hollis's own | No reword. No still of that debug track. It is not the Club's plot and it is not the creator reveal |
 

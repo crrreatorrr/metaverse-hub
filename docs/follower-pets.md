@@ -111,11 +111,3 @@ SwiftShader and cannot validate a production GPU FPS target. The HUD's displayed
 FPS is based on clamped simulation delta and is not a reliable timing measure on
 this software renderer; the table uses requestAnimationFrame intervals.
 
-### Existing CI blocker
-
-The PR's Shooter simulation check fails because upstream main
-`82d5ab51b0eaa487f225f86e77ff93e94133dc89` changes simulation/data/server sources
-since the hub's pin `acafce3a39046d8117f29f068b3a57358fa89f77`. The check script,
-Shooter/Coop vendor artifacts and pin metadata are unchanged by this PR. Resolving
-that upstream drift requires a separate coordinated Shooter refresh; this change
-does not bypass the check. Fighter and Coop sim-version workflows pass.

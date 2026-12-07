@@ -21,7 +21,7 @@ note they send is stored on the hub server. The owner works the notes in the adm
 
 ## What is stored
 
-Each note has an id per game (`SHOOTER-0042`, `HUB-0007`), the sender's username and user id, the
+Each note has an id per game (`COOP-0042`, `HUB-0007`), the sender's username and user id, the
 options, the note, a status and a history. It also carries:
 
 - the player's clock and time zone, the server's receive time and the in-game time
