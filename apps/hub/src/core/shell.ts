@@ -35,7 +35,7 @@ import { createFallGuard } from './fall-guard';
 import { DEFAULT_PET_ID, EQUIPPABLE_PET_IDS } from '../v2/pets';
 import { GAME_URLS, gameUrl, type GameUrlContext } from '../games';
 import { buyErrorText, storeFromAnswer, type Bought, type BuyAnswer, type BuyResult, type StoreAnswer, type StoreState } from '../v2/sprotel-store';
-import { createExchangeKeys, exchangeErrorText, serverAnswered, settleWhenAnswered, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletState } from '../wallet';
+import { createExchangeKeys, exchangeErrorText, serverAnswered, settleWhenAnswered, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletGameId, type WalletState } from '../wallet';
 import { portalPosition } from '../layout';
 import { STAND_Y, createPlayerController, type MoveInput } from '../physics';
 import { gate } from '../login';
@@ -509,7 +509,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     }
   }
 
-  async function exchangeTickets(game: GameId, tickets: number): Promise<{ ok: true; answer: ExchangeAnswer } | { ok: false; text: string }> {
+  async function exchangeTickets(game: WalletGameId, tickets: number): Promise<{ ok: true; answer: ExchangeAnswer } | { ok: false; text: string }> {
     if (!sessionPromise) return { ok: false, text: SERVER_SILENT_TEXT };
     // The key is kept until the server answers, so a retry after a dropped connection replays this request.
     const key = exchangeKeys.keyFor(game, tickets);
@@ -1299,7 +1299,6 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       sproto: import.meta.env.VITE_GAME_URL_SPROTO_DUEL,
       'sproto-fighter': import.meta.env.VITE_GAME_URL_SPROTO_FIGHTER,
       'sproto-arcade': import.meta.env.VITE_GAME_URL_SPROTO_ARCADE,
-      'sproto-shooter': import.meta.env.VITE_GAME_URL_SPROTO_SHOOTER,
       'sproto-open-world': import.meta.env.VITE_GAME_URL_SPROTO_OPEN_WORLD,
       'sproto-racer': import.meta.env.VITE_GAME_URL_SPROTO_RACER,
     },

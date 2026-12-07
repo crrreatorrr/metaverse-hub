@@ -446,16 +446,6 @@ export function returnLines(ctx: TalkContext): readonly string[] {
         "I've stood in that lineup myself, on a good night. The shadows still know my hat.",
         "You went somewhere I can't follow from behind this bar. Come back when you can tell me what color it was. Or don't. I'll still pour.",
       ];
-    case 'sproto-shooter':
-      if (has(ctx, 'dragon_scale')) {
-        return [
-          "That's a trophy that knows what it is. Not every shiny thing opens a door, and that's a relief in a place like this. Shelf can take it.",
-        ];
-      }
-      return [
-        "Range is loud. You're louder. Welcome back.",
-        "Range is loud, honest, and not a door out. If you like trophies that don't open anything, that's the one.",
-      ];
     case 'sproto-racer':
       return [
         "There's a paddock that isn't on my board yet. Win the lot, they say, and the last car isn't from any particular lap.",
@@ -592,7 +582,6 @@ export function sprotelSpokenLines(): readonly string[] {
     'nobu',
     'hpos10i',
     'sproto-coop-battle',
-    'sproto-shooter',
     'sproto-racer',
     'sproto-open-world',
   ];

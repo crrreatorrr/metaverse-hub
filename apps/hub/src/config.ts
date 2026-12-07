@@ -47,9 +47,9 @@ const DUEL_PLAYER_HEIGHT = 1.9;
 
 /**
  * Pickable avatars. The wizard is the default. Sproto Duel's stage-one bosses
- * came first. Sproto Shooter adds its soldier and every enemy model (the duel
- * cast's later stages, the bots, and the bosses). `duelHeight` is only the fit
- * ratio: bosses that tower in the shooter stand with the plaza regulars.
+ * came first, then the soldier and the Mixamo cast (the duel cast's later stages,
+ * the bots, and the bosses). `duelHeight` is only the fit ratio: the towering
+ * bosses stand with the plaza regulars.
  * `ownStaff`: the staff is baked into the mesh, so the picked staff is not mounted.
  */
 export const CHARACTERS = [
@@ -63,7 +63,7 @@ export const CHARACTERS = [
   { id: 'broccoli', label: 'Broccoli Head', blurb: 'One enormous drag on the vape.', asset: 'world/v2/avatar/broccoli.glb', portrait: 'world/v2/avatar/portraits/broccoli.webp', duelHeight: 2.0, ownStaff: false },
   { id: 'agent', label: 'Glowie', blurb: 'Under laser sights.', asset: 'world/v2/avatar/agent.glb', portrait: 'world/v2/avatar/portraits/agent.webp', duelHeight: 2.0, ownStaff: false },
   { id: 'tinubu', label: 'Tinubu', blurb: 'The final crown.', asset: 'world/v2/avatar/tinubu.glb', portrait: 'world/v2/avatar/portraits/tinubu.webp', duelHeight: 2.1, ownStaff: false },
-  { id: 'soldier', label: 'Sproto Soldier', blurb: 'Sproto Shooter.', asset: 'world/v2/avatar/soldier.glb', portrait: 'world/v2/avatar/portraits/soldier.webp', duelHeight: DUEL_PLAYER_HEIGHT, ownStaff: false },
+  { id: 'soldier', label: 'Sproto Soldier', blurb: 'Rifle ready.', asset: 'world/v2/avatar/soldier.glb', portrait: 'world/v2/avatar/portraits/soldier.webp', duelHeight: DUEL_PLAYER_HEIGHT, ownStaff: false },
   { id: 'midget2', label: 'Midget II', blurb: 'The swarm, grown.', asset: 'world/v2/avatar/midget2.glb', portrait: 'world/v2/avatar/portraits/midget2.webp', duelHeight: 1.25, ownStaff: false },
   { id: 'flyer', label: 'Flying Midget', blurb: 'Gold top hat.', asset: 'world/v2/avatar/flyer.glb', portrait: 'world/v2/avatar/portraits/flyer.webp', duelHeight: 1.25, ownStaff: false },
   { id: 'obama2', label: 'Obama II', blurb: 'Second coat.', asset: 'world/v2/avatar/obama2.glb', portrait: 'world/v2/avatar/portraits/obama2.webp', duelHeight: 2.1, ownStaff: false },
@@ -138,10 +138,10 @@ export function fliesWhenMoving(character: CharacterConfig): boolean {
 }
 
 /**
- * The Sproto Shooter cast walk at shooter speeds (about 1 m/s); the plaza's walk is a 7.8 m/s jog. Their `walk`
- * clip would skate even at the 2.5x playback cap, so in the plaza both gaits play their `run` (the shooter
- * still uses `walk`). The Sproto Soldier's `walk` is a jog authored for the plaza, so it keeps it. The dragon
- * keeps its cruise `walk` and fast `run` flights.
+ * The Mixamo cast's `walk` is authored at about 1 m/s; the plaza's walk is a 7.8 m/s jog. That clip
+ * would skate even at the 2.5x playback cap, so in the plaza both gaits play their `run`. The Sproto
+ * Soldier's `walk` is a jog authored for the plaza, so it keeps it. The dragon keeps its cruise `walk`
+ * and fast `run` flights.
  */
 const WALKS_WITH_RUN: ReadonlySet<CharacterId> = new Set<CharacterId>(['laser', 'shooterbot', 'monster', 'beast', 'cargolem', 'mole']);
 
@@ -149,7 +149,7 @@ export function walksWithRun(character: CharacterConfig): boolean {
   return WALKS_WITH_RUN.has(character.id);
 }
 
-/** Plaza-only size on top of the fit ratio, so the shooter brutes tower over the regulars. Other games keep their own sizes. */
+/** Plaza-only size on top of the fit ratio, so the Mixamo brutes tower over the regulars. Other games keep their own sizes. */
 const PLAZA_SIZE: Partial<Record<CharacterId, number>> = {
   soldier: 1.1,
   monster: 1.3,
@@ -166,7 +166,7 @@ export function characterHeight(character: CharacterConfig): number {
 
 /**
  * Yaw applied before the height fit, so the face matches the wizard (toward −Z).
- * Duel rigs and the Mixamo shooter cast face +Z and need a half turn.
+ * Duel rigs and the Mixamo cast face +Z and need a half turn.
  * The jade dragon's nose points along −X, so it only needs a quarter turn.
  */
 export function characterYaw(character: CharacterConfig): number {

@@ -10,7 +10,7 @@ import { CLUB_INTERIOR_SCALE, scaleClubBounds } from './club-interior-scale';
 import { BELT_PLINTH_BOX } from './arcade-layout';
 import { BAR_BILLBOARD, BAR_BILLBOARD_BOXES } from './billboard-layout';
 import { buildingBoxes, buildingDrums, entrancePostBoxes, type BuildingKey } from './building-colliders';
-import { PLAZA_PEDESTAL_SEGMENTS, PLAZA_PEDESTAL_TIERS, PORTALS, STATUE_PORTALS } from './config';
+import { PLAZA_PEDESTAL_SEGMENTS, PLAZA_PEDESTAL_TIERS, PORTALS } from './config';
 
 function positionsOnly(source: BufferGeometry): BufferGeometry {
   const geo = source.index ? source.toNonIndexed() : source.clone();
@@ -94,7 +94,7 @@ export function buildPlazaCollider(clubScale = CLUB_INTERIOR_SCALE, open: readon
   // The five buildings and the posts of each entrance (building-colliders.ts), in their own tree:
   // see Collider.solids.
   const solidParts: BufferGeometry[] = tierSurfaces;
-  for (const box of [...buildingBoxes(open), ...entrancePostBoxes([...PORTALS, ...STATUE_PORTALS])]) {
+  for (const box of [...buildingBoxes(open), ...entrancePostBoxes(PORTALS)]) {
     const geo = new BoxGeometry(box.sx, box.sy, box.sz);
     geo.rotateY(box.rotY);
     geo.translate(box.x, box.y, box.z);

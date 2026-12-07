@@ -35,7 +35,7 @@ function serverBoards(): string[] {
 }
 
 const refused = unrankedRefused();
-const serverWritten = [...serverBoards(), 'shooter_story_clear_ms_v1', 'coop_stage_clear_ms_v1'];
+const serverWritten = [...serverBoards(), 'coop_stage_clear_ms_v1'];
 
 for (const id of BAR_BOARD_IDS) {
   assert.ok((HUB_BOARD_IDS as readonly string[]).includes(id), `${id} is a known board`);

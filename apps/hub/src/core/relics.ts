@@ -42,8 +42,8 @@ export const RELIC_INFO: Record<RelicId, { game: string; how: string; fighter: s
     unlock: 'Marina Anchor aura · no items in other games yet',
   },
   dragon_scale: {
-    game: 'Sproto Shooter (The Range)',
-    how: 'Clear wave 1 of Wave Mode. God mode counts.',
+    game: 'Sproto Shooter (retired)',
+    how: 'No longer earned. Players who cleared wave 1 of Wave Mode keep it.',
     fighter: '',
     unlock: 'Dragon Scale aura · Shooter Staff (Sproto Duel)',
   },

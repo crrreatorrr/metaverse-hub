@@ -2,7 +2,7 @@
 // Duel cast only has a short `run`, which at plaza speeds (7.8 and 16 m/s) plays far too slowly and the feet
 // skate. Those rigs get the wizard's clips, retargeted. Every gait clip, on any skeleton, is tagged with the
 // ground speed it was animated for, so the avatar can scale playback to keep the planted foot still. Other
-// skeletons (the Mixamo shooter cast, the beast, the dragon) keep their own clips and are only measured.
+// skeletons (the Mixamo cast, the beast, the dragon) keep their own clips and are only measured.
 import type { AnimationClip, Object3D } from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { lowestToe, measureGroundSpeed, retargetClip } from './gait';

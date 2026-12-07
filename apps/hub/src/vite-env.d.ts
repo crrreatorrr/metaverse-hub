@@ -10,7 +10,6 @@ interface ImportMetaEnv {
   readonly VITE_GAME_URL_SPROTO_DUEL?: string;
   readonly VITE_GAME_URL_SPROTO_FIGHTER?: string;
   readonly VITE_GAME_URL_SPROTO_ARCADE?: string;
-  readonly VITE_GAME_URL_SPROTO_SHOOTER?: string;
   readonly VITE_GAME_URL_SPROTO_COOP_BATTLE?: string;
   readonly VITE_GAME_URL_SPROTO_OPEN_WORLD?: string;
   readonly VITE_GAME_URL_SPROTO_RACER?: string;

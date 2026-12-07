@@ -13,7 +13,7 @@ assert.deepEqual(RELIC_GEMS.map(({ id }) => id), [...RELIC_IDS], 'relic_ids_all_
 assert.deepEqual(SOCKETS.map(({ id }) => id), [...RELIC_IDS], 'relic_ids_all_have_sockets');
 const server = readFileSync(new URL('../../../server/modules/src/hub_match.ts', import.meta.url), 'utf8');
 for (const id of RELIC_IDS) assert.ok(server.includes(id), `server_knows_all_relics: ${id}`);
-// The Coop and Shooter Relics orbit and socket like the rest but are not Four Lights.
+// The Marina Anchor and the Dragon Scale orbit and socket like the rest but are not Four Lights.
 for (const id of ['marina_anchor', 'dragon_scale'] as const) {
   assert.ok(RELICS.some((relic) => relic.id === id), `${id} is shown`);
   assert.ok(RELIC_GEMS.some((gem) => gem.id === id), `${id} orbits`);

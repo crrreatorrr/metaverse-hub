@@ -599,7 +599,7 @@ function columnTexture(): CanvasTexture {
 /**
  * Resolve idle / walk / run. The wizard carries P4's `jog` and `dash`, and the Sproto Duel rigs get them retargeted.
  * The jade dragon has a hover `idle`, a cruise `walk` and a fast `run`; `fly` is the fallback for older rigs. The
- * Sproto Shooter cast hides its `walk` here (`walksWithRun`), so both gaits play `run`.
+ * Mixamo cast hides its `walk` here (`walksWithRun`), so both gaits play `run`.
  */
 const GAIT_CLIP_NAMES: Record<keyof typeof AVATAR_CLIPS, readonly string[]> = {
   idle: ['idle', 'fly'],
