@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { call, compose, guest, num, psql, sqlId, ticketBalance, waitReady, type Guest } from './harness.ts';
+import { call, compose, guest, num, psql, sleep, sqlId, ticketBalance, waitReady, type Guest } from './harness.ts';
 
 type TestFn = (category: string, name: string, fn: () => Promise<void>) => Promise<void>;
 
@@ -68,10 +68,28 @@ function refunds(matchId: string): string {
   );
 }
 
+/**
+ * The healthcheck RPC is served by the HTTP gateway, which can answer before the gRPC port does.
+ * A device auth goes through gRPC, so the next test only starts once sessions open again.
+ */
+async function sessionsOpen(): Promise<void> {
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    try {
+      await guest();
+      return;
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      await sleep(500);
+    }
+  }
+}
+
 async function reapply(): Promise<void> {
   psql(`DELETE FROM game.schema_migrations WHERE id = '${MIGRATION}'`);
   compose(['restart', 'nakama'], 180_000);
   await waitReady();
+  await sessionsOpen();
   assert.equal(num(`SELECT count(*) FROM game.schema_migrations WHERE id = '${MIGRATION}'`), 1, `${MIGRATION} applied on boot`);
 }
 
