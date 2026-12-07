@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { checkRegistrations, loadModule, presence, type LoadedModule, type MatchDriver, type Presence } from '../unit/harness';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../../..');
-const FP = '3fddedd1b65c0e2d71600e54822e0db5c66b45ac765535b7d0e88c2cf262e97b';
+const FP = '3699a75333ca158af854c9b68ab2ed8817823958833a24642ff3440a05fe08b5';
 const PROTO = 1;
 const DEVICES = ['k1', 'k2', 'gp0', 'gp1', 'gp2', 'gp3'];
 // Coop #26: four seats per match. One account may hold any four of the six devices.
@@ -70,7 +70,7 @@ interface CoopState {
   broken: string;
   endReason: string;
   session: {
-    state: { t: number; god: boolean; mode: string; stageIdx: number; players: { lives: number; hp: number; ctrl: string; st: string }[] };
+    state: { t: number; god: boolean; mode: string; stageIdx: number; players: { fid: number; lives: number; hp: number; ctrl: string; st: string }[] };
     seats: { human: boolean; accountId: string | null; device: string; generation: number }[];
     encounter: { accounts: Record<string, unknown> } | null;
   } | null;
@@ -80,6 +80,32 @@ interface CoopState {
 
 function stateOf(m: MatchDriver): CoopState {
   return m.state as CoopState;
+}
+
+// Every playable fighter keeps its wire index in human and CPU loadouts.
+{
+  const run = room(), { m, mod, p } = run;
+  const fighters = (mod.global.MANIFEST as { fighters: { id: string }[] }).fighters;
+  assert.equal(fighters.length, 26);
+  assert.equal(fighters[7]?.id, 'aktree');
+  assert.equal(fighters[25]?.id, 'thesprotowholivedeth');
+  const seats = () => m.dispatcher.sent<{ seats: { fighter: number }[] }>(OP.SEATS).at(-1)!.body.seats;
+  for (const [fid, fighter] of fighters.entries()) {
+    if (fid === 7) continue;
+    hello(m, p, ['k1'], { loadouts: { k1: { fighter: fighter.id } }, cpuLoadouts: { '3': { fighter: fighter.id } } });
+    assert.deepEqual([seats()[0]!.fighter, seats()[3]!.fighter], [fid, fid]);
+  }
+  for (const bad of [{ fighter: 'aktree' }, { loadouts: { k1: { fighter: 'aktree' } } },
+    { cpuLoadouts: { '3': { fighter: 'aktree' } } }, { fighter: 'missing' }]) {
+    const before = m.dispatcher.sent(OP.REJECT).length;
+    hello(m, p, ['k1'], bad);
+    assert.equal(m.dispatcher.sent(OP.REJECT).length, before + 1);
+    assert.equal(m.dispatcher.sent<{ reason: string }>(OP.REJECT).at(-1)!.body.reason, 'fighter');
+  }
+  ready(m, p);
+  assert.equal(stateOf(m).phase, 'playing');
+  const players = hydrate(mod, m).session!.state.players;
+  assert.deepEqual([players[0]!.fid, players[3]!.fid], [25, 25]);
 }
 
 function bag(mod: LoadedModule): { liveSession(id: string): CoopState['session']; releaseLive(id: string): void } {

@@ -45,10 +45,10 @@ namespace CoopProto {
   export var MATCH_NAME = "sproto_coop";
   export var KIND = "sproto_coop";
   export var REPO = "crrreatorrr/Sproto-Coop-Battle.";
-  export var COMMIT = "af329a3ff3a64d144e38515bdea12eb17bbbb0cc";
-  export var BUNDLE_SHA256 = "2a07199d2a5abbdfdc69bdc9efa538cf5076edfe330f1b22899764a3351de40a";
+  export var COMMIT = "a426028709e1ca2cf66568c4766ac4f30574c24a";
+  export var BUNDLE_SHA256 = "96a1e0ac2034a8dcd7ecceedb6543f0e2cf09a88560b587ae166e3a0bff6a251";
   export var PROTOCOL = 1;
-  export var FINGERPRINT = "3fddedd1b65c0e2d71600e54822e0db5c66b45ac765535b7d0e88c2cf262e97b";
+  export var FINGERPRINT = "3699a75333ca158af854c9b68ab2ed8817823958833a24642ff3440a05fe08b5";
 
   export var OP_HELLO = 1;
   export var OP_WELCOME = 2;
@@ -161,9 +161,18 @@ namespace CoopProto {
   }
 
   export function fighterIndex(id: string): number {
-    var content = CoopProtocol.contentManifest(MANIFEST);
-    for (var i = 0; i < content.fighters.length; i++) if (content.fighters[i].id === id) return i;
+    // Ak Tree retains its serialized ID for existing runs, but cannot be picked in a new lobby.
+    if (id === "aktree") return -1;
+    for (var i = 0; i < MANIFEST.fighters.length; i++) if (MANIFEST.fighters[i].id === id) return i;
     return -1;
+  }
+
+  export function validLoadoutFighters(picks: { [key: string]: { fighter?: string } }): boolean {
+    for (var key of Object.keys(picks)) {
+      var fighter = picks[key].fighter;
+      if (fighter !== undefined && fighterIndex(fighter) < 0) return false;
+    }
+    return true;
   }
 
   export function weaponIndex(id: string): number {
