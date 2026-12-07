@@ -28,7 +28,7 @@ Files and secrets, created by you and kept out of git:
 
 `deploy/scripts/check-dist-secrets.sh` reads the dist before a publish. It fails if any file contains a dev credential literal (`defaultkey`, `localhttpkey`, `localdb`, and the rest of that list), a PEM or OpenSSH private key, or the live HTTP key, console password, or console signing key. The login field name `password` is not one of those literals. `--defaults-only` is the CI scan, which has no `deploy/.env` and still refuses the credential literals and private keys. A bundle that still has the dev server key does not ship.
 
-H5 readiness for Shooter and Coop is `docs/two-game-release.md`. That document does not deploy, buy a server, or turn a public flag on. `shooter_pvp`, `shooter_pvp_wager`, and `shooter_pvp_ranked` stay `off` in `game.server_flags`. `GAME_COOP_*` in `.env` is the SharedArrayBuffer header for one game, not those flags.
+H5 readiness for Coop is `docs/two-game-release.md`. That document does not deploy, buy a server, or turn a public flag on. `GAME_COOP_*` in `.env` is the SharedArrayBuffer header for one game, not those flags.
 
 Builds you produce elsewhere and copy to the VPS:
 
@@ -43,7 +43,6 @@ Builds you produce elsewhere and copy to the VPS:
 | `https://play.<domain>/sproto-duel/` | `/srv/play/sproto-duel/current` | `sproto` |
 | `https://play.<domain>/sproto-fighter/` | `/srv/play/sproto-fighter/current` | `sproto-fighter` (the Bar's arcade cabinet, no plaza ring) |
 | `https://play.<domain>/sproto-arcade/` | `/srv/play/sproto-arcade/current` | `sproto-arcade` (the Bar's arcade cabinet, no plaza ring) |
-| `https://play.<domain>/sproto-shooter/` | `/srv/play/sproto-shooter/current` | `sproto-shooter` (plaza ring) |
 | `https://play.<domain>/sproto-coop-battle/` | `/srv/play/sproto-coop-battle/current` | `sproto-coop-battle` (the Bar's arcade cabinet, no plaza ring) |
 | `https://play.<domain>/sproto-open-world/` | `/srv/play/sproto-open-world/current` | `sproto-open-world` (plaza ring beside the Range) |
 | `https://play.<domain>/sproto-racer/` | `/srv/play/sproto-racer/current` | `sproto-racer` (plaza ring beside Sproutvale) |
@@ -135,7 +134,7 @@ On the server:
 5. Deploy the hub and each game. Build the hub with `VITE_NAKAMA_SERVER_KEY` set to this server's `NAKAMA_SERVER_KEY`; the build refuses an empty key. On the build machine, before the upload:
 
    ```bash
-   deploy/scripts/check-dist-secrets.sh dist/hub dist/hpos10i dist/nobu dist/peoples-bitcoin dist/sproto-duel dist/sproto-fighter dist/sproto-arcade dist/sproto-shooter dist/sproto-coop-battle dist/sproto-open-world dist/sproto-racer
+   deploy/scripts/check-dist-secrets.sh dist/hub dist/hpos10i dist/nobu dist/peoples-bitcoin dist/sproto-duel dist/sproto-fighter dist/sproto-arcade dist/sproto-coop-battle dist/sproto-open-world dist/sproto-racer
    ```
 
    `rsync` the complete trees to the VPS, including the hub’s `realm-pages.txt` and every listed realm page, then publish only when authorized. `deploy-hub.sh` and `deploy-game.sh` run the same check again and refuse the swap when it fails.
@@ -148,7 +147,6 @@ On the server:
    /opt/metaverse/deploy/scripts/deploy-game.sh sproto-duel /tmp/sproto-duel
    /opt/metaverse/deploy/scripts/deploy-game.sh sproto-fighter /tmp/sproto-fighter
    /opt/metaverse/deploy/scripts/deploy-game.sh sproto-arcade /tmp/sproto-arcade
-   /opt/metaverse/deploy/scripts/deploy-game.sh sproto-shooter /tmp/sproto-shooter
    /opt/metaverse/deploy/scripts/deploy-game.sh sproto-coop-battle /tmp/sproto-coop-battle
    /opt/metaverse/deploy/scripts/deploy-game.sh sproto-open-world /tmp/sproto-open-world
    /opt/metaverse/deploy/scripts/deploy-game.sh sproto-racer /tmp/sproto-racer
@@ -208,7 +206,7 @@ Caddy's `precompressed` serves a sibling `.br` or `.gz` and sets `Content-Type: 
 
 ## COOP / COEP
 
-Off for every game unless `GAME_COOP_<ID>=1` in `deploy/.env`. The names are `GAME_COOP_HPOS10I`, `GAME_COOP_NOBU`, `GAME_COOP_PEOPLES_BITCOIN`, `GAME_COOP_SPROTO_DUEL`, `GAME_COOP_SPROTO_FIGHTER`, `GAME_COOP_SPROTO_ARCADE`, `GAME_COOP_SPROTO_SHOOTER`, `GAME_COOP_SPROTO_COOP_BATTLE`, `GAME_COOP_SPROTO_OPEN_WORLD`, and `GAME_COOP_SPROTO_RACER`. `1` sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on that game only. Then re-run `deploy/scripts/install-caddy.sh`. Turn it on only for a build that needs `SharedArrayBuffer`, and only when that build's assets are same-origin. A cross-origin script or font will fail once COEP is on.
+Off for every game unless `GAME_COOP_<ID>=1` in `deploy/.env`. The names are `GAME_COOP_HPOS10I`, `GAME_COOP_NOBU`, `GAME_COOP_PEOPLES_BITCOIN`, `GAME_COOP_SPROTO_DUEL`, `GAME_COOP_SPROTO_FIGHTER`, `GAME_COOP_SPROTO_ARCADE`, `GAME_COOP_SPROTO_COOP_BATTLE`, `GAME_COOP_SPROTO_OPEN_WORLD`, and `GAME_COOP_SPROTO_RACER`. `1` sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on that game only. Then re-run `deploy/scripts/install-caddy.sh`. Turn it on only for a build that needs `SharedArrayBuffer`, and only when that build's assets are same-origin. A cross-origin script or font will fail once COEP is on.
 
 ## Firewall
 
@@ -267,15 +265,15 @@ Unattended upgrades install Ubuntu security updates and do not reboot. Reboot fo
 
 ### Upgrading Nakama without killing live matches
 
-`deploy/scripts/deploy-server.sh` is the runbook for a server change (the Nakama module, `compose.yml` or `nakama/`). It is run by you, by hand, on the VPS. A hub deploy must not end a live duel, arena, coop, Shooter or Racer match, so the script drains the single Nakama node before it restarts it. Two Nakama nodes at once are not safe on OSS Nakama.
+`deploy/scripts/deploy-server.sh` is the runbook for a server change (the Nakama module, `compose.yml` or `nakama/`). It is run by you, by hand, on the VPS. A hub deploy must not end a live duel, arena, coop or Racer match, so the script drains the single Nakama node before it restarts it. Two Nakama nodes at once are not safe on OSS Nakama.
 
-Before the restart, `deploy/scripts/check-nakama-drain.sh` refuses to continue while `game.shooter_wager` has a row in `held` or `maint.live` reports a hard match. A boot on this single node refunds every held Shooter wager. Run the check on its own first. `--allow-open` is the explicit override; `--no-drain` does not skip it.
+Before the restart, `deploy/scripts/check-nakama-drain.sh` refuses to continue while `maint.live` reports a hard match. Run the check on its own first. `--allow-open` is the explicit override; `--no-drain` does not skip it.
 
 So a match that outlasts the drain stops the deploy. When the deadline passes with a hard match still live, the script waits the notice time, the check refuses, the script exits with an error before anything is restarted, and maintenance ends. The new image is built and the old server keeps running. Run it again later, or run it with `--allow-open` to restart anyway once the drain is over: the matches still live then get the notice wait and the 60 s shutdown grace below, and no more.
 
 Maintenance turns itself off at its deadline. So once the deadline has passed, new hard matches can start again, during the notice wait and until the container stops. The check sees one that started in time to be listed (about a second) and refuses; under `--allow-open` it is cut off with the rest. A drain that empties before the deadline does not have this gap: maintenance stays on through the restart.
 
-**The first deploy of the label fix is not protected by it.** Both the polling and the check ask the server that is running, not the image just built. A server from before `maint.live` read labels answers `hard 0` for every live duel, arena, coop and Shooter match (it looked for a handler name that Nakama does not give a module), so that deploy restarts without waiting for them. For that one deploy, look for yourself before the restart: the Nakama console (`127.0.0.1:7351`, Matches) lists every match with its handler name, label and size. Any `sproto_duel`, `sproto_arena`, `sproto_coop` or `sproto_shooter_free` match with a size above 0 is a game in progress.
+**The first deploy of the label fix is not protected by it.** Both the polling and the check ask the server that is running, not the image just built. A server from before `maint.live` read labels answers `hard 0` for every live duel, arena and coop match (it looked for a handler name that Nakama does not give a module), so that deploy restarts without waiting for them. For that one deploy, look for yourself before the restart: the Nakama console (`127.0.0.1:7351`, Matches) lists every match with its handler name, label and size. Any `sproto_duel`, `sproto_arena` or `sproto_coop` match with a size above 0 is a game in progress.
 
 ```bash
 cd /opt/metaverse
@@ -289,8 +287,8 @@ What it does, in order:
 1. Backs up Postgres with `backup-postgres.sh` (and rsyncs it off the host when `BACKUP_RSYNC_TARGET` is set).
 2. Builds `metaverse-nakama:<git sha>` while the old container keeps serving. It refuses a checkout with uncommitted tracked changes (`ALLOW_DIRTY=1` overrides).
 3. Starts maintenance: calls the `maint.begin` RPC with the http key from `deploy/.env`, with a deadline 20 minutes out (`DRAIN_MINUTES`). New hard matches are refused and players get a notice.
-4. Every 15 s (`POLL_SEC`) prints the live hard matches from `maint.live`, in total and by kind (duel, arena, coop, Shooter, Racer), until there are none or the deadline passes.
-5. Waits 60 s more (`NOTICE_SEC`) so the notice reaches everyone. Then runs `check-nakama-drain.sh`, which stops the deploy here if a hard match or a held Shooter wager is left (see above).
+4. Every 15 s (`POLL_SEC`) prints the live hard matches from `maint.live`, in total and by kind (duel, arena, coop, Racer), until there are none or the deadline passes.
+5. Waits 60 s more (`NOTICE_SEC`) so the notice reaches everyone. Then runs `check-nakama-drain.sh`, which stops the deploy here if a hard match is left (see above).
 6. Retags `metaverse-nakama:prod` to the new image and recreates only the `nakama` container (`up -d --no-build --no-deps --force-recreate`). Postgres is not restarted. Matches that are still running (soft ones, and hard ones under `--allow-open`) get the 60 s shutdown grace below.
 7. Waits for the container healthcheck and `127.0.0.1:7350/healthcheck`.
 8. Ends maintenance with `maint.end`. An EXIT trap also calls it, so Ctrl-C or a failure ends maintenance too. If that call fails (Nakama down), maintenance turns itself off at its deadline.
@@ -303,14 +301,14 @@ The `maint.*` RPCs come with the server drain ticket. Until the running server h
 | RPC | Body | Answer |
 | --- | --- | --- |
 | `maint.begin` | `{"reason": "deploy <tag>", "deadline": <unix seconds>}` | 200 when maintenance is on |
-| `maint.live` | `{}` | `{"hard": N, "soft": N, "kinds": {"duel": N, "arena": N, "coop": N, "shooter": N, "racer": N}}` |
+| `maint.live` | `{}` | `{"hard": N, "soft": N, "kinds": {"duel": N, "arena": N, "coop": N, "racer": N}}` |
 | `maint.end` | `{}` | 200 |
 
 The http key goes to `curl` in a config read from stdin, so it does not show in the process list.
 
-`maint.live` counts only matches with at least one player connected. It tells the kinds apart by each match's label, because the label, the size and the id are all that Nakama 3.41 gives a server module about a listed match (no handler name). A label with `kind` `sproto_arena`, `sproto_coop`, `sproto_shooter_free` or `sproto_racer` is that hard kind, and a duel is a label with `game` `sproto-fighter` and no `kind`. Every other populated match is soft (the plaza, People's Bitcoin worlds, arcade coop): counted, never waited for. The wager sweep match is in neither count. A new hard match kind must publish a `kind` in its label and be added to `kindOf` in `server/modules/src/games/maint.ts`, or the drain will not wait for it. The live suite (`npm run test:rt`) checks a duel, a Shooter match and a Racer room against a real Nakama.
+`maint.live` counts only matches with at least one player connected. It tells the kinds apart by each match's label, because the label, the size and the id are all that Nakama 3.41 gives a server module about a listed match (no handler name). A label with `kind` `sproto_arena`, `sproto_coop` or `sproto_racer` is that hard kind, and a duel is a label with `game` `sproto-fighter` and no `kind`. Every other populated match is soft (the plaza, People's Bitcoin worlds, arcade coop): counted, never waited for. A new hard match kind must publish a `kind` in its label and be added to `kindOf` in `server/modules/src/games/maint.ts`, or the drain will not wait for it. The live suite (`npm run test:rt`) checks a duel and a Racer room against a real Nakama.
 
-**What players see** once the server drain and the game-side retries have landed (until then, only the restart and the shutdown grace apply). During the drain, a "Maintenance in N min" notice. Matches that are already running carry on. Starting a new duel, arena, coop, Shooter or Racer match is refused until the restart, while the plaza, People's Bitcoin worlds and `coop.resume` stay open. At the restart, the plaza and PB reconnect, and a coop team that was still playing resumes from its checkpoint. Expect about a minute without the server.
+**What players see** once the server drain and the game-side retries have landed (until then, only the restart and the shutdown grace apply). During the drain, a "Maintenance in N min" notice. Matches that are already running carry on. Starting a new duel, arena, coop or Racer match is refused until the restart, while the plaza, People's Bitcoin worlds and `coop.resume` stay open. At the restart, the plaza and PB reconnect, and a coop team that was still playing resumes from its checkpoint. Expect about a minute without the server.
 
 **Checks after a deploy:**
 
