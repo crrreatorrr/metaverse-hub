@@ -9,18 +9,31 @@ function guard(fn: nkruntime.RpcFunction, ctx: nkruntime.Context, logger: nkrunt
   }
 }
 
-// Client storage APIs must never create, update or delete authoritative progress or pet documents.
-function beforePetStorage(_ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, data: { [key: string]: unknown }): { [key: string]: unknown } {
+// Client storage APIs write nothing. Saves, progress, pets and loadouts all go through RPCs, and
+// neither the hub nor any game calls the storage API, so the allow-list of collections a client
+// may write or delete is empty. The protected collections keep their own refusal codes.
+var CLIENT_STORAGE_COLLECTIONS: { [collection: string]: boolean } = {};
+
+function beforeClientStorage(_ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, data: { [key: string]: unknown }): { [key: string]: unknown } {
   var entries = (data.objects || data.objectIds || []) as { collection?: string; key?: string }[];
   for (var i = 0; i < entries.length; i++) {
-    if (entries[i].collection === "coop_verified_progress") {
+    var collection = entries[i].collection;
+    if (collection === "coop_verified_progress") {
       throw { message: "coop_progress_server_only", code: 7 };
     }
-    if (entries[i].collection === "pets" || (entries[i].collection === "loadout" && entries[i].key === "hub")) {
+    if (collection === "pets" || (collection === "loadout" && entries[i].key === "hub")) {
       throw { message: "pet_storage_rpc_only", code: 7 };
+    }
+    if (typeof collection !== "string" || !Object.prototype.hasOwnProperty.call(CLIENT_STORAGE_COLLECTIONS, collection)) {
+      throw { message: "storage_rpc_only", code: 7 };
     }
   }
   return data;
+}
+
+// The hub has no groups. Clients cannot create, edit or join one, or add or promote members.
+function beforeGroupsClosed(_ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, _data: { [key: string]: unknown }): { [key: string]: unknown } {
+  throw { message: "groups_closed", code: 7 };
 }
 
 function rpcHealthcheck(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
@@ -298,8 +311,14 @@ function InitModule(
   initializer.registerRpc("loadout.set_hub", rpcLoadoutSetHub);
   initializer.registerRpc("session.claim", rpcSessionClaim);
   initializer.registerRpc("session.heartbeat", rpcSessionHeartbeat);
-  initializer.registerBeforeWriteStorageObjects(beforePetStorage);
-  initializer.registerBeforeDeleteStorageObjects(beforePetStorage);
+  initializer.registerBeforeWriteStorageObjects(beforeClientStorage);
+  initializer.registerBeforeDeleteStorageObjects(beforeClientStorage);
+  initializer.registerBeforeCreateGroup(beforeGroupsClosed);
+  initializer.registerBeforeUpdateGroup(beforeGroupsClosed);
+  initializer.registerBeforeJoinGroup(beforeGroupsClosed);
+  initializer.registerBeforeAddGroupUsers(beforeGroupsClosed);
+  initializer.registerBeforePromoteGroupUsers(beforeGroupsClosed);
+  initializer.registerBeforeDemoteGroupUsers(beforeGroupsClosed);
   initializer.registerRpc("sproto.dev_replay", rpcSprotoDevReplay);
   initializer.registerMatch("sproto_duel", {
     matchInit: sprotoDuelInit,

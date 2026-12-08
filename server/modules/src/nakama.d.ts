@@ -163,6 +163,12 @@ declare namespace nkruntime {
     registerRtBefore(id: string, fn: RtBeforeHook): void;
     registerBeforeWriteStorageObjects(fn: BeforeHook): void;
     registerBeforeDeleteStorageObjects(fn: BeforeHook): void;
+    registerBeforeCreateGroup(fn: BeforeHook): void;
+    registerBeforeUpdateGroup(fn: BeforeHook): void;
+    registerBeforeJoinGroup(fn: BeforeHook): void;
+    registerBeforeAddGroupUsers(fn: BeforeHook): void;
+    registerBeforePromoteGroupUsers(fn: BeforeHook): void;
+    registerBeforeDemoteGroupUsers(fn: BeforeHook): void;
     registerBeforeAuthenticate(fn: BeforeHook): void;
     registerBeforeAuthenticateApple(fn: BeforeHook): void;
     registerBeforeAuthenticateCustom(fn: BeforeHook): void;
