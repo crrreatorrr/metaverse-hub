@@ -407,7 +407,10 @@ export async function runStandalone(test: TestFn): Promise<void> {
       num(`SELECT COALESCE((SELECT value FROM game.ranked_score WHERE user_id = '${sqlId(winner.userId)}' AND board_id = 'sproto_wins' AND variant = ''), 0)`),
       1,
     );
-    assert.equal(num(`SELECT count(*) FROM game.sproto_pvp_result WHERE winner = '${sqlId(winner.userId)}' OR loser = '${sqlId(winner.userId)}'`), 0);
+    // Every recorded result goes through the pair and daily caps on sproto_wins (#232), whatever the
+    // ranked marker: one counted row for this match, and still no Tickets or other economy.
+    assert.equal(num(`SELECT count(*) FROM game.sproto_pvp_result WHERE winner = '${sqlId(winner.userId)}' OR loser = '${sqlId(winner.userId)}'`), 1);
+    assert.equal(num(`SELECT count(*) FROM game.sproto_pvp_result WHERE winner = '${sqlId(winner.userId)}' AND loser = '${sqlId(winner.userId === a.userId ? b.userId : a.userId)}' AND paid`), 1);
     assertNoEconomy(a.userId);
     assertNoEconomy(b.userId);
     ra.disconnect();
