@@ -396,6 +396,59 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
   assert.deepEqual(m.joinAttempt(a2, session(A)), { accept: false, rejectMessage: 'ended' });
 }
 
+// RACE-ON-001: a takeover (second socket or SDK reconnect) must not leave a phantom player in the
+// host. After the kicked socket's leave and then the new socket's leave, the account is gone: out of
+// the lobby, and mid-race its kart goes to the AI.
+{
+  // Its own module, so the rooms left open here do not count in the later blocks' census.
+  const mod = load('on');
+  const room = () => {
+    const made = mod.call<{ matchId: string; code: string }>('racer.room_create', session(A), {
+      game: GAME, version: PIN.netVersion, simVersion: PIN.simVersion, courseId: 'track01', mode: 'race', maxSeats: 2,
+    });
+    mod.call('racer.room_join', session(B), { game: GAME, code: made.code, version: PIN.netVersion, simVersion: PIN.simVersion });
+    const m = mod.driver(made.matchId);
+    const sent = tap(m);
+    const a1 = presence(A, 'alice', 'a1a1a1a1-1111-4111-8111-111111111111');
+    const b1 = presence(B, 'bob', 'b1b1b1b1-2222-4222-8222-222222222222');
+    assert.equal(m.join([a1], session(A))[0]!.accept, true);
+    assert.equal(m.join([b1], session(B))[0]!.accept, true);
+    m.loop([{ sender: a1, opCode: OP.HELLO, data: hello() }, { sender: b1, opCode: OP.HELLO, data: hello() }]);
+    return { m, sent, a1, b1 };
+  };
+  const takeOverThenGo = (m: MatchDriver, a1: Presence) => {
+    const a2 = presence(A, 'alice', 'a2a2a2a2-5555-4555-8555-555555555555');
+    assert.equal(m.join([a2], session(A))[0]!.accept, true);
+    m.loop([{ sender: a2, opCode: OP.HELLO, data: hello() }]);
+    m.leave([a1]);
+    m.leave([a2]);
+  };
+
+  // Lobby: Alice takes over, then leaves. Bob's lobby list no longer has her.
+  {
+    const { m, sent, a1 } = room();
+    sent.length = 0;
+    takeOverThenGo(m, a1);
+    const last = json<{ players: { name: string }[] }>(sent, OP.LOBBY, B).at(-1)!;
+    assert.deepEqual(last.players.map((p) => p.name), ['bob'], 'the account that left is out of the lobby');
+    assert.equal(stateOf(m).players, 1);
+  }
+
+  // Race: Alice takes over mid-race, then leaves. Her kart goes to the AI at once.
+  {
+    const { m, sent, a1, b1 } = room();
+    m.loop([{ sender: a1, opCode: OP.READY, data: { ready: true } }, { sender: b1, opCode: OP.READY, data: { ready: true } }]);
+    for (let i = 0; i < 600 && stateOf(m).phase !== 'race'; i += 1) m.loop([]);
+    assert.equal(stateOf(m).phase, 'race');
+    sent.length = 0;
+    takeOverThenGo(m, a1);
+    const seats = sent.filter((s) => s.opCode === OP.SEAT);
+    assert.equal(seats.length, 1, 'one SEAT hand-over after the last socket left');
+    assert.deepEqual([...seats[0]!.bytes!.slice(0, 2)], [0, 0], 'seat 0 is driven by the AI');
+    assert.deepEqual(users(seats[0]!), [B]);
+  }
+}
+
 // Quick race: tickets, a public lobby, and the start it forces.
 {
   const props = { game: GAME, version: PIN.netVersion, simVersion: PIN.simVersion, mode: 'race' };
