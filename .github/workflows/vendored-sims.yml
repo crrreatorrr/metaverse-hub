@@ -1,0 +1,43 @@
+# Fail when a sim the hub vendors in server/modules/vendor/ is stale against its
+# game repo's main (scripts/check-vendored-sims.mjs, XREPO-001). It runs on PRs
+# to main, so a stale sim blocks merging once the owner makes the
+# "vendored-sims / check" status required, and nightly, so a game merge that
+# changes its sim goes red here within a day.
+#
+# The game repos are read through the GitHub API. github.token can read public
+# repos (it raises the rate limit). If a game repo is private, add a
+# VENDORED_SIMS_TOKEN secret: a fine-grained token with Contents: read on the
+# game repos.
+name: vendored-sims
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vendored-sims-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unit tests (no network)
+        run: node scripts/check-vendored-sims.test.mjs
+      - name: Compare vendored sims with each game's main
+        env:
+          GITHUB_TOKEN: ${{ secrets.VENDORED_SIMS_TOKEN || github.token }}
+        run: node scripts/check-vendored-sims.mjs
