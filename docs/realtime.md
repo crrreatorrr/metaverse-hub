@@ -157,7 +157,7 @@ Rooms are `hub.<shard>` from `hub.join`. `HubChat` (RT before-hooks) enforces: r
 
 ## Scaling
 
-1. **Within a node:** N plaza shards × 100 and N PB worlds × 100, created on demand. Each match is one goroutine and one JS VM, and each VM evaluates the whole `index.js`. Expected capacity on a CCX23 is roughly 600–1000 concurrent plaza/world players, CPU-bound by match loops; confirm with a load test before relying on it.
+1. **Within a node:** N plaza shards × 100 and N PB worlds × 100, created on demand. Each match is one goroutine and one JS VM, and each VM evaluates the whole `index.js`. Expected capacity on a CCX23 is roughly 600–1000 concurrent plaza/world players, CPU-bound by match loops; confirm with a load test before relying on it (`npm run load:plaza -- --url <nakama> --bots 100`, `scripts/load/plaza-bots.ts`; it needs a named target).
 2. **Vertical:** CCX33/CCX43. Postgres stays on the same box until about 2k CCU.
 3. **Multi-node:** Nakama OSS does not cluster; the path is Heroic Cloud / Nakama Enterprise. Labels, `matchList` placement, channels and notifications work unchanged across a cluster, so it is a deploy change. Separate regional stacks are not recommended because they split the economy.
 4. **Runtime knobs** (`deploy/nakama/config.yml`, dev compose flags): `runtime.js_max_count 64`, `socket.max_message_size_bytes 8192` (PB snapshots must stay under it), `socket.outgoing_queue_size 256`, `match.input_queue_size 256`, `match.call_queue_size 256`.
@@ -177,4 +177,4 @@ Rooms are `hub.<shard>` from `hub.join`. `HubChat` (RT before-hooks) enforces: r
 
 ## Not built yet (stretch)
 
-AOI distance tiers / grid-cell buckets (zone filter only today), the mid avatar tier and a name-label atlas, `hub.status` portal counts and a shard switcher, friends / `/block` / `/w` whispers in the UI (the server already checks blocks for DMs; the SDK's `friends` rejects with `not_implemented`), `chat.mute` RPC with `HUB_MODERATORS`, the plaza load-bot script, the 14-day history purge, binary deltas.
+AOI distance tiers / grid-cell buckets (zone filter only today), the mid avatar tier and a name-label atlas, `hub.status` portal counts and a shard switcher, friends / `/block` / `/w` whispers in the UI (the server already checks blocks for DMs; the SDK's `friends` rejects with `not_implemented`), `chat.mute` RPC with `HUB_MODERATORS`, the 14-day history purge, binary deltas.
