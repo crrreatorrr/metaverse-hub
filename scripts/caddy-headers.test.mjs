@@ -26,6 +26,12 @@ export const CSP = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'";
   const text = readFileSync(join(root, 'deploy/Caddyfile'), 'utf8');
   assert.equal(text.split(`\t\tContent-Security-Policy "${CSP}"\n`).length - 1, 2, 'the apex and play hosts both send the CSP');
   assert.doesNotMatch(CSP, /script-src|default-src|connect-src|style-src/, 'no directive that could block game code');
+  // XREPO-002: games exit to /hub/#from=<id> on the play host, which serves no hub. The play block
+  // sends every /hub path to the apex, ahead of its final 404 handle.
+  const play = text.slice(text.indexOf('play.{$DOMAIN} {'));
+  const hubRedir = play.indexOf('\tredir /hub* https://{$DOMAIN}{uri} 308\n');
+  assert.ok(hubRedir > 0, 'the play host redirects /hub* to the apex');
+  assert.ok(hubRedir < play.indexOf('respond "play host" 404'), 'the /hub redirect comes before the play host 404');
 }
 
 if (spawnSync(caddy, ['version'], { stdio: 'ignore' }).status !== 0) {
@@ -87,10 +93,12 @@ cf = `{\n\tadmin off\n\tauto_https off\n}\n${cf.replace(/^\{\n[\s\S]*?\n\}\n/m, 
 const cfPath = join(tmp, 'Caddyfile');
 writeFileSync(cfPath, cf);
 
-const validate = spawnSync(caddy, ['validate', '--config', cfPath, '--adapter', 'caddyfile'], { encoding: 'utf8' });
+// {$DOMAIN} is still read in the redirects (www and the play host's /hub*), so give it the test apex.
+const env = { ...process.env, DOMAIN: `hub.test:${port}` };
+const validate = spawnSync(caddy, ['validate', '--config', cfPath, '--adapter', 'caddyfile'], { encoding: 'utf8', env });
 assert.equal(validate.status, 0, validate.stderr);
 
-const child = spawn(caddy, ['run', '--config', cfPath, '--adapter', 'caddyfile'], { stdio: ['ignore', 'ignore', 'pipe'] });
+const child = spawn(caddy, ['run', '--config', cfPath, '--adapter', 'caddyfile'], { stdio: ['ignore', 'ignore', 'pipe'], env });
 let log = '';
 child.stderr.on('data', (d) => { log += d; });
 
@@ -153,6 +161,17 @@ try {
     const ok = res.headers['content-security-policy'] === CSP;
     if (!ok) failed++;
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${host}${path} csp -> ${res.headers['content-security-policy'] ?? null}`);
+  }
+  // XREPO-002: Return to Hub from a game page on the play host lands on the apex plaza.
+  for (const [path, location] of [
+    ['/hub/', `https://hub.test:${port}/hub/`],
+    ['/hub', `https://hub.test:${port}/hub`],
+    ['/hub/?realm=x', `https://hub.test:${port}/hub/?realm=x`],
+  ]) {
+    const res = await get('play.hub.test', path);
+    const ok = res.status === 308 && res.headers.location === location;
+    if (!ok) failed++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'} play.hub.test${path} -> ${res.status} ${res.headers.location ?? null}${ok ? '' : ` want 308 ${location}`}`);
   }
   const gz = await get('hub.test', '/world/v2/pet.glb', 'gzip');
   assert.equal(gz.headers['content-encoding'], 'gzip');

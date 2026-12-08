@@ -39,12 +39,22 @@ export function stepPortalDwell(state: PortalDwell, id: GameId | null, dt: numbe
   return { state: { id, elapsed, held: ready }, ready };
 }
 
+/**
+ * Page slugs that differ from their game id (`GAME_URLS` in games.ts; game-entry.test.ts checks
+ * every slug). Kept here so the scripts and server tests that import this file need no Vite env.
+ */
+const RETURN_SLUGS: Readonly<Record<string, GameId>> = { 'sproto-duel': 'sproto' };
+
+/**
+ * The game a `#from=` return came from. Accepts a game id or its page slug: Sproto Duel's Return to
+ * Hub sends its slug `sproto-duel`, while its game id (and the in-repo mock) is `sproto`.
+ */
 export function parseReturnGame(hash: string): GameId | null {
   const raw = hash.startsWith('#') ? hash.slice(1) : hash;
   if (!raw) return null;
   const from = new URLSearchParams(raw).get('from');
   if (!from) return null;
-  return canonicalGameId(from);
+  return canonicalGameId(from) ?? (Object.hasOwn(RETURN_SLUGS, from) ? RETURN_SLUGS[from]! : null);
 }
 
 /** Appends the mock ticket as `#t=` without dropping an existing query string. */

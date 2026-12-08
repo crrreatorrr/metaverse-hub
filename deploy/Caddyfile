@@ -228,6 +228,10 @@ play.{$DOMAIN} {
 	redir /sproto-open-world /sproto-open-world/ 308
 	redir /sproto-racer /sproto-racer/ 308
 
+	# A game's Return to Hub defaults to /hub/#from=<id> on the host that served it. The plaza is
+	# on the apex, so send it there; the #from= fragment survives the redirect.
+	redir /hub* https://{$DOMAIN}{uri} 308
+
 	import game hpos10i {$GAME_COOP_HPOS10I:0} hpos10i
 	import game nobu {$GAME_COOP_NOBU:0} nobu
 	import game peoples-bitcoin {$GAME_COOP_PEOPLES_BITCOIN:0} peoples_bitcoin

@@ -18,7 +18,7 @@ declare global {
 }
 import { ARCADE_GAME, ARCADE_GAMES, ARCADE_STORY_GAME, OPEN_WORLD_ARC, PILLAR_OFFSET, PLAZA_SLOT, PLAZA_YAW, PORTAL_DISTANCE, PORTAL_STANDOFF, PORTALS, RACER_ARC, RANGE_ANGLE, STATUE_PORTALS } from '../src/realms/plaza/config';
 import { ARCADE_PROMPT, ARCADE_RETURN, ARCADE_WALKUP } from '../src/realms/plaza/arcade-layout';
-import { gameById, gameUrl } from '../src/games';
+import { GAME_URLS, gameById, gameUrl } from '../src/games';
 import { gameInfo, relicOfGame } from '../src/game-list';
 import { buildingBoxColliders, buildingCylinderColliders } from '../src/realms/plaza/blockouts';
 import { pillarBoxes, spawnFor, spawnForArrival } from '../src/realms/plaza/layout';
@@ -315,6 +315,33 @@ const relics = RELIC_BY_GAME as Partial<Record<string, string>>;
   assert.equal(await withTimeout(Promise.resolve(7), 10, timers), 7);
   await assert.rejects(withTimeout(Promise.reject(new Error('no')), 10, timers), /no/);
   assert.equal(cleared, 2);
+}
+
+// HUB-004: no portal falls back to a public page. In dev every game, HPOS10I included, opens on the
+// plaza's own origin; a production build with no known domain says Coming soon.
+{
+  assert.equal(gameUrl('hpos10i', { dev: true }), '/play/hpos10i/');
+  assert.equal(gameUrl('hpos10i', { dev: false, playDomain: 'example.com' }), 'https://play.example.com/hpos10i/');
+  assert.equal(gameUrl('hpos10i', { dev: false }), null);
+  assert.equal(gameUrl('hpos10i', { dev: false, overrides: { hpos10i: 'https://example.org/hpos/' } }), 'https://example.org/hpos/');
+  for (const game of GAME_URLS) {
+    const page = gameUrl(game.id, { dev: true });
+    assert.equal(page, `/play/${game.slug}/`, `dev_same_origin_${game.slug}`);
+  }
+}
+
+// HUB-005 / XREPO-005: a return names its game by id or by page slug. Sproto Duel sends its slug
+// `sproto-duel` (old cached builds too); the mock sends the id `sproto`. Both land at the Duel gate.
+{
+  assert.equal(parseReturnGame('#from=sproto'), 'sproto');
+  assert.equal(parseReturnGame('#from=sproto-duel'), 'sproto');
+  assert.deepEqual(spawnForArrival('#from=sproto-duel'), spawnFor('sproto'));
+  assert.notDeepEqual(spawnForArrival('#from=sproto-duel'), spawnFor(null));
+  for (const game of GAME_URLS) {
+    assert.equal(parseReturnGame(`#from=${game.slug}`), game.id, `slug_${game.slug}`);
+    assert.equal(parseReturnGame(`#from=${game.id}`), game.id, `id_${game.id}`);
+  }
+  assert.equal(parseReturnGame('#from=not-a-game'), null);
 }
 
 console.log('game entry ok');
