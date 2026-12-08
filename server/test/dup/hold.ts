@@ -38,6 +38,33 @@ import {
 
 type TestFn = (category: string, name: string, fn: () => Promise<void>) => Promise<void>;
 
+// 0077_sproto_open_world's game lists. Rewinding the ledger to 0061 replays 0077, which re-adds
+// these checks; a row for a game added after it (sproto-racer, 0081), left by test:rt or an earlier
+// group, fails that ALTER and stops Nakama's boot. Such rows are parked until 0081 is back (SRV-022).
+const GAMES_0077 = "('hpos10i', 'nobu', 'peoples-bitcoin', 'sproto', 'sproto-fighter', 'sproto-arcade', 'vcoin', 'sproto-shooter', 'sproto-coop-battle', 'sproto-open-world')";
+const SURFACES_0077 = "('hub', 'hpos10i', 'nobu', 'peoples-bitcoin', 'sproto', 'sproto-fighter', 'sproto-arcade', 'sproto-shooter', 'sproto-coop-battle', 'sproto-open-world', 'vcoin')";
+const PARKED_AFTER_0077: readonly (readonly [table: string, column: string, list: string])[] = [
+  ['game_session', 'game_id', GAMES_0077],
+  ['auth_ticket', 'game_id', GAMES_0077],
+  ['play_lease', 'surface', SURFACES_0077],
+];
+
+function parkGamesAfter0077(): void {
+  psql('CREATE SCHEMA IF NOT EXISTS dup_hold_park');
+  for (const [table, column, list] of PARKED_AFTER_0077) {
+    psql(`DROP TABLE IF EXISTS dup_hold_park.${table}`);
+    psql(`CREATE TABLE dup_hold_park.${table} AS SELECT * FROM game.${table} WHERE ${column} NOT IN ${list}`);
+    psql(`DELETE FROM game.${table} WHERE ${column} NOT IN ${list}`);
+  }
+}
+
+function restoreGamesAfter0077(): void {
+  for (const [table] of PARKED_AFTER_0077) {
+    psql(`INSERT INTO game.${table} SELECT * FROM dup_hold_park.${table} ON CONFLICT DO NOTHING`);
+  }
+  psql('DROP SCHEMA dup_hold_park CASCADE');
+}
+
 const SLUG = /^[a-z0-9_]+$/;
 const GAME = /^[a-z0-9-]+$/;
 const EVENT = /^[a-z0-9_.]+$/;
@@ -246,11 +273,15 @@ async function migrationPromotesPending(): Promise<void> {
     }
   } finally {
     // The runner refuses an unapplied id below the highest recorded one, so the rows of every later
-    // migration go too and the boot replays them after 0061 (they are all safe to apply twice).
+    // migration go too and the boot replays them after 0061. They are safe to apply twice once the
+    // rows 0077's narrower game lists would refuse are parked.
+    parkGamesAfter0077();
     psql("DELETE FROM game.schema_migrations WHERE id >= '0061_relic_unhold'");
     compose(['restart', 'nakama']);
     compose(['up', '-d', '--no-recreate', '--no-build', '--wait', '--wait-timeout', '90', 'nakama']);
     await waitReady();
+    // The boot replayed 0081 after 0077, so every check admits the parked rows again.
+    restoreGamesAfter0077();
   }
   assert.equal(num("SELECT count(*) FROM game.schema_migrations WHERE id = '0061_relic_unhold'"), 1, '0061 was applied again on boot');
   assert.equal(productionHolds(), 'hub_life_medal');
