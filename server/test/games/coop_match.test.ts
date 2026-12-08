@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { checkRegistrations, loadModule, presence, type LoadedModule, type MatchDriver, type Presence } from '../unit/harness';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../../..');
-const FP = '3699a75333ca158af854c9b68ab2ed8817823958833a24642ff3440a05fe08b5';
+const FP = '215e37dfc3dde16f03aecea79e3180a340b057d10c1e8ac5dd5fa1e2bb7ea98f';
 const PROTO = 1;
 const DEVICES = ['k1', 'k2', 'gp0', 'gp1', 'gp2', 'gp3'];
 // Coop #26: four seats per match. One account may hold any four of the six devices.
@@ -86,9 +86,11 @@ function stateOf(m: MatchDriver): CoopState {
 {
   const run = room(), { m, mod, p } = run;
   const fighters = (mod.global.MANIFEST as { fighters: { id: string }[] }).fighters;
-  assert.equal(fighters.length, 26);
+  // Coop #58/#59 appended the rest of the roster; earlier fighters keep their wire index.
+  assert.equal(fighters.length, 257);
   assert.equal(fighters[7]?.id, 'aktree');
   assert.equal(fighters[25]?.id, 'thesprotowholivedeth');
+  assert.equal(fighters[256]?.id, 'twinnyneutron');
   const seats = () => m.dispatcher.sent<{ seats: { fighter: number }[] }>(OP.SEATS).at(-1)!.body.seats;
   for (const [fid, fighter] of fighters.entries()) {
     if (fid === 7) continue;
@@ -105,7 +107,8 @@ function stateOf(m: MatchDriver): CoopState {
   ready(m, p);
   assert.equal(stateOf(m).phase, 'playing');
   const players = hydrate(mod, m).session!.state.players;
-  assert.deepEqual([players[0]!.fid, players[3]!.fid], [25, 25]);
+  // The loop's last pick (the final roster entry) is the one that plays.
+  assert.deepEqual([players[0]!.fid, players[3]!.fid], [fighters.length - 1, fighters.length - 1]);
 }
 
 function bag(mod: LoadedModule): { liveSession(id: string): CoopState['session']; releaseLive(id: string): void } {
