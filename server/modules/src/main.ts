@@ -226,6 +226,14 @@ function beforeHub(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkrunti
   return HubRpc.beforeAuthenticateDevice(ctx, logger, nk, data);
 }
 
+function beforeEmail(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, data: { [key: string]: unknown }): { [key: string]: unknown } {
+  return HubRpc.beforeAuthenticateEmail(ctx, logger, nk, data);
+}
+
+function beforeUpdateAccount(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, data: { [key: string]: unknown }): { [key: string]: unknown } {
+  return HubRpc.beforeUpdateAccount(ctx, logger, nk, data);
+}
+
 function beforeClosed(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, data: { [key: string]: unknown }): { [key: string]: unknown } {
   return HubRpc.beforeAuthenticateClosed(ctx, logger, nk, data);
 }
@@ -408,8 +416,11 @@ function InitModule(
 
   initializer.registerBeforeAuthenticateCustom(beforeCustom);
   initializer.registerBeforeAuthenticateDevice(beforeHub);
-  // Email auth is on in Nakama with no extra provider config. Same hub scope as device.
-  initializer.registerBeforeAuthenticateEmail(beforeHub);
+  // Email auth is on in Nakama with no extra provider config. Same hub scope as device; a
+  // sign-up (create) is held to account.claim's username, email and password rules.
+  initializer.registerBeforeAuthenticateEmail(beforeEmail);
+  // PUT /v2/account: no username change, and the display name follows the plaza's rules.
+  initializer.registerBeforeUpdateAccount(beforeUpdateAccount);
   // These providers are not configured. Reject them instead of minting a session.
   // The generic Authenticate hook is the same: this runtime registers no providers.
   initializer.registerBeforeAuthenticate(beforeClosed);

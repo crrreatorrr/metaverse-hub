@@ -180,6 +180,7 @@ declare namespace nkruntime {
     registerBeforeUnlinkCustom(fn: BeforeHook): void;
     registerBeforeUnlink(fn: BeforeHook): void;
     registerBeforeUnlinkDevice(fn: BeforeHook): void;
+    registerBeforeUpdateAccount(fn: BeforeHook): void;
   }
 
   type RpcFunction = (ctx: Context, logger: Logger, nk: Nakama, payload: string) => string;
