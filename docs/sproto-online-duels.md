@@ -31,7 +31,21 @@ the winner takes the 20-Ticket pot. Tickets have no real-money value.
    the KO itself and calls `sproto_wager_settle` for the winner (or refunds a
    double KO). No client reports a result: a loser cannot withhold one, and a
    player can only speak for their own inputs.
-6. Everyone gets `OUTCOME {status, winnerSeat, reason, deltas}`.
+   - Twice a second, at once on a gap, and when a seat rejoins, the server sends that seat
+     `ACK {have}`: how many of its frames it holds. The client resends from `have`, so a
+     lost batch or a short socket drop (rejoin within 10 s) is recovered.
+   - Only a batch that adds a frame counts as the stream advancing; re-sending an old
+     batch does not keep a frozen seat alive. A seat that has sent all `INPUT_CAP` frames is
+     not stalled.
+   - Newer clients add `checks: [[frame, hash], ...]` to `INPUTS`: an FNV-1a hash of the
+     input pairs they confirmed through `frame`, at every 60th frame and at the KO. The
+     server keeps the same hash of the log it simulated. A report that differs cancels the
+     match (`input_mismatch`, refund): that player watched a different fight from the one
+     the server decided (for example, an opponent who sent other inputs peer to peer).
+     After a KO the server waits up to 3 s for the KO-frame check of every seat that
+     reports checks; a client that never sends `checks` is settled at once, as before.
+6. Everyone gets `OUTCOME {status, winnerSeat, reason, deltas}`. Every result and cancel is
+   logged once (`sproto duel <match> <status> reason=… frame=… players=…`).
 
 | Opcode | Direction | Body |
 | --- | --- | --- |
@@ -41,7 +55,9 @@ the winner takes the 20-Ticket pot. Tickets have no real-money value.
 | 4 `RELAY` | client → server → peer | base64 input packet (fallback transport) |
 | 6 `OUTCOME` | server → clients | `{status, winnerSeat, reason, wager, stake, deltas}` |
 | 7 `CANCEL` | server → clients | `{status: "cancelled", reason, seat}`; `sim_mismatch` adds `expected`, the server's fingerprint |
-| 8 `INPUTS` | client → server | `{start, masks}`, this player's own inputs |
+| 8 `INPUTS` | client → server | `{start, masks, checks?}`, this player's own inputs and its input-log checks |
+| 9 `ACK` | server → client | `{have}`, frames of this seat's stream the server holds |
+| 10 `DESYNC` | client → server | `{frame, local, remote}`, the peers' state checksums differ |
 
 ## Outcomes
 
@@ -51,8 +67,12 @@ the winner takes the 20-Ticket pot. Tickets have no real-money value.
 | Double KO | Both refunded (`draw`) |
 | A player leaves and doesn't return within 10 s | Opponent paid (`forfeit`) |
 | A player's input stream stalls 10 s while the other's continues | Opponent paid (`forfeit`) |
+| A player sends more than 240 messages in a second (a flood that would push the opponent's inputs out of Nakama's match queue) | Kicked; opponent paid (`forfeit`), or `CANCEL` `flood` before START |
+| A player's reported input log differs from the server's | `CANCEL` `input_mismatch`, refund |
+| A client reports a desync | `CANCEL` `desync`, refund |
+| No KO by frame 50,400 (14 minutes; online rounds have no clock) | More health wins (`time_up`); even health is a refund |
 | Both leave | Refund (`both_left`) |
-| No result after 15 minutes of play | Refund (`timeout`) |
+| No result after 15 minutes of play (streams behind real time) | Refund (`timeout`) |
 | Either player is a guest | `CANCEL` `wager_guest`, nothing held |
 | A player can't cover the stake, or hits a limit | `CANCEL`, nothing held |
 | Server shutdown mid-match | Refund (`server_shutdown`) |
