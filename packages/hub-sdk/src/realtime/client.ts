@@ -185,7 +185,6 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
   let wanted = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let connecting: Promise<void> | null = null;
-  let lastToken = '';
   /** True while a reconnect re-joins matches and channels: requests may go out, state is not 'open' yet. */
   let restoring = false;
   /** When the current outage began (first 'reconnecting'), for `reconnect.giveUpAfterMs`. */
@@ -454,7 +453,6 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
   async function openSocketNow(gen: number, abandoned: () => boolean = () => false): Promise<void> {
     const token = await options.getToken();
     if (!isCurrent(gen) || abandoned()) throw superseded();
-    lastToken = token;
     const Impl = options.WebSocketImpl ?? (globalThis as { WebSocket?: new (url: string) => WebSocket }).WebSocket;
     if (!Impl) throw new HubSdkError('rt_unavailable', 'WebSocket is not available');
     const ws = new Impl(wsUrl(token));
@@ -712,7 +710,8 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
 
   async function rest<T>(path: string): Promise<T> {
     const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
-    const token = lastToken || (await options.getToken());
+    // A fresh token per read (HUB-022): the connect-time one lapses after 2 h on a socket that never reconnects.
+    const token = await options.getToken();
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let response: Response;

@@ -38,7 +38,7 @@ export type {
   TicketBalanceResult,
 } from './types';
 export { HubEvent, relicForEvent } from './events';
-export { EMPTY_SAVE, encodeSave, readSaveResult } from './save';
+export { EMPTY_SAVE, conflictSave, encodeSave, readSaveResult } from './save';
 export { createProgressStore, hubVisitStarting } from './progress';
 export type {
   ProgressCloud,
@@ -63,7 +63,7 @@ export { createHubSdk, installHubSdk } from './createHubSdk';
 export type { HubSdkEnv } from './createHubSdk';
 export { HubSdkError } from './errors';
 export type { HubSdkErrorDetails } from './errors';
-export { HUB_OUTBOX_DB } from './live';
+export { HUB_OUTBOX_DB, HUB_OUTBOX_DB_SCOPED } from './live';
 export {
   DEFAULT_REQUEST_TIMEOUT_MS,
   LOCAL_NAKAMA,
