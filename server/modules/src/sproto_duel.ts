@@ -32,10 +32,18 @@ namespace SprotoDuel {
    * computes the same states as browsers.
    */
   export function rpcReplay(ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, payload: string): string {
-    if (!ctx.env || ctx.env["SPROTO_DEV_RPCS"] !== "1") throw new Error("not_found");
-    if (!ctx.userId) throw new Error("unauthenticated");
+    // Off, it answers like an RPC that does not exist (NOT_FOUND), as pb.bench does. These are
+    // { message, code } refusals, so the guard passes them on with no stack (SRV-017).
+    if (!ctx.env || ctx.env["SPROTO_DEV_RPCS"] !== "1") throw HubRpc.refusal("not_found", 5);
+    if (!ctx.userId) throw HubRpc.refusal("unauthenticated", 16);
     var started = Date.now();
-    var result = verifyLog(JSON.parse(payload));
+    var log: unknown;
+    try {
+      log = JSON.parse(payload);
+    } catch (_e) {
+      throw HubRpc.refusal("bad_json", 3);
+    }
+    var result = verifyLog(log);
     return JSON.stringify({ result: result, ms: Date.now() - started, sim: SPROTO_SIM_VERSION });
   }
 

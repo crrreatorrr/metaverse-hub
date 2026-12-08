@@ -851,6 +851,25 @@ namespace SprotoArena {
     return isObj(b) ? b : {};
   }
 
+  // The codes the Duel client reads from these RPCs' error message, and the gRPC status each leaves with.
+  // Over the socket only the message reaches the client; over HTTP the status picks 4xx or 5xx.
+  var ROOM_REFUSALS: { [code: string]: number } = { wrong_scope: 7, version_mismatch: 3, room_not_found: 3, maintenance: 14, room_code_busy: 14 };
+
+  /**
+   * sproto.room_create and room_join are registered without the hub's guard. A thrown JS Error left
+   * as HTTP 500 with its index.js stack (SRV-017). A refusal now leaves as { message: code, code }
+   * with no stack; anything else is logged and answered as INTERNAL with no detail.
+   */
+  export function roomRpc(fn: nkruntime.RpcFunction, ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+    try {
+      return fn(ctx, logger, nk, payload);
+    } catch (e) {
+      var message = Object.prototype.toString.call(e) === "[object Error]" ? String((e as Error).message) : "";
+      if (Object.prototype.hasOwnProperty.call(ROOM_REFUSALS, message)) throw HubRpc.refusal(message, ROOM_REFUSALS[message]);
+      return HubRpc.internal(logger, e);
+    }
+  }
+
   /** sproto.room_create {v} → {matchId, code}. The creator joins the match id directly (listing lags ~1 s). */
   export function rpcRoomCreate(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     if (!gameSession(ctx)) throw new Error("wrong_scope");
@@ -909,10 +928,10 @@ function sprotoArenaSignal(ctx: nkruntime.Context, logger: nkruntime.Logger, nk:
   return SprotoArena.handler.matchSignal(ctx, logger, nk, d, tick, state, data);
 }
 function rpcSprotoRoomCreate(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
-  return SprotoArena.rpcRoomCreate(ctx, logger, nk, payload);
+  return SprotoArena.roomRpc(SprotoArena.rpcRoomCreate, ctx, logger, nk, payload);
 }
 function rpcSprotoRoomJoin(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
-  return SprotoArena.rpcRoomJoin(ctx, logger, nk, payload);
+  return SprotoArena.roomRpc(SprotoArena.rpcRoomJoin, ctx, logger, nk, payload);
 }
 function rpcSprotoStandaloneSession(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
   return SprotoStandalone.session(ctx, logger, nk, payload);

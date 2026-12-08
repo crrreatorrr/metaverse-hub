@@ -219,9 +219,11 @@ const present = { accountId: USER, slots: 4, presentAtStart: 1, nonNeutral: 4, n
   assert.equal(score.error, 'bad_board');
   assert.throws(
     () => mod.call('session.event', ctx, { eventId: 'sproto.boss_defeated', key: 'k4', data: { boss: 'sahil' } }),
-    /empty_result/,
+    { message: 'internal', code: 13 },
     'Duel boss events still reach SQL',
   );
+  // The fake SQL has no row for it: the guard logs that and answers INTERNAL with no detail (SRV-017).
+  assert.match(mod.logger.lines.filter((l) => l.level === 'error').at(-1)?.message ?? '', /^rpc failure Error: empty_result/);
   const economy = mod.global.HubEconomy as { earn(nk: unknown, who: { userId: string; sid: string; game: string }, amount: number, reason: string, key: string): { error?: string } };
   assert.equal(economy.earn(mod.nk, { userId: USER, sid: SID, game: 'sproto-coop-battle' }, 20, CoopRewards.BANKED_REASON, 'k5').error, 'server_reason');
 }
