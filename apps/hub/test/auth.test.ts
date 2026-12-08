@@ -8,11 +8,20 @@ Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
   value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) },
 });
+const tab = new Map<string, string>();
 Object.defineProperty(globalThis, 'sessionStorage', {
   configurable: true,
-  value: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+  value: {
+    getItem: (k: string) => tab.get(k) ?? null,
+    setItem: (k: string, v: string) => void tab.set(k, v),
+    removeItem: (k: string) => void tab.delete(k),
+    key: (i: number) => [...tab.keys()][i] ?? null,
+    get length() {
+      return tab.size;
+    },
+  },
 });
-const { AuthError, refreshRefused, resume } = await import('../src/auth');
+const { AuthError, refreshRefused, resume, signOut } = await import('../src/auth');
 
 const jwt = (expSec: number, uid = 'u1') => `e30.${Buffer.from(JSON.stringify({ exp: expSec, uid })).toString('base64url')}.sig`;
 const now = Math.floor(Date.now() / 1000);
@@ -46,4 +55,21 @@ assert.equal((await resume())?.username, 'ada');
 assert.equal(refreshRefused(new AuthError('form', 'x', 429)), false);
 assert.equal(refreshRefused(new AuthError('form', 'x', 401)), true);
 assert.equal(refreshRefused(new AuthError('form', 'x')), false);
+
+// HUB-027: sign-out used to leave this tab's game sessions (the SDK's hub:<game>:session, which a
+// game opened next resumes as the old account), the plaza match and the trip snapshot (the old
+// account's Relics and Verse, compared on the next #from= return) in sessionStorage.
+remember();
+for (const [k, v] of [
+  ['hub:guest', '1'],
+  ['hub:nobu:session', '{"token":"t"}'],
+  ['hub:sproto-duel:session', '{"token":"t"}'],
+  ['hub:plaza:match', 'm1'],
+  ['hub:plaza:match:bar', 'm2'],
+  ['hub:trip', '{"game":"nobu"}'],
+  ['other:session', 'keep'],
+]) tab.set(k, v);
+signOut();
+assert.equal(store.has('hub:account'), false);
+assert.deepEqual([...tab.keys()], ['other:session'], 'game sessions, the plaza match, the trip and the guest flag are cleared');
 console.log('auth resume ok');

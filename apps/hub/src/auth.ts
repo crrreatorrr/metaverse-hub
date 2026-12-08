@@ -250,7 +250,28 @@ function forgetGuest(): void {
   }
 }
 
+/**
+ * This tab's per-account state: the SDK's game sessions (`hub:<game>:session`, which a game opened
+ * next would resume as the old account), the plaza match (`hub:plaza:match[:realm]`) and the trip
+ * snapshot (`hub:trip`, the old account's Relics and Verse).
+ */
+const TAB_ACCOUNT_KEY = /^hub:(?:[a-z0-9-]+:session|plaza:match(?::.*)?|trip)$/;
+
+function forgetTabSessions(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const key = sessionStorage.key(i);
+      if (key && TAB_ACCOUNT_KEY.test(key)) keys.push(key);
+    }
+    for (const key of keys) sessionStorage.removeItem(key);
+  } catch {
+    // Nothing stored.
+  }
+}
+
 export function signOut(): void {
   forgetAccount();
   forgetGuest();
+  forgetTabSessions();
 }

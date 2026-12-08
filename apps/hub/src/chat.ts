@@ -9,8 +9,8 @@ import { CHAT_TEXT_MAX, HubSdkError, type ChatChannel, type ChatMessage } from '
  * the server's copy (after filtering), never a local echo. Before the channel
  * is attached (offline), a line is only seen by its sender.
  *
- * Commands: /ignore name, /unignore name (this browser only), /report name. Any other line
- * starting with "/" is not sent; the log says the command is unknown.
+ * Commands: /ignore name, /unignore name (kept per account, in this browser), /report name.
+ * Any other line starting with "/" is not sent; the log says the command is unknown.
  */
 
 /** The server's limit (CHAT_TEXT_MAX, 120). The box used to cut lines at 80. */
@@ -18,7 +18,8 @@ export const CHAT_MAX_LENGTH = CHAT_TEXT_MAX;
 const LOG_LINES = 40;
 const IDLE_MS = 12_000;
 const HISTORY_LINES = 30;
-const IGNORE_KEY = 'hub:chat:ignore';
+/** The browser-wide ignore list before HUB-027; per-account lists add `:<userId>`. */
+const LEGACY_IGNORE_KEY = 'hub:chat:ignore';
 
 const ERROR_TEXT: Record<string, string> = {
   chat_rate_limited: 'Slow down a little.',
@@ -41,18 +42,43 @@ export interface ChatConnection {
   report(userId: string, messageId: string, text: string): Promise<void>;
 }
 
-function loadIgnored(): Set<string> {
+/** Each account's ignore list in this browser. One list used to be shared by every account (HUB-027). */
+function ignoreKey(userId: string): string {
+  return `${LEGACY_IGNORE_KEY}:${userId}`;
+}
+
+function readIds(key: string): string[] | null {
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(IGNORE_KEY) ?? '[]');
-    return new Set(Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []);
+    const raw = localStorage.getItem(key);
+    if (raw === null) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
   } catch {
-    return new Set();
+    return null;
   }
 }
 
-function saveIgnored(ids: Set<string>): void {
+/**
+ * The account's list. The browser-wide list from before goes to the first account that loads one
+ * (merged into its own list if it has one) and is then removed, so no later account inherits it.
+ */
+function loadIgnored(userId: string): Set<string> {
+  const own = new Set(readIds(ignoreKey(userId)) ?? []);
+  const legacy = readIds(LEGACY_IGNORE_KEY);
+  if (!legacy) return own;
+  for (const id of legacy) own.add(id);
   try {
-    localStorage.setItem(IGNORE_KEY, JSON.stringify([...ids]));
+    localStorage.setItem(ignoreKey(userId), JSON.stringify([...own]));
+    localStorage.removeItem(LEGACY_IGNORE_KEY);
+  } catch {
+    // Private mode: the old list stays where it is.
+  }
+  return own;
+}
+
+function saveIgnored(userId: string, ids: Set<string>): void {
+  try {
+    localStorage.setItem(ignoreKey(userId), JSON.stringify([...ids]));
   } catch {
     // Private mode: ignore lasts for this visit.
   }
@@ -172,7 +198,7 @@ export interface Chat {
   setPad(on: boolean): void;
   /** Float a line over your own head without sending or logging it (an emote). */
   floatOwn(parsed: ParsedChat): void;
-  /** True when this browser ignores that player (/ignore): hide their emote bubbles too. */
+  /** True when the attached account ignores that player (/ignore): hide their emote bubbles too. */
   isIgnored(userId: string): boolean;
 }
 
@@ -265,7 +291,9 @@ export function createChat(options: ChatOptions): Chat {
   let channel: ChatChannel | null = null;
   let connection: ChatConnection | null = null;
   let unsubscribe: (() => void) | null = null;
-  const ignored = loadIgnored();
+  /** The attached account's ignore list. Empty until the first attach says whose it is. */
+  let ignored = new Set<string>();
+  let ignoreOwner = '';
   const speakers = createSpeakerBook();
 
   /** A line starting with "/". Never sent: an unknown command or a missing name gets a system line. */
@@ -290,11 +318,11 @@ export function createChat(options: ChatOptions): Chat {
     }
     if (verb === 'ignore') {
       ignored.add(userId);
-      saveIgnored(ignored);
+      if (ignoreOwner) saveIgnored(ignoreOwner, ignored);
       addLine(null, `Ignoring ${name}. /unignore ${name} to undo.`, 'system');
     } else if (verb === 'unignore') {
       ignored.delete(userId);
-      saveIgnored(ignored);
+      if (ignoreOwner) saveIgnored(ignoreOwner, ignored);
       addLine(null, `No longer ignoring ${name}.`, 'system');
     } else if (connection) {
       void connection.report(userId, spoke?.messageId ?? '', spoke?.text ?? '').then(
@@ -349,6 +377,10 @@ export function createChat(options: ChatOptions): Chat {
     detach();
     channel = next;
     connection = conn;
+    if (conn.selfId !== ignoreOwner) {
+      ignoreOwner = conn.selfId;
+      ignored = loadIgnored(conn.selfId);
+    }
     unsubscribe = next.onMessage((m) => receive(m, true));
     try {
       const page = await next.history({ limit: HISTORY_LINES });
