@@ -86,7 +86,9 @@ async function sessionsOpen(): Promise<void> {
 }
 
 async function reapply(): Promise<void> {
-  psql(`DELETE FROM game.schema_migrations WHERE id = '${MIGRATION}'`);
+  // The runner refuses an unapplied id below the highest recorded one, so the rows of every later
+  // migration go too and the boot replays them after 0085 (hold.ts replays them all from 0061).
+  psql(`DELETE FROM game.schema_migrations WHERE id >= '${MIGRATION}'`);
   compose(['restart', 'nakama'], 180_000);
   await waitReady();
   await sessionsOpen();

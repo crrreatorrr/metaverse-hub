@@ -94,7 +94,7 @@ const session = (game: string) => ({ userId: USER, vars: { scope: 'game', game, 
   assert.equal(put.error, undefined, JSON.stringify(put));
   assert.equal(put.updatedAt, NOW);
   const back = mod.call<{ data: unknown; updatedAt: number }>('save.get', session(GAME));
-  assert.deepEqual(plain(back), { data: save, updatedAt: NOW });
+  assert.deepEqual(plain(back), { data: save, updatedAt: NOW, version: mod.nk.storage.get(`game_save/${GAME}/${USER}`)?.version });
   assert.ok(mod.nk.storage.get(`game_save/${GAME}/${USER}`));
   assert.deepEqual(plain(mod.call('save.get', session('sproto-coop-battle'))), { data: null, updatedAt: 0 });
   assert.equal(mod.call<{ error?: string }>('save.put', session(GAME), { data: [1, 2] }).error, 'bad_save');

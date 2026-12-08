@@ -54,9 +54,9 @@ function rewritePlay(url: string): string {
 }
 
 /**
- * Dev only: a fetched build wins over a game's default page (HPOS10I otherwise opens
- * its GitHub Pages copy, which cannot reach the local /v2). An explicit
- * VITE_GAME_URL_* still wins. Production builds keep play.<domain>.
+ * Dev only: a fetched build is served at /play/<slug>/, same origin as the plaza, so its
+ * #t= ticket and /v2 calls reach the local Nakama. An explicit VITE_GAME_URL_* still wins.
+ * Production builds keep play.<domain>.
  */
 function preferFetchedBuilds(): void {
   for (const { slug, env } of PLAY_GAMES) {

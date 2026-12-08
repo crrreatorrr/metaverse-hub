@@ -22,8 +22,20 @@ export function encodeSave(data: unknown): string {
 
 /** Normalises a `save.get` / `save.put` answer. */
 export function readSaveResult(body: unknown): SaveResult {
-  const raw = (body ?? {}) as { data?: unknown; updatedAt?: unknown };
+  const raw = (body ?? {}) as { data?: unknown; updatedAt?: unknown; version?: unknown };
   const data = raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data) ? (raw.data as Record<string, unknown>) : null;
   const updatedAt = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0;
-  return { data, updatedAt: data ? updatedAt : 0 };
+  const result: SaveResult = { data, updatedAt: data ? updatedAt : 0 };
+  // 0.13.0: the storage version, for compare-and-set. Absent on older servers and when there is no save.
+  if (data && typeof raw.version === 'string' && raw.version) result.version = raw.version;
+  return result;
+}
+
+/**
+ * The server's current copy from a `save_conflict` refusal (0.13.0), or null for any other error.
+ * A conflict with no stored save reads as `{ data: null, updatedAt: 0 }`.
+ */
+export function conflictSave(error: unknown): SaveResult | null {
+  if (!(error instanceof HubSdkError) || error.code !== 'save_conflict' || !error.details) return null;
+  return readSaveResult(error.details);
 }

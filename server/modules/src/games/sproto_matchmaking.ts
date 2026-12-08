@@ -228,7 +228,8 @@ namespace SprotoMm {
   /** Read-only. Recomputed at most once per COUNT_CACHE_S on this node. */
   export function rpcCount(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama, _payload: string): string {
     var vars = ctx.vars || null;
-    if (!ctx.userId || !vars || vars["scope"] !== "game" || vars["game"] !== SprotoArena.GAME_ID) throw new Error("wrong_scope");
+    // Registered without the hub's guard: Nakama's { message, code } shape, so no stack reaches the client.
+    if (!ctx.userId || !vars || vars["scope"] !== "game" || vars["game"] !== SprotoArena.GAME_ID) throw { message: "wrong_scope", code: 7 };
     var t = now();
     var cachedRaw = nk.localcacheGet(COUNT_CACHE);
     if (typeof cachedRaw === "string" && cachedRaw) {

@@ -3,7 +3,8 @@ import { HubSdkError, createNakamaClient, getOrCreateDeviceId, userIdFromToken }
 /**
  * Username and password accounts on Nakama's email auth. The username logs in; the
  * email is a backup address that nobody verifies yet. Sign-up turns this device's
- * guest into the account (Relics and Verse stay), then logs in by username.
+ * guest into the account (Relics and Verse stay), then logs in by username. A sign-up whose name
+ * is taken first tries the typed password, so a retry after a failed log-in finishes the job.
  */
 
 export interface SignedIn {
@@ -149,6 +150,19 @@ export async function logIn(rawUsername: string, password: string): Promise<Sign
   return signedIn(session, username);
 }
 
+/**
+ * Logs in when the name and password already open an account; null when they do not (wrong
+ * password or no such user). Anything else (offline, throttled) is thrown as it is.
+ */
+async function logInIfOwned(username: string, password: string): Promise<SignedIn | null> {
+  try {
+    return await logIn(username, password);
+  } catch (error) {
+    if (error instanceof AuthError && (error.status === 401 || error.status === 404)) return null;
+    throw error;
+  }
+}
+
 export async function signUp(rawUsername: string, password: string, rawEmail: string): Promise<SignedIn> {
   const username = normalizeUsername(rawUsername);
   const email = rawEmail.trim().toLowerCase();
@@ -168,7 +182,13 @@ export async function signUp(rawUsername: string, password: string, rawEmail: st
   } catch (error) {
     if (!(error instanceof HubSdkError)) throw new AuthError('form', OFFLINE);
     const { code, message } = error;
-    if (code === 'username_taken') throw new AuthError('username', 'That username is taken.');
+    if (code === 'username_taken') {
+      // A retry after a claim whose log-in failed: the claim unlinked this device, so this is a
+      // fresh guest and the name is the player's own account. The typed password opens it.
+      const own = await logInIfOwned(username, password);
+      if (own) return own;
+      throw new AuthError('username', 'That username is taken.');
+    }
     if (code === 'email_taken') throw new AuthError('email', 'That email already has an account.');
     if (code === 'bad_username') throw new AuthError('username', message);
     if (code === 'bad_email') throw new AuthError('email', message);
@@ -178,7 +198,10 @@ export async function signUp(rawUsername: string, password: string, rawEmail: st
   }
 
   if (!claimed) {
-    // This device's guest already has a password, so make a fresh account.
+    // This device's guest already has a password. The typed name and password may be that account
+    // (or another the player owns); otherwise make a fresh account.
+    const own = await logInIfOwned(username, password);
+    if (own) return own;
     const query = new URLSearchParams({ create: 'true', username });
     const session = await nakamaPost(`/v2/account/authenticate/email?${query}`, { email, password }, basicAuth());
     return signedIn(session, username);
@@ -250,7 +273,28 @@ function forgetGuest(): void {
   }
 }
 
+/**
+ * This tab's per-account state: the SDK's game sessions (`hub:<game>:session`, which a game opened
+ * next would resume as the old account), the plaza match (`hub:plaza:match[:realm]`) and the trip
+ * snapshot (`hub:trip`, the old account's Relics and Verse).
+ */
+const TAB_ACCOUNT_KEY = /^hub:(?:[a-z0-9-]+:session|plaza:match(?::.*)?|trip)$/;
+
+function forgetTabSessions(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const key = sessionStorage.key(i);
+      if (key && TAB_ACCOUNT_KEY.test(key)) keys.push(key);
+    }
+    for (const key of keys) sessionStorage.removeItem(key);
+  } catch {
+    // Nothing stored.
+  }
+}
+
 export function signOut(): void {
   forgetAccount();
   forgetGuest();
+  forgetTabSessions();
 }

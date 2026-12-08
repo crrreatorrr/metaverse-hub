@@ -491,6 +491,10 @@ namespace HubRpc {
     if (!data || typeof data !== "object" || Object.prototype.toString.call(data) === "[object Array]") {
       return fail("bad_event", "Event data must be an object");
     }
+
+    // People's Bitcoin reports its events (pb.quest_complete: genesis_shard, both PB pets, V Coin)
+    // from its own world through HubRpc.grantEvent. With the flag on, its client may not (PB-ON-006).
+    if (pbServerOnly(nk, session, logger)) return fail("server_reason", "This game's events are granted by its server");
     if (body.seq !== undefined && body.seq !== null) {
       if (typeof body.seq !== "number" || !isFinite(body.seq) || Math.floor(body.seq) !== body.seq) {
         return fail("bad_event", "seq must be an integer");
@@ -503,6 +507,19 @@ namespace HubRpc {
     // granted, as documented. godMode is not part of the request hash.
     var godMode = body.godMode === true || (data as { [key: string]: unknown }).godMode === true;
     var noPay = godMode && Flags.on(nk, FLAG_GODMODE_TICKETS, session.userId, logger);
+    // Sproto Duel boss claims: too short a fight, or too new a session (DUEL-ON-004, flag trust_sproto_boss_claim).
+    var bossRefusal = SprotoBossClaim.check(nk, logger, session.userId, session.game, eventId, data as { [key: string]: unknown }, function () { return sessionAgeS(nk, session.sid); });
+    if (bossRefusal && bossRefusal.retryAfterS !== undefined) {
+      // too_soon with retryAt keeps the event queued in the SDK outbox until the session is old enough.
+      var bossNowMs: number;
+      try {
+        bossNowMs = serverNowMs(nk);
+      } catch (_e) {
+        bossNowMs = Date.now();
+      }
+      return JSON.stringify({ error: bossRefusal.error, message: bossRefusal.message, retryAt: bossNowMs + Math.ceil(bossRefusal.retryAfterS * 1000) });
+    }
+    if (bossRefusal) return fail(bossRefusal.error, bossRefusal.message);
     HubFault.apply(ctx, nk, session.userId, "grant.before_rpc");
     var hashed: { [key: string]: unknown } = { eventId: eventId, data: data };
     if (seq !== null) hashed.seq = seq;
@@ -563,11 +580,13 @@ namespace HubRpc {
   export var FLAG_EVENT_SEQ = "trust_event_seq";
   /**
    * trust_pb_server_economy: a peoples-bitcoin game session may not call tickets.earn,
-   * tickets.spend or tickets.sell. People's Bitcoin banks, buys and sells only inside its online
-   * world (games/pb_world.ts, HubEconomy), which checks the inventory; the client RPCs check none,
+   * tickets.spend, tickets.sell or session.event (PB-ON-006, PB-ON-007). People's Bitcoin banks,
+   * buys, sells and reports quests only inside its online world (games/pb_world.ts, HubEconomy,
+   * HubRpc.grantEvent), which checks the inventory and the quest; the client RPCs check none,
    * so with the flag off a PB session can mint pb_* earns or sell items it does not own (up to the
-   * session and daily caps). Off until an operator turns it on, because the dup suite
-   * (server/test/dup/shop.ts) still drives the PB shop through the client RPCs.
+   * session and daily caps), and a forged pb.quest_complete grants the PB Relic, pets and V Coin.
+   * Off until an operator turns it on, because the dup suite (server/test/dup/shop.ts, hold.ts,
+   * hub_gate.ts, game_beaten.ts) still drives the PB shop and PB events through the client RPCs.
    */
   export var FLAG_PB_SERVER_ECONOMY = "trust_pb_server_economy";
   export var PB_GAME = "peoples-bitcoin";
@@ -608,15 +627,35 @@ namespace HubRpc {
     return n;
   }
 
-  function readSave(nk: nkruntime.Nakama, userId: string, game: string): { data: unknown; updatedAt: number } {
+  /** Longest `ifVersion` save.put accepts. Nakama's storage versions are 32-character hashes. */
+  var SAVE_VERSION_MAX = 128;
+
+  /**
+   * The stored save. `version` is the storage object's version (Nakama OCC), present whenever an
+   * object is stored; `{ data: null, updatedAt: 0 }` with no version means there is no save.
+   */
+  function readSave(nk: nkruntime.Nakama, userId: string, game: string): { data: unknown; updatedAt: number; version?: string } {
     var rows = nk.storageRead([{ collection: SAVE_COLLECTION, key: game, userId: userId }]);
     if (!rows || !rows.length || !rows[0].value) return { data: null, updatedAt: 0 };
     var value = rows[0].value as { data?: unknown; updatedAt?: unknown };
     var data = value.data && typeof value.data === "object" && Object.prototype.toString.call(value.data) !== "[object Array]" ? value.data : null;
-    return { data: data, updatedAt: data && typeof value.updatedAt === "number" ? value.updatedAt : 0 };
+    var out: { data: unknown; updatedAt: number; version?: string } = { data: data, updatedAt: data && typeof value.updatedAt === "number" ? value.updatedAt : 0 };
+    if (typeof rows[0].version === "string" && rows[0].version) out.version = rows[0].version;
+    return out;
   }
 
-  /** save.get: this game session's cloud save, or `{ data: null, updatedAt: 0 }`. */
+  /** save_conflict: the save changed since `ifVersion` was read. Carries the current copy, so the SDK can merge and retry. */
+  function saveConflict(current: { data: unknown; updatedAt: number; version?: string }): string {
+    return JSON.stringify({
+      error: "save_conflict",
+      message: "The cloud save changed since it was read",
+      data: current.data,
+      updatedAt: current.updatedAt,
+      version: current.version || "",
+    });
+  }
+
+  /** save.get: this game session's cloud save and its `version`, or `{ data: null, updatedAt: 0 }`. */
   export function saveGet(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama): string {
     var session = requireGame(ctx);
     return ok(readSave(nk, session.userId, session.game));
@@ -625,29 +664,57 @@ namespace HubRpc {
   /**
    * save.put: replaces this game session's cloud save with `data`, a JSON object of at most
    * SAVE_MAX_BYTES. Saves never grant Relics, Tickets or items; games treat them as progress only.
+   *
+   * Compare-and-set (SDK 0.13.0, SRV-006): `ifVersion` is the `version` the caller last read
+   * (`""` when it read no save). When the stored save has another version the put is refused with
+   * `save_conflict`, which carries the current `data`, `updatedAt` and `version`. Without
+   * `ifVersion` (SDK 0.12.0 and older) the put replaces the save unconditionally, as before.
    */
   export function savePut(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     rejectAnonymousWrite(ctx, "save.put");
     var session = requireGame(ctx);
-    // A save may be larger than other RPC bodies: room for SAVE_MAX_BYTES plus the `{"data":}` wrapper.
-    var body = parse(payload, SAVE_MAX_BYTES + 64);
+    // A save may be larger than other RPC bodies: room for SAVE_MAX_BYTES plus the `{"data":}` wrapper and ifVersion.
+    var body = parse(payload, SAVE_MAX_BYTES + 64 + SAVE_VERSION_MAX + 16);
     var data = body.data;
     if (!data || typeof data !== "object" || Object.prototype.toString.call(data) === "[object Array]") {
       return fail("bad_save", "A save must be a JSON object");
     }
     if (utf8Length(JSON.stringify(data)) > SAVE_MAX_BYTES) return fail("save_too_large", "A save is at most " + SAVE_MAX_BYTES + " bytes");
+    var ifVersion: string | null = null;
+    if (body.ifVersion !== undefined && body.ifVersion !== null) {
+      if (typeof body.ifVersion !== "string" || body.ifVersion.length > SAVE_VERSION_MAX) return fail("bad_save", "ifVersion must be a save version string");
+      ifVersion = body.ifVersion;
+    }
+    var write: nkruntime.StorageWrite = {
+      collection: SAVE_COLLECTION,
+      key: session.game,
+      userId: session.userId,
+      value: { data: data, updatedAt: 0 },
+      permissionRead: 1,
+      permissionWrite: 0,
+    };
+    if (ifVersion !== null) {
+      var current = readSave(nk, session.userId, session.game);
+      if ((current.version || "") !== ifVersion) return saveConflict(current);
+      // Nakama checks the version again inside the write: "*" means "only if nothing is stored".
+      write.version = ifVersion === "" ? "*" : ifVersion;
+    }
     var updatedAt = serverNowMs(nk);
-    nk.storageWrite([
-      {
-        collection: SAVE_COLLECTION,
-        key: session.game,
-        userId: session.userId,
-        value: { data: data, updatedAt: updatedAt },
-        permissionRead: 1,
-        permissionWrite: 0,
-      },
-    ]);
-    return ok({ data: data, updatedAt: updatedAt });
+    write.value = { data: data, updatedAt: updatedAt };
+    var acks: nkruntime.StorageWriteAck[];
+    try {
+      acks = nk.storageWrite([write]);
+    } catch (e) {
+      // Another write landed between the read and this one.
+      if (ifVersion !== null) {
+        var now = readSave(nk, session.userId, session.game);
+        if ((now.version || "") !== ifVersion) return saveConflict(now);
+      }
+      throw e;
+    }
+    var out: { data: unknown; updatedAt: number; version?: string } = { data: data, updatedAt: updatedAt };
+    if (acks && acks.length && typeof acks[0].version === "string" && acks[0].version) out.version = acks[0].version;
+    return ok(out);
   }
 
   export function sessionClose(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama): string {
@@ -943,7 +1010,9 @@ namespace HubRpc {
 
   export function recoveryCreate(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama): string {
     rejectAnonymousWrite(ctx, "recovery.create");
-    var userId = requireUser(ctx);
+    // Hub sessions only: game tokens reach third-party game pages through portals, and the
+    // code is shown once, so a game page minting it would take it from the owner.
+    var userId = requireHub(ctx);
     var code = makeCode(nk);
     var hash = nk.sha256Hash(pepper(ctx) + ":" + normalizeCode(code));
     var result = queryJson(nk, "SELECT game.recovery_create($1::uuid, $2::text)::text AS result", [userId, hash]);
@@ -954,7 +1023,7 @@ namespace HubRpc {
 
   export function recoveryRedeem(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     rejectAnonymousWrite(ctx, "recovery.redeem");
-    var userId = requireUser(ctx);
+    var userId = requireHub(ctx);
     var body = parse(payload);
     var deviceId = text(body, "deviceId");
     var code = text(body, "code");

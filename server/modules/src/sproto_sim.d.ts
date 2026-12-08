@@ -2,6 +2,8 @@
 declare var SPROTO_SIM_VERSION: string;
 declare var SprotoSim: {
   MAX_LOG_FRAMES: number;
+  /** Every button bit of the simulation's input set OR'd together (8191 for the 13 buttons). */
+  ALL_INPUTS: number;
   PLAYABLE_FIGHTERS: string[];
   /** Error code for a malformed log, or null. */
   checkLog(log: unknown, sim: string): string | null;

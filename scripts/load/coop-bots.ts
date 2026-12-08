@@ -1,16 +1,18 @@
 // Live Nakama check for the authoritative Coop match.
 //   docker compose -f server/docker-compose.yml up --build -d
-//   npx tsx scripts/load/coop-bots.ts
+//   NAKAMA_URL=http://127.0.0.1:7350 npx tsx scripts/load/coop-bots.ts
+// NAKAMA_URL (or --url) is required: name the stack you just started (see target.ts).
 // Confirms coop.version is enabled with zero rewards, the fault-inject seed-3
 // four-seat fight reaches the offline gameover (tick 10593, same stateHash),
 // and ten concurrent matches stay under a 25 ms p95. Tickets stay at zero.
 // Prints COOP_REPORT as one JSON line.
+import { NAKAMA_URL } from './require-target.ts';
 import { execFileSync } from 'node:child_process';
 import { cpus, totalmem } from 'node:os';
 import { createRealtime, HubSdkError } from '../../packages/hub-sdk/src/index.ts';
 import { call, login, waitReady, type GameLogin } from '../../server/test/dup/harness.ts';
 
-const BASE = process.env.NAKAMA_URL ?? 'http://127.0.0.1:7350';
+const BASE = NAKAMA_URL;
 const GAME = 'sproto-coop-battle';
 const GOLDEN_TICK = 10593;
 const GOLDEN_HASH = 'fdff232f3aa412fa8aea5cccc83ded463fe8135756ff6bbb2ddfa9e5285e0707';

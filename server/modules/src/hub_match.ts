@@ -676,6 +676,11 @@ namespace HubMatch {
     } catch (e) {
       logger.warn("sproto wager sweep failed " + errorText(e));
     }
+    try {
+      PbWorld.maybeSweepOnline(nk, logger, Date.now());
+    } catch (e) {
+      logger.warn("pb online sweep failed " + errorText(e));
+    }
 
     recount(state);
     updateLabel(dispatcher, state);

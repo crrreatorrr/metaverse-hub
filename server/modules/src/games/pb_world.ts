@@ -168,6 +168,30 @@ namespace PbWorld {
           },
         ]);
       },
+      claimOnline: function (userId, entry, replace) {
+        // Compare-and-set on the row's storage version ("*" = create only): two worlds that read
+        // the same row at once can't both write it, so only one seats the account (SRV-008).
+        var rows = nk().storageRead([{ collection: ONLINE.collection, key: ONLINE.key, userId: userId }]);
+        var holder = rows.length ? (rows[0].value as unknown as PbSimOnline) : null;
+        if (holder && !replace(holder)) return { ok: false, holder: holder };
+        try {
+          nk().storageWrite([
+            {
+              collection: ONLINE.collection,
+              key: ONLINE.key,
+              userId: userId,
+              value: entry as unknown as { [k: string]: unknown },
+              version: rows.length ? rows[0].version : "*",
+              permissionRead: 0,
+              permissionWrite: 0,
+            },
+          ]);
+        } catch (e) {
+          if (!isVersionError(e)) throw e;
+          return { ok: false, holder: null };
+        }
+        return { ok: true, holder: holder };
+      },
       signalWorld: function (matchId, data) {
         try {
           return nk().matchSignal(matchId, data);
@@ -221,6 +245,67 @@ namespace PbWorld {
     var users = nk.usersGetUsername([name]);
     if (!users || !users.length) return null;
     return { userId: users[0].userId, username: HubMatch.cleanName(users[0].username) || "player" };
+  }
+
+  var ONLINE_SWEEP_KEY = "pb:online_sweep";
+  /** Periodic sweep of stale pb_online rows, at most once a minute on this node. */
+  var ONLINE_SWEEP_EVERY_MS = 60 * 1000;
+  var ONLINE_SWEEP_PAGE = 100;
+  var ONLINE_SWEEP_PAGES = 50;
+
+  /**
+   * Deletes pb_online rows whose world match is no longer live. A world that ended without
+   * matchTerminate (a crash, a restart) leaves them behind, and the host then refuses that
+   * player's next join as already_online. Each delete carries the listed version, so a row a
+   * live world rewrote in the meantime stays. Returns how many rows were removed.
+   */
+  export function sweepOnline(nk: nkruntime.Nakama, logger: nkruntime.Logger): number {
+    var live: { [matchId: string]: boolean } = {};
+    var removed = 0;
+    var cursor: string | undefined = undefined;
+    for (var page = 0; page < ONLINE_SWEEP_PAGES; page++) {
+      var listed: { objects?: nkruntime.StorageObject[]; cursor?: string } = nk.storageList(null, ONLINE.collection, ONLINE_SWEEP_PAGE, cursor);
+      var objects = listed.objects || [];
+      for (var i = 0; i < objects.length; i++) {
+        var row = objects[i];
+        if (row.key !== ONLINE.key) continue;
+        var id = String((row.value as { matchId?: unknown }).matchId || "");
+        if (id && live[id] === undefined) live[id] = !!nk.matchGet(id);
+        if (id && live[id]) continue;
+        try {
+          nk.storageDelete([{ collection: ONLINE.collection, key: ONLINE.key, userId: row.userId, version: row.version }]);
+          removed++;
+        } catch (e) {
+          logger.debug("[pb_world] online sweep kept " + row.userId + ": " + String(e));
+        }
+      }
+      cursor = listed.cursor || undefined;
+      if (!cursor) break;
+    }
+    if (removed > 0) logger.info("[pb_world] online sweep removed " + removed + " stale pb_online row(s)");
+    return removed;
+  }
+
+  /** Once from InitModule. Single node: no world survives a restart, so every row is stale. */
+  export function sweepOnlineAtBoot(nk: nkruntime.Nakama, logger: nkruntime.Logger): void {
+    try {
+      sweepOnline(nk, logger);
+    } catch (e) {
+      logger.error("[pb_world] online boot sweep failed " + String(e));
+    }
+  }
+
+  /** From the plaza shard loop (shard 1 is always on). The first call after boot only stamps. */
+  export function maybeSweepOnline(nk: nkruntime.Nakama, logger: nkruntime.Logger, nowMs: number): boolean {
+    var last = Number(nk.localcacheGet(ONLINE_SWEEP_KEY) || 0);
+    if (!last) {
+      nk.localcachePut(ONLINE_SWEEP_KEY, nowMs, 0);
+      return false;
+    }
+    if (nowMs - last < ONLINE_SWEEP_EVERY_MS) return false;
+    nk.localcachePut(ONLINE_SWEEP_KEY, nowMs, 0);
+    sweepOnline(nk, logger);
+    return true;
   }
 
   /** Current character versions (null when absent). */
@@ -281,6 +366,51 @@ namespace PbWorld {
       state.host = PbSim.createWorldHost({ worldNo: state.worldNo, matchId: state.matchId, seed: seed, io: makeIO(state) });
     }
     return state.host;
+  }
+
+  function errorText(e: unknown): string {
+    var stack = e && typeof e === "object" ? (e as { stack?: unknown }).stack : null;
+    return typeof stack === "string" && stack ? stack.slice(0, 1000) : String(e);
+  }
+
+  /** A message the host threw on: the sender leaves (logout grace, then a save) and is kicked. */
+  function kickAfterError(state: State, d: nkruntime.MatchDispatcher, host: PbSimWorldHost, sender: nkruntime.Presence, logger: nkruntime.Logger): void {
+    try {
+      host.leave([bare(sender)]);
+    } catch (e) {
+      logger.error("[pb_world " + state.worldNo + "] leave after error failed: " + errorText(e));
+    }
+    var p = state.presences[sender.userId];
+    if (p && p.sessionId === sender.sessionId) delete state.presences[sender.userId];
+    try {
+      d.matchKick([sender]);
+    } catch (e) {
+      logger.warn("[pb_world " + state.worldNo + "] kick after error failed: " + errorText(e));
+    }
+  }
+
+  /**
+   * The sim tick threw: end this world the way matchTerminate would (host.shutdown saves every
+   * character and clears their pb_online rows). If even that throws, at least release the
+   * pb_online rows that point at this match, so the next join is not refused as already_online.
+   */
+  function closeAfterError(state: State, d: nkruntime.MatchDispatcher, nk: nkruntime.Nakama, host: PbSimWorldHost, logger: nkruntime.Logger): void {
+    try {
+      dispatch(state, d, host.shutdown());
+      return;
+    } catch (e) {
+      logger.error("[pb_world " + state.worldNo + "] shutdown after error failed: " + errorText(e));
+    }
+    for (var uid in state.presences) {
+      try {
+        var rows = nk.storageRead([{ collection: ONLINE.collection, key: ONLINE.key, userId: uid }]);
+        if (rows.length && (rows[0].value as { matchId?: string }).matchId === state.matchId) {
+          nk.storageDelete([{ collection: ONLINE.collection, key: ONLINE.key, userId: uid, version: rows[0].version }]);
+        }
+      } catch (e) {
+        logger.warn("[pb_world " + state.worldNo + "] online release failed for " + uid + ": " + errorText(e));
+      }
+    }
   }
 
   /** Is this match still the registered one for its world number? */
@@ -344,11 +474,30 @@ namespace PbWorld {
     matchLoop: function (_ctx, logger, nk, d, _tick, state, messages) {
       var host = hostOf(state, nk, logger);
       var started = Date.now();
+      // An exception must never leave matchLoop: Nakama then stops the match without
+      // matchTerminate, so nobody is saved and every pb_online row is left behind (SRV-001).
+      var failed: { [sessionId: string]: boolean } = {};
       for (var i = 0; i < messages.length; i++) {
         var m = messages[i];
-        host.message(bare(m.sender), m.opCode, text(m.data, nk));
+        if (failed[m.sender.sessionId]) continue;
+        try {
+          host.message(bare(m.sender), m.opCode, text(m.data, nk));
+        } catch (e) {
+          // Drop the message and remove only its sender; the host saves them after the logout grace.
+          failed[m.sender.sessionId] = true;
+          logger.error("[pb_world " + state.worldNo + "] message op " + m.opCode + " from " + m.sender.userId + " failed: " + errorText(e));
+          kickAfterError(state, d, host, m.sender, logger);
+        }
       }
-      dispatch(state, d, host.loop());
+      var result: PbSimLoopResult;
+      try {
+        result = host.loop();
+      } catch (e) {
+        logger.error("[pb_world " + state.worldNo + "] loop failed, saving everyone and closing " + state.matchId + ": " + errorText(e));
+        closeAfterError(state, d, nk, host, logger);
+        return null;
+      }
+      dispatch(state, d, result);
       var ms = Date.now() - started;
       var t = state.timing;
       t.n += 1;

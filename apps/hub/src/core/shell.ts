@@ -1441,13 +1441,15 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       guide.showTrip(`Back from ${summary.label}`, tripLines(summary, relicName, tickets), info?.color ?? '#ffd21f');
     show(null);
     // The Ticket line needs the hub-scope balances RPC; older servers answer 404 and the card stays as it is.
-    void session.client.rpc<BalancesAnswer>('tickets.balances', {}, { token: session.token }).then(
-      (answer) => {
-        const row = walletFromAnswer(answer).rows.find((entry) => entry.game === from);
-        if (row && row.balance > 0) show(row.balance);
-      },
-      () => undefined,
-    );
+    void plazaToken(session)
+      .then((token) => session.client.rpc<BalancesAnswer>('tickets.balances', {}, { token }))
+      .then(
+        (answer) => {
+          const row = walletFromAnswer(answer).rows.find((entry) => entry.game === from);
+          if (row && row.balance > 0) show(row.balance);
+        },
+        () => undefined,
+      );
   }
 
   function setGuest(userId: string, username: string | null = null): void {
@@ -1515,7 +1517,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     create.addEventListener('click', () => {
       void (async () => {
         try {
-          const minted = await session.client.rpc<RecoveryCodeResult>('recovery.create', {}, { token: session.token });
+          const minted = await session.client.rpc<RecoveryCodeResult>('recovery.create', {}, { token: await plazaToken(session) });
           code.hidden = false;
           code.textContent = minted.code;
           note.textContent = 'Save this code now. It will not be shown again.';
@@ -1530,7 +1532,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           const restored = await session.client.rpc<RecoveryRedeemResult>(
             'recovery.redeem',
             { code: input.value, deviceId: session.deviceId },
-            { token: session.token },
+            { token: await plazaToken(session) },
           );
           session.token = restored.token;
           session.userId = restored.userId;

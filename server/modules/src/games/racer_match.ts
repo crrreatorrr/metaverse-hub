@@ -669,7 +669,10 @@ namespace RacerMatch {
         room.present[userId] = { userId: userId, sessionId: presence.sessionId, username: presence.username, node: presence.node };
         room.everyone = null;
         room.names[userId] = HubMatch.cleanName(presence.username, RacerProto.NAME_MAX) || "Racer";
-        room.host.join(userId, { name: room.names[userId] });
+        // The host counts joins per account and needs as many leaves. A takeover swaps the socket
+        // only: the kicked socket's leave is skipped below, so joining the host again would leave
+        // a phantom player (RACE-ON-001). The new socket's HELLO brings WELCOME and the keyframe.
+        if (!old) room.host.join(userId, { name: room.names[userId] });
       }
       refresh(d, state, room);
       return { state: state };

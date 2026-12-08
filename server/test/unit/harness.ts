@@ -316,6 +316,31 @@ export interface LoadOptions {
   clock?: number;
   /** Copy match state through JSON between callbacks, as Nakama hands plain state back. */
   jsonState?: boolean;
+  /**
+   * Hand each callback the state as Nakama's JS runtime does (see gojaView): a copy that came back
+   * from Go, where assigning a value into it stores a copy of that value. Implies jsonState.
+   */
+  gojaState?: boolean;
+}
+
+/**
+ * Match state as a goja callback sees it. Nakama exports the returned state to Go maps and slices
+ * after every callback and wraps those again for the next one. Reads and nested writes reach the Go
+ * value, but assigning a value stores an exported copy, so a fresh object or array assigned into the
+ * state and then changed through a local reference (`var row = state.rows[k] = []; row[0] = x`)
+ * loses the later change. Plain JS state hides that bug.
+ */
+export function gojaView<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  return new Proxy(value as unknown as object, {
+    get(target, key, receiver) {
+      const v = Reflect.get(target, key, receiver) as unknown;
+      return typeof key === 'string' && v !== null && typeof v === 'object' ? gojaView(v) : v;
+    },
+    set(target, key, v) {
+      return Reflect.set(target, key, plain(v));
+    },
+  }) as unknown as T;
 }
 
 export function loadModule(opts: LoadOptions = {}): LoadedModule {
@@ -504,7 +529,7 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
       const match: FakeMatch = {
         matchId,
         module,
-        state: init.state,
+        state: opts.gojaState ? plain(init.state) : init.state,
         label: init.label ?? '',
         tickRate: init.tickRate,
         tick: 0,
@@ -550,13 +575,15 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
   function driverFor(match: FakeMatch): MatchDriver {
     const h = registered.matches.get(match.module)!;
     const d = match.dispatcher;
+    const view = () => (opts.gojaState ? gojaView(match.state) : match.state);
+    const keep = (state: unknown) => (opts.jsonState || opts.gojaState ? plain(state) : state);
     const step = (name: string, ...rest: unknown[]) => {
-      const res = h[name]!(makeCtx({ matchId: match.matchId }), logger, nk, d, match.tick, match.state, ...rest) as { state: unknown } | null;
+      const res = h[name]!(makeCtx({ matchId: match.matchId }), logger, nk, d, match.tick, view(), ...rest) as { state: unknown } | null;
       if (res === null || res === undefined) {
         match.ended = true;
         return null;
       }
-      match.state = opts.jsonState ? JSON.parse(JSON.stringify(res.state)) : res.state;
+      match.state = keep(res.state);
       return res;
     };
     return {
@@ -564,9 +591,9 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
       dispatcher: d,
       get state() { return match.state; },
       joinAttempt(p, ctx, metadata) {
-        const res = h.matchJoinAttempt!(makeCtx({ userId: p.userId, sessionId: p.sessionId, username: p.username, matchId: match.matchId, ...(ctx ?? {}) }), logger, nk, d, match.tick, match.state, p, metadata ?? {}) as { state: unknown; accept: boolean; rejectMessage?: string } | null;
+        const res = h.matchJoinAttempt!(makeCtx({ userId: p.userId, sessionId: p.sessionId, username: p.username, matchId: match.matchId, ...(ctx ?? {}) }), logger, nk, d, match.tick, view(), p, metadata ?? {}) as { state: unknown; accept: boolean; rejectMessage?: string } | null;
         if (!res) return { accept: false, rejectMessage: 'match_ended' };
-        match.state = opts.jsonState ? JSON.parse(JSON.stringify(res.state)) : res.state;
+        match.state = keep(res.state);
         return { accept: res.accept, rejectMessage: res.rejectMessage };
       },
       join(presences, ctx, metadata) {
@@ -602,12 +629,12 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
         return true;
       },
       signal(data) {
-        const res = h.matchSignal!(makeCtx({ matchId: match.matchId }), logger, nk, d, match.tick, match.state, data) as { state: unknown; data?: string } | null;
+        const res = h.matchSignal!(makeCtx({ matchId: match.matchId }), logger, nk, d, match.tick, view(), data) as { state: unknown; data?: string } | null;
         if (!res) {
           match.ended = true;
           return undefined;
         }
-        match.state = opts.jsonState ? JSON.parse(JSON.stringify(res.state)) : res.state;
+        match.state = keep(res.state);
         return res.data;
       },
       terminate(grace = 0, graceLoops = 0) {

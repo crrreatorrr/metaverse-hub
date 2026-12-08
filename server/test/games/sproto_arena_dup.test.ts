@@ -1,6 +1,6 @@
 // Duplication and economy safety for Sproto Duel quick-match (matchmaking slice A).
 // Accept-window endings, idempotent pair create, one queue row per user, rematch,
-// and one sproto_wins post per decided match. Handshake coverage stays in
+// and at most one sproto_wins post per decided match. Handshake coverage stays in
 // sproto_arena.test.ts.
 import assert from 'node:assert/strict';
 import { loadModule, plain, presence, type LoadedModule, type MatchDriver, type Presence } from '../unit/harness';
@@ -461,24 +461,25 @@ check('(e) a verified guest win posts one sproto_wins row and a replay does not 
   assertOneBoardRow(f, A);
   assert.equal(f.earns.length, 0, 'online wins never mint Tickets');
   assert.deepEqual(plain(out[0]?.body.paid), {});
-  assert.equal(f.payRows.length, 0, 'unranked win skips the legacy cap row');
+  assert.equal(f.payRows.length, 1, 'every ranked marker writes the cap row that gates the board');
   replayResult(f, result);
   assert.equal(outcome(f).length, 1);
 });
 
-check('(e) a quick forfeit, including a guest winner, posts one row at 0 T', () => {
+check('(e) a quick forfeit, including a guest winner, posts nothing at 0 T', () => {
   const f = fight();
   f.m.loop([{ sender: f.pb, opCode: OP.FORFEIT, data: {} }]);
   const out = outcome(f);
   assert.equal(out[0]?.body.status, 'forfeit');
   assert.equal(out[0]?.body.winnerSeat, 0);
   assert.deepEqual(plain(out[0]?.body.paid), {});
-  assertOneBoardRow(f, A);
+  // DUEL-ON-001: a forfeit before any finished round is not a board win.
+  assert.equal(f.wins.length, 0, 'a quick forfeit posts no sproto_wins');
   assert.equal(f.earns.length, 0, 'a quick forfeit mints nothing');
   assert.equal(f.payRows.length, 0, 'a quick forfeit writes no result row');
   f.m.loop([{ sender: f.pb, opCode: OP.FORFEIT, data: {} }]);
   f.m.loop([{ sender: f.pa, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [2, 0], rounds: 2 } }]);
-  assert.equal(f.wins.length, 1);
+  assert.equal(f.wins.length, 0);
   assert.equal(f.earns.length, 0);
 });
 
@@ -496,7 +497,7 @@ check('(e) a forfeit after a round posts one row and a replay does not mint', ()
   assertOneBoardRow(f, A);
   assert.equal(f.earns.length, 0, 'online forfeits never mint Tickets');
   assert.deepEqual(plain(out[0]?.body.paid), {});
-  assert.equal(f.payRows.length, 0, 'unranked forfeit skips the legacy cap row');
+  assert.equal(f.payRows.length, 1, 'every ranked marker writes the cap row that gates the board');
   const earns = f.earns.length;
   const wins = f.wins.length;
   f.m.loop([{ sender: f.pa, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [1, 0], rounds: 1 } }]);
