@@ -491,6 +491,10 @@ namespace HubRpc {
     if (!data || typeof data !== "object" || Object.prototype.toString.call(data) === "[object Array]") {
       return fail("bad_event", "Event data must be an object");
     }
+
+    // People's Bitcoin reports its events (pb.quest_complete: genesis_shard, both PB pets, V Coin)
+    // from its own world through HubRpc.grantEvent. With the flag on, its client may not (PB-ON-006).
+    if (pbServerOnly(nk, session, logger)) return fail("server_reason", "This game's events are granted by its server");
     if (body.seq !== undefined && body.seq !== null) {
       if (typeof body.seq !== "number" || !isFinite(body.seq) || Math.floor(body.seq) !== body.seq) {
         return fail("bad_event", "seq must be an integer");
@@ -576,11 +580,13 @@ namespace HubRpc {
   export var FLAG_EVENT_SEQ = "trust_event_seq";
   /**
    * trust_pb_server_economy: a peoples-bitcoin game session may not call tickets.earn,
-   * tickets.spend or tickets.sell. People's Bitcoin banks, buys and sells only inside its online
-   * world (games/pb_world.ts, HubEconomy), which checks the inventory; the client RPCs check none,
+   * tickets.spend, tickets.sell or session.event (PB-ON-006, PB-ON-007). People's Bitcoin banks,
+   * buys, sells and reports quests only inside its online world (games/pb_world.ts, HubEconomy,
+   * HubRpc.grantEvent), which checks the inventory and the quest; the client RPCs check none,
    * so with the flag off a PB session can mint pb_* earns or sell items it does not own (up to the
-   * session and daily caps). Off until an operator turns it on, because the dup suite
-   * (server/test/dup/shop.ts) still drives the PB shop through the client RPCs.
+   * session and daily caps), and a forged pb.quest_complete grants the PB Relic, pets and V Coin.
+   * Off until an operator turns it on, because the dup suite (server/test/dup/shop.ts, hold.ts,
+   * hub_gate.ts, game_beaten.ts) still drives the PB shop and PB events through the client RPCs.
    */
   export var FLAG_PB_SERVER_ECONOMY = "trust_pb_server_economy";
   export var PB_GAME = "peoples-bitcoin";
