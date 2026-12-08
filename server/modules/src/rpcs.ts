@@ -608,15 +608,35 @@ namespace HubRpc {
     return n;
   }
 
-  function readSave(nk: nkruntime.Nakama, userId: string, game: string): { data: unknown; updatedAt: number } {
+  /** Longest `ifVersion` save.put accepts. Nakama's storage versions are 32-character hashes. */
+  var SAVE_VERSION_MAX = 128;
+
+  /**
+   * The stored save. `version` is the storage object's version (Nakama OCC), present whenever an
+   * object is stored; `{ data: null, updatedAt: 0 }` with no version means there is no save.
+   */
+  function readSave(nk: nkruntime.Nakama, userId: string, game: string): { data: unknown; updatedAt: number; version?: string } {
     var rows = nk.storageRead([{ collection: SAVE_COLLECTION, key: game, userId: userId }]);
     if (!rows || !rows.length || !rows[0].value) return { data: null, updatedAt: 0 };
     var value = rows[0].value as { data?: unknown; updatedAt?: unknown };
     var data = value.data && typeof value.data === "object" && Object.prototype.toString.call(value.data) !== "[object Array]" ? value.data : null;
-    return { data: data, updatedAt: data && typeof value.updatedAt === "number" ? value.updatedAt : 0 };
+    var out: { data: unknown; updatedAt: number; version?: string } = { data: data, updatedAt: data && typeof value.updatedAt === "number" ? value.updatedAt : 0 };
+    if (typeof rows[0].version === "string" && rows[0].version) out.version = rows[0].version;
+    return out;
   }
 
-  /** save.get: this game session's cloud save, or `{ data: null, updatedAt: 0 }`. */
+  /** save_conflict: the save changed since `ifVersion` was read. Carries the current copy, so the SDK can merge and retry. */
+  function saveConflict(current: { data: unknown; updatedAt: number; version?: string }): string {
+    return JSON.stringify({
+      error: "save_conflict",
+      message: "The cloud save changed since it was read",
+      data: current.data,
+      updatedAt: current.updatedAt,
+      version: current.version || "",
+    });
+  }
+
+  /** save.get: this game session's cloud save and its `version`, or `{ data: null, updatedAt: 0 }`. */
   export function saveGet(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama): string {
     var session = requireGame(ctx);
     return ok(readSave(nk, session.userId, session.game));
@@ -625,29 +645,57 @@ namespace HubRpc {
   /**
    * save.put: replaces this game session's cloud save with `data`, a JSON object of at most
    * SAVE_MAX_BYTES. Saves never grant Relics, Tickets or items; games treat them as progress only.
+   *
+   * Compare-and-set (SDK 0.13.0, SRV-006): `ifVersion` is the `version` the caller last read
+   * (`""` when it read no save). When the stored save has another version the put is refused with
+   * `save_conflict`, which carries the current `data`, `updatedAt` and `version`. Without
+   * `ifVersion` (SDK 0.12.0 and older) the put replaces the save unconditionally, as before.
    */
   export function savePut(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     rejectAnonymousWrite(ctx, "save.put");
     var session = requireGame(ctx);
-    // A save may be larger than other RPC bodies: room for SAVE_MAX_BYTES plus the `{"data":}` wrapper.
-    var body = parse(payload, SAVE_MAX_BYTES + 64);
+    // A save may be larger than other RPC bodies: room for SAVE_MAX_BYTES plus the `{"data":}` wrapper and ifVersion.
+    var body = parse(payload, SAVE_MAX_BYTES + 64 + SAVE_VERSION_MAX + 16);
     var data = body.data;
     if (!data || typeof data !== "object" || Object.prototype.toString.call(data) === "[object Array]") {
       return fail("bad_save", "A save must be a JSON object");
     }
     if (utf8Length(JSON.stringify(data)) > SAVE_MAX_BYTES) return fail("save_too_large", "A save is at most " + SAVE_MAX_BYTES + " bytes");
+    var ifVersion: string | null = null;
+    if (body.ifVersion !== undefined && body.ifVersion !== null) {
+      if (typeof body.ifVersion !== "string" || body.ifVersion.length > SAVE_VERSION_MAX) return fail("bad_save", "ifVersion must be a save version string");
+      ifVersion = body.ifVersion;
+    }
+    var write: nkruntime.StorageWrite = {
+      collection: SAVE_COLLECTION,
+      key: session.game,
+      userId: session.userId,
+      value: { data: data, updatedAt: 0 },
+      permissionRead: 1,
+      permissionWrite: 0,
+    };
+    if (ifVersion !== null) {
+      var current = readSave(nk, session.userId, session.game);
+      if ((current.version || "") !== ifVersion) return saveConflict(current);
+      // Nakama checks the version again inside the write: "*" means "only if nothing is stored".
+      write.version = ifVersion === "" ? "*" : ifVersion;
+    }
     var updatedAt = serverNowMs(nk);
-    nk.storageWrite([
-      {
-        collection: SAVE_COLLECTION,
-        key: session.game,
-        userId: session.userId,
-        value: { data: data, updatedAt: updatedAt },
-        permissionRead: 1,
-        permissionWrite: 0,
-      },
-    ]);
-    return ok({ data: data, updatedAt: updatedAt });
+    write.value = { data: data, updatedAt: updatedAt };
+    var acks: nkruntime.StorageWriteAck[];
+    try {
+      acks = nk.storageWrite([write]);
+    } catch (e) {
+      // Another write landed between the read and this one.
+      if (ifVersion !== null) {
+        var now = readSave(nk, session.userId, session.game);
+        if ((now.version || "") !== ifVersion) return saveConflict(now);
+      }
+      throw e;
+    }
+    var out: { data: unknown; updatedAt: number; version?: string } = { data: data, updatedAt: updatedAt };
+    if (acks && acks.length && typeof acks[0].version === "string" && acks[0].version) out.version = acks[0].version;
+    return ok(out);
   }
 
   export function sessionClose(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama): string {
