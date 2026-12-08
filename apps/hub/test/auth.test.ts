@@ -1,5 +1,7 @@
 // Remembered accounts: only a refused refresh token logs the player out. A throttled (429),
 // timed-out (408) or failing (5xx) refresh keeps the account for the next try.
+// Sign-out clears this tab's game sessions (HUB-027). A sign-up retry after a failed log-in
+// logs in instead of saying the name is taken (HUB-026).
 import assert from 'node:assert/strict';
 
 (globalThis as { __NAKAMA_SERVER_KEY__?: string }).__NAKAMA_SERVER_KEY__ = 'test-key';
@@ -21,7 +23,7 @@ Object.defineProperty(globalThis, 'sessionStorage', {
     },
   },
 });
-const { AuthError, refreshRefused, resume, signOut } = await import('../src/auth');
+const { AuthError, refreshRefused, resume, signOut, signUp } = await import('../src/auth');
 
 const jwt = (expSec: number, uid = 'u1') => `e30.${Buffer.from(JSON.stringify({ exp: expSec, uid })).toString('base64url')}.sig`;
 const now = Math.floor(Date.now() / 1000);
@@ -72,4 +74,65 @@ for (const [k, v] of [
 signOut();
 assert.equal(store.has('hub:account'), false);
 assert.deepEqual([...tab.keys()], ['other:session'], 'game sessions, the plaza match, the trip and the guest flag are cleared');
+
+// HUB-026: account.claim succeeded, the log-in after it failed, and the retry said "That username
+// is taken." The claim unlinks the device, so the retry's device log-in is a fresh guest whose
+// claim of the same name is username_taken (account_claimed when the guest already has a password).
+type Reply = { status: number; body: object };
+function server(routes: Record<string, Reply[]>): string[] {
+  const seen: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    const route = Object.keys(routes).find((prefix) => url.startsWith(prefix));
+    seen.push(route ?? url);
+    const reply = route ? routes[route]!.shift() : undefined;
+    if (!reply) throw new TypeError(`unexpected ${url}`);
+    return new Response(JSON.stringify(reply.body), { status: reply.status });
+  }) as typeof fetch;
+  return seen;
+}
+const DEVICE = '/v2/account/authenticate/device';
+const CLAIM = '/v2/rpc/account.claim';
+const LOGIN = '/v2/account/authenticate/email?create=false';
+const CREATE = '/v2/account/authenticate/email?create=true';
+const guest = (uid: string): Reply => ({ status: 200, body: { token: jwt(now + 3600, uid), refresh_token: jwt(now + 86400, uid) } });
+const session: Reply = { status: 200, body: { token: jwt(now + 7200, 'acct'), refresh_token: jwt(now + 86400, 'acct') } };
+const wrong = (status: number): Reply => ({ status, body: { message: status === 404 ? 'User account not found.' : 'Invalid credentials.' } });
+const claimError = (error: string): Reply => ({ status: 200, body: { error, message: error } });
+const isAuth = (field: string, text: RegExp) => (e: unknown) => e instanceof AuthError && e.field === field && text.test(e.message);
+
+{
+  // The first try: the claim works, the log-in after it hits a 503.
+  server({ [DEVICE]: [guest('g1')], [CLAIM]: [{ status: 200, body: {} }], [LOGIN]: [{ status: 503, body: {} }] });
+  await assert.rejects(signUp('Ada', 'password1', 'ada@example.test'), isAuth('form', /reach the hub server/));
+  // The retry: a fresh guest, its claim is username_taken, and the typed password logs in.
+  const calls = server({ [DEVICE]: [guest('g2')], [CLAIM]: [claimError('username_taken')], [LOGIN]: [session] });
+  const account = await signUp('Ada', 'password1', 'ada@example.test');
+  assert.equal(account.username, 'ada');
+  assert.equal(account.userId, 'acct');
+  assert.deepEqual(calls, [DEVICE, CLAIM, LOGIN]);
+}
+for (const status of [401, 404]) {
+  // Somebody else's name (the password does not open it): still "taken".
+  server({ [DEVICE]: [guest('g3')], [CLAIM]: [claimError('username_taken')], [LOGIN]: [wrong(status)] });
+  await assert.rejects(signUp('bob', 'password1', 'me@example.test'), isAuth('username', /^That username is taken\.$/));
+}
+{
+  // Offline while checking: say so, not "taken".
+  server({ [DEVICE]: [guest('g4')], [CLAIM]: [claimError('username_taken')], [LOGIN]: [{ status: 503, body: {} }] });
+  await assert.rejects(signUp('ada', 'password1', 'ada@example.test'), isAuth('form', /reach the hub server/));
+}
+{
+  // A guest that already has a password: the typed name and password log in when they match...
+  const calls = server({ [DEVICE]: [guest('g5')], [CLAIM]: [claimError('account_claimed')], [LOGIN]: [session] });
+  assert.equal((await signUp('ada', 'password1', 'ada@example.test')).username, 'ada');
+  assert.deepEqual(calls, [DEVICE, CLAIM, LOGIN]);
+  // ...and otherwise a fresh account is made, as before.
+  const fresh = server({ [DEVICE]: [guest('g6')], [CLAIM]: [claimError('account_claimed')], [LOGIN]: [wrong(404)], [CREATE]: [session] });
+  assert.equal((await signUp('newname', 'password1', 'new@example.test')).username, 'newname');
+  assert.deepEqual(fresh, [DEVICE, CLAIM, LOGIN, CREATE]);
+  // A taken name on that path is still "taken".
+  server({ [DEVICE]: [guest('g7')], [CLAIM]: [claimError('account_claimed')], [LOGIN]: [wrong(401)], [CREATE]: [{ status: 409, body: { message: 'Username is already in use.' } }] });
+  await assert.rejects(signUp('bob', 'password1', 'me@example.test'), isAuth('username', /^That username is taken\.$/));
+}
 console.log('auth resume ok');
