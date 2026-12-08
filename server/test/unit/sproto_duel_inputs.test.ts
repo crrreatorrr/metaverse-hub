@@ -16,6 +16,7 @@ const mod = loadModule();
 const sim = mod.global.SPROTO_SIM_VERSION as string;
 const Duel = mod.global.SprotoDuel as { MAX_INPUT_MASK: number };
 const Sim = mod.global.SprotoSim as {
+  ALL_INPUTS: number;
   PLAYABLE_FIGHTERS: string[];
   createState(fighter: string, mode: string, opponent: string): { winner: number | null; [key: string]: unknown };
   step(state: Record<string, unknown>, inputs: [number, number]): void;
@@ -36,6 +37,8 @@ assert.equal(buttons.block, 4096, 'Block is bit 4096');
 assert.equal(Object.keys(buttons).length, 13);
 const allInputs = Object.values(buttons).reduce((mask, bit) => mask | bit, 0);
 assert.equal(Duel.MAX_INPUT_MASK, allInputs, 'MAX_INPUT_MASK is the simulation\'s ALL_INPUTS');
+// The bundle exports ALL_INPUTS (Sproto-Fighter#96), so the hub's limit can't drift from it unseen.
+assert.equal(Sim.ALL_INPUTS, Duel.MAX_INPUT_MASK, 'SprotoSim.ALL_INPUTS matches MAX_INPUT_MASK');
 
 function playing(fighters: [string, string] = ['rivet', 'vela']) {
   const id = (mod.nk.matchCreate as (module: string, params: Record<string, string>) => string)(
