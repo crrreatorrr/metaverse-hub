@@ -9,7 +9,8 @@ import { CHAT_TEXT_MAX, HubSdkError, type ChatChannel, type ChatMessage } from '
  * the server's copy (after filtering), never a local echo. Before the channel
  * is attached (offline), a line is only seen by its sender.
  *
- * Commands: /ignore name, /unignore name (this browser only), /report name.
+ * Commands: /ignore name, /unignore name (this browser only), /report name. Any other line
+ * starting with "/" is not sent; the log says the command is unknown.
  */
 
 /** The server's limit (CHAT_TEXT_MAX, 120). The box used to cut lines at 80. */
@@ -267,11 +268,20 @@ export function createChat(options: ChatOptions): Chat {
   const ignored = loadIgnored();
   const speakers = createSpeakerBook();
 
+  /** A line starting with "/". Never sent: an unknown command or a missing name gets a system line. */
   function command(raw: string): boolean {
-    const match = /^\/(ignore|unignore|report)\s+(.+)$/i.exec(raw.trim());
-    if (!match) return false;
+    const match = /^\/(ignore|unignore|report)(?:\s+(.*))?$/i.exec(raw.trim());
+    if (!match) {
+      // "/w name hi" and other commands used to vanish without a word (HUB-013).
+      addLine(null, 'Unknown command. Try /ignore, /unignore, /report.', 'system');
+      return true;
+    }
     const verb = match[1]!.toLowerCase();
-    const name = match[2]!.trim();
+    const name = (match[2] ?? '').trim();
+    if (!name) {
+      addLine(null, `Add a name: /${verb} name.`, 'system');
+      return true;
+    }
     const spoke = speakers.find(name, (n) => connection?.resolveName(n) ?? null);
     const userId = spoke?.userId ?? null;
     if (!userId) {
