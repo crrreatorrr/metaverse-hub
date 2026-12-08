@@ -56,7 +56,7 @@ UPDATE game.feedback_admin
  WHERE username = '333';
 ```
 
-Logins are limited to 10 tries per device and 60 in total per ten minutes. A login lasts 12 hours.
+Logins are limited to 10 tries per session user and 30 per client address per ten minutes. There is no server-wide limit, so other players cannot lock the admin out. A login lasts 12 hours.
 
 ### Deleting notes
 

@@ -32,8 +32,11 @@ function rejectProgressStorage(): void {
         assert.throws(() => mod.before(hook!, game(ada), { [field!]: entries }));
       }
     }
-    const allowed = { [field!]: [{ collection: 'save', key: 'game' }] };
-    assert.deepEqual(mod.before(hook!, game(ada), allowed), allowed);
+    // SRV-012: no collection is client-writable, so a direct save write is refused as well.
+    assert.throws(() => mod.before(hook!, game(ada), { [field!]: [{ collection: 'save', key: 'game' }] }),
+      (error: unknown) => (error as { message?: string }).message === 'storage_rpc_only');
+    const empty = { [field!]: [] };
+    assert.deepEqual(mod.before(hook!, game(ada), empty), empty);
   }
 }
 assert.equal(mod.nk.storage.has(progressKey(A)), false);

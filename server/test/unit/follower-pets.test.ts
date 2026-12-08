@@ -62,8 +62,9 @@ for (const [hook, field] of [['registerBeforeWriteStorageObjects', 'objects'], [
   for (const entry of [{ collection: 'pets', key: 'owned' }, { collection: 'loadout', key: 'hub' }]) {
     assert.throws(() => mod.before(hook!, ctx, { [field!]: [entry] }), /pet_storage_rpc_only|object Object/);
   }
-  const allowed = { [field!]: [{ collection: 'save', key: 'game' }] };
-  assert.deepEqual(mod.before(hook!, ctx, allowed), allowed);
+  // SRV-012: no collection is client-writable, so a direct save write is refused as well.
+  assert.throws(() => mod.before(hook!, ctx, { [field!]: [{ collection: 'save', key: 'game' }] }),
+    (error: unknown) => (error as { message?: string }).message === 'storage_rpc_only');
 }
 
 const catalog = mod.call<{ buyingEnabled: boolean; pets: { id: string; relic: string; ticketsPrice: number }[] }>('pets.catalog', ctx, {});

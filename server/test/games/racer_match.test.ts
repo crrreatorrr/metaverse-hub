@@ -454,7 +454,7 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
   const props = { game: GAME, version: PIN.netVersion, simVersion: PIN.simVersion, mode: 'race' };
   const ticket = (stringProperties: Record<string, string>) => ({ matchmakerAdd: { minCount: 2, maxCount: 6, query: '*', stringProperties } });
   const queued = on.rtBefore('MatchmakerAdd', { ...session(A), sessionId: 's-a' }, ticket(props));
-  assert.deepEqual(plain(queued), ticket(props), 'a good ticket passes unchanged');
+  assert.deepEqual(plain(queued), { matchmakerAdd: { ...ticket(props).matchmakerAdd, query: `+properties.game:${GAME}` } }, 'a good ticket passes, its query pinned to the game (SRV-020)');
   assert.throws(() => on.rtBefore('MatchmakerAdd', { ...session(A), sessionId: 's-a' }, ticket({ ...props, simVersion: 'feedfacefeedface' })), /sim_version_mismatch/);
   assert.throws(() => on.rtBefore('MatchmakerAdd', { ...session(A), sessionId: 's-a' }, ticket({ ...props, version: '2' })), /version_mismatch/);
   assert.throws(() => on.rtBefore('MatchmakerAdd', { ...session(A), sessionId: 's-a' }, ticket({ ...props, mode: 'trial' })), /bad_mode/);
