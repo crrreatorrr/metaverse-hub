@@ -39,6 +39,12 @@ interface PbSimIO {
   ticketBalance(who: PbSimWho): { [k: string]: unknown };
   readOnline(userIds: string[]): { [userId: string]: PbSimOnline | null };
   writeOnline(userId: string, entry: PbSimOnline | null): void;
+  /**
+   * Atomic one-world-per-account claim (PB-004): write `entry` if there is no row, or if `replace`
+   * accepts the row found and it is unchanged at write time. Optional: a bundle built before it
+   * never calls it.
+   */
+  claimOnline?(userId: string, entry: PbSimOnline, replace: (current: PbSimOnline) => boolean): { ok: boolean; holder: PbSimOnline | null };
   signalWorld(matchId: string, data: string): string | null;
   resolveUsername(name: string): { userId: string; username: string } | null;
   log(level: "info" | "warn" | "error", msg: string): void;
