@@ -110,4 +110,4 @@ The keyboard follows one layout too, so a player who knows one Sproto game knows
 - Prompts, help screens and the README always name the keys the game really uses.
 
 The plaza: WASD or arrows move, mouse looks, Z / C turn the camera, R / F lower and raise it,
-Shift runs, Space jumps, E uses, Enter opens chat, Esc opens the menu (1–4 change its tab).
+Shift runs, Space jumps, E uses, Enter opens chat, Esc opens the menu (1–8 change its tab).

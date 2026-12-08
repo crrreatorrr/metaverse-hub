@@ -1,9 +1,11 @@
 // H5 Coop readiness against a local Nakama. Not a public launch.
 //   docker compose -f server/docker-compose.yml up --build -d
-//   npx tsx scripts/load/coop-acceptance.ts
+//   NAKAMA_URL=http://127.0.0.1:7350 npx tsx scripts/load/coop-acceptance.ts
+// NAKAMA_URL (or --url) is required: name the stack you just started (see target.ts).
 // Four seats (latency, reconnect), ten matches with the soak off (p95 gate
 // unchanged at 25 ms), a process restart, and the wallet-fault case C5 did
 // not run. Prints COOP_ACCEPTANCE as one JSON line.
+import { NAKAMA_URL } from './require-target.ts';
 import { cpus, totalmem } from 'node:os';
 import { createRealtime, HubSdkError, type HubRealtime, type MatchData, type MatchHandle } from '../../packages/hub-sdk/src/index.ts';
 import {
@@ -24,7 +26,7 @@ import {
   type GameLogin,
 } from '../../server/test/dup/harness.ts';
 
-const BASE = process.env.NAKAMA_URL ?? 'http://127.0.0.1:7350';
+const BASE = NAKAMA_URL;
 const GAME = 'sproto-coop-battle';
 /** Seats per Coop match (Coop #26 cut six to four). */
 const SEATS = 4;
