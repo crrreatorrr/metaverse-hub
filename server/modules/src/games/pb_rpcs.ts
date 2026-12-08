@@ -67,8 +67,17 @@ namespace PbRpcs {
     return n;
   }
 
+  /**
+   * These RPCs are registered without the hub's guard. A thrown JS Error reaches the client as
+   * HTTP 500 with its stack; Nakama's { message, code } shape answers with that status and the
+   * bare code only.
+   */
+  export function refuse(message: string, code: number): never {
+    throw { message: message, code: code };
+  }
+
   export function rpcWorlds(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, _payload: string): string {
-    if (!ctx.userId) throw new Error("unauthenticated");
+    if (!ctx.userId) refuse("unauthenticated", 16);
     var count = highestRegistered(nk, wanted(ctx));
     var out: WorldRow[] = [];
     var allBusy = true;
@@ -94,9 +103,16 @@ namespace PbRpcs {
    * inside this runtime and returns the phase timings, to size worlds on a node.
    */
   export function rpcBench(ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, payload: string): string {
-    if (!ctx.env || ctx.env["PB_DEV_RPCS"] !== "1") throw new Error("not_found");
-    if (!ctx.userId) throw new Error("unauthenticated");
-    var body = payload ? (JSON.parse(payload) as { players?: number; ticks?: number; walk?: number }) : {};
+    // Off, it answers like an RPC that does not exist (NOT_FOUND).
+    if (!ctx.env || ctx.env["PB_DEV_RPCS"] !== "1") refuse("not_found", 5);
+    if (!ctx.userId) refuse("unauthenticated", 16);
+    var body: { players?: number; ticks?: number; walk?: number } = {};
+    try {
+      if (payload) body = JSON.parse(payload) as { players?: number; ticks?: number; walk?: number };
+    } catch (_e) {
+      refuse("bad_json", 3);
+    }
+    if (!body || typeof body !== "object") refuse("bad_json", 3);
     var players = Math.max(1, Math.min(100, Math.floor(Number(body.players) || 100)));
     var ticks = Math.max(1, Math.min(200, Math.floor(Number(body.ticks) || 30)));
     var walk = Math.max(0, Math.min(1, Number(body.walk) || 0));

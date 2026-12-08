@@ -39,7 +39,7 @@ assert.equal(first.worlds[0].max, 100);
 assert.equal(first.worlds[0].sim, sim);
 const again = mod.call<typeof first>('pb.worlds', { userId: A, vars: { scope: 'game', game: 'peoples-bitcoin', sid: SID_A } });
 assert.deepEqual(again.worlds.map((w) => w.matchId), first.worlds.map((w) => w.matchId));
-assert.throws(() => mod.call('pb.worlds', {}), /unauthenticated/);
+assert.throws(() => mod.call('pb.worlds', {}), (e: unknown) => (e as { message?: unknown }).message === 'unauthenticated');
 
 // Label is the contract JSON.
 const world1 = mod.driver(first.worlds[0].matchId);
