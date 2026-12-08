@@ -1,7 +1,9 @@
 // Plaza load bots: N guest sockets join the plaza through hub.join and walk at
 // 10 Hz; prints per-bot download/upload KB/s (p50/p95/max) and shard spread.
-//   npm run load:plaza -- --bots 100 --seconds 60 --url http://127.0.0.1:7350 [--server-key <key>]
+//   npm run load:plaza -- --url http://<host>:<port> --bots 100 --seconds 60 [--server-key <key>]
+// --url (or NAKAMA_URL) is required: there is no default target (see target.ts).
 // Budget (docs/realtime.md): p95 down ≤ 16 KB/s, hard cap 40 KB/s, up ≤ 1 KB/s.
+import { NAKAMA_URL } from './require-target.ts';
 import { createRealtime, type HubRealtime } from '../../packages/hub-sdk/src/index.ts';
 
 function arg(name: string, fallback: string): string {
@@ -9,7 +11,7 @@ function arg(name: string, fallback: string): string {
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : fallback;
 }
 
-const URL_BASE = arg('url', process.env.NAKAMA_URL ?? 'http://127.0.0.1:7350').replace(/\/$/, '');
+const URL_BASE = NAKAMA_URL;
 const SERVER_KEY = arg('server-key', process.env.NAKAMA_SERVER_KEY ?? 'defaultkey');
 const BOTS = Number(arg('bots', '100'));
 const SECONDS = Number(arg('seconds', '60'));
