@@ -168,6 +168,30 @@ namespace PbWorld {
           },
         ]);
       },
+      claimOnline: function (userId, entry, replace) {
+        // Compare-and-set on the row's storage version ("*" = create only): two worlds that read
+        // the same row at once can't both write it, so only one seats the account (SRV-008).
+        var rows = nk().storageRead([{ collection: ONLINE.collection, key: ONLINE.key, userId: userId }]);
+        var holder = rows.length ? (rows[0].value as unknown as PbSimOnline) : null;
+        if (holder && !replace(holder)) return { ok: false, holder: holder };
+        try {
+          nk().storageWrite([
+            {
+              collection: ONLINE.collection,
+              key: ONLINE.key,
+              userId: userId,
+              value: entry as unknown as { [k: string]: unknown },
+              version: rows.length ? rows[0].version : "*",
+              permissionRead: 0,
+              permissionWrite: 0,
+            },
+          ]);
+        } catch (e) {
+          if (!isVersionError(e)) throw e;
+          return { ok: false, holder: null };
+        }
+        return { ok: true, holder: holder };
+      },
       signalWorld: function (matchId, data) {
         try {
           return nk().matchSignal(matchId, data);
