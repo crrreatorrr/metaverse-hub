@@ -133,7 +133,8 @@ Sproto Duel's online 1v1 is hosted, but as a relay and referee (`games/sproto_ar
 | 0085 | sproto-shooter | `games/shooter_applied_migrations.ts` | `0085_shooter_wager_refund` (refunds every Shooter wager still held, once, after the Shooter left the hub; drops no table or row) |
 | 0086 | sproto-coop-battle | `games/coop_rewards.ts` | `0086_coop_roster_fingerprint` (labels new cooperative clears with the expanded roster fingerprint `3699a753…`) |
 | 0087 | hub | `games/hub_relic_rule_order.ts` | `0087_relic_rule_order` (`game.relic_for_event` orders its rule pick: most match keys, then rule_key, then relic_id; no rule or stored row changes) |
-| 0088+ | next free | | `docs/migration-allocations.md` is the list of record; check open PRs before taking an id |
+| 0088 | sproto-coop-battle | `games/coop_rewards.ts` | `0088_coop_full_roster_fingerprint` (labels new cooperative clears with the full-roster fingerprint `215e37df…`; no row or amount changes) |
+| 0089+ | next free | | `docs/migration-allocations.md` is the list of record; check open PRs before taking an id |
 
 The game ranges (0013–0029) predate the runner's ordering rule. A game that needs a new migration now takes the next id above the highest recorded one, as 0039–0044 did.
 

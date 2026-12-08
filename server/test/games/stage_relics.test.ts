@@ -11,7 +11,7 @@ const SID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const SID2 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 // Coop #26: four seats per match, so one account holds four of its devices.
 const DEVICES = ['k1', 'k2', 'gp0', 'gp1'];
-const FP = '3699a75333ca158af854c9b68ab2ed8817823958833a24642ff3440a05fe08b5';
+const FP = '215e37dfc3dde16f03aecea79e3180a340b057d10c1e8ac5dd5fa1e2bb7ea98f';
 const OP = { HELLO: 1, READY: 3 };
 const RELICS = ['hpos10i_core', 'genesis_shard', 'cones_tip', 'tinubu_crown', 'tidebreaker_belt', 'breakwater_coin', 'marina_anchor', 'dragon_scale'];
 

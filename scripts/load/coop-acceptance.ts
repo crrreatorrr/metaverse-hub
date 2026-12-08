@@ -30,7 +30,7 @@ const BASE = NAKAMA_URL;
 const GAME = 'sproto-coop-battle';
 /** Seats per Coop match (Coop #26 cut six to four). */
 const SEATS = 4;
-const FP = '3699a75333ca158af854c9b68ab2ed8817823958833a24642ff3440a05fe08b5';
+const FP = '215e37dfc3dde16f03aecea79e3180a340b057d10c1e8ac5dd5fa1e2bb7ea98f';
 // game.settle_coop_clear compares with the vendored sim's fingerprint since 0063_coop_settle_fingerprint.
 const SETTLE_FP = FP;
 const HASH = 'ab'.repeat(32);

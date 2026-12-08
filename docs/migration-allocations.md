@@ -44,6 +44,7 @@ when merging; do not edit an applied migration's ID or statement body.
 | 0085 | `0085_shooter_wager_refund` (`games/shooter_applied_migrations.ts`): Sproto Shooter leaves the hub, and nothing settles or sweeps its wagers any more. Calls `game.shooter_wager_refund(match_id, 'server_shutdown')` once for every `game.shooter_wager` still `held`, which returns both 10-Ticket stakes to the players' `sproto-shooter` wallets and clears the seat locks. Drops no table, row, function or CHECK; the Shooter's applied migrations stay registered as they were. Branch `claude/remove-sproto-shooter` |
 | 0086 | `0086_coop_roster_fingerprint` (`games/coop_rewards.ts`) labels new cooperative clears with the expanded roster fingerprint `3699a753…`. |
 | 0087 | `0087_relic_rule_order` (`games/hub_relic_rule_order.ts`): `game.relic_for_event` keeps 0002's body and orders its rule pick (most match keys, then `rule_key`, then `relic_id`). No rule or stored row changes. PR #237 |
+| 0088 | `0088_coop_full_roster_fingerprint` (`games/coop_rewards.ts`): new banked Coop clears carry the content fingerprint `215e37df…` of Coop `8bbf425` (every single and paired Sproto). Rewrites `game.settle_coop_clear`'s label only; existing receipts keep theirs. PR #242, merged with #224 |
 
 The two 0050 migrations merged independently. Their full IDs are ledger keys;
 renumbering either could orphan recorded history or replay an already applied
