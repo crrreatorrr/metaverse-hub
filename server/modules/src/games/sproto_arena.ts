@@ -3,11 +3,13 @@
 // The duel's simulation needs Rapier WASM and three.js, which goja cannot run, so
 // one client (the host, picked at random) runs the fight and this match relays and
 // referees: guest INPUT goes only to the host, host SNAPSHOTs only to the guest,
-// the host reports each ROUND, and both clients report a RESULT. A verified win or
-// a forfeit after at least one finished round and MIN_PLAY is recorded, including
-// on sproto_wins. It does not mint Tickets (migration 0031). A modified host
-// can still lie; the exposure is bounded by the random host pick and the pair and
-// daily caps below. Opcodes match src/net/protocol.ts in the sproto-duel repo.
+// the host reports each ROUND, and both clients report a RESULT. It does not mint
+// Tickets (migration 0031). A verified win, or a forfeit after at least one finished
+// round and MIN_PLAY_S, writes a game.sproto_pvp_result row, and only a row inside the
+// pair and daily caps posts to sproto_wins. Nothing else is recorded. A modified host
+// can still lie (the OP.LOG upload is not replayed here); the random host pick and
+// those caps bound what it can put on the board. Opcodes match src/net/protocol.ts
+// in the sproto-duel repo.
 
 namespace SprotoArena {
   export var GAME_ID = "sproto";
@@ -48,12 +50,17 @@ namespace SprotoArena {
   /** How long an accepted private-room join attempt holds the second seat without joining. */
   export var JOIN_HOLD_S = 15;
   export var STALL_S = 10;
-  export var MAX_PLAY_S = 8 * 60;
+  /** Above the longest legal match: D-W-D-L-D-D, six rounds of about 85.6 s (514 s). */
+  export var MAX_PLAY_S = 10 * 60;
   export var MIN_PLAY_S = 15;
   export var LINGER_S = 2;
   /** One RESULT in and the other player gone: decide after this. Both present: disputed after 3x. */
   export var RESULT_WAIT_S = 5;
-  /** A round can't end sooner than this after the previous one (the intro alone is 2.4 s). */
+  /**
+   * A round takes at least this long (the intro alone is 2.4 s). Round n can't be reported sooner
+   * than n * MIN_ROUND_S after START: counted from START, not from the last ROUND, because queued
+   * ROUNDs flushed after a re-join arrive together.
+   */
   export var MIN_ROUND_S = 2;
   export var MAX_MSGS_PER_TICK = 4;
   export var MAX_INPUT_BYTES = 2048;
@@ -80,7 +87,7 @@ namespace SprotoArena {
     players: string[];
     names: { [userId: string]: string };
     sids: { [userId: string]: string };
-    /** Session var ranked captured at join. Only the explicit marker "1" pays Tickets. */
+    /** Session var ranked captured at join. Online wins mint no Tickets for any marker, so nothing reads it today. */
     ranked: { [userId: string]: string };
     staffs: { [userId: string]: string };
     /** Staff ids each player owns, read once per match (ownedStaffs). Plain JSON. */
@@ -256,32 +263,27 @@ namespace SprotoArena {
   }
 
   /**
-   * Record the result row (the match id makes a repeat a no-op) and count the win
-   * on sproto_wins. Online wins do not mint Tickets: there is no HubEconomy.earn
-   * here, and migration 0031 sets srv_pvp_win max_amount to 0.
+   * Record the result row (the match id makes a repeat a no-op) and, when that row is
+   * inside the pair and daily caps, count the win on sproto_wins. Every ranked marker
+   * goes through the caps: online wins mint no Tickets for any marker (there is no
+   * HubEconomy.earn here, and migration 0031 sets srv_pvp_win max_amount to 0), so the
+   * row's `paid` column now means "counted on the board". A missing row (SQL error, or
+   * a repeat whose row already exists) posts nothing.
    */
-  export function payout(nk: nkruntime.Nakama, logger: nkruntime.Logger, matchId: string, state: State, winnerSeat: number, status: string, out: Outcome): void {
+  export function payout(nk: nkruntime.Nakama, logger: nkruntime.Logger, matchId: string, state: State, winnerSeat: number, status: string, _out: Outcome): void {
     var winner = state.players[winnerSeat], loser = state.players[1 - winnerSeat];
     if (!winner || !loser) return;
-    // Pay only when ranked is the explicit marker "1". Missing, empty, "0", or
-    // anything else is no-pay: skip the paid-cap insert and HubEconomy.earn.
-    // sproto_wins still records. Nothing sets "1" until the server Duel sim ships.
-    if (!state.ranked || state.ranked[winner] !== "1") {
-      try {
-        HubBoards.recordWin(nk, winner, WINS_BOARD, matchId);
-      } catch (e) {
-        logger.warn("sproto_arena recordWin " + matchId + ": " + String(e));
-      }
-      return;
-    }
-    var recorded = false;
+    var counted = false;
     try {
       var rows = nk.sqlQuery(PAY_SQL, [matchId, winner, loser, status, PVP_PAIR_DAILY, PVP_DAILY_PAID_WINS]);
-      recorded = !!rows && rows.length > 0;
+      counted = !!rows && rows.length > 0 && rows[0].paid === true;
     } catch (e) {
-      logger.error("sproto_arena payout row failed " + matchId + ": " + String(e));
+      logger.error("sproto_arena result row failed " + matchId + ": " + String(e));
     }
-    if (!recorded) logger.warn("sproto_arena " + matchId + " " + PVP_REASON + " result row missing; mint stays " + String(PVP_WIN_TICKETS));
+    if (!counted) {
+      logger.info("sproto_arena " + matchId + " win not counted (cap reached or no result row)");
+      return;
+    }
     try {
       HubBoards.recordWin(nk, winner, WINS_BOARD, matchId);
     } catch (e) {
@@ -290,7 +292,7 @@ namespace SprotoArena {
   }
 
   // One statement: the advisory lock serialises payouts for this winner, the counts see
-  // every paid row of the UTC day, and ON CONFLICT keeps a repeat call from inserting twice.
+  // every paid (counted) row of the UTC day, and ON CONFLICT keeps a repeat call from inserting twice.
   export var PAY_SQL =
     "WITH lock AS (SELECT pg_advisory_xact_lock(hashtext('sproto_pvp:' || $2::text))), " +
     "counts AS (SELECT " +
@@ -305,26 +307,17 @@ namespace SprotoArena {
   function finish(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, d: nkruntime.MatchDispatcher, tick: number, state: State, status: string, winnerSeat: number | null, reason: string): void {
     if (state.phase === "done") return;
     var out: Outcome = { status: status, winnerSeat: winnerSeat, reason: reason, paid: {}, balances: {} };
+    // Recorded at all: a verified result, or a forfeit after a finished round and MIN_PLAY_S. An
+    // earlier forfeit (a quit or leave in the first seconds) posts nothing, not even sproto_wins.
     var pays = status === "verified" || (status === "forfeit" && elapsedS(state, tick) >= MIN_PLAY_S && state.rounds.length >= 1);
-    if (winnerSeat !== null && (status === "verified" || status === "forfeit")) {
-      if (pays) payout(nk, logger, ctx.matchId || "", state, winnerSeat, status, out);
-      else {
-        // Same board path when the win is unpaid (cap, or a guest). Accept-window
-        // endings never reach here, so they post nothing.
-        try {
-          HubBoards.recordWin(nk, state.players[winnerSeat], WINS_BOARD, ctx.matchId || "");
-        } catch (e) {
-          logger.warn("sproto_arena recordWin " + String(e));
-        }
-      }
-    }
+    if (winnerSeat !== null && pays) payout(nk, logger, ctx.matchId || "", state, winnerSeat, status, out);
     state.outcome = out;
     state.phase = "done";
     state.doneTick = tick;
     broadcast(d, state, OP_OUTCOME, out);
     d.matchLabelUpdate(label(state));
     // A shutdown is not a rematch. Any other finish with both sockets still here
-    // opens the offer. Guests post to sproto_wins on the same recordWin path above.
+    // opens the offer. Guests go through the same result row and caps as everyone else.
     if (status !== "server_shutdown" && bothHere(state)) openRematch(d, tick, state);
     else releasePlayers(nk, state, ctx.matchId || "");
     logger.info("sproto_arena " + (ctx.matchId || "") + " " + status + " " + reason + " winner " + String(winnerSeat));
@@ -426,16 +419,50 @@ namespace SprotoArena {
     startRematch(ctx, logger, nk, d, tick, state);
   }
 
-  /** Both RESULTs in: verified when equal, a decisive 2 wins, consistent with the ROUNDs and long enough. */
+  /** The ROUND the host reported for round number n, if it arrived. */
+  function roundNo(state: State, n: number): RoundRec | null {
+    for (var i = 0; i < state.rounds.length; i++) if (state.rounds[i].round === n) return state.rounds[i];
+    return null;
+  }
+
+  /**
+   * The RESULT is a legal end of an online match (sproto-duel src/sim-core/world.ts nextRound):
+   * the winner reached ROUNDS_TO_WIN first, or a second drawn round in a row ended it with the
+   * winner ahead (the stale rule, e.g. W-D-D 1-0). Every ROUND that arrived must agree with it.
+   * A ROUND that did not arrive (dropped across a reconnect) is not held against two agreeing
+   * RESULTs, but at least one ROUND must have arrived.
+   */
+  function legalEnd(state: State, r: ResultRec): boolean {
+    var w = r.winnerSeat as number;
+    var ww = r.wins[w], lw = r.wins[1 - w];
+    var draws = r.rounds - ww - lw;
+    if (r.rounds < 1 || draws < 0 || !state.rounds.length || state.implausible) return false;
+    var decisive = ww === ROUNDS_TO_WIN && lw < ROUNDS_TO_WIN;
+    var stale = ww > lw && ww < ROUNDS_TO_WIN && draws >= 2;
+    if (stale) {
+      // The last two rounds were draws. A ROUND that arrived for either must say so.
+      for (var k = r.rounds - 1; k <= r.rounds; k++) {
+        var d = roundNo(state, k);
+        if (d && d.winnerSeat !== null) return false;
+      }
+    } else if (!decisive) return false;
+    for (var i = 0; i < state.rounds.length; i++) {
+      var rec = state.rounds[i];
+      if (rec.round > r.rounds || rec.wins[0] > r.wins[0] || rec.wins[1] > r.wins[1]) return false;
+      // Rounds left after this ROUND must cover the wins still to come.
+      if (r.wins[0] - rec.wins[0] + r.wins[1] - rec.wins[1] > r.rounds - rec.round) return false;
+      if (rec.round === r.rounds && (rec.wins[0] !== r.wins[0] || rec.wins[1] !== r.wins[1])) return false;
+    }
+    return true;
+  }
+
+  /** Both RESULTs in: verified when equal, a legal end, consistent with the ROUNDs that arrived and long enough. */
   export function decide(state: State, tick: number): { status: string; winnerSeat: number | null; reason: string } {
     var a = state.results["0"], b = state.results["1"];
     var same = a.winnerSeat === b.winnerSeat && a.wins[0] === b.wins[0] && a.wins[1] === b.wins[1] && a.rounds === b.rounds;
     if (!same) return { status: "disputed", winnerSeat: null, reason: "results_differ" };
     if (a.winnerSeat === null) return { status: "draw", winnerSeat: null, reason: "draw" };
-    var last = state.rounds[state.rounds.length - 1];
-    var consistent = !state.implausible && a.wins[a.winnerSeat] === ROUNDS_TO_WIN && a.wins[1 - a.winnerSeat] < ROUNDS_TO_WIN &&
-      a.rounds === state.rounds.length && !!last && last.wins[0] === a.wins[0] && last.wins[1] === a.wins[1];
-    if (!consistent || elapsedS(state, tick) < MIN_PLAY_S) return { status: "disputed", winnerSeat: null, reason: "implausible" };
+    if (!legalEnd(state, a) || elapsedS(state, tick) < MIN_PLAY_S) return { status: "disputed", winnerSeat: null, reason: "implausible" };
     return { status: "verified", winnerSeat: a.winnerSeat, reason: "agreed" };
   }
 
@@ -525,7 +552,7 @@ namespace SprotoArena {
       }
       // The joiner's game session id (ctx.vars are the joining user's here): Tickets need it open.
       if (vars["sid"]) state.sids[uid] = vars["sid"];
-      // Captured as sent. Payout treats only "1" as paid; missing, empty, "0", or any other value is no-pay.
+      // Captured as sent. No marker mints Tickets online; every win goes through the same caps.
       state.ranked[uid] = typeof vars["ranked"] === "string" ? vars["ranked"] : "";
       return { state: state, accept: true };
     },
@@ -649,12 +676,20 @@ namespace SprotoArena {
             var ws = seatOrNull(r["winnerSeat"]);
             if (ws === undefined) break;
             var prev = state.rounds[state.rounds.length - 1];
-            var wins = prev ? [prev.wins[0], prev.wins[1]] : [0, 0];
-            if (ws !== null) wins[ws]++;
+            var rn = r["round"] as number;
             var rw = r["wins"] as number[];
-            var since = tick - (prev ? prev.tick : state.startedTick);
-            if (r["round"] !== state.rounds.length + 1 || wins[0] !== rw[0] || wins[1] !== rw[1] || since < MIN_ROUND_S * T) state.implausible = true;
-            state.rounds.push({ round: r["round"] as number, winnerSeat: ws, reason: String(r["reason"]), wins: [rw[0], rw[1]], tick: tick });
+            // A re-join resend of the last ROUND is ignored.
+            if (prev && rn === prev.round && ws === prev.winnerSeat && rw[0] === prev.wins[0] && rw[1] === prev.wins[1]) break;
+            // ROUNDs may be missing (dropped across a reconnect), so a gap is allowed when the wins
+            // gained fit the rounds skipped and include this round's winner.
+            var pr = prev ? prev.round : 0;
+            var pw = prev ? prev.wins : [0, 0];
+            var gap = rn - pr;
+            var g0 = rw[0] - pw[0], g1 = rw[1] - pw[1];
+            var fits = Math.floor(rn) === rn && gap >= 1 && g0 >= 0 && g1 >= 0 && g0 + g1 <= gap && (ws === null ? g0 + g1 <= gap - 1 : (ws === 0 ? g0 : g1) >= 1);
+            if (fits && gap === 1) fits = ws === null ? g0 + g1 === 0 : g0 + g1 === 1;
+            if (!fits || tick - state.startedTick < rn * MIN_ROUND_S * T) state.implausible = true;
+            state.rounds.push({ round: rn, winnerSeat: ws, reason: String(r["reason"]), wins: [rw[0], rw[1]], tick: tick });
             break;
           }
           case OP_RESULT: {

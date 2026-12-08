@@ -306,7 +306,8 @@ function assertNoOnlineMint(a: Arena, body: { paid: Record<string, number>; bala
   assert.equal(outcome(a).length, 0);
 }
 
-// Quick quit (FORFEIT at once) → forfeit, unpaid, but the board still counts the win.
+// Quick quit (FORFEIT at once, no round played) → forfeit, and nothing is recorded: no result row,
+// no sproto_wins (DUEL-ON-001: a 0.5–2 s forfeit used to count as a board win).
 {
   const a = start();
   play(a, 2);
@@ -316,7 +317,188 @@ function assertNoOnlineMint(a: Arena, body: { paid: Record<string, number>; bala
   assert.equal(out.winnerSeat, a.hostSeat);
   assert.deepEqual(plain(out.paid), {});
   assert.equal(a.earns.length, 0);
+  assert.equal(a.wins.length, 0, 'an early forfeit posts nothing to sproto_wins');
+  assert.equal(a.payRows.length, 0, 'an early forfeit writes no result row');
+}
+
+// Leaving 1 s after START (no round) and staying gone → forfeit "left", and nothing is recorded.
+{
+  const a = start({ ranked: '1' });
+  play(a, 1);
+  a.m.leave([a.guest]);
+  a.m.ticks(11 * TICK);
+  const out = outcome(a)[0]!.body;
+  assert.equal(out.status, 'forfeit');
+  assert.equal(out.reason, 'left');
+  assert.equal(a.wins.length, 0, 'a leave before any round posts nothing to sproto_wins');
+  assert.equal(a.payRows.length, 0);
+}
+
+// A forfeit past MIN_PLAY with no finished round is not recorded either.
+{
+  const a = start();
+  play(a, 20);
+  a.m.loop([{ sender: a.host, opCode: OP.FORFEIT, data: {} }]);
+  assert.equal(outcome(a)[0]?.body.status, 'forfeit');
+  assert.equal(a.wins.length, 0, 'no finished round, no board');
+}
+
+/** Seat 0 wins round 1, then two drawn rounds: the sim's stale rule ends it 1–0 (sproto-duel world.ts nextRound). */
+function staleWin(a: Arena, rounds: { round: number; winnerSeat: number | null; wins: number[] }[], result: { winnerSeat: number | null; wins: number[]; rounds: number }): void {
+  for (const r of rounds) {
+    play(a, 10);
+    a.m.loop([{ sender: a.host, opCode: OP.ROUND, data: { ...r, reason: r.winnerSeat === null ? 'time' : 'ko' } }]);
+  }
+  a.m.loop([
+    { sender: a.host, opCode: OP.RESULT, data: result },
+    { sender: a.guest, opCode: OP.RESULT, data: result },
+  ]);
+}
+
+// SRV-013 / DUEL-001: 1–0 after two drawn rounds is a legal end (the stale rule) and is verified.
+{
+  const a = start();
+  staleWin(a, [
+    { round: 1, winnerSeat: 0, wins: [1, 0] },
+    { round: 2, winnerSeat: null, wins: [1, 0] },
+    { round: 3, winnerSeat: null, wins: [1, 0] },
+  ], { winnerSeat: 0, wins: [1, 0], rounds: 3 });
+  const out = outcome(a)[0]!.body;
+  assert.equal(out.status, 'verified', 'W-D-D ends 1-0 and is verified');
+  assert.equal(out.winnerSeat, 0);
   assert.equal(a.wins.length, 1);
+}
+// A 1–0 that did not end on two draws is still implausible (the match was not over).
+{
+  const a = start();
+  staleWin(a, [
+    { round: 1, winnerSeat: 0, wins: [1, 0] },
+    { round: 2, winnerSeat: null, wins: [1, 0] },
+  ], { winnerSeat: 0, wins: [1, 0], rounds: 2 });
+  assert.equal(outcome(a)[0]?.body.reason, 'implausible', 'W-D is not over');
+}
+{
+  const a = start();
+  staleWin(a, [
+    { round: 1, winnerSeat: null, wins: [0, 0] },
+    { round: 2, winnerSeat: 0, wins: [1, 0] },
+    { round: 3, winnerSeat: null, wins: [1, 0] },
+  ], { winnerSeat: 0, wins: [1, 0], rounds: 3 });
+  assert.equal(outcome(a)[0]?.body.reason, 'implausible', 'D-W-D: the last two rounds are not both draws');
+}
+{
+  // D-W-D-D: 1–0 after the third and fourth round were drawn.
+  const a = start();
+  staleWin(a, [
+    { round: 1, winnerSeat: null, wins: [0, 0] },
+    { round: 2, winnerSeat: 1, wins: [0, 1] },
+    { round: 3, winnerSeat: null, wins: [0, 1] },
+    { round: 4, winnerSeat: null, wins: [0, 1] },
+  ], { winnerSeat: 1, wins: [0, 1], rounds: 4 });
+  assert.equal(outcome(a)[0]?.body.status, 'verified');
+  assert.equal(outcome(a)[0]?.body.winnerSeat, 1);
+}
+
+// SRV-013 / DUEL-003: a ROUND dropped on a reconnect no longer voids a match both players agree on.
+{
+  const a = start();
+  play(a, 10);
+  // Round 1's ROUND never arrived; round 2's did.
+  play(a, 10);
+  a.m.loop([{ sender: a.host, opCode: OP.ROUND, data: { round: 2, winnerSeat: 0, reason: 'ko', wins: [2, 0] } }]);
+  a.m.loop([
+    { sender: a.host, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [2, 0], rounds: 2 } },
+    { sender: a.guest, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [2, 0], rounds: 2 } },
+  ]);
+  assert.equal(outcome(a)[0]?.body.status, 'verified', 'a missing ROUND with agreeing RESULTs');
+}
+{
+  // The last ROUND missing: the RESULT's wins can't be checked against it, only against the ones received.
+  const a = start();
+  play(a, 10);
+  a.m.loop([{ sender: a.host, opCode: OP.ROUND, data: { round: 1, winnerSeat: 0, reason: 'ko', wins: [1, 0] } }]);
+  play(a, 10);
+  a.m.loop([
+    { sender: a.host, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [2, 0], rounds: 2 } },
+    { sender: a.guest, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [2, 0], rounds: 2 } },
+  ]);
+  assert.equal(outcome(a)[0]?.body.status, 'verified', 'the last ROUND missing');
+}
+{
+  // Queued ROUNDs flushed together after a re-join arrive in one tick: not "too quick".
+  const a = start();
+  play(a, 20);
+  a.m.loop([
+    { sender: a.host, opCode: OP.ROUND, data: { round: 1, winnerSeat: 0, reason: 'ko', wins: [1, 0] } },
+    { sender: a.host, opCode: OP.ROUND, data: { round: 2, winnerSeat: 0, reason: 'ko', wins: [2, 0] } },
+  ]);
+  a.m.loop([
+    { sender: a.host, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [2, 0], rounds: 2 } },
+    { sender: a.guest, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [2, 0], rounds: 2 } },
+  ]);
+  assert.equal(outcome(a)[0]?.body.status, 'verified', 'two queued ROUNDs in one tick');
+}
+{
+  // A ROUND re-sent after a re-join (the same round twice) is ignored, not a reason to void.
+  const a = start();
+  agreeSeat0Resent(a);
+  assert.equal(outcome(a)[0]?.body.status, 'verified', 'a duplicate ROUND');
+}
+{
+  // Missing ROUNDs do not let a RESULT contradict the ones that did arrive.
+  const a = start();
+  play(a, 10);
+  a.m.loop([{ sender: a.host, opCode: OP.ROUND, data: { round: 1, winnerSeat: 1, reason: 'ko', wins: [0, 1] } }]);
+  play(a, 10);
+  a.m.loop([
+    { sender: a.host, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [2, 0], rounds: 2 } },
+    { sender: a.guest, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [2, 0], rounds: 2 } },
+  ]);
+  assert.equal(outcome(a)[0]?.body.reason, 'implausible', 'seat 1 won round 1, so 2-0 for seat 0 is impossible');
+}
+{
+  // Rounds still can't come faster than MIN_ROUND_S each, counted from START.
+  const a = start();
+  play(a, 3);
+  a.m.loop([
+    { sender: a.host, opCode: OP.ROUND, data: { round: 1, winnerSeat: 0, reason: 'ko', wins: [1, 0] } },
+    { sender: a.host, opCode: OP.ROUND, data: { round: 2, winnerSeat: 0, reason: 'ko', wins: [2, 0] } },
+  ]);
+  play(a, 15);
+  a.m.loop([
+    { sender: a.host, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [2, 0], rounds: 2 } },
+    { sender: a.guest, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [2, 0], rounds: 2 } },
+  ]);
+  assert.equal(outcome(a)[0]?.body.reason, 'implausible', 'two rounds in 3 s');
+}
+
+// SRV-013 / DUEL-012: the longest legal match (D-W-D-L-D-D, about 514 s) is not cut off by MAX_PLAY_S.
+{
+  const a = start();
+  const seq: { winnerSeat: number | null; wins: number[] }[] = [
+    { winnerSeat: null, wins: [0, 0] },
+    { winnerSeat: 0, wins: [1, 0] },
+    { winnerSeat: null, wins: [1, 0] },
+    { winnerSeat: 1, wins: [1, 1] },
+    { winnerSeat: null, wins: [1, 1] },
+    { winnerSeat: null, wins: [1, 1] },
+  ];
+  seq.forEach((r, i) => {
+    play(a, 86);
+    a.m.loop([{ sender: a.host, opCode: OP.ROUND, data: { round: i + 1, winnerSeat: r.winnerSeat, reason: 'time', wins: r.wins } }]);
+  });
+  assert.equal(outcome(a).length, 0, 'still playing after 516 s');
+  a.m.loop([
+    { sender: a.host, opCode: OP.RESULT, data: { winnerSeat: null, wins: [1, 1], rounds: 6 } },
+    { sender: a.guest, opCode: OP.RESULT, data: { winnerSeat: null, wins: [1, 1], rounds: 6 } },
+  ]);
+  assert.equal(outcome(a)[0]?.body.status, 'draw');
+}
+{
+  // A match that never ends still times out.
+  const a = start();
+  play(a, 601);
+  assert.equal(outcome(a)[0]?.body.reason, 'max_play');
 }
 
 // Stall: the guest stops sending input while the host streams → the host wins.
@@ -328,7 +510,7 @@ function assertNoOnlineMint(a: Arena, body: { paid: Record<string, number>; bala
   assert.equal(out.winnerSeat, a.hostSeat);
 }
 
-// ranked "1" only: pair / daily caps reached → verified but paid:false, no earn; the board still counts it.
+// Pair / daily caps reached → verified but paid:false, no earn, and the board does not count it.
 {
   const a = start({ paid: false, ranked: '1' });
   play(a, 10);
@@ -345,7 +527,7 @@ function assertNoOnlineMint(a: Arena, body: { paid: Record<string, number>; bala
   assert.equal(a.earns.length, 0);
   assert.equal(a.payRows.length, 1);
   assert.deepEqual(plain(a.payRows[0]!.slice(4)), [5, 10], 'pair and daily caps');
-  assert.equal(a.wins.length, 1);
+  assert.equal(a.wins.length, 0, 'over the caps, sproto_wins is not posted');
 }
 
 // Only the host's RESULT arrives and the guest is gone: after RESULT_WAIT the host wins by forfeit.
@@ -424,22 +606,60 @@ function agreeSeat0(a: Arena): void {
   ]);
 }
 
-/** Missing, empty, "0", or any other value: 0 T, no cap row, the win recorded once. */
+/** agreeSeat0, with round 1's ROUND sent twice (a re-join resend). */
+function agreeSeat0Resent(a: Arena): void {
+  play(a, 10);
+  const r1 = { round: 1, winnerSeat: 0, reason: 'ko', wins: [1, 0] };
+  a.m.loop([{ sender: a.host, opCode: OP.ROUND, data: r1 }]);
+  play(a, 2);
+  a.m.loop([{ sender: a.host, opCode: OP.ROUND, data: r1 }]);
+  play(a, 8);
+  a.m.loop([{ sender: a.host, opCode: OP.ROUND, data: { round: 2, winnerSeat: 0, reason: 'time', wins: [2, 0] } }]);
+  a.m.loop([
+    { sender: a.host, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [2, 0], rounds: 2 } },
+    { sender: a.guest, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [2, 0], rounds: 2 } },
+  ]);
+}
+
+/**
+ * Missing, empty, "0", or any other value: 0 T, no earn, the win recorded once. Every ranked marker
+ * now writes the result row, whose pair/daily cap decides the board post (DUEL-ON-001).
+ */
 function expectUnpaid(a: Arena, label: string): void {
   const out = outcome(a);
   assert.equal(out[0]?.body.status, 'verified', label);
   assert.equal(out[0]?.body.winnerSeat, 0, label);
   assert.deepEqual(plain(out[0]!.body.paid), {}, `${label} pays 0 T`);
-  assert.equal(a.payRows.length, 0, `${label} skips the sproto_pvp_result cap insert`);
+  assert.equal(a.payRows.length, 1, `${label} writes the sproto_pvp_result cap row`);
   assert.equal(a.earns.length, 0, `${label} does not call earn`);
   assert.equal(a.wins.length, 1, `${label} records the win once`);
   a.m.loop([
     { sender: a.host, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [2, 0], rounds: 2 } },
     { sender: a.guest, opCode: OP.RESULT, data: { winnerSeat: 0, wins: [2, 0], rounds: 2 } },
   ]);
-  assert.equal(a.payRows.length, 0, label);
+  assert.equal(a.payRows.length, 1, label);
   assert.equal(a.earns.length, 0, label);
   assert.equal(a.wins.length, 1, `${label} replay does not record a second win or mint`);
+}
+
+// DUEL-ON-001: the pair/daily caps gate the board for every ranked marker. The sixth agreed win of a
+// pair in a UTC day (the cap row comes back paid:false) posts nothing to sproto_wins.
+for (const ranked of [undefined, '0', '1']) {
+  const a = start({ paid: false, ranked });
+  agreeSeat0(a);
+  assert.equal(outcome(a)[0]?.body.status, 'verified');
+  assert.equal(a.payRows.length, 1, `ranked ${String(ranked)}: cap row`);
+  assert.equal(a.wins.length, 0, `ranked ${String(ranked)}: over the cap, no sproto_wins`);
+}
+{
+  // The cap row failing to write is not a free board post either.
+  const a = start();
+  a.mod.nk.onSql('game.sproto_pvp_result', () => {
+    throw new Error('db down');
+  });
+  agreeSeat0(a);
+  assert.equal(outcome(a)[0]?.body.status, 'verified');
+  assert.equal(a.wins.length, 0, 'no cap row, no sproto_wins');
 }
 
 // Pay only for ranked "1". Omitted, empty, "0", and any other value stay 0 T.
