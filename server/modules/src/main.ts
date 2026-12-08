@@ -259,6 +259,8 @@ function InitModule(
   // Single Nakama node: no duel or Shooter match survives a restart, so every held wager is refunded now.
   SprotoDuel.expireAllHeldAtBoot(nk, logger);
   bootShooterWagers(nk, logger);
+  // Same reason: no People's Bitcoin world survives a restart, so its pb_online rows are released.
+  PbWorld.sweepOnlineAtBoot(nk, logger);
   initializer.registerRpc("healthcheck", rpcHealthcheck);
   initializer.registerRpc("maint.begin", rpcMaintBegin);
   initializer.registerRpc("maint.live", rpcMaintLive);
