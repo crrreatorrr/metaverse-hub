@@ -1,11 +1,11 @@
 {
   "kind": "peoples-bitcoin-sim-pin",
   "repo": "crrreatorrr/peoples-bitcoin",
-  "commit": "8b7861af996d63c8a0b8e4e7f08bccd5a0e7a57f",
-  "simVersion": "f18514888daada72",
+  "commit": "9833f0e47a61046d93d03e7b7fd18b64e9086c7d",
+  "simVersion": "45f424b68f4e75ba",
   "protocolVersion": 1,
-  "bundleBytes": 890874,
-  "bundleSha256": "e7d7599b057607190459ad765469bc2e8d86c3de1f812fe963d3a20e3018c77e",
+  "bundleBytes": 892033,
+  "bundleSha256": "4c55c8518c4b89786899e600b8d20539f20f8475bcd396cc2dc10ba866955073",
   "build": "git checkout <commit> && npm ci && npm run build:sim -- --out <metaverse-hub>/server/modules/vendor/pb-sim.js",
   "goja": "github.com/dop251/goja v0.0.0-20261107161106-d6eaa50db8bc"
 }
