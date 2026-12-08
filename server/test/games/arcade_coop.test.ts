@@ -194,7 +194,7 @@ for (const [label, r1, r2, tickets] of [
     { sender: P(1), opCode: OP.HASH, data: { tick: 60, hash: 'aaa' } },
     { sender: P(2), opCode: OP.HASH, data: { tick: 60, hash: 'bbb' } },
   ]);
-  assert.deepEqual(m.dispatcher.sent<{ tick: number; count: number }>(OP.DESYNC)[0]!.body, { tick: 60, count: 1 });
+  assert.deepEqual(m.dispatcher.sent<{ tick: number; count: number; source: number }>(OP.DESYNC)[0]!.body, { tick: 60, count: 1, source: 0 });
   m.dispatcher.clear();
   m.loop([{ sender: P(2), opCode: OP.SNAPSHOT, data: { tick: 60, state: { x: 1 } } }]);
   assert.equal(m.dispatcher.sent(OP.SNAPSHOT).length, 0, 'only seat 0 sends snapshots');
@@ -299,7 +299,7 @@ for (const first of [1, 2]) {
     assert.equal(m.dispatcher.sent(OP.DESYNC).length, i, 'nothing to compare until the other seat reports');
     m.loop([]);
     m.loop([{ sender: P(second), opCode: OP.HASH, data: { tick: t, hash: `b${t}` } }]);
-    assert.deepEqual(m.dispatcher.sent<{ tick: number; count: number }>(OP.DESYNC).at(-1)!.body, { tick: t, count: i + 1 }, `seat ${first} first, tick ${t}`);
+    assert.deepEqual(m.dispatcher.sent<{ tick: number; count: number }>(OP.DESYNC).at(-1)!.body, { tick: t, count: i + 1, source: 0 }, `seat ${first} first, tick ${t}`);
   }
   assert.equal(m.dispatcher.sent<{ reason: string }>(OP.OUTCOME)[0]!.body.reason, 'desync', 'three desyncs end the run');
   assert.equal(earns.length, 0);
@@ -318,6 +318,118 @@ for (const first of [1, 2]) {
   m.loop([{ sender: P(2), opCode: OP.RESULT, data: { status: 'clear', level: 2, tick: 120, god: false } }]);
   assert.equal(m.dispatcher.sent<{ reason: string }>(OP.OUTCOME)[0]!.body.reason, 'desync');
   assert.equal(earns.length, 0, 'a clear after a failed check is not paid');
+}
+
+// ARC-ON-002: a seat back mid-run is not restarted. It gets START (a reloaded page needs it) but
+// no GO; GO comes only when it says READY again (a reloaded page that has loaded). The seat that
+// stayed is the snapshot source from then on, and both are asked to resync from it.
+for (const away of [0, 1]) {
+  const { m } = started(5);
+  const stayer = 1 - away;
+  const awayP = P(away + 1);
+  const back = { ...awayP, sessionId: `sess-back-${away}` };
+  play(m, 40);
+  m.leave([awayP]);
+  m.ticks(30);
+  m.dispatcher.clear();
+  assert.equal(m.join([back], GAME(away + 1))[0]!.accept, true);
+  assert.equal(m.dispatcher.sent<{ seat: number }>(OP.START).at(-1)!.body.seat, away);
+  assert.equal(m.dispatcher.sent(OP.GO).length, 0, 'no GO on rejoin: a page that kept its run would restart it');
+  const ask = m.dispatcher.sent<{ tick: number; count: number; source: number; resync: string }>(OP.DESYNC);
+  assert.equal(ask.length, 1, 'both seats are asked to resync');
+  assert.deepEqual(ask[0]!.body, { tick: 39, count: 0, source: stayer, resync: 'rejoin' }, 'from the seat that stayed; not counted as a desync');
+  assert.equal(ask[0]!.to!.length, 2);
+
+  // Only the source's snapshot is relayed, to the seat that came back.
+  m.dispatcher.clear();
+  m.loop([{ sender: back, opCode: OP.SNAPSHOT, data: { tick: 40, state: 'reset' } }]);
+  assert.equal(m.dispatcher.sent(OP.SNAPSHOT).length, 0, 'the seat that came back cannot push its state onto the one that stayed');
+  m.loop([{ sender: P(stayer + 1), opCode: OP.SNAPSHOT, data: { tick: 40, state: 'live' } }]);
+  const relayed = m.dispatcher.sent<{ tick: number; state: string }>(OP.SNAPSHOT);
+  assert.equal(relayed.length, 1);
+  assert.deepEqual(relayed[0]!.body, { tick: 40, state: 'live' });
+  assert.equal(relayed[0]!.to![0]!.sessionId, back.sessionId);
+
+  // A reloaded page loads, says READY, and only it gets GO, with a second resync request.
+  m.dispatcher.clear();
+  m.loop([{ sender: back, opCode: OP.READY, data: {} }]);
+  const go = m.dispatcher.sent(OP.GO);
+  assert.equal(go.length, 1);
+  assert.equal(go[0]!.to!.length, 1);
+  assert.equal(go[0]!.to![0]!.sessionId, back.sessionId);
+  assert.equal(m.dispatcher.sent<{ source: number }>(OP.DESYNC).at(-1)!.body.source, stayer);
+  // A second READY, or one from the seat that stayed, does nothing.
+  m.dispatcher.clear();
+  m.loop([{ sender: back, opCode: OP.READY, data: {} }]);
+  m.loop([{ sender: P(stayer + 1), opCode: OP.READY, data: {} }]);
+  assert.equal(m.dispatcher.sent(OP.GO).length, 0);
+  assert.equal(m.dispatcher.sent(OP.DESYNC).length, 0);
+  // A real desync names the source too, and counts.
+  m.loop([
+    { sender: back, opCode: OP.HASH, data: { tick: 60, hash: 'x' } },
+    { sender: P(stayer + 1), opCode: OP.HASH, data: { tick: 60, hash: 'y' } },
+  ]);
+  assert.deepEqual(m.dispatcher.sent<unknown>(OP.DESYNC).at(-1)!.body, { tick: 60, count: 1, source: stayer });
+}
+
+// ARC-ON-002: a snapshot over the socket limit goes up in parts, each well under the smallest
+// limit (4,096 bytes in dev) once Nakama's client has wrapped it, and seat 1 gets it whole.
+{
+  const { m, mod } = started(6);
+  const coop = mod.global.ArcadeCoop as { SNAPSHOT_PART_BYTES: number; MAX_SNAPSHOT_PARTS: number; MAX_SNAPSHOT: number };
+  assert.equal(coop.SNAPSHOT_PART_BYTES, 2048);
+  assert.ok(coop.MAX_SNAPSHOT_PARTS * coop.SNAPSHOT_PART_BYTES >= coop.MAX_SNAPSHOT);
+  // What the browser actually sends for a part of the budget's size: JSON body, base64, envelope.
+  const fill = '{"k":"é\\"' + 'x'.repeat(4000);
+  let data = '';
+  for (const ch of fill) {
+    if (Buffer.byteLength(JSON.stringify({ tick: 99999, part: 127, parts: 128, data: data + ch }), 'utf8') > coop.SNAPSHOT_PART_BYTES) break;
+    data += ch;
+  }
+  const body = JSON.stringify({ tick: 99999, part: 127, parts: 128, data });
+  const envelope = JSON.stringify({ match_data_send: { match_id: `${'f'.repeat(8)}-ffff-4fff-8fff-${'f'.repeat(12)}.nakama-node-1`, op_code: '13', data: Buffer.from(body, 'utf8').toString('base64'), presences: [], reliable: true } });
+  assert.ok(Buffer.byteLength(envelope, 'utf8') <= 4096 - 256, `a full part is ${Buffer.byteLength(envelope, 'utf8')} bytes on the wire`);
+
+  // A 10.6 KB snapshot (the size seen live at tick 840) in six parts, sent over several loops.
+  const snapshot = JSON.stringify({ tick: 840, blob: 'q'.repeat(10600) });
+  const size = 1800;
+  const parts: string[] = [];
+  for (let at = 0; at < snapshot.length; at += size) parts.push(snapshot.slice(at, at + size));
+  m.dispatcher.clear();
+  // Parts may come in any order; a repeated part is not counted twice; seat 1 cannot send parts.
+  const order = [2, 0, 1, 1, 3, 5];
+  for (const i of order) m.loop([{ sender: P(1), opCode: OP.SNAPSHOT, data: { tick: 840, part: i, parts: parts.length, data: parts[i] } }]);
+  m.loop([{ sender: P(2), opCode: OP.SNAPSHOT, data: { tick: 840, part: 4, parts: parts.length, data: parts[4] } }]);
+  assert.equal(m.dispatcher.sent(OP.SNAPSHOT).length, 0, 'nothing is relayed until every part is in');
+  m.loop([{ sender: P(1), opCode: OP.SNAPSHOT, data: { tick: 840, part: 4, parts: parts.length, data: parts[4] } }]);
+  const whole = m.dispatcher.sent<{ tick: number; state: string }>(OP.SNAPSHOT);
+  assert.equal(whole.length, 1);
+  assert.deepEqual(whole[0]!.body, { tick: 840, state: snapshot }, 'seat 1 gets the snapshot whole, as before');
+  assert.equal(whole[0]!.to![0]!.userId, uid(2));
+
+  // A new tick starts over: the parts of an older snapshot are dropped.
+  m.dispatcher.clear();
+  m.loop([{ sender: P(1), opCode: OP.SNAPSHOT, data: { tick: 900, part: 0, parts: 2, data: 'old-' } }]);
+  m.loop([{ sender: P(1), opCode: OP.SNAPSHOT, data: { tick: 960, part: 1, parts: 2, data: 'B' } }]);
+  m.loop([{ sender: P(1), opCode: OP.SNAPSHOT, data: { tick: 900, part: 1, parts: 2, data: 'x' } }]);
+  assert.equal(m.dispatcher.sent(OP.SNAPSHOT).length, 0, 'parts of two snapshots never make one');
+  m.loop([{ sender: P(1), opCode: OP.SNAPSHOT, data: { tick: 960, part: 0, parts: 2, data: 'A' } }]);
+  m.loop([{ sender: P(1), opCode: OP.SNAPSHOT, data: { tick: 960, part: 1, parts: 2, data: 'B' } }]);
+  assert.deepEqual(m.dispatcher.sent<unknown>(OP.SNAPSHOT).map((s) => s.body), [{ tick: 960, state: 'AB' }]);
+
+  // Malformed parts are ignored: a bad index or count, too many parts, a non-string, too much in all.
+  m.dispatcher.clear();
+  for (const bad of [
+    { tick: 1, part: 1, parts: 1, data: 'a' },
+    { tick: 1, part: -1, parts: 2, data: 'a' },
+    { tick: 1, part: 0, parts: coop.MAX_SNAPSHOT_PARTS + 1, data: 'a' },
+    { tick: 1, part: 0, parts: 1, data: 7 },
+    { tick: -1, part: 0, parts: 1, data: 'a' },
+  ]) m.loop([{ sender: P(1), opCode: OP.SNAPSHOT, data: bad }]);
+  const big = 'z'.repeat(3000);
+  const many = Math.ceil(coop.MAX_SNAPSHOT / big.length) + 1;
+  for (let i = 0; i < many; i += 1) m.loop([{ sender: P(1), opCode: OP.SNAPSHOT, data: { tick: 2, part: i, parts: many, data: big } }]);
+  assert.equal(m.dispatcher.sent(OP.SNAPSHOT).length, 0);
 }
 
 console.log('arcade coop tests ok');

@@ -11,6 +11,16 @@
 // `arcade.boss_defeated` {boss:"bront"}. Both go through the single-player calls (game.earn_tickets
 // via HubEconomy.earn, game.apply_event via HubRpc.grantEvent) with the seat's own game session,
 // so caps, the session lease and idempotency are the same; keys are scoped to this match.
+//
+// Resync (additions within protocol v1; older clients keep working as before):
+// - OP_DESYNC carries `source`, the seat whose OP_SNAPSHOT is relayed. It is seat 0 until a seat
+//   comes back mid-run; then it is the seat that stayed. Only the source's snapshot is relayed.
+// - A seat back mid-run gets START but no GO (GO would restart a run in progress). If it sends
+//   READY (a reloaded page that has loaded) it gets GO. Each time both seats are sent OP_DESYNC
+//   {tick, count, source, resync:"rejoin"}, which is a request to resync, not a failed check.
+// - A snapshot may go up in parts, {tick, part, parts, data}, each body at most
+//   SNAPSHOT_PART_BYTES encoded, so it fits the socket limit; the other seat gets {tick, state}
+//   with the `data` strings joined in part order.
 namespace ArcadeCoop {
   export var MATCH_NAME = "sproto_arcade_coop";
   export var GAME_ID = "sproto-arcade";
@@ -35,6 +45,13 @@ namespace ArcadeCoop {
   /** Frames per OP_INPUT and the largest snapshot body we relay. */
   export var MAX_FRAMES = 32;
   export var MAX_SNAPSHOT = 262144;
+  /**
+   * A snapshot over the socket limit (4,096 bytes a message in dev, 8,192 in production; a larger
+   * one closes the sender's socket with 1009) goes up in parts. Each OP_SNAPSHOT part's JSON body
+   * should be at most this many UTF-8 bytes: with base64 and Nakama's envelope that is under 3 KB.
+   */
+  export var SNAPSHOT_PART_BYTES = 2048;
+  export var MAX_SNAPSHOT_PARTS = 128;
 
   export var OP = {
     HELLO: 1,
@@ -80,6 +97,15 @@ namespace ArcadeCoop {
     dropped: boolean;
   }
 
+  /** A snapshot coming up in parts from the source seat. */
+  export interface SnapshotParts {
+    tick: number;
+    parts: number;
+    got: number;
+    bytes: number;
+    data: { [part: string]: string };
+  }
+
   export interface State {
     code: string;
     quick: boolean;
@@ -94,6 +120,9 @@ namespace ArcadeCoop {
     lastChecked: number;
     lastCheckOk: boolean;
     desyncs: number;
+    /** The seat whose snapshot is relayed: 0, or after a rejoin mid-run the seat that stayed. */
+    source: number;
+    snap: SnapshotParts | null;
     /** Highest sim tick any relayed input covers. */
     lastInputTick: number;
     settled: boolean;
@@ -358,6 +387,8 @@ namespace ArcadeCoop {
       lastChecked: -1,
       lastCheckOk: true,
       desyncs: 0,
+      source: 0,
+      snap: null,
       lastInputTick: -1,
       settled: false,
       endTick: -1,
@@ -415,10 +446,16 @@ namespace ArcadeCoop {
       seat.awayTick = -1;
       if (back) {
         send(dispatcher, OP.PEER, { seat: seat.seat, present: true, graceS: 0 }, livePresences(state, seat.seat));
-        // Back mid-run: the start again, then GO. Its next hash will differ, and the desync path
-        // (seat 0's snapshot) brings it level.
+        // Back mid-run: START again, which a page that kept its run ignores and a reloaded page
+        // loads. No GO here: GO restarts a run that is in progress (ARC-ON-002). A reloaded page
+        // gets GO when it says READY (onReady). Either way the seat that stayed is the snapshot
+        // source, and both seats are asked to resync from it.
         if (state.phase === "loading" || state.phase === "play") send(dispatcher, OP.START, startBody(state, seat.seat), [pr]);
-        if (state.phase === "play") send(dispatcher, OP.GO, {}, [pr]);
+        if (state.phase === "play") {
+          seat.ready = false;
+          sourceOther(state, seat);
+          askResync(dispatcher, state);
+        }
       }
     }
     send(dispatcher, OP.LOBBY, lobbyBody(state), livePresences(state));
@@ -471,7 +508,30 @@ namespace ArcadeCoop {
     }
   }
 
+  /** Asks both seats to resync from the source seat. Not a failed check, so not counted. */
+  function askResync(dispatcher: nkruntime.MatchDispatcher, state: State): void {
+    send(dispatcher, OP.DESYNC, { tick: Math.max(0, state.lastInputTick), count: state.desyncs, source: state.source, resync: "rejoin" }, livePresences(state));
+  }
+
+  /** After a seat comes back mid-run, its partner (if still here) is the snapshot source. */
+  function sourceOther(state: State, seat: Seat): void {
+    var other = state.seats[1 - seat.seat];
+    if (!other || !other.present || other.dropped || state.source === other.seat) return;
+    state.source = other.seat;
+    state.snap = null;
+  }
+
   function onReady(dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, seat: Seat): void {
+    if (state.phase === "play") {
+      // A page reloaded mid-run has loaded the level again (once per rejoin): it starts from the
+      // beginning, so it takes its partner's state.
+      if (seat.ready || !seat.presence) return;
+      seat.ready = true;
+      sourceOther(state, seat);
+      send(dispatcher, OP.GO, {}, [seat.presence]);
+      askResync(dispatcher, state);
+      return;
+    }
     if (state.phase !== "loading") return;
     seat.ready = true;
     var a = state.seats[0], b = state.seats[1];
@@ -535,7 +595,7 @@ namespace ArcadeCoop {
     }
     if (row[0] !== row[1]) {
       state.desyncs++;
-      send(dispatcher, OP.DESYNC, { tick: t, count: state.desyncs }, livePresences(state));
+      send(dispatcher, OP.DESYNC, { tick: t, count: state.desyncs, source: state.source }, livePresences(state));
       if (state.desyncs >= MAX_DESYNCS) endUnrewarded(dispatcher, tick, state, "desync");
     }
     // Old unmatched rows (a lost hash) are dropped after a while.
@@ -543,15 +603,45 @@ namespace ArcadeCoop {
     for (var i = 0; i < keys.length; i++) if (Number(keys[i]) < t - 600) delete state.hashes[keys[i]];
   }
 
+  /**
+   * A snapshot from the source seat, whole `{tick, state}` or in parts `{tick, part, parts, data}`
+   * (the `data` strings joined in part order make `state`). The other seat always gets it whole.
+   */
   function onSnapshot(dispatcher: nkruntime.MatchDispatcher, state: State, seat: Seat, raw: string): void {
-    if (state.phase !== "play" || seat.seat !== 0 || raw.length > MAX_SNAPSHOT) return;
+    if (state.phase !== "play" || seat.seat !== state.source || raw.length > MAX_SNAPSHOT) return;
     var body = parse(raw, MAX_SNAPSHOT);
-    if (!body || !isInt(body.tick) || body.state === undefined) return;
-    var other = state.seats[1];
+    if (!body || !isInt(body.tick) || (body.tick as number) < 0) return;
+    var whole: unknown = body.state;
+    if (body.part !== undefined) {
+      var part = body.part, parts = body.parts, data = body.data;
+      if (!isInt(part) || !isInt(parts) || typeof data !== "string") return;
+      if ((parts as number) < 1 || (parts as number) > MAX_SNAPSHOT_PARTS || (part as number) < 0 || (part as number) >= (parts as number)) return;
+      var held = state.snap;
+      if (!held || held.tick !== body.tick || held.parts !== parts) state.snap = { tick: body.tick as number, parts: parts as number, got: 0, bytes: 0, data: {} };
+      // Changed through `state.snap`, never a local object assigned earlier (see onHash).
+      var snap = state.snap as SnapshotParts;
+      var k = String(part);
+      if (snap.data[k] === undefined) {
+        if (snap.bytes + data.length > MAX_SNAPSHOT) {
+          state.snap = null;
+          return;
+        }
+        snap.data[k] = data;
+        snap.got = snap.got + 1;
+        snap.bytes = snap.bytes + data.length;
+      }
+      if (snap.got < snap.parts) return;
+      var joined = "";
+      for (var i = 0; i < snap.parts; i++) joined += snap.data[String(i)];
+      state.snap = null;
+      whole = joined;
+    }
+    if (whole === undefined) return;
+    var other = state.seats[1 - seat.seat];
     if (!other || !other.present || !other.presence) return;
     // The snapshot does not clear a failed check: only a later matching hash does, so a run whose
     // last comparison disagreed is not paid until the sims are shown to agree again.
-    send(dispatcher, OP.SNAPSHOT, { tick: body.tick, state: body.state }, [other.presence]);
+    send(dispatcher, OP.SNAPSHOT, { tick: body.tick, state: whole }, [other.presence]);
   }
 
   function onResult(nk: nkruntime.Nakama, logger: nkruntime.Logger, dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, seat: Seat, body: { [key: string]: unknown }, matchId: string): void {
