@@ -156,6 +156,24 @@ On the server:
 
    Precompression uses `gzip -9` and `brotli -q 11`. The HPOS10I wasm can take a few minutes.
 
+### Game build env
+
+Each game is served at `https://play.<domain>/<slug>/` and returns to `https://<domain>/hub/#from=<id>`. The play host redirects any `/hub…` path to the apex (`redir /hub*` in the Caddyfile), so a build left on the default `/hub/` still reaches the plaza, one redirect later. Set the hub page anyway. Leave the Nakama URL unset: the page then calls `/v2` and `/ws` on its own host, which Caddy proxies. The server key is this server's public `NAKAMA_SERVER_KEY`; without it a build plays offline.
+
+| Game | Base path | Hub page | Nakama URL | Server key |
+| --- | --- | --- | --- | --- |
+| `hpos10i` | `HPOS_BASE_PATH` unset (`./`) | `HPOS_HUB_URL=https://<domain>/hub/` | none; always same origin | `HPOS_NAKAMA_SERVER_KEY` |
+| `nobu` | `VITE_BASE` unset (`/nobu/`) | `VITE_HUB_URL=https://<domain>/hub/` | none; always same origin | `VITE_NAKAMA_SERVER_KEY` |
+| `peoples-bitcoin` | `VITE_BASE` unset (`/peoples-bitcoin/`) | `VITE_HUB_URL=https://<domain>/hub/` | none; always same origin | `VITE_NAKAMA_SERVER_KEY` |
+| `sproto-duel` | `VITE_BASE` unset (`./`) | `VITE_HUB_URL=https://<domain>/hub/` | `VITE_NAKAMA_URL` unset | `VITE_NAKAMA_SERVER_KEY` |
+| `sproto-fighter` | fixed `./` | `VITE_HUB_URL=https://<domain>/hub/` | `VITE_NAKAMA_URL` unset | `VITE_NAKAMA_SERVER_KEY`; also `VITE_ICE_SERVERS` with a TURN server |
+| `sproto-arcade` | static, relative | derived from the page host; `SPROTO_ARCADE_HUB_URL` overrides | none; always same origin | `NAKAMA_SERVER_KEY` for `tools/build-web.mjs` |
+| `sproto-coop-battle` | static, relative | derived from the page host; `window.SPROTO_COOP_HUB.hubUrl` overrides | none; same origin | `window.SPROTO_COOP_HUB.serverKey`, set before `hub-config.js` (its `docs/coop-hub.md`) |
+| `sproto-open-world` | fixed `./` | `VITE_HUB_URL=https://<domain>/hub/` | `VITE_NAKAMA_URL` unset | `VITE_NAKAMA_SERVER_KEY` |
+| `sproto-racer` | `VITE_BASE` unset (`/sproto-racer/`) | `VITE_HUB_URL=https://<domain>/hub/` | `VITE_NAKAMA_URL` unset | `VITE_NAKAMA_SERVER_KEY` |
+
+Duel, Fighter, Open World and Racer use the page's origin for an unset `VITE_NAKAMA_URL` only from their XREPO-003 fix on. An older build of one of them falls back to `http://127.0.0.1:7350`, the player's own machine: build it with `VITE_NAKAMA_URL=https://play.<domain>`. An older Racer build also needs `VITE_BASE=/sproto-racer/`.
+
 Clock is UTC via `systemd-timesyncd`. Daily caps and session expiry use server time.
 
 ## Cloudflare

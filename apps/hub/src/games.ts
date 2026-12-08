@@ -6,9 +6,11 @@ import type { GameId } from '@metaverse/hub-sdk';
  * Order, first match wins:
  * 1. `VITE_GAME_URL_*` when that variable is set. Empty means the portal is unset.
  * 2. Production `https://play.<domain>/<slug>/` when the apex domain is known.
- * 3. A confirmed current URL, if this repo has one. Not a guess.
- * 4. Dev `/play/<slug>/`.
- * 5. Unset. The plaza shows "Coming soon" and does not navigate.
+ * 3. Dev `/play/<slug>/`, same origin as the plaza.
+ * 4. Unset. The plaza shows "Coming soon" and does not navigate.
+ *
+ * There is no public fallback page: a portal never leaves for another site (and takes a live ticket
+ * with it) unless its `VITE_GAME_URL_*` says so.
  *
  * Sproto Duel's public slug is `sproto-duel`. Nakama's game id stays `sproto`.
  * The dev server rewrites `/play/sproto-duel/` onto the in-repo mock at
@@ -34,11 +36,6 @@ export interface GameUrlEntry {
    * Registering the URL does not add a ring or a menu row.
    */
   entry: 'ring' | 'cabinet';
-  /**
-   * Page confirmed from that game's own repo. Omitted when none was found.
-   * HPOS10I: README "Play" section and the repo GitHub Pages site.
-   */
-  current?: string;
 }
 
 export const GAME_URLS: readonly GameUrlEntry[] = [
@@ -47,7 +44,6 @@ export const GAME_URLS: readonly GameUrlEntry[] = [
     slug: 'hpos10i',
     env: 'VITE_GAME_URL_HPOS10I',
     entry: 'ring',
-    current: 'https://crrreatorrr.github.io/HPOS10I/',
   },
   {
     id: 'nobu',
@@ -166,10 +162,8 @@ export function gameUrl(id: GameId, ctx: GameUrlContext): string | null {
   if (!ctx.dev) {
     const origin = playOrigin(ctx.playDomain);
     if (origin) return `${origin}/${entry.slug}/`;
-    if (entry.current) return entry.current;
     return null;
   }
-  if (entry.current) return entry.current;
   return `/play/${entry.slug}/`;
 }
 
