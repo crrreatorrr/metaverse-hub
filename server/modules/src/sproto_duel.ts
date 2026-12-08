@@ -48,6 +48,8 @@ namespace SprotoDuel {
   export var OP_INPUTS = 8;   // client: {start, masks} this player's own inputs, every few frames
   export var OP_OUTCOME = 6;  // server: {status, winnerSeat, reason, deltas}
   export var OP_CANCEL = 7;   // server: {reason, seat?}
+  export var OP_ACK = 9;      // server: {have} how many of this seat's frames the server holds (resend from there)
+  export var OP_DESYNC = 10;  // client: {frame, local, remote} the peers' state checksums differ
 
   export var STAKE = 10;
   /** Wagered matches per pair of players per UTC day. */
@@ -122,6 +124,32 @@ namespace SprotoDuel {
   var STALL = 10 * TICK_RATE;
   var MAX_PLAY = MAX_PLAY_S * TICK_RATE;
   var LINGER = 2 * TICK_RATE;
+  /**
+   * Last simulated frame of a duel (14 minutes at 60 fps). Online rounds have no clock, so at this
+   * frame the server decides by remaining health (`time_up`; even health is a refunded draw). It is a
+   * minute short of MAX_PLAY_S, so two players streaming in real time get a result before the
+   * wall-clock `timeout`. Replaces the simulation's 10-minute MAX_LOG_FRAMES cap (SRV-007).
+   */
+  export var FRAME_LIMIT = (MAX_PLAY_S - 60) * 60;
+  /** Frames of one seat's stream the server takes (the limit plus 10 s of post-KO linger). */
+  export var INPUT_CAP = FRAME_LIMIT + 600;
+  /** Clients report an input-log hash every this many frames (and at the KO). */
+  export var CHECK_EVERY = 60;
+  /** Server checkpoints kept for comparing reports. */
+  var CHECKS_KEPT = 8;
+  /** After a KO, wait at most this long for both reporting seats' checks at the KO frame. */
+  var VERDICT_WAIT = 3 * TICK_RATE;
+  /** Messages a seat may send per second (a real client sends about 100 at most: INPUTS, RELAY at 60/s, ICE). */
+  export var MAX_MSGS_PER_S = 240;
+  /**
+   * Messages a seat may send in one tick (a real client sends under 20). Nakama queues only about
+   * 128 messages between ticks and drops the rest, so a short burst can push the opponent's inputs
+   * out while the second's total stays under MAX_MSGS_PER_S.
+   */
+  export var MAX_MSGS_PER_TICK = 64;
+  /** Each seat is told how many of its frames the server holds this often. */
+  var ACK_EVERY = TICK_RATE / 2;
+  var FNV_START = 0x811c9dc5;
 
   export interface DuelState {
     players: string[];          // seat order
@@ -147,6 +175,23 @@ namespace SprotoDuel {
      */
     game: string | null;
     simFrame: number;
+    /** FNV-1a hash of every simulated input pair so far (see hashPair). */
+    logHash: number;
+    /** The server's log hash at recent checkpoint frames and at the verdict frame. */
+    checks: { [frame: string]: number };
+    /** Each seat's latest reported [frame, hash] checks, compared after each simulation step. */
+    claims: number[][][];
+    /** Whether each seat reports checks (newer clients send `checks` with every INPUTS). */
+    checking: boolean[];
+    /** Highest frame at which each seat's report matched the server's log. */
+    checked: number[];
+    /** The simulation's decision, waiting for both seats' KO checks (FIGHT-ON-006). */
+    verdict: { seat: number | null; reason: string; frame: number; tick: number } | null;
+    /** Messages from each seat in the current one-second window, and the window's first tick. */
+    msgCount: number[];
+    msgWindow: number;
+    /** Seats owed an ACK at the end of this loop. */
+    ackDue: boolean[];
     doneTick: number;
     outcome: { [key: string]: unknown } | null;
   }
@@ -195,6 +240,7 @@ namespace SprotoDuel {
   function close(nk: nkruntime.Nakama, logger: nkruntime.Logger, dispatcher: nkruntime.MatchDispatcher, ctx: nkruntime.Context,
     tick: number, state: DuelState, winnerSeat: number | null, reason: string): void {
     var outcome: { [key: string]: unknown } = { status: winnerSeat === null ? "refunded" : "settled", winnerSeat: winnerSeat, reason: reason, wager: state.wager, stake: STAKE, deltas: {} };
+    logOutcome(logger, ctx, state, String(outcome.status), "reason=" + reason + " winner=" + String(winnerSeat));
     if (state.wager) {
       var r = winnerSeat === null
         ? sql(nk, "SELECT game.sproto_wager_refund($1, $2)::text AS r", [ctx.matchId, reason])
@@ -204,6 +250,7 @@ namespace SprotoDuel {
       outcome.status = shown.status;
       outcome.deltas = shown.deltas;
       if (shown.wagerError) outcome.wagerError = true;
+      if (shown.status !== outcome.status || shown.wagerError) logOutcome(logger, ctx, state, "wager " + shown.status, "error=" + String(shown.wagerError));
     }
     finish(dispatcher, tick, state, outcome);
   }
@@ -224,8 +271,15 @@ namespace SprotoDuel {
     return { status: status, deltas: deltas, wagerError: failed };
   }
 
-  function cancel(nk: nkruntime.Nakama, dispatcher: nkruntime.MatchDispatcher, ctx: nkruntime.Context, tick: number, state: DuelState,
+  /** One log line per result or cancel (FIGHT-ON-009), so a storm of cancels is visible. */
+  function logOutcome(logger: nkruntime.Logger, ctx: nkruntime.Context, state: DuelState, status: string, detail: string): void {
+    logger.info("sproto duel " + ctx.matchId + " " + status + " " + detail + " frame=" + String(state.simFrame) +
+      " wager=" + String(state.wager) + " players=" + state.players.join(","));
+  }
+
+  function cancel(nk: nkruntime.Nakama, logger: nkruntime.Logger, dispatcher: nkruntime.MatchDispatcher, ctx: nkruntime.Context, tick: number, state: DuelState,
     reason: string, seat: number | null, expected?: string): void {
+    logOutcome(logger, ctx, state, "cancelled", "reason=" + reason + " seat=" + String(seat));
     if (state.wager) nk.sqlQuery("SELECT game.sproto_wager_refund($1, $2)::text AS r", [ctx.matchId, reason]);
     state.phase = "done";
     state.doneTick = tick;
@@ -243,37 +297,109 @@ namespace SprotoDuel {
    */
   export var MAX_INPUT_MASK = 8191;
 
-  /** Store a batch of one seat's own inputs; overlapping frames already received are ignored. */
+  /** Frames of `seat`'s stream the server holds: the client resends from here. */
+  function heldFrames(state: DuelState, seat: number): number {
+    return state.inputBase + state.inputs[seat].length;
+  }
+
+  /**
+   * Store a batch of one seat's own inputs; overlapping frames already received are ignored.
+   * Only a batch that adds a frame counts as the stream advancing: re-sending an old batch does not
+   * keep a frozen seat alive (FIGHT-ON-005). A gap is answered with an ACK.
+   */
   function acceptInputs(state: DuelState, seat: number, body: { [key: string]: unknown }, tick: number): void {
     var start = Number(body["start"]), masks = body["masks"];
     if (!Array.isArray(masks) || masks.length > MAX_BATCH || !(start >= 0) || Math.floor(start) !== start) return;
-    var have = state.inputBase + state.inputs[seat].length;
-    if (start > have) return; // a gap: wait for the client to resend from `have`
-    if (have >= SprotoSim.MAX_LOG_FRAMES) return;
-    for (var i = have - start; i < masks.length; i++) {
+    takeClaims(state, seat, body["checks"]);
+    var have = heldFrames(state, seat);
+    if (start > have) { state.ackDue[seat] = true; return; } // a gap: tell the client to resend from `have`
+    var added = 0;
+    for (var i = have - start; i < masks.length && have + added < INPUT_CAP; i++) {
       var mask = masks[i];
-      if (typeof mask !== "number" || mask < 0 || mask > MAX_INPUT_MASK || Math.floor(mask) !== mask) return;
+      if (typeof mask !== "number" || mask < 0 || mask > MAX_INPUT_MASK || Math.floor(mask) !== mask) break;
       state.inputs[seat].push(mask);
+      added++;
     }
-    if (masks.length > 0) state.streamTick[seat] = tick;
+    if (added > 0) state.streamTick[seat] = tick;
   }
 
-  /** Step the server's simulation for every frame both seats have sent. Returns the winner once decided. */
-  function advanceSim(state: DuelState): 0 | 1 | 2 | null {
+  /** A seat's stream advanced within STALL, or it has sent every frame the server takes (then it waits for the other). */
+  function streamAlive(state: DuelState, seat: number, tick: number): boolean {
+    return tick - state.streamTick[seat] <= STALL || heldFrames(state, seat) >= INPUT_CAP;
+  }
+
+  /** Keep a seat's reported input-log checks ([frame, hash], at most 4) for comparison after the next step. */
+  function takeClaims(state: DuelState, seat: number, checks: unknown): void {
+    if (!Array.isArray(checks)) return;
+    state.checking[seat] = true;
+    var out: number[][] = [];
+    for (var i = 0; i < checks.length && out.length < 4; i++) {
+      var c = checks[i];
+      if (!Array.isArray(c) || c.length !== 2) continue;
+      var f = c[0], h = c[1];
+      if (typeof f !== "number" || typeof h !== "number" || Math.floor(f) !== f || f < 0 || Math.floor(h) !== h || h < 0 || h > 0xffffffff) continue;
+      out.push([f, h]);
+    }
+    state.claims[seat] = out;
+  }
+
+  /**
+   * Compare each seat's reported checks with the server's log. Returns the first seat whose report
+   * differs (its view of the inputs is not what the server simulated), or -1.
+   */
+  function compareClaims(state: DuelState): number {
+    for (var seat = 0; seat < 2; seat++) {
+      var claims = state.claims[seat];
+      for (var i = 0; i < claims.length; i++) {
+        var mine = state.checks[String(claims[i][0])];
+        if (mine === undefined) continue;
+        if (mine !== claims[i][1]) return seat;
+        if (claims[i][0] > state.checked[seat]) state.checked[seat] = claims[i][0];
+      }
+    }
+    return -1;
+  }
+
+  /** FNV-1a over one frame's input pair; Sproto-Fighter's src/net/rollback.ts computes the same. */
+  export function hashPair(h: number, m0: number, m1: number): number {
+    h = Math.imul(h ^ m0, 16777619) >>> 0;
+    return Math.imul(h ^ m1, 16777619) >>> 0;
+  }
+
+  /**
+   * Step the server's simulation for every frame both seats have sent, hashing the input log as it
+   * goes. Returns the decision once there is one: a KO (`verified`), a double KO (`draw`), or the
+   * frame limit (`time_up`, more health wins).
+   */
+  function advanceSim(state: DuelState): { seat: number | null; reason: string } | null {
     if (!state.game) return null;
     var game = JSON.parse(state.game) as { [key: string]: unknown };
     var n = Math.min(state.inputs[0].length, state.inputs[1].length);
-    if (n === 0) return game["winner"] as 0 | 1 | 2 | null;
-    for (var i = 0; i < n; i++) {
-      SprotoSim.step(game, [state.inputs[0][i], state.inputs[1][i]]);
-      state.simFrame++;
-      if (game["winner"] !== null) break;
+    if (n === 0) return null;
+    var decided: { seat: number | null; reason: string } | null = null;
+    var stepped = 0;
+    while (stepped < n && !decided) {
+      var m0 = state.inputs[0][stepped], m1 = state.inputs[1][stepped];
+      SprotoSim.step(game, [m0, m1]);
+      stepped++;
+      state.logHash = hashPair(state.logHash, m0, m1);
+      var frame = state.simFrame++;
+      var winner = game["winner"] as 0 | 1 | 2 | null;
+      if (winner === 0 || winner === 1) decided = { seat: winner, reason: "verified" };
+      else if (winner === 2) decided = { seat: null, reason: "draw" };
+      else if (state.simFrame >= FRAME_LIMIT) {
+        var fighters = game["fighters"] as { hp: number }[];
+        var hp0 = Number(fighters[0].hp), hp1 = Number(fighters[1].hp);
+        decided = { seat: hp0 > hp1 ? 0 : hp1 > hp0 ? 1 : null, reason: "time_up" };
+      }
+      if (decided || (frame + 1) % CHECK_EVERY === 0) state.checks[String(frame)] = state.logHash;
     }
-    state.inputs[0].splice(0, n);
-    state.inputs[1].splice(0, n);
-    state.inputBase += n;
+    state.inputs[0].splice(0, stepped);
+    state.inputs[1].splice(0, stepped);
+    state.inputBase += stepped;
+    for (var key in state.checks) if (Number(key) < state.simFrame - CHECK_EVERY * CHECKS_KEPT) delete state.checks[key];
     state.game = JSON.stringify(game);
-    return game["winner"] as 0 | 1 | 2 | null;
+    return decided;
   }
 
   export var handler: nkruntime.MatchHandler<DuelState> = {
@@ -283,7 +409,9 @@ namespace SprotoDuel {
       var state: DuelState = {
         players: players, wager: params["wager"] === "1", sim: String(params["sim"]), names: names,
         present: {}, hello: {}, phase: "joining", createdTick: 0, startedTick: -1, leftTick: {},
-        inputs: [[], []], inputBase: 0, streamTick: [0, 0], game: null, simFrame: 0, doneTick: -1, outcome: null,
+        inputs: [[], []], inputBase: 0, streamTick: [0, 0], game: null, simFrame: 0, logHash: FNV_START, checks: {},
+        claims: [[], []], checking: [false, false], checked: [-1, -1], verdict: null, msgCount: [0, 0], msgWindow: 0, ackDue: [false, false],
+        doneTick: -1, outcome: null,
       };
       return { state: state, tickRate: TICK_RATE, label: JSON.stringify({ game: GAME_ID, wager: state.wager }) };
     },
@@ -299,6 +427,9 @@ namespace SprotoDuel {
         if (old && old.sessionId !== joined[i].sessionId) dispatcher.matchKick([old]);
         state.present[joined[i].userId] = joined[i];
         delete state.leftTick[joined[i].userId];
+        // A rejoin mid-match: tell the new socket where to resume its stream (FIGHT-ON-004).
+        var seat = seatOf(state, joined[i].userId);
+        if (state.phase === "playing" && seat >= 0) sendTo(dispatcher, state, joined[i].userId, OP_ACK, { have: heldFrames(state, seat) });
       }
       return { state: state };
     },
@@ -314,11 +445,20 @@ namespace SprotoDuel {
     },
     matchLoop: function (ctx, logger, nk, dispatcher, tick, state, messages) {
       if (state.phase === "done") return tick - state.doneTick > LINGER ? null : { state: state };
+      if (tick - state.msgWindow >= TICK_RATE) { state.msgWindow = tick; state.msgCount = [0, 0]; }
+      var tickCount = [0, 0];
       for (var m = 0; m < messages.length; m++) {
         var msg = messages[m], from = msg.sender.userId, seat = seatOf(state, from);
         if (seat < 0) continue;
         var live = state.present[from];
         if (!live || live.sessionId !== msg.sender.sessionId) continue; // a replaced or departed socket
+        // A flood fills Nakama's match queue and pushes the opponent's inputs out: the flooder forfeits (FIGHT-ON-003).
+        if (++state.msgCount[seat] > MAX_MSGS_PER_S || ++tickCount[seat] > MAX_MSGS_PER_TICK) {
+          dispatcher.matchKick([live]);
+          if (state.phase === "playing") close(nk, logger, dispatcher, ctx, tick, state, 1 - seat, "forfeit");
+          else cancel(nk, logger, dispatcher, ctx, tick, state, "flood", seat);
+          return { state: state };
+        }
         var other = state.players[1 - seat];
         if (msg.opCode === OP_SIGNAL || msg.opCode === OP_RELAY) {
           var peer = state.present[other];
@@ -328,11 +468,16 @@ namespace SprotoDuel {
         var body: { [key: string]: unknown };
         try { body = JSON.parse(messageText(nk, msg.data)); } catch (e) { continue; }
         if (msg.opCode === OP_HELLO && state.phase === "joining") {
-          if (body["sim"] !== SPROTO_SIM_VERSION) { cancel(nk, dispatcher, ctx, tick, state, "sim_mismatch", seat, SPROTO_SIM_VERSION); return { state: state }; }
-          if (SprotoSim.PLAYABLE_FIGHTERS.indexOf(String(body["fighter"])) < 0) { cancel(nk, dispatcher, ctx, tick, state, "bad_fighter", seat); return { state: state }; }
+          if (body["sim"] !== SPROTO_SIM_VERSION) { cancel(nk, logger, dispatcher, ctx, tick, state, "sim_mismatch", seat, SPROTO_SIM_VERSION); return { state: state }; }
+          if (SprotoSim.PLAYABLE_FIGHTERS.indexOf(String(body["fighter"])) < 0) { cancel(nk, logger, dispatcher, ctx, tick, state, "bad_fighter", seat); return { state: state }; }
           state.hello[from] = { fighter: String(body["fighter"]), stage: String(body["stage"] || "ranch").slice(0, 64) };
         } else if (msg.opCode === OP_INPUTS && state.phase === "playing") {
           acceptInputs(state, seat, body, tick);
+        } else if (msg.opCode === OP_DESYNC && state.phase === "playing") {
+          // The two screens disagree: neither view can be trusted to match the server's, so nobody is paid.
+          logger.warn("sproto duel " + ctx.matchId + " desync reported by seat " + String(seat) + " " + JSON.stringify(body).slice(0, 200));
+          cancel(nk, logger, dispatcher, ctx, tick, state, "desync", seat);
+          return { state: state };
         }
       }
       if (state.phase === "joining") {
@@ -342,18 +487,18 @@ namespace SprotoDuel {
             if (HubChat.isGuest(nk, logger, state.players[0])) guestSeat = 0;
             else if (HubChat.isGuest(nk, logger, state.players[1])) guestSeat = 1;
             if (guestSeat >= 0) {
-              cancel(nk, dispatcher, ctx, tick, state, "wager_guest", guestSeat);
+              cancel(nk, logger, dispatcher, ctx, tick, state, "wager_guest", guestSeat);
               return { state: state };
             }
             if (!Flags.on(nk, "sproto_duel_wager", state.players[0], logger) || !Flags.on(nk, "sproto_duel_wager", state.players[1], logger)) {
-              cancel(nk, dispatcher, ctx, tick, state, "stakes_disabled", null);
+              cancel(nk, logger, dispatcher, ctx, tick, state, "stakes_disabled", null);
               return { state: state };
             }
             var held = sql(nk, "SELECT game.sproto_wager_hold($1, $2::uuid, $3::uuid, $4, $5, $6)::text AS r",
               [ctx.matchId, state.players[0], state.players[1], STAKE, PAIR_LIMIT, DAILY_WIN_CAP]);
             if (!held || held["error"]) {
               var who = held && typeof held["user"] === "string" ? seatOf(state, String(held["user"])) : null;
-              cancel(nk, dispatcher, ctx, tick, state, held ? String(held["error"]) : "hold_failed", who);
+              cancel(nk, logger, dispatcher, ctx, tick, state, held ? String(held["error"]) : "hold_failed", who);
               return { state: state };
             }
           }
@@ -371,18 +516,34 @@ namespace SprotoDuel {
             });
           }
         } else if (tick - state.createdTick > JOIN_TIMEOUT) {
-          cancel(nk, dispatcher, ctx, tick, state, "join_timeout", null);
+          cancel(nk, logger, dispatcher, ctx, tick, state, "join_timeout", null);
         }
         return { state: state };
       }
       // playing: advance the server's simulation as far as both input streams allow
-      var winner = advanceSim(state);
-      if (winner === 0 || winner === 1) { close(nk, logger, dispatcher, ctx, tick, state, winner, "verified"); return { state: state }; }
-      if (winner === 2) { close(nk, logger, dispatcher, ctx, tick, state, null, "draw"); return { state: state }; }
+      if (!state.verdict) {
+        var decided = advanceSim(state);
+        if (decided) state.verdict = { seat: decided.seat, reason: decided.reason, frame: state.simFrame - 1, tick: tick };
+      }
+      // Each seat's view of the inputs must be the log the server simulated (FIGHT-ON-006).
+      var differs = compareClaims(state);
+      if (differs >= 0) { cancel(nk, logger, dispatcher, ctx, tick, state, "input_mismatch", differs); return { state: state }; }
+      if (state.verdict) {
+        // Settle once every seat that reports checks has confirmed the decided frame, or after VERDICT_WAIT.
+        var v = state.verdict;
+        var confirmed = (!state.checking[0] || state.checked[0] >= v.frame) && (!state.checking[1] || state.checked[1] >= v.frame);
+        if (confirmed || tick - v.tick >= VERDICT_WAIT) close(nk, logger, dispatcher, ctx, tick, state, v.seat, v.reason);
+        return { state: state };
+      }
+      if ((tick - state.startedTick) % ACK_EVERY === 0) state.ackDue = [true, true];
+      for (var k = 0; k < 2; k++) {
+        if (state.ackDue[k]) sendTo(dispatcher, state, state.players[k], OP_ACK, { have: heldFrames(state, k) });
+        state.ackDue[k] = false;
+      }
       var gone: number[] = [];
       for (var g = 0; g < 2; g++) {
         var left = state.leftTick[state.players[g]];
-        var stalled = tick - state.streamTick[g] > STALL && tick - state.streamTick[1 - g] <= STALL;
+        var stalled = !streamAlive(state, g, tick) && streamAlive(state, 1 - g, tick);
         if ((left !== undefined && tick - left > RECONNECT) || stalled) gone.push(g);
       }
       if (gone.length === 2) { close(nk, logger, dispatcher, ctx, tick, state, null, "both_left"); return { state: state }; }
@@ -390,8 +551,8 @@ namespace SprotoDuel {
       if (tick - state.startedTick > MAX_PLAY) close(nk, logger, dispatcher, ctx, tick, state, null, "timeout");
       return { state: state };
     },
-    matchTerminate: function (ctx, _logger, nk, dispatcher, tick, state) {
-      if (state.phase !== "done") cancel(nk, dispatcher, ctx, tick, state, "server_shutdown", null);
+    matchTerminate: function (ctx, logger, nk, dispatcher, tick, state) {
+      if (state.phase !== "done") cancel(nk, logger, dispatcher, ctx, tick, state, "server_shutdown", null);
       return { state: state };
     },
     matchSignal: function (_ctx, _logger, _nk, _dispatcher, _tick, state, data) {
@@ -410,7 +571,7 @@ namespace SprotoDuel {
       logger.error("sproto duel " + ctx.matchId + " loop error " + String(e));
       if (state.phase === "done") return null;
       try {
-        cancel(nk, dispatcher, ctx, tick, state, "server_error", null);
+        cancel(nk, logger, dispatcher, ctx, tick, state, "server_error", null);
       } catch (e2) {
         logger.error("sproto duel " + ctx.matchId + " cancel after loop error failed " + String(e2));
         return null;
