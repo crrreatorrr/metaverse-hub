@@ -141,6 +141,12 @@ namespace SprotoDuel {
   var VERDICT_WAIT = 3 * TICK_RATE;
   /** Messages a seat may send per second (a real client sends about 100 at most: INPUTS, RELAY at 60/s, ICE). */
   export var MAX_MSGS_PER_S = 240;
+  /**
+   * Messages a seat may send in one tick (a real client sends under 20). Nakama queues only about
+   * 128 messages between ticks and drops the rest, so a short burst can push the opponent's inputs
+   * out while the second's total stays under MAX_MSGS_PER_S.
+   */
+  export var MAX_MSGS_PER_TICK = 64;
   /** Each seat is told how many of its frames the server holds this often. */
   var ACK_EVERY = TICK_RATE / 2;
   var FNV_START = 0x811c9dc5;
@@ -440,13 +446,14 @@ namespace SprotoDuel {
     matchLoop: function (ctx, logger, nk, dispatcher, tick, state, messages) {
       if (state.phase === "done") return tick - state.doneTick > LINGER ? null : { state: state };
       if (tick - state.msgWindow >= TICK_RATE) { state.msgWindow = tick; state.msgCount = [0, 0]; }
+      var tickCount = [0, 0];
       for (var m = 0; m < messages.length; m++) {
         var msg = messages[m], from = msg.sender.userId, seat = seatOf(state, from);
         if (seat < 0) continue;
         var live = state.present[from];
         if (!live || live.sessionId !== msg.sender.sessionId) continue; // a replaced or departed socket
         // A flood fills Nakama's match queue and pushes the opponent's inputs out: the flooder forfeits (FIGHT-ON-003).
-        if (++state.msgCount[seat] > MAX_MSGS_PER_S) {
+        if (++state.msgCount[seat] > MAX_MSGS_PER_S || ++tickCount[seat] > MAX_MSGS_PER_TICK) {
           dispatcher.matchKick([live]);
           if (state.phase === "playing") close(nk, logger, dispatcher, ctx, tick, state, 1 - seat, "forfeit");
           else cancel(nk, logger, dispatcher, ctx, tick, state, "flood", seat);

@@ -20,7 +20,7 @@ const OP = { HELLO: 1, START: 2, SIGNAL: 3, RELAY: 4, OUTCOME: 6, CANCEL: 7, INP
 
 const mod = loadModule();
 const sim = mod.global.SPROTO_SIM_VERSION as string;
-const Duel = mod.global.SprotoDuel as { MAX_PLAY_S: number; FRAME_LIMIT: number; INPUT_CAP: number; CHECK_EVERY: number; MAX_MSGS_PER_S: number };
+const Duel = mod.global.SprotoDuel as { MAX_PLAY_S: number; FRAME_LIMIT: number; INPUT_CAP: number; CHECK_EVERY: number; MAX_MSGS_PER_S: number; MAX_MSGS_PER_TICK: number };
 const Sim = mod.global.SprotoSim as {
   PLAYABLE_FIGHTERS: string[];
   createState(fighter: string, mode: string, opponent: string): { winner: number | null; [key: string]: unknown };
@@ -174,6 +174,18 @@ for (const [hp, expect] of [[[700, 400], 0], [[300, 900], 1], [[500, 500], null]
   assert.equal(o?.reason, 'forfeit', `the flooder forfeits: ${JSON.stringify(o)}`);
   assert.equal(o.winnerSeat, 1);
   assert.deepEqual(plain(m.dispatcher.kicks.flat().map((p) => p.userId)), [U0], 'the flooder is kicked');
+}
+{
+  // A single burst that fills Nakama's match queue (about 128 messages between two ticks) is a flood
+  // too, though the second's total stays under MAX_MSGS_PER_S: the queue drops the rest before the
+  // loop can count them, and the opponent's inputs with them.
+  const { m, a, b, state } = playing();
+  assert.ok(Duel.MAX_MSGS_PER_TICK >= 30 && Duel.MAX_MSGS_PER_TICK < 128, 'the per-tick limit is under the queue size');
+  const burst = Array.from({ length: 100 }, () => ({ sender: a, opCode: 99, data: { x: 1 } }));
+  m.loop([...burst, { sender: b, opCode: OP.INPUTS, data: { start: 0, masks: [0, 0, 0] } }]);
+  const o = outcome(state());
+  assert.equal(o?.reason, 'forfeit', `a queue-filling burst forfeits: ${JSON.stringify(o)}`);
+  assert.equal(o.winnerSeat, 1);
 }
 {
   // Heavy honest traffic over two seconds: INPUTS every 6 frames, a RELAY packet every frame, an ICE burst.

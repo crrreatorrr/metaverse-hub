@@ -67,7 +67,7 @@ the winner takes the 20-Ticket pot. Tickets have no real-money value.
 | Double KO | Both refunded (`draw`) |
 | A player leaves and doesn't return within 10 s | Opponent paid (`forfeit`) |
 | A player's input stream stalls 10 s while the other's continues | Opponent paid (`forfeit`) |
-| A player sends more than 240 messages in a second (a flood that would push the opponent's inputs out of Nakama's match queue) | Kicked; opponent paid (`forfeit`), or `CANCEL` `flood` before START |
+| A player sends more than 240 messages in a second, or more than 64 in one tick (a flood that would push the opponent's inputs out of Nakama's match queue) | Kicked; opponent paid (`forfeit`), or `CANCEL` `flood` before START |
 | A player's reported input log differs from the server's | `CANCEL` `input_mismatch`, refund |
 | A client reports a desync | `CANCEL` `desync`, refund |
 | No KO by frame 50,400 (14 minutes; online rounds have no clock) | More health wins (`time_up`); even health is a refund |
