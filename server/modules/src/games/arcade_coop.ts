@@ -516,8 +516,11 @@ namespace ArcadeCoop {
     var h = body.hash;
     if (!(typeof h === "string" && h.length > 0 && h.length <= 64) && !isInt(h)) return;
     var key = String(body.tick);
-    var row = state.hashes[key] || (state.hashes[key] = [null, null]);
+    var row = state.hashes[key] || [null, null];
     row[seat.seat] = String(h);
+    // Written back after the change: Nakama keeps the state in Go and stores a copy of a value
+    // assigned into it, so a change made to `row` after assigning it would be lost (ARC-ON-001).
+    state.hashes[key] = row;
     var other = state.seats[1 - seat.seat];
     if (row[0] === null || row[1] === null) {
       // The other seat is gone: nothing to compare against.

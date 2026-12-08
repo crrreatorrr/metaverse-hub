@@ -10,7 +10,8 @@ const GAME = (n: number) => ({ userId: uid(n), vars: { scope: 'game', game: 'spr
 const OP = { HELLO: 1, LOBBY: 2, START: 3, READY: 4, GO: 5, INPUT: 10, HASH: 11, DESYNC: 12, SNAPSHOT: 13, RESULT: 14, OUTCOME: 15, PEER: 16, SEAT_DROP: 17, PING: 18, CANCEL: 19 };
 
 function setup() {
-  const mod = loadModule();
+  // gojaState: the state as Nakama's JS runtime hands it to each callback (ARC-ON-001).
+  const mod = loadModule({ gojaState: true });
   const earns: unknown[][] = [];
   const events: unknown[][] = [];
   mod.nk.onSql(/game\.earn_tickets/, (args) => {
@@ -285,6 +286,38 @@ for (const [label, r1, r2, tickets] of [
     assert.equal(o.body.rewards.refused, 'daily_ticket_cap', 'the seat is told its credit hit a cap');
     assert.equal(o.body.rewards.relics.join(','), 'breakwater_coin');
   }
+}
+
+// ARC-ON-001: each seat's hash survives until the other's arrives, in a later loop and in either
+// order, so a mismatch is seen (live, the first seat's hash was lost and no DESYNC ever came).
+for (const first of [1, 2]) {
+  const { m, earns } = started(3);
+  const second = 3 - first;
+  play(m, 60);
+  for (const [i, t] of [60, 120, 180].entries()) {
+    m.loop([{ sender: P(first), opCode: OP.HASH, data: { tick: t, hash: `a${t}` } }]);
+    assert.equal(m.dispatcher.sent(OP.DESYNC).length, i, 'nothing to compare until the other seat reports');
+    m.loop([]);
+    m.loop([{ sender: P(second), opCode: OP.HASH, data: { tick: t, hash: `b${t}` } }]);
+    assert.deepEqual(m.dispatcher.sent<{ tick: number; count: number }>(OP.DESYNC).at(-1)!.body, { tick: t, count: i + 1 }, `seat ${first} first, tick ${t}`);
+  }
+  assert.equal(m.dispatcher.sent<{ reason: string }>(OP.OUTCOME)[0]!.body.reason, 'desync', 'three desyncs end the run');
+  assert.equal(earns.length, 0);
+}
+
+// ARC-ON-001: matching hashes in separate loops pass the check, and one mismatch then blocks the clear.
+{
+  const { m, earns } = started(2);
+  play(m, 120);
+  m.loop([{ sender: P(1), opCode: OP.HASH, data: { tick: 60, hash: 'same' } }]);
+  m.loop([{ sender: P(2), opCode: OP.HASH, data: { tick: 60, hash: 'same' } }]);
+  m.loop([{ sender: P(2), opCode: OP.HASH, data: { tick: 120, hash: 'mine' } }]);
+  m.loop([{ sender: P(1), opCode: OP.HASH, data: { tick: 120, hash: 'yours' } }]);
+  assert.equal(m.dispatcher.sent(OP.DESYNC).length, 1);
+  m.loop([{ sender: P(1), opCode: OP.RESULT, data: { status: 'clear', level: 2, tick: 120, god: false } }]);
+  m.loop([{ sender: P(2), opCode: OP.RESULT, data: { status: 'clear', level: 2, tick: 120, god: false } }]);
+  assert.equal(m.dispatcher.sent<{ reason: string }>(OP.OUTCOME)[0]!.body.reason, 'desync');
+  assert.equal(earns.length, 0, 'a clear after a failed check is not paid');
 }
 
 console.log('arcade coop tests ok');
