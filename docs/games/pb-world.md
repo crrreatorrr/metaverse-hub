@@ -16,7 +16,7 @@ The People's Bitcoin (PB) runs its whole game server-side here: numbered worlds 
 
 1. The client redeems its portal ticket (`init('peoples-bitcoin')`), opens `realtimeFromSdk(sdk)` and calls `pb.worlds`.
 2. `pb.worlds` reads `pb_registry/world-<n>` (system user) for n = 1..max(`PB_WORLDS`, default 2; highest registered). A row whose match is gone (`matchGet` null) is replaced by `matchCreate("pb_world", { world: n })`, written with the read version (OCC). On a race the winner's id is used, and the loser's empty match closes itself after about a minute. When every live world has 90+ players, world n+1 opens. Answer: `{ worlds: [{ world, matchId, players, max, sim }], sim }`.
-3. The client joins a match id. `matchJoinAttempt` accepts only `ctx.vars` `{ scope: "game", game: "peoples-bitcoin", sid }`, refuses `world_full`, and enforces one world per account: if `pb_online/status` shows the user in another live world, that world is signalled to log them out and the join is refused with `already_online` (the client retries).
+3. The client joins a match id. `matchJoinAttempt` accepts only `ctx.vars` `{ scope: "game", game: "peoples-bitcoin", sid }`, refuses `world_full` (joined players plus accepts still to arrive), and enforces one world per account: it claims `pb_online/status` with a compare-and-set (`claimOnline`; create-only when there is no row). If the row shows the user in another live world, that world is signalled to log them out (an accept there that has not joined yet is revoked) and the join is refused with `already_online`; a claim that loses the write race is refused the same way. The client retries.
 4. `matchJoin` loads `pb_character/main`, writes `pb_online/status` and sends `WELCOME`. After the client's `HELLO` (protocol and `PB_SIM_VERSION` must match, else `KICK sim_mismatch`) it gets a `SNAPSHOT`, then a `DELTA` every 600 ms tick.
 5. `matchLoop` runs at 5 Hz. Messages are handled every loop; the sim steps every third loop.
 6. `matchLeave` starts a logout grace of about 10 s (a reconnect resumes the same character). Then the character is saved and removed.
@@ -45,7 +45,7 @@ Match signals (`nk.matchSignal`): `{ t: 'pm', from, fromName, fromWorld, to, tex
 | Collection / key | Owner | Holds | Written |
 | --- | --- | --- | --- |
 | `pb_character` / `main` | the user (read 0, write 0) | `{ save }`: PB save v7 for one character, plus online social lists | every 100 ticks (one write for every player), on logout, after each trade (both players in one write), on shutdown; always with the read version (`*` for a new one) |
-| `pb_online` / `status` | the user (0/0) | `{ world, matchId, at, pf, fr? }` | on join and every 50 ticks; deleted on logout. Older than 3 refreshes = offline |
+| `pb_online` / `status` | the user (0/0) | `{ world, matchId, at, pf, fr? }` | claimed at join attempt, rewritten on join and every 50 ticks; deleted on logout. Older than 3 refreshes = offline |
 | `pb_world` / `world-<n>` | system | world economy (Hopium, boss wins) | every 500 ticks and on shutdown |
 | `pb_registry` / `world-<n>` | system | `{ matchId, world }` | by `pb.worlds` (OCC) |
 
