@@ -1,8 +1,9 @@
 // pb_world gives the PB host the optional hub-parity I/O (handoff §3.3 item 4): loadProfile,
 // getRelics, reportEvent and submitScore. The host is wrapped to capture the I/O it is given;
-// the end of the file checks that the vendored bundle (PB claude/fix-all-1201, sim db36caf967984c2a) calls
+// the end of the file checks that the vendored bundle (the sim in vendor/pb-sim.pin.json) calls
 // them through a real pb_world join.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { loadModule, plain, presence } from '../unit/harness';
 
 const A = '11111111-1111-4111-8111-111111111111';
@@ -51,7 +52,8 @@ assert.ok(score.accepted === true || typeof score.error === 'string', JSON.strin
   const OP = { HELLO: 1, WELCOME: 101 };
   const live = loadModule();
   const sim = (live.global.PbSim as { version: string }).version;
-  assert.equal(sim, 'db36caf967984c2a');
+  const pin = JSON.parse(readFileSync(new URL('../../modules/vendor/pb-sim.pin.json', import.meta.url), 'utf8')) as { simVersion: string };
+  assert.equal(sim, pin.simVersion);
   const reported: unknown[][] = [];
   let relics = ['genesis_shard'];
   live.nk.onSql(/FROM game\.relic_claim WHERE user_id = \$1::uuid/, () => [{ result: JSON.stringify(relics) }]);
