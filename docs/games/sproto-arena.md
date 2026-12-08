@@ -119,32 +119,35 @@ Rate limits are storage counters (one row per bucket, claimed with the row versi
 
 A full bucket answers `{error:"rate_limited"}` and does not mint. Other errors: `unauthorized`, `wrong_scope`, `bad_json`, `bad_app`, `mint_failed`.
 
-`ranked:"0"` does not wager and does not earn Tickets from this match: a verified or forfeit win still calls `HubBoards.recordWin` (`sproto_wins`) and skips `HubEconomy.earn` and the paid-cap row. The standalone `sid` is not a `game.game_session` row, so `tickets.earn`, `session.event`, `tickets.spend`, `tickets.sell`, and `tickets.exchange` come back `session_closed` from SQL. `save.put` does not mint Tickets, Relics, or items. Sproto Fighter wagers stay on the hub session. This token's game is `sproto`, so a Fighter matchmaker ticket is `wrong_game` and never reaches `sproto_wager_hold`.
+`ranked:"0"` does not wager and does not earn Tickets from this match: a verified or recorded forfeit win writes the cap row and, inside the caps, calls `HubBoards.recordWin` (`sproto_wins`), and never `HubEconomy.earn`. The standalone `sid` is not a `game.game_session` row, so `tickets.earn`, `session.event`, `tickets.spend`, `tickets.sell`, and `tickets.exchange` come back `session_closed` from SQL. `save.put` does not mint Tickets, Relics, or items. Sproto Fighter wagers stay on the hub session. This token's game is `sproto`, so a Fighter matchmaker ticket is `wrong_game` and never reaches `sproto_wager_hold`.
 
 ## Referee
 
 | Situation | Outcome | Paid |
 |---|---|---|
-| Both RESULTs equal, winner has 2 wins, matching the recorded ROUNDs, elapsed ≥ 15 s | `verified` | no (recorded on `sproto_wins`) |
-| RESULTs differ, or implausible (rounds out of order, too quick, wins don't add up) | `disputed` | no |
+| Both RESULTs equal and a legal end: the winner has 2 wins, or leads after the last two rounds were drawn (the stale rule, e.g. W-D-D 1-0); consistent with every ROUND that arrived (at least one must), elapsed ≥ 15 s | `verified` | no (recorded on `sproto_wins` inside the caps) |
+| RESULTs differ, or implausible (rounds out of order, round n before n × 2 s, wins that don't add up, a match that isn't over) | `disputed` | no |
 | Both report no winner | `draw` | no |
-| FORFEIT, or a player gone > 10 s (RECONNECT), or a stall (no INPUT / no SNAPSHOT for 10 s while the other streams) | `forfeit` to the other | no; the win is recorded after ≥ 1 finished round and ≥ 15 s |
+| FORFEIT, or a player gone > 10 s (RECONNECT), or a stall (no INPUT / no SNAPSHOT for 10 s while the other streams) | `forfeit` to the other | no; the win is recorded (inside the caps) only after ≥ 1 finished round and ≥ 15 s, otherwise nothing is recorded |
 | One RESULT and the other player gone for 5 s | `forfeit` to the reporter | same recording rule, no Ticket mint |
 | One RESULT, the other present but silent for 15 s | `disputed` | no |
 | Both gone | `both_left` | no |
-| Over 8 minutes | `timeout` | no |
+| Over 10 minutes (the longest legal match, D-W-D-L-D-D, is about 514 s) | `timeout` | no |
 | matchTerminate | `server_shutdown` | no |
 
-Host gone ends the match without host migration: the guest wins by forfeit under the same rules. Online wins pay 0 Tickets for every ranked marker. Only an explicit `ranked: "1"` writes the legacy cap/result row; all markers still record eligible wins on `sproto_wins`.
+Host gone ends the match without host migration: the guest wins by forfeit under the same rules. Online wins pay 0 Tickets for every ranked marker, and every marker goes through the same cap row before `sproto_wins`.
+
+A ROUND can go missing across a reconnect (the client queues it since sproto-duel's online-contract fix, but older clients don't). Missing ROUNDs are not held against two agreeing RESULTs; a re-sent copy of the last ROUND is ignored.
 
 ## Tickets and the board
 
 On a verified win, or a forfeit after at least one finished round and 15 seconds, one SQL statement inserts
-`game.sproto_pvp_result (match_id PK, winner, loser, day, status, paid)`. The `paid` column is still the old
-pair/daily cap decision (fewer than 5 paid rows for the pair today and fewer than 10 for the winner, UTC).
-It no longer causes a Ticket mint. `HubBoards.recordWin(winner, "sproto_wins", matchId)` still runs for every
-verified or forfeit win. `payout` does not call `HubEconomy.earn`.
-Guest wins use the same board path. Accept-window endings and rematch creation grant nothing.
+`game.sproto_pvp_result (match_id PK, winner, loser, day, status, paid)` for every ranked marker. The `paid`
+column is the pair/daily cap decision (fewer than 5 paid rows for the pair today and fewer than 10 for the
+winner, UTC) and now means "counted": `HubBoards.recordWin(winner, "sproto_wins", matchId)` runs only when
+it is true. It causes no Ticket mint; `payout` does not call `HubEconomy.earn`. An earlier forfeit, a capped
+win, or a failed row write posts nothing. Guest wins use the same path. Accept-window endings and rematch
+creation grant nothing.
 
 Migration `0020_sproto_pvp` created `('sproto','srv_pvp_win', max_amount 20)`. Migration `0031_story_boss_tickets`
 sets that `max_amount` to 0, so a leftover earn of any positive amount returns `amount_over_rule`. `tickets.earn`
@@ -154,12 +157,19 @@ still refuses `srv_*` reasons from clients.
 
 The guest's game is a replica of the host's snapshots, so "both RESULTs agree" catches a modified guest and
 quick-quit farming, **not** a modified host. The host is random (a cheater hosts about half the time). An online
-win no longer mints Tickets, so that path does not add to the 1000/day game cap.
+win no longer mints Tickets, so that path does not add to the 1000/day game cap. The host's OP.LOG upload
+(opcode 25) is not read: the hub has no Duel sim to replay it (sproto-duel DUEL-004).
+
+Story-boss claims (`sproto.boss_defeated`, single player, through `session.event`) are not replayed either.
+With the server flag `trust_sproto_boss_claim` on (off until a `game.server_flags` row turns it on),
+`games/sproto_boss_claim.ts` refuses a claimed fight shorter than 15 s or with no `elapsed` (`implausible`)
+and answers `too_soon` with `retryAt` while the game session is younger than that; the event rule's `day_limit 1` already
+allows one paid claim per boss per day. A forger who waits and claims a plausible time is still paid.
 
 ## Tuning (server constants)
 
 `TICK_RATE 30`, `ACCEPT_S 10`, `REMATCH_S 15`, `JOIN_TIMEOUT_S 30`, `ROOM_TIMEOUT_S 300`, `RECONNECT_S 10`,
-`STALL_S 10`, `MAX_PLAY_S 480`, `MIN_PLAY_S 15`, `LINGER_S 2`, `RESULT_WAIT_S 5`, `MIN_ROUND_S 2`,
+`STALL_S 10`, `MAX_PLAY_S 600`, `MIN_PLAY_S 15`, `LINGER_S 2`, `RESULT_WAIT_S 5`, `MIN_ROUND_S 2`,
 `MAX_MSGS_PER_TICK 4`, `PVP_WIN_TICKETS 0`, `PVP_PAIR_DAILY 5`, `PVP_DAILY_PAID_WINS 10`.
 The menu count is cached for `COUNT_CACHE_S` 3. A queue row is reusable as soon as its socket is gone from the notifications stream.
 
