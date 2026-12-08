@@ -40,7 +40,7 @@ the winner takes the 20-Ticket pot. Tickets have no real-money value.
 | 3 `SIGNAL` | client → server → peer | WebRTC offer/answer/ICE, opaque |
 | 4 `RELAY` | client → server → peer | base64 input packet (fallback transport) |
 | 6 `OUTCOME` | server → clients | `{status, winnerSeat, reason, wager, stake, deltas}` |
-| 7 `CANCEL` | server → clients | `{status: "cancelled", reason, seat}` |
+| 7 `CANCEL` | server → clients | `{status: "cancelled", reason, seat}`; `sim_mismatch` adds `expected`, the server's fingerprint |
 | 8 `INPUTS` | client → server | `{start, masks}`, this player's own inputs |
 
 ## Outcomes
@@ -56,6 +56,7 @@ the winner takes the 20-Ticket pot. Tickets have no real-money value.
 | Either player is a guest | `CANCEL` `wager_guest`, nothing held |
 | A player can't cover the stake, or hits a limit | `CANCEL`, nothing held |
 | Server shutdown mid-match | Refund (`server_shutdown`) |
+| The match loop throws | `CANCEL` `server_error`, refund (the loop catches it; Nakama would otherwise stop the match without `matchTerminate`) |
 | Escrow still held after 20 minutes (the 15-minute play limit plus a 5-minute margin) | Refunded by `sproto_wager_expire` (`expired`): when the next pair is matched, and by a sweep from the plaza shard loops at most every 5 minutes |
 | Nakama killed or restarted (escrow left `held`) | Every held wager is refunded at module start, right after migrations (`expired`). This relies on a single Nakama node: no match survives a restart |
 

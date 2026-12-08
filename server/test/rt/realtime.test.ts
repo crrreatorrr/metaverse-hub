@@ -146,6 +146,73 @@ await test('maint.live counts a live duel as a hard match', async () => {
   }
 });
 
+// Sproto Fighter duel on the real runtime: a HELLO with the pinned fingerprint reaches START, and a
+// scripted fight that presses every button (Block = 4096 included) settles with the winner the
+// vendored simulation computes, instead of a forfeit from a refused input batch.
+const SPROTO_PIN = JSON.parse(readFileSync(new URL('../../modules/vendor/sproto-sim.pin.json', import.meta.url), 'utf8')) as { simVersion: string };
+const sprotoSim = (() => {
+  const context = vm.createContext({});
+  vm.runInContext(readFileSync(new URL('../../modules/vendor/sproto-sim.js', import.meta.url), 'utf8'), context);
+  return vm.runInContext('SprotoSim', context) as {
+    PLAYABLE_FIGHTERS: string[];
+    createState(fighter: string, mode: string, opponent: string): { winner: number | null };
+    step(state: object, inputs: [number, number]): void;
+  };
+})();
+await test('sproto duel: the pinned sim starts, every button streams, the KO settles', async () => {
+  const [a, b] = await Promise.all([guest(), guest()]);
+  const ra = socket(a.token);
+  const rb = socket(b.token);
+  await Promise.all([ra.connect(), rb.connect()]);
+  try {
+    const matched: string[] = [];
+    ra.onMatchmakerMatched((m) => matched.push(m.matchId ?? ''));
+    const ticket = { query: `+properties.game:sproto-fighter +properties.sim:${SPROTO_PIN.simVersion}`, minCount: 2, maxCount: 2, stringProperties: { game: 'sproto-fighter', wager: '0', sim: SPROTO_PIN.simVersion } };
+    await Promise.all([ra.addMatchmaker(ticket), rb.addMatchmaker(ticket)]);
+    const matchId = await until('a duel from the matchmaker', () => matched[0], 45_000);
+    const mailA: MatchData[] = [];
+    const mailB: MatchData[] = [];
+    const ma = await ra.joinMatch({ matchId });
+    const mb = await rb.joinMatch({ matchId });
+    ma.onMessage((msg) => mailA.push(msg));
+    mb.onMessage((msg) => mailB.push(msg));
+    ma.send(1, { fighter: sprotoSim.PLAYABLE_FIGHTERS[0], stage: 'ranch', sim: SPROTO_PIN.simVersion });
+    mb.send(1, { fighter: sprotoSim.PLAYABLE_FIGHTERS[1], stage: 'ranch', sim: SPROTO_PIN.simVersion });
+    const first = await until('START or CANCEL', () => mailA.find((m) => m.opCode === 2 || m.opCode === 7));
+    assert.equal(first.opCode, 2, `HELLO with the pinned sim is accepted: ${JSON.stringify(first.json())}`);
+    const start = first.json<{ seat: number; fighters: [string, string] }>();
+    const [seat0, seat1] = start.seat === 0 ? [ma, mb] : [mb, ma];
+
+    // Seat 0 walks in and attacks; seat 1 presses random buttons, Block often.
+    const BTN = { left: 1, right: 2, up: 4, down: 8, light: 16, medium: 32, heavy: 64, launcher: 128, bolt: 256, grab: 512, special: 1024, dash: 2048, block: 4096 };
+    let seed = 7;
+    const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    const local = sprotoSim.createState(start.fighters[0], 'versus', start.fighters[1]);
+    const script: [number, number][] = [];
+    for (let f = 0; f < 36000 && local.winner === null; f++) {
+      const m0 = BTN.right | (rand() < 0.5 ? BTN.heavy : BTN.light);
+      let m1 = 0;
+      for (const bit of Object.values(BTN)) if (rand() < (bit === BTN.block ? 0.3 : 0.1)) m1 |= bit;
+      script.push([m0, m1]);
+      sprotoSim.step(local, [m0, m1]);
+    }
+    assert.ok(local.winner === 0 || local.winner === 1, `the script reaches a KO (${local.winner})`);
+    assert.ok(script.some((p) => p[1] & BTN.block), 'the script presses Block');
+    for (let f = 0; f < script.length; f += 120) {
+      const chunk = script.slice(f, f + 120);
+      seat0.send(8, { start: f, masks: chunk.map((p) => p[0]) });
+      seat1.send(8, { start: f, masks: chunk.map((p) => p[1]) });
+      await sleep(10);
+    }
+    const outcome = (await until('OUTCOME', () => mailA.find((m) => m.opCode === 6 || m.opCode === 7), 15_000)).json<{ reason: string; winnerSeat: number }>();
+    assert.equal(outcome.reason, 'verified', JSON.stringify(outcome));
+    assert.equal(outcome.winnerSeat, local.winner, 'the server and the simulation agree on the winner');
+  } finally {
+    ra.disconnect();
+    rb.disconnect();
+  }
+});
+
 psql(`UPDATE game.server_flags SET state = 'on', allowlist = '{}', percent = 0, updated_at = now() WHERE key = 'shooter_pvp'`);
 await sleep(6500);
 

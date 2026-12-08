@@ -225,15 +225,23 @@ namespace SprotoDuel {
   }
 
   function cancel(nk: nkruntime.Nakama, dispatcher: nkruntime.MatchDispatcher, ctx: nkruntime.Context, tick: number, state: DuelState,
-    reason: string, seat: number | null): void {
+    reason: string, seat: number | null, expected?: string): void {
     if (state.wager) nk.sqlQuery("SELECT game.sproto_wager_refund($1, $2)::text AS r", [ctx.matchId, reason]);
     state.phase = "done";
     state.doneTick = tick;
     state.outcome = { status: "cancelled", reason: reason, seat: seat };
+    if (expected) state.outcome.expected = expected;
     broadcast(dispatcher, state, OP_CANCEL, state.outcome);
   }
 
   var MAX_BATCH = 120;
+  /**
+   * Largest valid input mask: every button bit of Fighter's simulation set (its ALL_INPUTS,
+   * 13 buttons from left = 1 to block = 4096). The bundle does not export it, and adding the
+   * export would change its fingerprint; server/test/unit/sproto_duel_inputs.test.ts checks
+   * this value against the input table in vendor/sproto-sim.js.
+   */
+  export var MAX_INPUT_MASK = 8191;
 
   /** Store a batch of one seat's own inputs; overlapping frames already received are ignored. */
   function acceptInputs(state: DuelState, seat: number, body: { [key: string]: unknown }, tick: number): void {
@@ -244,7 +252,7 @@ namespace SprotoDuel {
     if (have >= SprotoSim.MAX_LOG_FRAMES) return;
     for (var i = have - start; i < masks.length; i++) {
       var mask = masks[i];
-      if (typeof mask !== "number" || mask < 0 || mask > 4095 || Math.floor(mask) !== mask) return;
+      if (typeof mask !== "number" || mask < 0 || mask > MAX_INPUT_MASK || Math.floor(mask) !== mask) return;
       state.inputs[seat].push(mask);
     }
     if (masks.length > 0) state.streamTick[seat] = tick;
@@ -320,7 +328,7 @@ namespace SprotoDuel {
         var body: { [key: string]: unknown };
         try { body = JSON.parse(messageText(nk, msg.data)); } catch (e) { continue; }
         if (msg.opCode === OP_HELLO && state.phase === "joining") {
-          if (body["sim"] !== SPROTO_SIM_VERSION) { cancel(nk, dispatcher, ctx, tick, state, "sim_mismatch", seat); return { state: state }; }
+          if (body["sim"] !== SPROTO_SIM_VERSION) { cancel(nk, dispatcher, ctx, tick, state, "sim_mismatch", seat, SPROTO_SIM_VERSION); return { state: state }; }
           if (SprotoSim.PLAYABLE_FIGHTERS.indexOf(String(body["fighter"])) < 0) { cancel(nk, dispatcher, ctx, tick, state, "bad_fighter", seat); return { state: state }; }
           state.hello[from] = { fighter: String(body["fighter"]), stage: String(body["stage"] || "ranch").slice(0, 64) };
         } else if (msg.opCode === OP_INPUTS && state.phase === "playing") {
@@ -389,6 +397,26 @@ namespace SprotoDuel {
     matchSignal: function (_ctx, _logger, _nk, _dispatcher, _tick, state, data) {
       return { state: state, data: data };
     },
+  };
+
+  // When matchLoop throws, Nakama stops the match without calling matchTerminate, so a held
+  // wager would wait for the 20-minute sweep. End the match here through cancel instead
+  // (refund, CANCEL to both players).
+  var unguardedLoop = handler.matchLoop;
+  handler.matchLoop = function (ctx, logger, nk, dispatcher, tick, state, messages) {
+    try {
+      return unguardedLoop(ctx, logger, nk, dispatcher, tick, state, messages);
+    } catch (e) {
+      logger.error("sproto duel " + ctx.matchId + " loop error " + String(e));
+      if (state.phase === "done") return null;
+      try {
+        cancel(nk, dispatcher, ctx, tick, state, "server_error", null);
+      } catch (e2) {
+        logger.error("sproto duel " + ctx.matchId + " cancel after loop error failed " + String(e2));
+        return null;
+      }
+      return { state: state };
+    }
   };
 
   /** Matchmaker pairs for this game become a duel match (both players must ask for the same wager setting and simulation). */
