@@ -939,7 +939,9 @@ namespace HubRpc {
 
   export function recoveryCreate(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama): string {
     rejectAnonymousWrite(ctx, "recovery.create");
-    var userId = requireUser(ctx);
+    // Hub sessions only: game tokens reach third-party game pages through portals, and the
+    // code is shown once, so a game page minting it would take it from the owner.
+    var userId = requireHub(ctx);
     var code = makeCode(nk);
     var hash = nk.sha256Hash(pepper(ctx) + ":" + normalizeCode(code));
     var result = queryJson(nk, "SELECT game.recovery_create($1::uuid, $2::text)::text AS result", [userId, hash]);
@@ -950,7 +952,7 @@ namespace HubRpc {
 
   export function recoveryRedeem(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     rejectAnonymousWrite(ctx, "recovery.redeem");
-    var userId = requireUser(ctx);
+    var userId = requireHub(ctx);
     var body = parse(payload);
     var deviceId = text(body, "deviceId");
     var code = text(body, "code");
