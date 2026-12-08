@@ -22,7 +22,7 @@ namespace HubFeedback {
   export var PER_TEN_MINUTES = 6;
   export var PER_DAY = 40;
   export var LOGIN_PER_TEN_MINUTES = 10;
-  export var LOGIN_GLOBAL_PER_TEN_MINUTES = 60;
+  export var LOGIN_PER_IP_PER_TEN_MINUTES = 30;
   export var ADMIN_TOKEN_SECONDS = 12 * 3600;
   export var MAX_DELETE = 100;
   var PASS_SALT = "hub-feedback-admin:";
@@ -207,14 +207,22 @@ namespace HubFeedback {
     return nk.sha256Hash(PASS_SALT + pass);
   }
 
-  /** {user, pass} → {token, expiresAt}. Any session may try; attempts are rate-limited. */
+  function clientIp(ctx: nkruntime.Context): string {
+    var raw = ctx.clientIp;
+    return typeof raw === "string" && raw.length <= 64 ? raw : "";
+  }
+
+  /** {user, pass} → {token, expiresAt}. Any session may try; attempts are limited per session user and per client address. */
   export function adminLogin(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     if (!ctx.userId || !UUID.test(ctx.userId)) return fail("unauthorized");
     var body = parse(payload, 1024);
     if (!body) return fail("bad_json");
     var now = Date.now();
     if (!HubRealtimeRpc.allow(nk, "feedbacklogin:" + ctx.userId, LOGIN_PER_TEN_MINUTES, 600000, now)) return fail("rate_limited");
-    if (!HubRealtimeRpc.allow(nk, "feedbacklogin:*", LOGIN_GLOBAL_PER_TEN_MINUTES, 600000, now)) return fail("rate_limited");
+    // No server-wide bucket: guests are free, so six of them could spend a shared budget and lock
+    // the admin out. The second bucket is per client address, when Nakama reports one.
+    var ip = clientIp(ctx);
+    if (ip && !HubRealtimeRpc.allow(nk, "feedbacklogin:ip:" + ip, LOGIN_PER_IP_PER_TEN_MINUTES, 600000, now)) return fail("rate_limited");
     var user = text(body.user, 64);
     var pass = text(body.pass, 256);
     var stored = user ? adminRow(nk, user) : null;

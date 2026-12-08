@@ -6,6 +6,8 @@ declare namespace nkruntime {
     /** Session vars (scope, game, sid, ranked). Null for sessions without vars; always guard. */
     vars?: { [key: string]: string } | null;
     env: { [key: string]: string };
+    /** The caller's address as Nakama reports it (X-Forwarded-For first, behind Caddy). */
+    clientIp?: string;
   }
 
   interface Logger {
