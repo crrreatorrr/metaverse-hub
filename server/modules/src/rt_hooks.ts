@@ -42,7 +42,26 @@ namespace HubRt {
       _logger.warn("matchmaker denied scope " + scope + " game " + game + " target " + target + " registered " + (HubGames.matchmakerFor(target) ? "yes" : "no"));
       throw new Error("wrong_scope");
     }
+    add.query = scopedQuery(add.query, target);
+    envelope.matchmakerAdd = add;
     return envelope;
+  }
+
+  /**
+   * The query picks which other tickets this one pulls in, so it must require the ticket's own
+   * game. A query that already has the exact `+properties.game:<target>` term stays as sent (trimmed); '*'
+   * or an empty query becomes that term; anything else gets the term in front.
+   */
+  function scopedQuery(query: unknown, target: string): string {
+    if (!/^[a-z0-9-]+$/.test(target)) throw new Error("bad_game");
+    var required = "+properties.game:" + target;
+    var raw = typeof query === "string" ? query.trim() : "";
+    if (raw === "" || raw === "*") return required;
+    var terms = raw.split(/\s+/);
+    for (var i = 0; i < terms.length; i++) {
+      if (terms[i] === required) return raw;
+    }
+    return required + " " + raw;
   }
 
   /** Only authoritative matches exist; clients cannot create relayed ones. */
