@@ -253,8 +253,14 @@ export interface HubSdk {
   /**
    * Replace this game's cloud save (`save.put`). Errors throw `HubSdkError`
    * (`bad_save`, `save_too_large`). Standalone resolves `{ data: null, updatedAt: 0 }`.
+   *
+   * `ifVersion` (0.13.0) is the `version` this copy was based on (`''` when the load found no
+   * save). The server then refuses the write with `save_conflict` when the save changed since;
+   * the error's `details` carry the current `data`, `updatedAt` and `version`. Without it the
+   * write replaces the save unconditionally, as before. A session that ended mid-visit (its
+   * refresh was refused) rejects with `session_closed` (0.13.0) instead of resolving as a no-op.
    */
-  writeSave?(data: Record<string, unknown>, opts?: { keepalive?: boolean }): Promise<SaveResult>;
+  writeSave?(data: Record<string, unknown>, opts?: { keepalive?: boolean; ifVersion?: string }): Promise<SaveResult>;
   /**
    * May this player send in-game feedback (`feedback.can`)? Signed-in hub accounts only:
    * standalone play answers `{ ok: false, reason: 'standalone' }`, a guest `sign_in_required`.
@@ -277,6 +283,11 @@ export interface SaveResult {
   data: Record<string, unknown> | null;
   /** Epoch ms of the last write, 0 when there is no save. */
   updatedAt: number;
+  /**
+   * The stored save's version, for `writeSave(data, { ifVersion })` (0.13.0). Absent when there
+   * is no save, and from servers older than this hub release.
+   */
+  version?: string;
 }
 
 /** Largest save the server accepts, in bytes of its JSON text. */

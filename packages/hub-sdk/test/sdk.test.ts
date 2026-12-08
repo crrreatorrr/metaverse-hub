@@ -1651,7 +1651,10 @@ async function refreshWire(): Promise<void> {
     await sdk.getLeaderboard?.('nobu_trial_time', { variant });
     assert.deepEqual(calls.at(-1)?.body, { boardId: 'nobu_trial_time', variant });
   }
-  assert.equal(sdk.getSession?.()?.expiresAt, exp * 1000);
+  // 0.13.0 (HUB-001): the first game RPC found under 5 minutes left and refreshed once, so every
+  // later RPC and refreshSession() run on the new token.
+  assert.equal(calls.find((c) => c.id === 'score.submit')?.token, tokenWith(exp + 7200));
+  assert.deepEqual(refreshed, ['refresh-9']);
   const next = await sdk.refreshSession?.();
   assert.deepEqual(refreshed, ['refresh-9']);
   assert.equal(next?.expiresAt, (exp + 7200) * 1000);
@@ -1701,7 +1704,8 @@ async function outboxHandleReused(): Promise<void> {
     });
     await sdk.init('nobu');
     for (let i = 0; i < 4; i++) assert.deepEqual(await sdk.earnTickets(5, 'win', `idb-${i}`), { balance: 5, capped: false });
-    assert.equal(opens, 1, 'one IndexedDB open for init plus four queued writes');
+    // 0.13.0: one open per database, the scoped outbox and the 0.12.0 one init drains (HUB-003).
+    assert.equal(opens, 2, 'one IndexedDB open per outbox database for init plus four queued writes');
   } finally {
     resetOutboxHandle();
     delete globals.indexedDB;

@@ -317,7 +317,180 @@ async function run(): Promise<void> {
     assert.equal(hubVisitStarting('sproto-fighter', '', session), true);
   }
 
+  await saveIntegrity();
   console.log('progress tests passed');
+}
+
+/**
+ * A cloud save with the 0.13.0 server's compare-and-set: every save has a `version`, and a write
+ * that names `ifVersion` is refused with `save_conflict` (carrying the current copy) when the save
+ * changed since. A write without `ifVersion` replaces the save, as the server does for old SDKs.
+ */
+class CasServer {
+  save: SaveResult = { data: null, updatedAt: 0 };
+  version = 0;
+  writes: { data: Record<string, unknown>; ifVersion?: string; keepalive: boolean }[] = [];
+  /** Runs between a client's read and its write, once. */
+  beforeWrite: (() => void) | null = null;
+  current(): SaveResult {
+    return this.save.data ? { ...this.save, version: `v${this.version}` } : { data: null, updatedAt: 0 };
+  }
+  put(data: Record<string, unknown>): SaveResult {
+    this.version += 1;
+    this.save = { data: JSON.parse(JSON.stringify(data)) as Record<string, unknown>, updatedAt: 1000 + this.version };
+    return this.current();
+  }
+  cloud(): ProgressCloud {
+    return {
+      loadSave: async () => this.current(),
+      writeSave: async (data, opts) => {
+        const hook = this.beforeWrite;
+        this.beforeWrite = null;
+        hook?.();
+        this.writes.push({ data, ifVersion: opts?.ifVersion, keepalive: opts?.keepalive === true });
+        if (opts?.ifVersion !== undefined && opts.ifVersion !== (this.current().version ?? '')) {
+          const now = this.current();
+          throw new HubSdkError('save_conflict', 'The cloud save changed since it was read', undefined, undefined, undefined, undefined, {
+            data: now.data,
+            updatedAt: now.updatedAt,
+            version: now.version ?? '',
+          });
+        }
+        return this.put(data);
+      },
+    };
+  }
+  cleared(): string {
+    return ((this.save.data as Save | null)?.cleared ?? []).join(',');
+  }
+}
+
+async function saveIntegrity(): Promise<void> {
+  // HUB-009: an update made while a push is in flight is not marked synced by that push.
+  {
+    const kv = memoryKeyValue();
+    const server = new CasServer();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const inner = server.cloud();
+    const slow: ProgressCloud = {
+      loadSave: inner.loadSave,
+      writeSave: async (data, opts) => {
+        await gate;
+        return inner.writeSave!(data, opts);
+      },
+    };
+    const s = createProgressStore({ key: 'game-progress', model, storage: kv, pushDelayMs: 60_000, retryDelayMs: 60_000 });
+    await s.attach(slow, 'p');
+    s.update(clear('a1'));
+    const first = s.flush();
+    await new Promise((r) => setTimeout(r, 0));
+    s.update(clear('a2')); // the put of a1 is still in flight
+    release();
+    await first;
+    assert.equal(server.cleared(), 'a1', 'the slow put carried a1 only');
+    assert.equal(kv.getItem('game-progress@p:unsynced'), '1', 'a2 is still unsynced');
+    assert.notEqual(s.sync(), 'synced');
+    assert.equal(s.flushKeepalive(), true, 'page exit still sends a2');
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(server.cleared(), 'a1,a2');
+    s.release();
+  }
+
+  // HUB-015: a second attach while the first one's sync is in flight still merges the cloud save.
+  {
+    const server = new CasServer();
+    server.put({ cleared: ['cloud-1'], best: 0 });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const inner = server.cloud();
+    const slow: ProgressCloud = {
+      loadSave: async () => {
+        await gate;
+        return inner.loadSave!();
+      },
+      writeSave: inner.writeSave,
+    };
+    const s = store(memoryKeyValue());
+    const firstAttach = s.attach(slow, 'alice');
+    const secondAttach = s.attach(server.cloud(), 'alice');
+    release();
+    await firstAttach;
+    await secondAttach;
+    assert.equal(cleared(s), 'cloud-1', 'the second attach loaded the cloud save');
+    assert.equal(s.sync(), 'synced');
+  }
+
+  // HUB-010: page exit from a stale device sends the version it last read, so the server refuses
+  // it instead of overwriting the other device's newer save. The mark stays for the next visit.
+  {
+    const server = new CasServer();
+    const kvA = memoryKeyValue();
+    const errors: unknown[] = [];
+    const a = createProgressStore({ key: 'game-progress', model, storage: kvA, pushDelayMs: 60_000, retryDelayMs: 60_000, onError: (e) => errors.push(e) });
+    const b = store(memoryKeyValue());
+    await a.attach(server.cloud(), 'p');
+    await b.attach(server.cloud(), 'p');
+    b.update(clear('b1'));
+    await b.flush();
+    assert.equal(server.cleared(), 'b1');
+    a.update(clear('a1'));
+    assert.equal(a.flushKeepalive(), true);
+    await new Promise((r) => setTimeout(r, 0));
+    const sent = server.writes.at(-1)!;
+    assert.equal(sent.keepalive, true);
+    assert.equal(sent.ifVersion, '', 'the version a last read: there was no save');
+    assert.equal(server.cleared(), 'b1', 'the stale keepalive did not overwrite b1');
+    assert.ok(errors.some((e) => e instanceof HubSdkError && e.code === 'save_conflict'));
+    assert.equal(kvA.getItem('game-progress@p:unsynced'), '1', 'the next visit still merges a1');
+    await a.flush();
+    assert.equal(server.cleared(), 'a1,b1');
+    a.release();
+  }
+
+  // SRV-006 / OW-024: another device writes between this push's read and its write. The server
+  // refuses the stale put; the store merges the copy that won, writes again and tells the game.
+  {
+    const server = new CasServer();
+    const remote: string[] = [];
+    const a = store(memoryKeyValue(), { onRemote: (v: Save) => remote.push(v.cleared.join(',')) });
+    const b = store(memoryKeyValue());
+    await a.attach(server.cloud(), 'p');
+    await b.attach(server.cloud(), 'p');
+    a.update(clear('a1'));
+    server.beforeWrite = () => {
+      server.put({ cleared: ['b1'], best: 7 });
+    };
+    await a.flush();
+    assert.equal(server.cleared(), 'a1,b1', 'neither device lost its progress');
+    assert.equal((server.save.data as Save).best, 7);
+    assert.equal(cleared(a), 'a1,b1');
+    assert.equal(a.sync(), 'synced');
+    assert.deepEqual(remote, ['a1,b1'], 'the game hears that the cloud copy brought progress');
+    void b;
+  }
+
+  // A session that ended mid-visit (refresh refused, SDK 0.13.0 `session_closed`) stops syncing
+  // with status error instead of retrying forever or reporting synced.
+  {
+    const errors: unknown[] = [];
+    const s = store(memoryKeyValue(), { onError: (e: unknown) => errors.push(e) });
+    let ended = false;
+    const cloud: ProgressCloud = {
+      loadSave: async () => {
+        if (ended) throw new HubSdkError('session_closed', 'The hub session has ended');
+        return { data: null, updatedAt: 0 };
+      },
+      writeSave: async (data) => ({ data, updatedAt: 1 }),
+    };
+    await s.attach(cloud, 'p');
+    ended = true;
+    s.update(clear('x'));
+    await s.flush();
+    assert.equal(s.sync(), 'error');
+    assert.ok(errors.some((e) => e instanceof HubSdkError && e.code === 'session_closed'));
+    s.release();
+  }
 }
 
 run().catch((error) => {

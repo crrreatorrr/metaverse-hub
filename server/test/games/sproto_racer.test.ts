@@ -97,7 +97,7 @@ const session = (game: string) => ({ userId: USER, vars: { scope: 'game', game, 
   assert.equal(put.updatedAt, NOW);
   assert.ok(JSON.stringify(save).length < 16384, 'a time-trial record fits the save limit');
   const back = mod.call<{ data: unknown; updatedAt: number }>('save.get', session(GAME));
-  assert.deepEqual(plain(back), { data: save, updatedAt: NOW });
+  assert.deepEqual(plain(back), { data: save, updatedAt: NOW, version: mod.nk.storage.get(`game_save/${GAME}/${USER}`)?.version });
   assert.ok(mod.nk.storage.get(`game_save/${GAME}/${USER}`));
   assert.deepEqual(plain(mod.call('save.get', session('sproto-open-world'))), { data: null, updatedAt: 0 });
   assert.equal(mod.call<{ error?: string }>('save.put', session(GAME), { data: [1, 2] }).error, 'bad_save');
