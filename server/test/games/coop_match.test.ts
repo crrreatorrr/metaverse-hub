@@ -724,6 +724,24 @@ function assertNoLedger(room: Room, label: string): void {
   assert.equal(restored.state.players.length, SEATS);
   assert.equal(exportHash(again.mod, restored.state), hash);
   assert.ok(bag(again.mod).liveSession(again.matchId));
+  // The session rebuilt from the checkpoint gets the bundle's manifest back (loadout picks read it).
+  const manifestOf = (session: unknown) => (session as { manifest?: unknown }).manifest;
+  assert.equal(manifestOf(bag(again.mod).liveSession(again.matchId)), again.mod.global.MANIFEST);
+}
+
+// The state Nakama keeps between ticks leaves out the manifest. Nakama exports that state on every
+// tick, and with the full Coop roster the manifest was most of it (CI p95 rose from 6 to 91 ms).
+{
+  const run = room();
+  hello(run.m, run.p, ['k1']);
+  ready(run.m, run.p);
+  run.m.ticks(5);
+  const kept = run.m.state as { cold: boolean; session: Record<string, unknown> };
+  assert.equal(kept.cold, true);
+  assert.equal('manifest' in kept.session, false);
+  assert.ok(JSON.stringify(kept).length < 20_000, `per-tick state is ${JSON.stringify(kept).length} bytes`);
+  const live = bag(run.mod).liveSession(run.matchId) as unknown as { manifest: unknown };
+  assert.equal(live.manifest, run.mod.global.MANIFEST);
 }
 
 function SimExport(mod: LoadedModule, sim: unknown): unknown {

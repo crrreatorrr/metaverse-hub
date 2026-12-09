@@ -1510,11 +1510,17 @@ namespace CoopMatch {
     }
   }
 
+  /**
+   * The session around `sim`. The copy Nakama keeps between ticks leaves out the session's manifest:
+   * Nakama exports the returned state on every tick, and the whole Coop manifest (every fighter's
+   * clips) was most of that work. The bundle has only the one MANIFEST, and thaw puts it back on a
+   * session rebuilt from a checkpoint.
+   */
   function adopt(stored: CoopSession, sim: CoopSimState): CoopSession {
     var next = {} as CoopSession & { [key: string]: unknown };
     var source = stored as CoopSession & { [key: string]: unknown };
     for (var key in source) {
-      if (Object.prototype.hasOwnProperty.call(source, key) && key !== "state") next[key] = source[key];
+      if (Object.prototype.hasOwnProperty.call(source, key) && key !== "state" && key !== "manifest") next[key] = source[key];
     }
     next.state = sim;
     return next;
@@ -1549,6 +1555,7 @@ namespace CoopMatch {
     if (!state.cold || !state.simPacked || !state.session) return;
     // A resumed or restarted match has only the packed checkpoint. Import once.
     state.session = adopt(state.session, Sim.importState(state.simPacked));
+    (state.session as CoopSession & { manifest?: CoopManifest }).manifest = MANIFEST;
     state.cold = false;
     if (state.matchId) liveSessions[state.matchId] = state.session;
   }
