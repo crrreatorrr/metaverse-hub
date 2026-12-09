@@ -160,7 +160,7 @@ Rooms are `hub.<shard>` from `hub.join`. `HubChat` (RT before-hooks) enforces: r
 1. **Within a node:** N plaza shards × 100 and N PB worlds × 100, created on demand. Each match is one goroutine and one JS VM, and each VM evaluates the whole `index.js`. Expected capacity on a CCX23 is roughly 600–1000 concurrent plaza/world players, CPU-bound by match loops; confirm with a load test before relying on it (`npm run load:plaza -- --url <nakama> --bots 100`, `scripts/load/plaza-bots.ts`; it needs a named target).
 2. **Vertical:** CCX33/CCX43. Postgres stays on the same box until about 2k CCU.
 3. **Multi-node:** Nakama OSS does not cluster; the path is Heroic Cloud / Nakama Enterprise. Labels, `matchList` placement, channels and notifications work unchanged across a cluster, so it is a deploy change. Separate regional stacks are not recommended because they split the economy.
-4. **Runtime knobs** (`deploy/nakama/config.yml`, dev compose flags): `runtime.js_max_count 64`, `socket.max_message_size_bytes 8192` (PB snapshots must stay under it), `socket.outgoing_queue_size 256`, `match.input_queue_size 256`, `match.call_queue_size 256`.
+4. **Runtime knobs** (`deploy/nakama/config.yml`): `runtime.js_max_count 64`, `socket.max_message_size_bytes 8192`, `socket.outgoing_queue_size 256`, `match.input_queue_size 256`, `match.call_queue_size 256`. `socket.max_message_size_bytes` caps each message Nakama reads from a client socket; a bigger one closes that socket with 1009. The dev compose (`server/docker-compose.yml`, also used by CI) sets only that one, to the same 8192. The other four run at Nakama's defaults there.
 
 ## Decisions
 

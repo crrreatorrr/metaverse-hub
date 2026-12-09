@@ -28,7 +28,12 @@ from that. The hub passes presences and messages through and decides who may joi
   over and the first is kicked. Messages from a socket that is not the account's current one are dropped.
 - **Names.** The name other players see is the hub account's, through `HubMatch.cleanName`. The name a
   client puts in HELLO is replaced. A HELLO the hub cannot rewrite (longer than 2048 bytes, or not a
-  JSON object) never reaches the host: the sender gets `bad_hello`.
+  JSON object) never reaches the host: the sender gets `bad_hello`. A HELLO over the socket's incoming
+  message limit (`socket.max_message_size_bytes`, 8192 bytes in `deploy/nakama/config.yml` and in
+  `server/docker-compose.yml`) gets no `bad_hello`: Nakama closes the socket with 1009 before the racer
+  code sees the message. The limit counts the whole socket message, a JSON envelope with the data in
+  base64, so the HELLO that fits is well under it: with Nakama's 4096-byte default, a HELLO of roughly
+  3 KB already closed the socket. This is harmless, because the game's HELLO is about 100 bytes.
 - **After the start.** Nobody new joins. An account that holds a seat may always come back: while it is
   away the AI drives its kart, and on return it is sent the whole race state in chunks of at most 4096
   bytes. If it comes back after the finish it is sent the result again.

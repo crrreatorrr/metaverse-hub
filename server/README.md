@@ -96,4 +96,4 @@ UPDATE game.server_flags SET state = 'off', updated_at = now() WHERE key = 'vers
 
 Tests: `npm test` builds the module and runs `server/test/unit/*.test.ts` and `server/test/games/*.test.ts` in `node:vm` against a fake `nk` (no Docker). Against this compose stack, `npm run test:rt` drives real sockets (plaza, chat, matchmaker scope, NOBU boards) next to `npm run test:dup`.
 
-Runtime knobs in `deploy/nakama/config.yml` (and the dev compose flags): `runtime.js_max_count 64`, `socket.max_message_size_bytes 8192`, `socket.outgoing_queue_size 256`, `match.input_queue_size 256`, `match.call_queue_size 256`.
+Runtime knobs in `deploy/nakama/config.yml`: `runtime.js_max_count 64`, `socket.max_message_size_bytes 8192`, `socket.outgoing_queue_size 256`, `match.input_queue_size 256`, `match.call_queue_size 256`. Of these, the dev compose (`docker-compose.yml`, which CI also starts) sets only `--socket.max_message_size_bytes 8192`, so a client message gets the same limit as in production instead of Nakama's 4096 default. The other four run at Nakama's defaults in dev and CI.
