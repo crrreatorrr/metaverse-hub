@@ -78,7 +78,8 @@ export const GAME_URLS: readonly GameUrlEntry[] = [
   },
   {
     // Bar cabinet choice, alongside Sproto Fighter and Sproto Arcade. No plaza portal.
-    // No Relic and no Ticket earn.
+    // Earns the Marina Anchor Relic (`marina_anchor`) on a stage-1 clear. Tickets come only from
+    // banked online boss clears, paid by the server (docs/coop-economy.md).
     id: 'sproto-coop-battle',
     slug: 'sproto-coop-battle',
     env: 'VITE_GAME_URL_SPROTO_COOP_BATTLE',

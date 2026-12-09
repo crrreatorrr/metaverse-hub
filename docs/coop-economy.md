@@ -4,28 +4,29 @@ Banked Coop clears pay **20 Tickets** once per account, per canonical boss, per 
 
 The inherited caps are unchanged: **200 Tickets per game session** and **1,000 Tickets per account per game per UTC day**. Those caps are not global across games. Duel and Fighter keep their own rules. V Coin gates are unchanged.
 
-A full sweep is 12 bosses × 20 = **240 Tickets**. The session cap stops that sweep at **200** (ten awards). The 11th and 12th clears in that session pay 0. Opening another session does not reset a boss that was already credited today, and it is not a way around the cap. A boss the first session never credited can still pay later the same day, under that new session's 200 cap and the same 1,000 daily cap. The daily boss bucket resets at **00:00 UTC**, which is **7:00 PM in Lima (UTC−5)**.
+The vendored sim (`server/modules/vendor/coop-sim.js`, Coop `8bbf4259`) has thirteen stages, but only the twelve canonical bosses in `CoopRewards.BOSSES` (`server/modules/src/games/coop_rewards.ts`) pay; the settle function and the receipt tables allow the same twelve. A full paid sweep is 12 bosses × 20 = **240 Tickets**. The session cap stops that sweep at **200** (ten awards). The 11th and 12th paid clears in that session pay 0. Opening another session does not reset a boss that was already credited today, and it is not a way around the cap. A boss the first session never credited can still pay later the same day, under that new session's 200 cap and the same 1,000 daily cap. The daily boss bucket resets at **00:00 UTC**, which is **7:00 PM in Lima (UTC−5)**.
 
 ## One clear, one account
 
-Each of the twelve stages is one canonical boss. Phase 1 and phase 2 are that same clear. There is no phase multiplier and no per-seat multiplier. One account holding all six local seats receives one award of 20, not 120.
+Each stage is one canonical boss. Phase 1 and phase 2 are that same clear. There is no phase multiplier and no per-seat multiplier. A match has four seats (`CoopProto.MAX_SEATS`, the sim's `maxSeats`), and one account holding all four receives one award of 20, not 80.
 
 | Boss id | Stage | Pilot | Machines (phase 1 / phase 2) |
 |---|---|---|---|
-| `01-marina-bront` | Tidebreak Marina | bront | Breakwater Tug / Dry Dock Press |
-| `02-last-light-vela` | Last Light Bar | vela | Prism Projector / Mirror Gantry |
-| `03-mudline-crapto` | Mudline Trenches | crapto | Sludge Dredger / Floodgate Pump |
-| `04-ranch-zephyr` | Sproto Ranch | zephyr | Lantern Harvester / Harvest Express |
-| `05-neon-sproto102` | Neon Tomorrow | sproto102 | Salvage Strider / Billboard Rig |
-| `06-circuit-rune` | Circuit Gate | rune | Relay Walker / Gate Spider |
-| `07-moonkeep-bigswole` | Moonkeep Castle | bigswole | Siege Dragon / Rampart Dragon |
-| `08-crown-alpha777` | Crown Relay Chamber | alpha777 | Jackpot Knight / Crown Joust Rig |
-| `09-hatchery-highsproto` | The Hatchery | highsproto | Incubator Crane / Brood Crawler |
-| `10-verse-sprotosales` | Verse Gate | sprotosales | Sales Carrier / Orbital Showroom |
-| `11-rooftop-sproto1668` | Rooftop Breakaway | sproto1668 | Pursuit Jetpack / Intercept Glider |
-| `12-codebreak-sproto3106` | Codebreak Ascent | sproto3106 | Warrant Rig / Summit Lockdown |
+| `01-marina-bront` | Tidebreak Marina | bront | Abyssal Salvager / Magnetic Crusher |
+| `02-last-light-vela` | Last Light Bar | vela | Wrist Axe Walker / Twin Axe Press |
+| `03-mudline-crapto` | Mudline Trenches | crapto | Trench Excavator / Canister Gantry |
+| `04-ranch-zephyr` | Sproto Ranch | zephyr | Cursed Lantern / Haunted Harvest |
+| `05-neon-sproto102` | Neon Tomorrow | sproto102 | Ceramic Railwalker / Aegis Foundry |
+| `06-circuit-rune` | Circuit Gate | rune | Relay Breaker / Twinblade Ram |
+| `07-moonkeep-bigswole` | Moonkeep Castle | bigswole | Gatebreaker / High Citadel |
+| `08-crown-alpha777` | Crown Relay Chamber | alpha777 | Relay Bomb Loader / Jewel-Joust Rig |
+| `09-hatchery-highsproto` | The Hatchery | highsproto | Incubator Grabber / Brood Capture Rig |
+| `10-verse-sprotosales` | Verse Gate | sprotosales | Scythe Duelist / Portal Interceptor |
+| `11-rooftop-sproto1668` | Rooftop Breakaway | sproto1668 | Rooftop Stalker / Raptor Siege Rig |
+| `12-codebreak-sproto3106` | Codebreak Ascent | sproto3106 | Warrant Mecha / Summit Lockdown |
+| `13-last-call-sprotelbitcoin` (pays nothing) | Last Call Bar | Sprotel Bitcoin | Sprotel Bitcoin / Blue Marlin Mecha |
 
-Names are the current manifest. Display names that are not in that manifest are not invented here.
+Names are the vendored manifest (Coop `8bbf4259`). Display names that are not in that manifest are not invented here. Stage 13 is not in `CoopRewards.BOSSES`, so the match never settles its clear (`armPay` in `games/coop_match.ts` returns for a boss outside that list): no Tickets, no receipt and no board row. Reading the board with its id as the variant fails with `bad_variant`.
 
 ## Who is paid
 
@@ -54,8 +55,8 @@ Guests can play. Banking still requires a redeemed game session. An anonymous so
 
 `0041_coop_boss_receipt` adds `game.coop_eligibility` and `game.coop_receipt`. The credit, the boss/day bucket, the score, and both rows commit in one function. A crash after that commit returns the stored receipt. A crash inside the credit rolls the whole attempt back. `0036` and `0038` are not used.
 
-Each receipt, board row and eligibility row stores the fingerprint of the Coop sim that settled it. The live function seals a request with a mismatched fingerprint as `bad_version` and pays no Tickets. The value is `CoopRewards.FINGERPRINT`, which must equal `CoopProto.FINGERPRINT` (the vendored `contentSha256`). The settlement migrations advance the live fingerprint from `f8705ec4…` in `0041` to `fb9f2679…` in `0063`, then to `d1ca2efc…` in `0071` and `1bdabcab…` in `0072`. Previous clears keep their receipt, Tickets and stored answer, and a retry still returns that answer. A re-vendor that changes `contentSha256` needs a new fingerprint constant and SQL migration. `server/test/games/coop_rewards.test.ts` checks both.
+Each receipt, board row and eligibility row stores the fingerprint of the Coop sim that settled it. The live function seals a request with a mismatched fingerprint as `bad_version` and pays no Tickets. The value is `CoopRewards.FINGERPRINT`, which must equal `CoopProto.FINGERPRINT` (the vendored `contentSha256`). The settlement migrations advance the live fingerprint from `f8705ec4…` in `0041` to `fb9f2679…` in `0063`, then to `d1ca2efc…` in `0071`, `1bdabcab…` in `0072`, `9c1841f6…` in `0073`, `3fddedd1…` in `0075`, `3699a753…` in `0086` and `215e37df…` in `0088`, the current one. Previous clears keep their receipt, Tickets and stored answer, and a retry still returns that answer. A re-vendor that changes `contentSha256` needs a new fingerprint constant and SQL migration. `server/test/games/coop_rewards.test.ts` checks both.
 
-The board is `coop_stage_clear_ms_v1`, lower time better, one row per account per boss. Metadata records whether the clear was `all_human` (six human seats) or `cpu_assisted`. It is not part of the meta score. Clients cannot post the board.
+The board is `coop_stage_clear_ms_v1`, lower time better, one row per account per boss. Metadata records whether the clear was `all_human` (four human seats) or `cpu_assisted`. It is not part of the meta score. Clients cannot post the board.
 
 The opcode field `rewards` stays 0. The ledger is the payout.

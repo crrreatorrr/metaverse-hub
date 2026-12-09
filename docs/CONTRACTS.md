@@ -1,6 +1,6 @@
 # Cross-repo contracts
 
-This page indexes what the hub and the ten games depend on each other for. It lists:
+This page indexes what the hub and the nine games depend on each other for. It lists:
 
 - the numbered contracts C1–C14 that code comments cite
 - what each kind of change forces in other repos
@@ -8,7 +8,7 @@ This page indexes what the hub and the ten games depend on each other for. It li
 - the games and their server bundles
 - names that are easy to mix up
 
-It was checked against `main` of all nine repos on 2026-11-08. When code and this page disagree, the code wins: fix this page in the same PR.
+The SDK rows in §2 and the SDK globals in §5 were checked against `main` of the hub and every game repo on 2026-12-08; the rest was last checked on 2026-11-08. When code and this page disagree, the code wins: fix this page in the same PR.
 
 ## 1. Contracts C1–C14
 
@@ -35,7 +35,7 @@ The numbers come from the frozen "CONTRACT" section of the hub's realtime plan. 
 
 ## 2. Change matrix
 
-### `packages/hub-sdk` changes → re-sync all 10 games
+### `packages/hub-sdk` changes → re-sync all 9 games
 
 Every game keeps its own vendored copy in `vendor/hub-sdk`, which `VENDOR.md` describes. SDK changes are additive only: new fields and methods are optional, so old copies keep working. Release order: merge here first, then re-vendor from hub `main`, one game per PR.
 
@@ -44,7 +44,9 @@ In this repo:
 - `npm run build:sdk-iife` refreshes `packages/hub-sdk/SOURCE.pin.json`. `npm test` runs `build-sdk-iife.mjs --check`.
 - Bump the version in the root `README.md` and `packages/hub-sdk/README.md`.
 
-Then in each game: `npm run vendor:sdk -- <game-repo>` (`scripts/vendor-sdk.mjs`). It copies `dist/`, the IIFE (global `HubSDK`), `README.md`, `package.json` and `SOURCE.pin.json`, and rewrites the header of `VENDOR.md`.
+Then in each game: `npm run vendor:sdk -- <game-repo>` (`scripts/vendor-sdk.mjs`). It copies `dist/`, the IIFE (`dist/hub-sdk.iife.js`, global `HubSDK`), `README.md`, `package.json` and `SOURCE.pin.json`, and rewrites the header of `VENDOR.md`.
+
+The SDK is at 0.14.0 (`packages/hub-sdk/package.json`). On 2026-12-08 every game's `main` vendored 0.13.0, except Sproto Coop Battle at 0.12.0.
 
 | Game | Extra steps after the vendor script |
 |---|---|
@@ -52,11 +54,11 @@ Then in each game: `npm run vendor:sdk -- <game-repo>` (`scripts/vendor-sdk.mjs`
 | NOBU | none |
 | The People's Bitcoin | `tests/sdk-hash.test.ts` pins the SDK version and a sha256 over the vendored files. Update both. |
 | Sproto Duel | none |
-| Sproto Fighter | Not the vendor script. Run `npm run pack:sdk` here, unpack the tarball's `package/` into `vendor/hub-sdk`, delete `*.map`, copy `packages/hub-sdk/src` into `vendor/hub-sdk/src`, run `npm run build:hub-sdk` in Fighter, then update the commit in `VENDOR.md`. |
-| Sproto Arcade | Not the vendor script. Run Arcade's own `node tools/vendor-hub-sdk.mjs <path-to-metaverse-hub>`. It builds one IIFE, `vendor/hub-sdk/hub-sdk.iife.js`, with global **`HubSdk`**, for `legacy.html`. |
-| Sproto Coop Battle | the vendor script. The game loads the IIFE (global `HubSDK`). `scripts/build.mjs` refuses a copy whose version or hash differs from `SOURCE.pin.json`, so update `scripts/build.mjs` and `docs/coop-hub.md` too. |
+| Sproto Fighter | Fighter also keeps the SDK source, which the vendor script does not copy. Copy `packages/hub-sdk/src` into `vendor/hub-sdk/src` and `packages/hub-sdk/scripts/copy-third-party.mjs` into `vendor/hub-sdk/scripts/`, then run `npm run build:hub-sdk` in Fighter: it rebuilds the ESM `dist/` from `src/` with Fighter's own `vendor/hub-sdk/tsconfig.build.json` and should leave `dist/` unchanged. Update the notes below the `VENDOR.md` header. |
+| Sproto Arcade | Run Arcade's own `node tools/vendor-hub-sdk.mjs <path-to-metaverse-hub>`, which runs the vendor script, checks the IIFE `vendor/hub-sdk/dist/hub-sdk.iife.js` (global `HubSDK`) against `SOURCE.pin.json`, rewrites the notes below the `VENDOR.md` header and refreshes the `?v=` script keys. The pages load only the IIFE. |
+| Sproto Coop Battle | The game loads the IIFE (`vendor/hub-sdk/dist/hub-sdk.iife.js`, global `HubSDK`). `scripts/build.mjs` pins the version (0.12.0 today) and the IIFE sha256 and refuses a copy that differs, so update `scripts/build.mjs` and `docs/coop-hub.md` too. |
 | Sproto Open World | Its `vendor/hub-sdk/VENDOR.md`. The game imports only the `/feedback` and `/core` entries. It needs 0.10.0 or later for its own game id. |
-| Sproto Racer | Its `vendor/hub-sdk/VENDOR.md`. The game vendors 0.10.0 today and needs 0.11.0 for its own game id. It uses the session, the cloud save and feedback. `init` reads the account's existing Relics. It grants none of its own. |
+| Sproto Racer | Its `vendor/hub-sdk/VENDOR.md`. The game vendors 0.13.0 today; it needs 0.11.0 or later for its own game id. It uses the session, the cloud save and feedback. `init` reads the account's existing Relics. It grants none of its own. |
 
 In-game feedback (`docs/feedback.md`) lives in the SDK from 0.7.0. Each game calls `installFeedback` with its own pause, context and theme adapter; the window, the screenshot and the transport come from the vendored copy.
 
@@ -162,7 +164,7 @@ Portal pages are resolved in `apps/hub/src/games.ts`. The rings and cabinet choi
 - **`sproto_arena.ts` is Sproto Duel.** `server/modules/src/games/sproto_arena.ts` (match `sproto_arena`, game id `sproto`) is Sproto Duel's online duel.
 - **Sproto Fighter's in-game title is "Sproto Arena".** Its `AGENTS.md` says so; it is not the `sproto_arena` match.
 - **Sproto Duel's game id is `sproto`.** Its slug and repo are `sproto-duel`, but `sproto-duel` is never a game id.
-- **SDK globals differ by one letter.** The hub's IIFE (Coop) sets `HubSDK`. Arcade's own build sets `HubSdk`. `installHubSdk()` sets `window.hubSdk` for HPOS10I's JavaScriptBridge.
+- **SDK globals differ by case.** The hub's IIFE, `vendor/hub-sdk/dist/hub-sdk.iife.js` in every game (Arcade and Coop load it), sets `HubSDK`. `installHubSdk()` sets `window.hubSdk` for HPOS10I's JavaScriptBridge.
 - **Arcade's hub mode lives in `legacy.html`.** It holds the hub link and story mode. `index.html` is the Machine Trials prototype, and it redirects any `#t=` ticket to `legacy.html`.
 - **The Coop repo name ends in a dot; the game id does not.** The repo is `Sproto-Coop-Battle.` and the game id is `sproto-coop-battle`.
 - **Labels that look like contract numbers but are not:**
