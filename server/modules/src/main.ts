@@ -1,12 +1,8 @@
+// Hub codes become JSON answers, deliberate refusals keep their status, and anything else is logged
+// here and answered as INTERNAL without the original error's text or stack (SRV-017). Nakama still
+// attaches the stack of the guard's own throw; see HubRpc.refusal.
 function guard(fn: nkruntime.RpcFunction, ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
-  try {
-    return fn(ctx, logger, nk, payload);
-  } catch (e) {
-    var mapped = HubRpc.mapError(e);
-    if (mapped) return HubRpc.fail(mapped, mapped);
-    logger.error("rpc failure " + String(e));
-    throw e;
-  }
+  return HubRpc.guard(fn, ctx, logger, nk, payload);
 }
 
 // Client storage APIs write nothing. Saves, progress, pets and loadouts all go through RPCs, and

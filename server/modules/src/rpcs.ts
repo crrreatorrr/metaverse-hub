@@ -56,26 +56,92 @@ namespace HubRpc {
     for (var i = 0; i < codes.length; i++) {
       if (message.indexOf(codes[i]) >= 0) return codes[i];
     }
+    // The whole code only: room_not_found and match_not_found are answers of their own.
+    if (/(^|[^a-z0-9_])not_found($|[^a-z0-9_])/.test(message)) return "not_found";
     return null;
+  }
+
+  export interface Refusal {
+    message: string;
+    code: number;
+  }
+
+  // String(refusal) is its code, as String(new Error(code)) holds the code. Server code and tests
+  // that read String(e) would otherwise get "[object Object]".
+  var REFUSAL = {
+    toString: function (this: Refusal): string {
+      return this.message;
+    },
+  };
+
+  /**
+   * An RPC error in the { message, code } shape. Nakama's JavaScript runtime answers it with that
+   * message and that gRPC status (so a refusal can be a 4xx), not HTTP 500 with the JS error text.
+   * It still attaches the stack of the throw site (the `throw` line in index.js) as
+   * `error.stackTrace`, as it does for any thrown value. Answering with no stack at all needs the RPC
+   * to return a JSON error body instead of throwing (SRV-017 follow-up).
+   */
+  export function refusal(message: string, code: number): Refusal {
+    var e = Object.create(REFUSAL) as Refusal;
+    e.message = message;
+    e.code = code;
+    return e;
+  }
+
+  /** A deliberate refusal: a plain object with a string message and a numeric code, not a JS Error. */
+  export function isRefusal(e: unknown): e is Refusal {
+    if (!e || typeof e !== "object" || Object.prototype.toString.call(e) !== "[object Object]") return false;
+    var shaped = e as { message?: unknown; code?: unknown };
+    return typeof shaped.message === "string" && typeof shaped.code === "number";
+  }
+
+  /**
+   * The answer for an error an RPC threw. A deliberate { message, code } refusal leaves as it is, and
+   * a hub code is a JSON answer. Anything else is logged in full here and leaves as INTERNAL (HTTP 500,
+   * which clients still retry) without the original error's text or stack. Nakama still attaches the
+   * stack of internal()'s own throw (see refusal()).
+   */
+  export function answerError(logger: nkruntime.Logger, e: unknown): string {
+    if (isRefusal(e)) throw e;
+    var mapped = mapError(e);
+    if (mapped) return fail(mapped, mapped);
+    return internal(logger, e);
+  }
+
+  /** Logs an unexpected error in full, with its stack, and throws INTERNAL without its text in its place. */
+  export function internal(logger: nkruntime.Logger, e: unknown): never {
+    var stack = e && typeof e === "object" && "stack" in e ? String((e as { stack: unknown }).stack) : "";
+    logger.error("rpc failure " + String(e) + (stack ? "\n" + stack : ""));
+    throw refusal("internal", 13);
+  }
+
+  export function guard(fn: nkruntime.RpcFunction, ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+    try {
+      return fn(ctx, logger, nk, payload);
+    } catch (e) {
+      return answerError(logger, e);
+    }
   }
 
   export function wrap(fn: nkruntime.RpcFunction): nkruntime.RpcFunction {
     return function (ctx, logger, nk, payload) {
-      try {
-        return fn(ctx, logger, nk, payload);
-      } catch (e) {
-        var mapped = mapError(e);
-        if (mapped) return fail(mapped, mapped);
-        logger.error("rpc failure " + String(e));
-        throw e;
-      }
+      return guard(fn, ctx, logger, nk, payload);
     };
+  }
+
+  /** JSON.parse for a request body. A body that is not JSON is bad_json, not a SyntaxError with the parser's text. */
+  export function parseJson(payload: string): unknown {
+    try {
+      return JSON.parse(payload) as unknown;
+    } catch (_e) {
+      throw new Error("bad_json");
+    }
   }
 
   function parse(payload: string, maxLength?: number): { [key: string]: unknown } {
     if (!payload) return {};
     if (payload.length > (maxLength || 8192)) throw new Error("bad_json");
-    var data = JSON.parse(payload) as unknown;
+    var data = parseJson(payload);
     if (!data || typeof data !== "object" || Object.prototype.toString.call(data) === "[object Array]") {
       throw new Error("bad_json");
     }

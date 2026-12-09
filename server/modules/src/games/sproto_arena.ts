@@ -908,6 +908,10 @@ function sprotoArenaTerminate(ctx: nkruntime.Context, logger: nkruntime.Logger, 
 function sprotoArenaSignal(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, d: nkruntime.MatchDispatcher, tick: number, state: SprotoArena.State, data: string) {
   return SprotoArena.handler.matchSignal(ctx, logger, nk, d, tick, state, data);
 }
+// room_create and room_join throw a JS Error with the code as its message, outside the hub's guard.
+// SRV-017 leaves them like that on purpose. The Duel client reads that code from the socket RPC's
+// rejection (`err.code ?? err.message` in sproto-duel's OnlineSession.ts), so changing what these
+// throw is a client change. It belongs in its own PR, together with sproto-duel.
 function rpcSprotoRoomCreate(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
   return SprotoArena.rpcRoomCreate(ctx, logger, nk, payload);
 }
