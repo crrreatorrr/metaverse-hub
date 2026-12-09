@@ -321,6 +321,8 @@ export interface LoadOptions {
    * from Go, where assigning a value into it stores a copy of that value. Implies jsonState.
    */
   gojaState?: boolean;
+  /** Rewrites the built index.js before it runs, e.g. to load a reference build with a change undone. */
+  transform?: (source: string) => string;
 }
 
 /**
@@ -345,7 +347,8 @@ export function gojaView<T>(value: T): T {
 
 export function loadModule(opts: LoadOptions = {}): LoadedModule {
   const file = buildModule();
-  const source = readFileSync(file, 'utf8');
+  const raw = readFileSync(file, 'utf8');
+  const source = opts.transform ? opts.transform(raw) : raw;
   const context = vm.createContext({});
   const clock = typeof opts.clock === 'number' ? { now: opts.clock } : null;
   if (clock) {
