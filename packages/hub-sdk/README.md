@@ -2,6 +2,8 @@
 
 Client for a game page that was opened from the hub. The hub puts a one-time ticket in the URL fragment (`#t=`). `redeemTicket` strips that fragment immediately and exchanges it for a Nakama session using the server key only. Later calls use that session. With no ticket and no saved session, every method no-ops, so the game still runs on its own.
 
+Version 0.14.0 drops the `sproto-shooter` game id and `HubEvent.ShooterWaveClear` (`shooter.wave_clear`). Sproto Shooter has left the hub: the server no longer opens a session for it, so no game can grant the Dragon Scale. `dragon_scale` stays in `RELIC_IDS`, so accounts that own it still read it in `relics`. A game that names neither the id nor the event re-vendors with no code change.
+
 Version 0.13.0 stops silent save and award loss. It is backward compatible: new fields and options are optional, and a game that re-vendors without changing code keeps working. It needs this hub release's server for compare-and-set; against an older server every save behaves as in 0.12.0. Re-vendor every game.
 - **Session refresh for game RPCs.** Every game RPC (`writeSave`, `loadSave`, `submitScore`, `getLeaderboard`, `earnTickets`, `reportEvent`, `exchange`, `spendTickets`, `sellItem`, `getTicketBalance`, `feedbackAccess`, `submitFeedback`, and the outbox drain) refreshes the access token first when it expires within 5 minutes, and on a 401 refreshes once and retries once. A timer also refreshes it 10 minutes before expiry, so a page-exit keepalive save never carries a dead token. All paths share the one in-flight refresh. When the refresh is refused after the token has expired, the session has ended: the call rejects with `session_closed`, `getSession()` turns null, and later `loadSave` / `writeSave` reject with `session_closed` instead of resolving as a standalone no-op. Games show "This visit ended; re-enter from the hub to keep saving". Before, a session silently stopped saving and paying after its 2 h token.
 - **Save compare-and-set.** `loadSave()` and `writeSave()` answers carry `version` (the stored save's version; absent when there is no save or on an older server). `writeSave(data, { ifVersion })` asks the server to refuse the write with `save_conflict` when the save changed since that version was read (`''`: when there was no save). The error's `details` hold the server's current `data`, `updatedAt` and `version`; `conflictSave(error)` reads them as a `SaveResult`. Without `ifVersion` the body and behaviour are as in 0.12.0.
@@ -229,9 +231,9 @@ getTicketBalance(): Promise<{ balance: number; sessionCapLeft: number; dailyCapL
 exit(reason?: string): void
 ```
 
-Game ids: `hpos10i`, `nobu`, `peoples-bitcoin`, `sproto`, `sproto-fighter`, `sproto-arcade`, `sproto-shooter`, `sproto-coop-battle`, `sproto-open-world`, `sproto-racer`.
+Game ids: `hpos10i`, `nobu`, `peoples-bitcoin`, `sproto`, `sproto-fighter`, `sproto-arcade`, `sproto-coop-battle`, `sproto-open-world`, `sproto-racer`.
 
-`sproto-shooter` grants only the Dragon Scale and `sproto-coop-battle` only the Marina Anchor from `reportEvent` (table below). `shooter.boss_clear` and `coop.boss_clear` are server-only: the server refuses them from a client with `server_reason`. Coop Battle's id has no trailing dot; that dot belongs only to the GitHub repo name. Vendoring copies `dist/hub-sdk.iife.js` and writes each source sha256 into `VENDOR.md`. The pin file `SOURCE.pin.json` is the checksum to compare after a re-sync. Games that already vendor an older SDK keep working until they re-sync; they do not have to change to accept this version.
+`sproto-coop-battle` grants only the Marina Anchor from `reportEvent` (table below). `coop.boss_clear` is server-only: the server refuses it from a client with `server_reason`. Coop Battle's id has no trailing dot; that dot belongs only to the GitHub repo name. Vendoring copies `dist/hub-sdk.iife.js` and writes each source sha256 into `VENDOR.md`. The pin file `SOURCE.pin.json` is the checksum to compare after a re-sync. Games that already vendor an older SDK keep working until they re-sync; they do not have to change to accept this version.
 
 | Event | Grants |
 | --- | --- |
@@ -244,7 +246,6 @@ Game ids: `hpos10i`, `nobu`, `peoples-bitcoin`, `sproto`, `sproto-fighter`, `spr
 | `fighter.story_level_complete` with world `1` (Halloween 2008 story victory) | `tidebreaker_belt` |
 | `arcade.boss_defeated` with boss `bront` | `breakwater_coin` |
 | `coop.stage_clear` with stage `1` (Sproto Coop Battle) | `marina_anchor` |
-| `shooter.wave_clear` with wave `1` (Sproto Shooter, Wave Mode) | `dragon_scale` |
 
 God-mode flags inside `data` do not block a grant. The hub lights Tinubu's Crown from the server profile when the player returns.
 

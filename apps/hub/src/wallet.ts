@@ -6,8 +6,14 @@ import { TICKETS_PER_VERSE, VERSE_DAILY_CAP, type GameId } from '@metaverse/hub-
  * decides every amount; this only works out what to offer and keeps retry keys.
  */
 
-/** The eight games with a Ticket wallet, in menu order. Matches `HubRpc.WALLET_GAMES` on the server. Sproto Open World and Sproto Racer earn no Tickets and have no row. */
-export const WALLET_GAMES: readonly { id: GameId; label: string }[] = [
+/**
+ * A wallet's game. Sproto Shooter is no longer a game, but its Ticket wallet stays so those Tickets can
+ * still become Verse and pay for pets.
+ */
+export type WalletGameId = GameId | 'sproto-shooter';
+
+/** The eight Ticket wallets, in menu order. Matches `HubRpc.WALLET_GAMES` on the server. Sproto Open World and Sproto Racer earn no Tickets and have no row. */
+export const WALLET_GAMES: readonly { id: WalletGameId; label: string }[] = [
   { id: 'hpos10i', label: 'HPOS10I' },
   { id: 'nobu', label: 'NOBU: Saviour Dog' },
   { id: 'peoples-bitcoin', label: "The People's Bitcoin" },
@@ -19,7 +25,7 @@ export const WALLET_GAMES: readonly { id: GameId; label: string }[] = [
 ];
 
 export interface WalletRow {
-  game: GameId;
+  game: WalletGameId;
   label: string;
   /** Tickets held in this game's wallet. */
   balance: number;
@@ -99,7 +105,7 @@ export interface ExchangeAnswer {
 }
 
 /** Apply a finished exchange to the shown state. */
-export function applyExchange(state: WalletState, game: GameId, answer: ExchangeAnswer): WalletState {
+export function applyExchange(state: WalletState, game: WalletGameId, answer: ExchangeAnswer): WalletState {
   return {
     exchangeEnabled: state.exchangeEnabled,
     verse: whole(answer.verse, state.verse),
@@ -126,11 +132,11 @@ export function exchangeErrorText(code: string): string {
  * refusal), so a retry after a dropped connection replays the same request instead of exchanging twice.
  */
 export function createExchangeKeys(newKey: () => string): {
-  keyFor(game: GameId, tickets: number): string;
-  settle(game: GameId, tickets: number): void;
+  keyFor(game: WalletGameId, tickets: number): string;
+  settle(game: WalletGameId, tickets: number): void;
 } {
   const pending = new Map<string, string>();
-  const slot = (game: GameId, tickets: number) => `${game}:${tickets}`;
+  const slot = (game: WalletGameId, tickets: number) => `${game}:${tickets}`;
   return {
     keyFor(game, tickets) {
       const at = slot(game, tickets);
@@ -167,8 +173,8 @@ export function serverAnswered(error: unknown): boolean {
  * replayed the old stored answer instead of exchanging.
  */
 export function settleWhenAnswered<T>(
-  keys: { settle(game: GameId, tickets: number): void },
-  game: GameId,
+  keys: { settle(game: WalletGameId, tickets: number): void },
+  game: WalletGameId,
   tickets: number,
   request: Promise<T>,
 ): Promise<T> {

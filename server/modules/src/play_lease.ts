@@ -15,7 +15,7 @@ namespace HubLease {
   export var SESSION_SUPERSEDED_SUBJECT = "session_superseded";
 
   var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  var GAMES: { [id: string]: boolean } = { hpos10i: true, nobu: true, "peoples-bitcoin": true, sproto: true, "sproto-fighter": true, "sproto-arcade": true, "sproto-shooter": true, "sproto-coop-battle": true, "sproto-open-world": true, "sproto-racer": true, vcoin: true };
+  var GAMES: { [id: string]: boolean } = { hpos10i: true, nobu: true, "peoples-bitcoin": true, sproto: true, "sproto-fighter": true, "sproto-arcade": true, "sproto-coop-battle": true, "sproto-open-world": true, "sproto-racer": true, vcoin: true };
 
   export interface LeaseError {
     error: "session_superseded" | "unauthorized";

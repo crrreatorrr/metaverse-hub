@@ -6,7 +6,7 @@ import { STORE_DONE, STORE_OPEN_LINE, createSprotelStore } from '../../v2/sprote
 import { talkContext } from '../../v2/sprotel-lines';
 import { createLiveLeaderboardProvider, verseTotals, type VerseRow } from '../../leaderboards';
 import { parseRealmArrival, parseReturnGame } from '../../travel';
-import { ARCADE_GAMES, PORTALS, STATUE_PORTALS } from './config';
+import { ARCADE_GAMES, PORTALS } from './config';
 import { ARCADE_PROMPT } from './arcade-layout';
 import type { EngineOptions } from '../../core/engine';
 import type { RealmContent, FrameState, RealmContext } from '../../core/realm';
@@ -175,7 +175,7 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
   ];
   buildFloor(outdoor);
   const pedestal = buildPedestal(outdoor);
-  for (const portal of [...PORTALS, ...STATUE_PORTALS]) outdoor.add(buildPlazaEntrance(portal));
+  for (const portal of PORTALS) outdoor.add(buildPlazaEntrance(portal));
 
   const [statue, benches, palms, billboard] = await Promise.all([
     part('S1-statue', { h: 30, yaw: -Math.PI / 2, glow: 0, level: 'lod1' }),
@@ -954,7 +954,7 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     render,
     cameraFloor: () => inside ? -Infinity : 0.45,
     groundHeight: () => inside ? -300 : 0,
-    portals: [...PORTALS, ...STATUE_PORTALS],
+    portals: PORTALS,
     portalsEnabled: () => !inside,
     waypoints,
     atLauncher: () => zone === 'arcade',

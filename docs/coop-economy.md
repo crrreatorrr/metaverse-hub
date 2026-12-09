@@ -2,7 +2,7 @@
 
 Banked Coop clears pay **20 Tickets** once per account, per canonical boss, per UTC day. The match settles that inside Postgres. A client `tickets.earn`, `session.event`, or `score.submit` cannot name the payout, and there is no positive `event_rule` for `sproto-coop-battle`.
 
-The inherited caps are unchanged: **200 Tickets per game session** and **1,000 Tickets per account per game per UTC day**. Those caps are not global across games. Duel, Fighter, and Shooter keep their own rules. V Coin gates are unchanged.
+The inherited caps are unchanged: **200 Tickets per game session** and **1,000 Tickets per account per game per UTC day**. Those caps are not global across games. Duel and Fighter keep their own rules. V Coin gates are unchanged.
 
 A full sweep is 12 bosses × 20 = **240 Tickets**. The session cap stops that sweep at **200** (ten awards). The 11th and 12th clears in that session pay 0. Opening another session does not reset a boss that was already credited today, and it is not a way around the cap. A boss the first session never credited can still pay later the same day, under that new session's 200 cap and the same 1,000 daily cap. The daily boss bucket resets at **00:00 UTC**, which is **7:00 PM in Lima (UTC−5)**.
 

@@ -27,7 +27,7 @@ export const RELIC_GEMS: readonly {
   { id: 'breakwater_coin', gem: 'gem_coin', socket: 'socket_orbit', color: '#3ec6ff', radius: 0.66, height: 0.3, speed: 0.6, phase: 5.6 },
   // Marina Anchor (Sproto Coop Battle): the widest, slowest loop, low like a hanging anchor.
   { id: 'marina_anchor', gem: 'gem_anchor', socket: 'socket_orbit', color: '#2ee6c8', radius: 0.98, height: -0.3, speed: 0.5, phase: 0.8 },
-  // Dragon Scale (Sproto Shooter): a quick, tight loop just above the head.
+  // Dragon Scale: a quick, tight loop just above the head.
   { id: 'dragon_scale', gem: 'gem_scale', socket: 'socket_orbit', color: '#ff5a2a', radius: 0.52, height: 0.64, speed: 1.4, phase: 3.9 },
 ];
 

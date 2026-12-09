@@ -1,7 +1,6 @@
 -- Duel escrow conservation. A wager never mints: a hold is two stakes that sum
 -- to minus twice the stake, a settle is one payout of twice the stake, a refund
 -- is two refunds that sum to twice the stake, and every row nets to zero.
--- Shooter rows are not part of this check.
 
 DO $$
 DECLARE

@@ -75,7 +75,7 @@ Errors are `{ error, message }`: `wrong_scope`, `version_mismatch`, `sim_version
 | Players in a room | 6 | Twelve karts cost three times as much and had single ticks over the 16.7 ms budget in the game's own goja measurement. Raise `MAX_HUMANS` and `SEATS` after measuring twelve on the production host. |
 | Rooms on the node | 12 | Each room is a VM stepping 60 times a second. A room holds one of twelve storage slots, claimed before it is created and written only if nobody else has it, so requests at the same moment cannot go over. `busy` beyond that, for a new room and for a new quick-race ticket. A slot whose room died without closing is reused once it is ten seconds old. |
 | A quick-race group | 2 to 6 | A ticket asking for more is cut to six when it is added. |
-| Rooms one account creates | 5 a minute | A count in the node cache, as for Shooter. Requests at the same instant can slip past it; the node limit above is the hard one. |
+| Rooms one account creates | 5 a minute | A count in the node cache. Requests at the same instant can slip past it; the node limit above is the hard one. |
 | Code lookups by one account | 8 in 10 s | So codes cannot be guessed in bulk. The same kind of count. |
 | Messages | the host's own budgets | 72 inputs a second with a burst of 240, 5 control messages a second with a burst of 10. Over that, input is dropped and counted. |
 

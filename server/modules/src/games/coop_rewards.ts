@@ -19,7 +19,8 @@ namespace CoopRewards {
   // eligibility rows. It must equal CoopProto.FINGERPRINT (the vendored sim's contentSha256), and
   // tests/games/coop_rewards.test.ts fails when it does not. The SQL function holds it as a
   // literal, updated in a new migration every time the vendored content fingerprint changes.
-  export var FINGERPRINT = "3699a75333ca158af854c9b68ab2ed8817823958833a24642ff3440a05fe08b5";
+  export var FINGERPRINT = "215e37dfc3dde16f03aecea79e3180a340b057d10c1e8ac5dd5fa1e2bb7ea98f";
+  export var FINGERPRINT_0086 = "3699a75333ca158af854c9b68ab2ed8817823958833a24642ff3440a05fe08b5";
   export var FINGERPRINT_0075 = "3fddedd1b65c0e2d71600e54822e0db5c66b45ac765535b7d0e88c2cf262e97b";
   /** The literal 0041 wrote. Rows settled before 0063 keep it; nothing is rewritten. */
   export var FINGERPRINT_0041 = "f8705ec4b68e5643e7ce7e3f0014308e9546ddf43d55a506f4805e4091b07f1e";
@@ -585,6 +586,35 @@ HubSchema.register({
       src := replace(src, 'DECLARE' || chr(10), 'DECLARE' || chr(10) || replay_guard);
       IF position(replay_guard in src) = 0 THEN
         RAISE EXCEPTION 'coop_roster_fingerprint_replay_guard_missing';
+      END IF;
+      EXECUTE src;
+    END;
+    $fp$`,
+  ],
+});
+
+// Coop #58 and #59 complete the roster (every single and paired Sproto). New banked clears use the
+// new content fingerprint; existing receipts keep their recorded label.
+HubSchema.register({
+  id: "0088_coop_full_roster_fingerprint",
+  statements: [
+    `DO $fp$
+    DECLARE
+      src text;
+      previous_label constant text := quote_literal('3699a75333ca158af854c9b68ab2ed8817823958833a24642ff3440a05fe08b5');
+      current_label constant text := quote_literal('215e37dfc3dde16f03aecea79e3180a340b057d10c1e8ac5dd5fa1e2bb7ea98f');
+      replay_guard constant text := '  -- Historic Coop fingerprint 0086: ' || previous_label || chr(10);
+    BEGIN
+      src := pg_get_functiondef('game.settle_coop_clear(uuid,uuid,text,text,text,date,bigint,bigint,smallint,text,integer,integer,text,text,text)'::regprocedure);
+      src := replace(src, replay_guard, '');
+      src := replace(src, previous_label, current_label);
+      IF position(previous_label in src) > 0 OR position(current_label in src) = 0 THEN
+        RAISE EXCEPTION 'coop_full_roster_fingerprint_not_replaced';
+      END IF;
+      -- 0086 checks for its fingerprint on replay.
+      src := replace(src, 'DECLARE' || chr(10), 'DECLARE' || chr(10) || replay_guard);
+      IF position(replay_guard in src) = 0 THEN
+        RAISE EXCEPTION 'coop_full_roster_fingerprint_replay_guard_missing';
       END IF;
       EXECUTE src;
     END;

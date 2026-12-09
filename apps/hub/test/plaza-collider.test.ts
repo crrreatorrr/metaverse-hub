@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { BUILDING_SOLIDS, buildingBoxes, buildingDrums, buildingPoint, entrancePostBoxes, ENTRANCE_POST, ENTRANCE_POST_OFFSET, type BuildingKey } from '../src/realms/plaza/building-colliders';
 import { PLAZA_BENCHES, PLAZA_PALMS } from '../src/realms/plaza/prop-layout';
-import { PORTALS, PORTAL_DISTANCE, PORTAL_TRIGGER_RADIUS, STATUE_PORTALS } from '../src/realms/plaza/config';
+import { PORTALS, PORTAL_DISTANCE, PORTAL_TRIGGER_RADIUS } from '../src/realms/plaza/config';
 import { plazaSpawn, spawnFor, spawnForArrival } from '../src/realms/plaza/layout';
 import { buildPlazaCollider } from '../src/realms/plaza/plaza-collider';
 import { CAPSULE_RADIUS, STAND_Y, createPlayerController, type PlayerController } from '../src/physics';
@@ -15,7 +15,7 @@ import { SPAWN_SPOTS, SPAWN_SPREAD_MAX, spawnSpread } from '../src/core/spawn-sp
 const collider = buildPlazaCollider();
 const speeds = { walk: MOVEMENT.walk, sprint: MOVEMENT.sprint };
 const boxes = buildingBoxes();
-const posts = entrancePostBoxes([...PORTALS, ...STATUE_PORTALS]);
+const posts = entrancePostBoxes(PORTALS);
 const drums = buildingDrums();
 
 /** How far (x, z) is inside a box's footprint: positive inside, negative outside. */
@@ -63,7 +63,7 @@ function walkTo(p: PlayerController, tx: number, tz: number, tol: number, second
 
 // The solids stand where the models do: nothing covers a ring, a spawn or the Bar's door.
 {
-  for (const portal of [...PORTALS, ...STATUE_PORTALS]) {
+  for (const portal of PORTALS) {
     const at = portalPosition(portal.angle, portal.distance);
     for (let a = 0; a < 16; a += 1) {
       const x = at.x + Math.sin((a / 16) * Math.PI * 2) * (PORTAL_TRIGGER_RADIUS + CAPSULE_RADIUS);
@@ -72,7 +72,7 @@ function walkTo(p: PlayerController, tx: number, tz: number, tol: number, second
     }
   }
   assert.ok(ENTRANCE_POST_OFFSET - ENTRANCE_POST.sx / 2 - CAPSULE_RADIUS >= PORTAL_TRIGGER_RADIUS, 'the whole trigger fits between the posts');
-  assert.equal(posts.length, (PORTALS.length + STATUE_PORTALS.length) * 2);
+  assert.equal(posts.length, PORTALS.length * 2);
   for (const key of Object.keys(BUILDING_SOLIDS) as BuildingKey[]) {
     const centre = buildingPoint(key, 0, 0);
     assert.ok(Math.abs(Math.hypot(centre.x, centre.z) - BUILDING_SOLIDS[key].radius) < 1e-6);
@@ -105,7 +105,7 @@ function walkTo(p: PlayerController, tx: number, tz: number, tol: number, second
       const x = spawn.x + offset.x;
       const z = spawn.z + offset.z;
       assert.equal(insideSolid(x, z), null, `${game ?? 'first'} spawn spot is inside a solid`);
-      assert.equal(portalContaining([...PORTALS, ...STATUE_PORTALS], x, z), null, `${game ?? 'first'} spawn spot is inside a ring`);
+      assert.equal(portalContaining(PORTALS, x, z), null, `${game ?? 'first'} spawn spot is inside a ring`);
       assert.ok(Math.hypot(x, z) > 25 + CAPSULE_RADIUS, 'spawn spot is on the pedestal');
       const p = walker(x, z);
       for (let i = 0; i < 30; i += 1) p.step(1 / 60, { forward: 0, strafe: 0, sprint: false, jump: false, yaw: 0 }, speeds);
@@ -142,14 +142,6 @@ for (const dt of [1 / 30, 1 / 60]) {
     assert.ok(left < 0.5, `${portal.id}: stopped ${left.toFixed(2)} m short of its ring`);
     assert.equal(portalContaining(PORTALS, p.position.x, p.position.z)?.id, portal.id);
   }
-  // The second Shooter entrance behind the statue, from the first spawn, around the pedestal.
-  const start = spawnFor(null);
-  const p = walker(start.x, start.z);
-  const ring = portalPosition(STATUE_PORTALS[0]!.angle, STATUE_PORTALS[0]!.distance);
-  walkTo(p, 40, 0, 2);
-  walkTo(p, 25, ring.z - 12, 2);
-  walkTo(p, ring.x, ring.z - 9, 1);
-  assert.ok(walkTo(p, ring.x, ring.z, 0.5) < 0.5, 'the statue entrance is reachable');
 }
 
 // A post stops a walker; so does a building; the walker slides off and is not held.
@@ -179,14 +171,14 @@ for (const dt of [1 / 30, 1 / 60]) {
   }
 }
 
-// The Bar's street door: from the Range ring's spawn, through the fence gap, to the door trigger.
+// The Bar's street door: from the Open World ring's spawn, through the fence gap, to the door trigger.
 {
   const door = buildingPoint('club', -17, 22);
   const gap = buildingPoint('club', -1.15, 38);
   const outside = buildingPoint('club', -1.15, 46);
   const inside = buildingPoint('club', -1.15, 32);
   for (const dt of [1 / 30, 1 / 60]) {
-    const spawn = spawnFor('sproto-shooter');
+    const spawn = spawnFor('sproto-open-world');
     const p = walker(spawn.x, spawn.z, spawn.yaw);
     assert.ok(walkTo(p, outside.x, outside.z, 1, 20, dt) < 1, 'reached the fence gap');
     assert.ok(walkTo(p, inside.x, inside.z, 1, 10, dt) < 1, `the fence gap is open (stopped ${Math.hypot(p.position.x - gap.x, p.position.z - gap.z).toFixed(2)} m from it)`);

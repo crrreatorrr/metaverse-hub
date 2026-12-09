@@ -260,8 +260,7 @@ function beforeLinkDevice(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: 
 
 function rtBeforeMatchmakerRemove(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, envelope: nkruntime.Envelope): nkruntime.Envelope {
   var after = rtBeforeSprotoMatchmakerRemove(ctx, logger, nk, envelope);
-  after = rtBeforeCoopMatchmakerRemove(ctx, logger, nk, after);
-  return rtBeforeShooterMatchmakerRemove(ctx, logger, nk, after);
+  return rtBeforeCoopMatchmakerRemove(ctx, logger, nk, after);
 }
 
 function InitModule(
@@ -272,9 +271,8 @@ function InitModule(
 ): void {
   CoopMatch.attach();
   HubSchema.apply(nk, logger);
-  // Single Nakama node: no duel or Shooter match survives a restart, so every held wager is refunded now.
+  // Single Nakama node: no duel match survives a restart, so every held wager is refunded now.
   SprotoDuel.expireAllHeldAtBoot(nk, logger);
-  bootShooterWagers(nk, logger);
   // Same reason: no People's Bitcoin world survives a restart, so its pb_online rows are released.
   PbWorld.sweepOnlineAtBoot(nk, logger);
   initializer.registerRpc("healthcheck", rpcHealthcheck);
@@ -388,31 +386,6 @@ function InitModule(
   initializer.registerRpc("coop.golden", rpcCoopGolden);
   // <<< game: sproto-coop-battle
   // ----
-  // >>> game: sproto-shooter registrations
-  initializer.registerRpc("shooter.run.issue", rpcShooterRunIssue);
-  initializer.registerRpc("shooter.run.submit", rpcShooterRunSubmit);
-  initializer.registerRpc("shooter.internal.pending", rpcShooterInternalPending);
-  initializer.registerRpc("shooter.internal.repair", rpcShooterInternalRepair);
-  initializer.registerRpc("shooter.internal.ops", rpcShooterInternalOps);
-  initializer.registerRpc("shooter.internal.maintenance", rpcShooterInternalMaintenance);
-  initializer.registerRpc("shooter.internal.receipt", rpcShooterInternalReceipt);
-  initializer.registerRpc("shooter.internal.claim", rpcShooterInternalClaim);
-  initializer.registerRpc("shooter.internal.renew", rpcShooterInternalRenew);
-  initializer.registerRpc("shooter.internal.retry", rpcShooterInternalRetry);
-  initializer.registerRpc("shooter.internal.result", rpcShooterInternalResult);
-  initializer.registerRpc("shooter.run.append", rpcShooterRunAppend);
-  initializer.registerRpc("shooter.run.status", rpcShooterRunStatus);
-  initializer.registerRpc("shooter.run.finish", rpcShooterRunFinish);
-  initializer.registerMatch("sproto_shooter_free", { matchInit: sprotoShooterFreeInit, matchJoinAttempt: sprotoShooterFreeJoinAttempt, matchJoin: sprotoShooterFreeJoin, matchLeave: sprotoShooterFreeLeave, matchLoop: sprotoShooterFreeLoop, matchTerminate: sprotoShooterFreeTerminate, matchSignal: sprotoShooterFreeSignal });
-  initializer.registerRpc("shooter.version", rpcShooterVersion);
-  initializer.registerRpc("shooter.room_create", rpcShooterRoomCreate);
-  initializer.registerRpc("shooter.room_join", rpcShooterRoomJoin);
-  initializer.registerRpc("shooter.queue_cancel", rpcShooterQueueCancel);
-  initializer.registerRpc("shooter.resume", rpcShooterResume);
-  initializer.registerRpc("shooter.metrics", rpcShooterMetrics);
-  initializer.registerMatch("shooter_wager_sweep", { matchInit: shooterWagerSweepInit, matchJoinAttempt: shooterWagerSweepJoinAttempt, matchJoin: shooterWagerSweepJoin, matchLeave: shooterWagerSweepLeave, matchLoop: shooterWagerSweepLoop, matchTerminate: shooterWagerSweepTerminate, matchSignal: shooterWagerSweepSignal });
-  // <<< game: sproto-shooter
-  // ----
   // >>> game: sproto-racer registrations
   initializer.registerMatch("sproto_racer", { matchInit: sprotoRacerInit, matchJoinAttempt: sprotoRacerJoinAttempt, matchJoin: sprotoRacerJoin, matchLeave: sprotoRacerLeave, matchLoop: sprotoRacerLoop, matchTerminate: sprotoRacerTerminate, matchSignal: sprotoRacerSignal });
   initializer.registerRpc("racer.version", rpcRacerVersion);
@@ -453,8 +426,6 @@ function InitModule(
   initializer.registerBeforeLink(beforeClosed);
   initializer.registerBeforeUnlink(beforeClosed);
   // Plaza shard 1 lives for the whole process; more shards open on demand (hub.join).
-  // The Shooter escrow sweep lives with it: stale holds refund without a new queue.
-  nk.matchCreate("shooter_wager_sweep", {});
   nk.matchCreate("hub", { shard: "1" });
   logger.info("metaverse hub runtime ready");
 }

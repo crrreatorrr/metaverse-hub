@@ -44,7 +44,7 @@ const BOSSES = [
 ];
 const HASH = 'ab'.repeat(32);
 // The label game.settle_coop_clear accepts since 0063_coop_settle_fingerprint (the vendored sim's contentSha256).
-const FP = '3699a75333ca158af854c9b68ab2ed8817823958833a24642ff3440a05fe08b5';
+const FP = '215e37dfc3dde16f03aecea79e3180a340b057d10c1e8ac5dd5fa1e2bb7ea98f';
 const FP_0041 = 'f8705ec4b68e5643e7ce7e3f0014308e9546ddf43d55a506f4805e4091b07f1e';
 
 interface Receipt {
@@ -187,8 +187,6 @@ export async function runCoopRewards(test: TestFn): Promise<void> {
     assert.equal(event.body.tickets, undefined);
     const score = await call('score.submit', { boardId: 'coop_stage_clear_ms_v1', value: 10, meta: { boss: BOSSES[0] } }, session.gameToken);
     assert.equal(score.body.error, 'bad_board');
-    const shooter = await call('tickets.earn', { amount: 20, reason: 'srv_shooter_boss_clear', key: 'shooter-still-blocked' }, session.gameToken);
-    assert.equal(shooter.body.error, 'server_reason');
     const duel = await openGame(session.hub.token, 'sproto');
     const duelPay = await call('session.event', { eventId: 'sproto.boss_defeated', key: 'duel-still-pays', data: { boss: 'sahil' } }, duel.gameToken);
     assert.equal(Number(duelPay.body.tickets), PAY, JSON.stringify(duelPay.body));

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Refuse a Nakama restart while a Shooter wager is still held or a hard match
-# is still running. This node refunds every held row on boot.
+# Refuse a Nakama restart while a hard match is still running.
 #
 #   deploy/scripts/check-nakama-drain.sh
 #   deploy/scripts/check-nakama-drain.sh --allow-open
@@ -30,30 +29,6 @@ done
 
 dir="$(deploy_dir)"
 env_file="${dir}/.env"
-compose=(docker compose --project-directory "$dir" --env-file "$env_file" -f "${dir}/compose.yml")
-
-if ! held="$("${compose[@]}" exec -T postgres psql -U postgres -d nakama -tAc \
-  "SELECT count(*) FROM game.shooter_wager WHERE status = 'held'")"; then
-  echo "could not read game.shooter_wager" >&2
-  if [ "$allow" != 1 ]; then
-    exit 1
-  fi
-  echo "override: continuing without a hold count" >&2
-  held="?"
-fi
-held="$(printf '%s' "$held" | tr -d '[:space:]')"
-case "$held" in
-  '?'|''|*[!0-9]*)
-    if [ "$held" != "?" ]; then
-      echo "bad hold count" >&2
-      if [ "$allow" != 1 ]; then
-        exit 1
-      fi
-      echo "override: continuing without a hold count" >&2
-      held="?"
-    fi
-    ;;
-esac
 
 http_key="$(read_env "$env_file" NAKAMA_HTTP_KEY)" || exit 1
 out="$(mktemp)"
@@ -71,19 +46,12 @@ if [ "$code" != 200 ] || [ -z "$hard" ]; then
   hard="?"
 fi
 
-busy=0
-if [ "$held" != "?" ] && [ "$held" != 0 ]; then
-  busy=1
-fi
 if [ "$hard" != "?" ] && [ "$hard" != 0 ]; then
-  busy=1
-fi
-if [ "$busy" = 1 ]; then
-  echo "refusing restart: shooter holds=${held} hard matches=${hard}. A boot refunds every held wager. Pass --allow-open to continue." >&2
+  echo "refusing restart: hard matches=${hard}. Pass --allow-open to continue." >&2
   if [ "$allow" != 1 ]; then
     exit 1
   fi
-  echo "override: restarting with open holds or matches" >&2
+  echo "override: restarting with open matches" >&2
 else
-  echo "drain ok (holds=${held} hard=${hard})"
+  echo "drain ok (hard=${hard})"
 fi

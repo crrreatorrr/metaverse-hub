@@ -15,21 +15,9 @@ import {
 } from './cases.ts';
 import { runAccounts } from './accounts.ts';
 import { runStoryBoss } from './story-boss.ts';
-import { runShooterRewards } from './shooter_rewards.ts';
-import { runShooterVerificationSchema } from './shooter_verification_schema.ts';
-import { runShooterVerificationIngest } from './shooter_verification_ingest.ts';
-import { runShooterVerificationInternal } from './shooter_verification_internal.ts';
-import { runShooterVerificationCommit } from './shooter_verification_commit.ts';
-import { runShooterVerificationSettlement } from './shooter_verification_settlement.ts';
-import { runShooterVerificationLifecycle } from './shooter_verification_lifecycle.ts';
-import { runShooterVerificationMetrics } from './shooter_verification_metrics.ts';
-import { runShooterVerificationRetention } from './shooter_verification_retention.ts';
-
-import { runShooterVerificationLeases } from './shooter_verification_leases.ts';
-import { runShooterMatch } from './shooter_match.ts';
 import { runCoopRewards } from './coop_rewards.ts';
 import { runWagers } from './wagers.ts';
-import { runShooterWagers } from './shooter_wagers.ts';
+import { runShooterWagerRefund } from './shooter_wager_refund.ts';
 import { runStandalone } from './standalone.ts';
 import { runGameBeaten } from './game_beaten.ts';
 import { runGated } from './gated.ts';
@@ -1737,7 +1725,7 @@ function pending(category: string, name: string, reason: string): void {
 }
 
 export function report(items: readonly Outcome[] = outcomes): number {
-  const categories = [...new Set(['idempotency', 'race', 'forged', 'wallet', 'fault', 'outbox', 'seq', 'session-cap', 'mock-clock', 'score', 'same-tab', 'redeem-fix', 'pets', 'hub-exchange', 'hold', 'migration', 'accounts', 'story-boss', 'shooter', 'shooter-verification', 'shooter-ingest', 'shooter-leases', 'shooter-internal', 'shooter-commit', 'shooter-payments', 'shooter-free', 'shooter-wager', 'coop', 'wager', 'hub-gate', 'v-coin', 'regress', 'standalone', ...items.map((item) => item.category)])];
+  const categories = [...new Set(['idempotency', 'race', 'forged', 'wallet', 'fault', 'outbox', 'seq', 'session-cap', 'mock-clock', 'score', 'same-tab', 'redeem-fix', 'pets', 'hub-exchange', 'hold', 'migration', 'accounts', 'story-boss', 'coop', 'wager', 'hub-gate', 'v-coin', 'regress', 'standalone', ...items.map((item) => item.category)])];
   console.log('\nDuplication suite');
   let failed = items.filter((item) => item.status === 'fail').length;
   for (const category of categories) {
@@ -1751,59 +1739,6 @@ export function report(items: readonly Outcome[] = outcomes): number {
   if (process.env.DUP_ONLY && !items.some((item) => item.status === 'pass')) {
     failed += 1;
     console.log('selected filter produced no pass, failing the suite');
-  }
-  if (selected('shooter-free') || selected('shooter-match')) {
-    const rows = items.filter((item) => item.category === 'shooter-free');
-    const pass = rows.filter((item) => item.status === 'pass').length;
-    if (pass === 0) {
-      failed += 1;
-      console.log('shooter-free: category produced no pass, failing the suite');
-    }
-  }
-  if (selected('shooter-verification') && !items.some((item) => item.category === 'shooter-verification' && item.status === 'pass')) {
-    failed += 1;
-    console.log('shooter-verification: category produced no pass, failing the suite');
-  }
-  if (selected('shooter-ingest') && !items.some((item) => item.category === 'shooter-ingest' && item.status === 'pass')) {
-    failed += 1;
-    console.log('shooter-ingest: category produced no pass, failing the suite');
-  }
-  if (selected('shooter-leases') && !items.some((item) => item.category === 'shooter-leases' && item.status === 'pass')) {
-    failed += 1;
-    console.log('shooter-leases: category produced no pass, failing the suite');
-  }
-  if (selected('shooter-internal') && !items.some((item) => item.category === 'shooter-internal' && item.status === 'pass')) {
-    failed += 1;
-    console.log('shooter-internal: category produced no pass, failing the suite');
-  }
-  if (selected('shooter-commit') && !items.some((item) => item.category === 'shooter-commit' && item.status === 'pass')) {
-    failed += 1;
-    console.log('shooter-commit: category produced no pass, failing the suite');
-  }
-  if (selected('shooter-payments') && !items.some((item) => item.category === 'shooter-payments' && item.status === 'pass')) {
-    failed += 1;
-    console.log('shooter-payments: category produced no pass, failing the suite');
-  }
-  if (selected('shooter-lifecycle') && !items.some((item) => item.category === 'shooter-lifecycle' && item.status === 'pass')) {
-    failed += 1;
-    console.log('shooter-lifecycle: category produced no pass, failing the suite');
-  }
-  if (selected('shooter-metrics') && !items.some((item) => item.category === 'shooter-metrics' && item.status === 'pass')) {
-    failed += 1;
-    console.log('shooter-metrics: category produced no pass, failing the suite');
-  }
-  if (selected('shooter-retention') && !items.some((item) => item.category === 'shooter-retention' && item.status === 'pass')) {
-    failed += 1;
-    console.log('shooter-retention: category produced no pass, failing the suite');
-
-  }
-  if (selected('shooter-wager')) {
-    const rows = items.filter((item) => item.category === 'shooter-wager');
-    const pass = rows.filter((item) => item.status === 'pass').length;
-    if (pass === 0) {
-      failed += 1;
-      console.log('shooter-wager: category produced no pass, failing the suite');
-    }
   }
   const notes = findingsList();
   if (notes.length) {
@@ -2051,26 +1986,14 @@ export async function main(): Promise<void> {
     if (selected('pets')) await runPets(test);
     if (selected('hub-exchange')) await runHubExchange(test);
     if (selected('hold')) await runHold(test);
-    if (selected('migration')) await runMigrations(test);
+    if (selected('migration')) {
+      await runMigrations(test);
+      await runShooterWagerRefund(test);
+    }
     if (selected('accounts')) await runAccounts(test);
     if (selected('story-boss')) await runStoryBoss(test);
-    if (selected('shooter')) await runShooterRewards(test);
-    if (selected('shooter-verification')) await runShooterVerificationSchema(test);
-    if (selected('shooter-ingest')) await runShooterVerificationIngest(test);
-    if (selected('shooter-leases')) await runShooterVerificationLeases(test);
-    if (selected('shooter-internal')) await runShooterVerificationInternal(test);
-    if (selected('shooter-commit')) await runShooterVerificationCommit(test);
-    if (selected('shooter-payments')) await runShooterVerificationSettlement(test);
-    if (selected('shooter-lifecycle')) await runShooterVerificationLifecycle(test);
-    if (selected('shooter-retention')) await runShooterVerificationRetention(test);
-    // Metrics ends with1000 retained quarantine fixtures. Run it after all
-    // other v2 fixtures, whose smaller disposable quotas must remain faithful.
-    if (selected('shooter-metrics')) await runShooterVerificationMetrics(test);
-
-    if (selected('shooter-free') || selected('shooter-match')) await runShooterMatch(test);
     if (selected('coop')) await runCoopRewards(test);
     if (selected('wager')) await runWagers(test);
-    if (selected('shooter-wager')) await runShooterWagers(test);
     if (selected('hub-gate')) await runHubGate({ test, pending });
     if (selected('standalone')) await runStandalone(test);
   } finally {

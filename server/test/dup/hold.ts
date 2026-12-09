@@ -14,7 +14,7 @@
  * rules for them and `runHold` puts the production state back in a finally block.
  * Live throughout: cones_tip, tinubu_crown, pet_presidential_sproto, pet_mecha_sproto,
  * pet_conehead_sproto, breakwater_coin, hpos10i_core (0043), marina_anchor,
- * dragon_scale, tidebreaker_belt (0061).
+ * tidebreaker_belt (0061).
  */
 import assert from 'node:assert/strict';
 import {
@@ -141,7 +141,6 @@ const LIVE: LivePair[] = [
   { game: 'sproto-arcade', eventId: 'arcade.boss_defeated', data: { boss: 'bront' }, kind: 'relic', id: 'breakwater_coin' },
   { game: 'hpos10i', eventId: 'hpos10i.level_complete', data: { zone: 'z1_retro_rush_hills', act: 1, time: 12 }, kind: 'relic', id: 'hpos10i_core' },
   { game: 'sproto-coop-battle', eventId: 'coop.stage_clear', data: { stage: 1, godMode: true }, kind: 'relic', id: 'marina_anchor' },
-  { game: 'sproto-shooter', eventId: 'shooter.wave_clear', data: { wave: 1, godMode: true }, kind: 'relic', id: 'dragon_scale' },
 ];
 
 interface PromoteBody {
@@ -540,7 +539,7 @@ async function holdMechanism(test: TestFn): Promise<void> {
     }
   });
 
-  await test('hold', 'Cone, Tinubu, presidential, mecha, conehead, Breakwater, HPOS10I Core, Anchor, Scale, and Belt stay live', async () => {
+  await test('hold', 'Cone, Tinubu, presidential, mecha, conehead, Breakwater, HPOS10I Core, Anchor, and Belt stay live', async () => {
     for (const pair of LIVE) {
       const session = await login(pair.game);
       const user = session.hub.userId;

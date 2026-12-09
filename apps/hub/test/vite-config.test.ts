@@ -57,7 +57,7 @@ assert.doesNotMatch(config, /process\.env\.VITE_NAKAMA_SERVER_KEY/, 'vite_config
 console.log('vite config server key guard ok');
 
 // Every portal slug needs a dev row, or `/play/<slug>/#t=` 404s instead of opening the fetched
-// build. Sproto Shooter and Coop Battle were missing, so their portals did nothing in dev.
+// build. A missing row left that portal doing nothing in dev.
 {
   const { GAME_URLS } = await import('../src/games');
   const block = config.match(/const PLAY_GAMES = \[([\s\S]*?)\] as const;/);

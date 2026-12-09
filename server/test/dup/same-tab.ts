@@ -16,6 +16,8 @@ import { canonicalGameId, type GameId } from '../../../packages/hub-sdk/src/type
 import {
   createHubSdk,
   createNakamaClient,
+  HUB_OUTBOX_DB,
+  HUB_OUTBOX_DB_SCOPED,
   HubSdkError,
   memoryKeyValue,
   type HubSdk,
@@ -366,40 +368,56 @@ function openPage(hash: string, session: KeyValue, client: NakamaClient, closes:
 async function resetOutbox(): Promise<void> {
   await import('fake-indexeddb/auto');
   const idb = indexedDB;
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('indexedDB deleteDatabase timed out')), 5_000);
-    const req = idb.deleteDatabase('hub-outbox');
-    const finish = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    req.onsuccess = finish;
-    req.onerror = finish;
-    req.onblocked = finish;
-  });
+  // SDK 0.13.0 queues in the scoped outbox; rows an older SDK left go to the legacy one.
+  for (const name of [HUB_OUTBOX_DB_SCOPED, HUB_OUTBOX_DB]) {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('indexedDB deleteDatabase timed out')), 5_000);
+      const req = idb.deleteDatabase(name);
+      const finish = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      req.onsuccess = finish;
+      req.onerror = finish;
+      req.onblocked = finish;
+    });
+  }
 }
 
-async function outboxHas(key: string): Promise<boolean> {
+/** Rows of one outbox database (a database that does not exist yet reads as empty). */
+async function outboxRows(name: string): Promise<{ key?: string }[]> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('hub-outbox', 1);
+    const request = indexedDB.open(name, 1);
     request.onupgradeneeded = () => {
       const created = request.result;
-      if (!created.objectStoreNames.contains('writes')) created.createObjectStore('writes', { keyPath: 'key' });
+      const keyPath = name === HUB_OUTBOX_DB ? 'key' : 'id';
+      if (!created.objectStoreNames.contains('writes')) created.createObjectStore('writes', { keyPath });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('indexedDB open failed'));
   });
   try {
-    const row = await new Promise<unknown>((resolve, reject) => {
+    return await new Promise<{ key?: string }[]>((resolve, reject) => {
       const tx = db.transaction('writes', 'readonly');
-      const request = tx.objectStore('writes').get(key);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error('indexedDB get failed'));
+      const request = tx.objectStore('writes').getAll();
+      request.onsuccess = () => resolve(request.result as { key?: string }[]);
+      request.onerror = () => reject(request.error ?? new Error('indexedDB getAll failed'));
     });
-    return row != null;
   } finally {
     db.close();
   }
+}
+
+/**
+ * A queued write with this idempotency key. SDK 0.13.0 keeps rows in `hub-outbox-scoped`, keyed by
+ * player, game and key (the key itself is the row's `key` field); `hub-outbox` holds only rows an
+ * older SDK left, which init moves over.
+ */
+async function outboxHas(key: string): Promise<boolean> {
+  for (const name of [HUB_OUTBOX_DB_SCOPED, HUB_OUTBOX_DB]) {
+    if ((await outboxRows(name)).some((row) => row.key === key)) return true;
+  }
+  return false;
 }
 
 function readCached(session: KeyValue, game: Game): { sid: string; token: string } | null {
