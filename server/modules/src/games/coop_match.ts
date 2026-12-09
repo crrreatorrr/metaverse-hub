@@ -1206,6 +1206,11 @@ namespace CoopMatch {
     var session = state.session;
     if (!session) return;
     maps(state);
+    // Steady play: an open encounter, still "play", same stage. terminalFacts would report mode
+    // "play" (so encounterCleared, gameOver and victory are 0) and stageIndex === beforeStage, so
+    // `cleared` is false, and the open encounter means none begins: settle would change nothing.
+    // terminalFacts rebuilds the whole content manifest (every fighter) on each call, twice a tick.
+    if (session.encounter && session.state.mode === "play" && session.state.stageIdx === beforeStage) return;
     var term = CoopProtocol.terminalFacts(session);
     var stageChanged = term.stageIndex !== beforeStage;
     var cleared = term.encounterCleared === 1 || term.gameOver === 1 || term.victory === 1 || term.mode === "clear" || stageChanged || (beforeMode === "play" && term.mode !== "play");
@@ -1510,11 +1515,16 @@ namespace CoopMatch {
     }
   }
 
+  /**
+   * The session with another sim state. Never copies `manifest`: createMatch puts the whole content
+   * MANIFEST (257 fighters, ~79 KB of JSON) on the session, and the copy ret() and freeze() return
+   * is what Nakama clones between callbacks. thaw() puts MANIFEST back on a session it rebuilds.
+   */
   function adopt(stored: CoopSession, sim: CoopSimState): CoopSession {
     var next = {} as CoopSession & { [key: string]: unknown };
     var source = stored as CoopSession & { [key: string]: unknown };
     for (var key in source) {
-      if (Object.prototype.hasOwnProperty.call(source, key) && key !== "state") next[key] = source[key];
+      if (Object.prototype.hasOwnProperty.call(source, key) && key !== "state" && key !== "manifest") next[key] = source[key];
     }
     next.state = sim;
     return next;
@@ -1549,6 +1559,8 @@ namespace CoopMatch {
     if (!state.cold || !state.simPacked || !state.session) return;
     // A resumed or restarted match has only the packed checkpoint. Import once.
     state.session = adopt(state.session, Sim.importState(state.simPacked));
+    // The returned copy has no manifest (see adopt); terminalFacts, beginEncounter and loadouts read it.
+    state.session.manifest = MANIFEST;
     state.cold = false;
     if (state.matchId) liveSessions[state.matchId] = state.session;
   }
