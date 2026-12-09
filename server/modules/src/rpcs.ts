@@ -75,9 +75,11 @@ namespace HubRpc {
   };
 
   /**
-   * An RPC error in the shape Nakama's JavaScript runtime answers with: it sends the thrown object's
-   * own `message` and `code` (a gRPC status) and nothing else. A thrown JS Error is answered with its
-   * text and its index.js stack instead (SRV-017).
+   * An RPC error in the { message, code } shape. Nakama's JavaScript runtime answers it with that
+   * message and that gRPC status (so a refusal can be a 4xx), not HTTP 500 with the JS error text.
+   * It still attaches the stack of the throw site (the `throw` line in index.js) as
+   * `error.stackTrace`, as it does for any thrown value. Answering with no stack at all needs the RPC
+   * to return a JSON error body instead of throwing (SRV-017 follow-up).
    */
   export function refusal(message: string, code: number): Refusal {
     var e = Object.create(REFUSAL) as Refusal;
@@ -96,7 +98,8 @@ namespace HubRpc {
   /**
    * The answer for an error an RPC threw. A deliberate { message, code } refusal leaves as it is, and
    * a hub code is a JSON answer. Anything else is logged in full here and leaves as INTERNAL (HTTP 500,
-   * which clients still retry) with no error text and no stack.
+   * which clients still retry) without the original error's text or stack. Nakama still attaches the
+   * stack of internal()'s own throw (see refusal()).
    */
   export function answerError(logger: nkruntime.Logger, e: unknown): string {
     if (isRefusal(e)) throw e;
@@ -105,7 +108,7 @@ namespace HubRpc {
     return internal(logger, e);
   }
 
-  /** Logs an unexpected error in full, with its stack, and throws INTERNAL with no detail in its place. */
+  /** Logs an unexpected error in full, with its stack, and throws INTERNAL without its text in its place. */
   export function internal(logger: nkruntime.Logger, e: unknown): never {
     var stack = e && typeof e === "object" && "stack" in e ? String((e as { stack: unknown }).stack) : "";
     logger.error("rpc failure " + String(e) + (stack ? "\n" + stack : ""));

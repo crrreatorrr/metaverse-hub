@@ -33,7 +33,9 @@ namespace SprotoDuel {
    */
   export function rpcReplay(ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, payload: string): string {
     // Off, it answers like an RPC that does not exist (NOT_FOUND), as pb.bench does. These are
-    // { message, code } refusals, so the guard passes them on with no stack (SRV-017).
+    // { message, code } refusals, so the guard passes them on with their status and without JS error
+    // text. Nakama still attaches the stack of this throw (SRV-017). The only caller is Sproto-Fighter's
+    // scripts/hub-replay-smoke.mjs, which reads only a successful answer.
     if (!ctx.env || ctx.env["SPROTO_DEV_RPCS"] !== "1") throw HubRpc.refusal("not_found", 5);
     if (!ctx.userId) throw HubRpc.refusal("unauthenticated", 16);
     var started = Date.now();

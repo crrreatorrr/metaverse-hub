@@ -1,9 +1,15 @@
 // SRV-017: the hub's guard re-threw every error it did not map, and parse() let JSON.parse's
-// SyntaxError escape, so Nakama answered HTTP 500 with the JS error text and, for a thrown Error, its
-// index.js stack. The dev replay gate and Sproto Duel's room RPCs threw JS Errors too.
+// SyntaxError escape, so Nakama answered HTTP 500 with the JS error text and the stack of the
+// original error. The dev replay gate threw JS Errors too.
 //
 // Now a bad body is bad_json; a hub code is still a JSON answer; a deliberate { message, code }
-// refusal keeps its status; anything else is logged in full and answered as INTERNAL with no detail.
+// refusal keeps its status; anything else is logged in full and answered as INTERNAL without the
+// original error's text or stack.
+//
+// Limit: Nakama attaches a stackTrace to any thrown value, a { message, code } object included, so a
+// real answer still carries the index.js lines of the throw site (the guard's own throw, or the
+// refusal's). These tests check what the module throws, not that stackTrace. Removing it needs RPCs
+// to return JSON error bodies instead of throwing (a follow-up).
 import assert from 'node:assert/strict';
 import { loadModule } from './harness';
 
@@ -16,7 +22,10 @@ const hub = { userId: USER, vars: { scope: 'hub' } };
 
 type Thrown = { message?: unknown; code?: unknown };
 
-/** What Nakama sends for a thrown value: its own message and code. Checks there is nothing else to leak. */
+/**
+ * The value an RPC threw: a { message, code } object, not a JS Error. Checks it has only those two
+ * fields and no text of the original error. Nakama adds the throw site's stackTrace on top of this.
+ */
 function thrown(fn: () => unknown): Thrown & { text: string } {
   let caught: unknown;
   try {
@@ -26,11 +35,11 @@ function thrown(fn: () => unknown): Thrown & { text: string } {
   }
   assert.ok(caught !== undefined, 'did not throw');
   assert.equal(Object.prototype.toString.call(caught), '[object Object]', 'a { message, code } object, not a JS Error');
-  assert.equal('stack' in (caught as object), false, 'no stack');
+  assert.equal('stack' in (caught as object), false, 'not an Error with the original stack');
   const own = { ...(caught as Thrown) };
   assert.deepEqual(Object.keys(own).sort(), ['code', 'message'], 'only message and code');
   const wire = JSON.stringify(own);
-  assert.doesNotMatch(wire, /index\.js|stackTrace|SyntaxError|at \w+ \(/, 'no JS detail in the answer');
+  assert.doesNotMatch(wire, /index\.js|stackTrace|SyntaxError|at \w+ \(/, 'no text of the original error');
   return { ...own, text: String(caught) };
 }
 
@@ -51,7 +60,7 @@ for (const body of ['not json', '{"eventId":']) {
   assert.equal(mod.call<{ error?: string }>('loadout.set_hub', hub, body).error, 'bad_json', `loadout.set_hub ${body}`);
 }
 
-// An unexpected failure is logged in full, with its stack, and answered as INTERNAL with no detail.
+// An unexpected failure is logged in full, with its stack, and answered as INTERNAL without its text.
 mod.nk.onSql(/SELECT 1 AS result/, () => {
   throw new Error('pq: connection refused at 10.0.0.5:5432');
 });
@@ -102,22 +111,26 @@ const replayed = mod.call<{ result?: { ok?: boolean }; sim?: string }>('sproto.d
 assert.equal(typeof replayed.result?.ok, 'boolean');
 assert.equal(typeof replayed.sim, 'string');
 
-// Sproto Duel's room RPCs: the Duel client reads the bare code from the message.
-const scope = thrown(() => mod.call('sproto.room_create', hub, { v: 'x' }));
-assert.deepEqual({ message: scope.message, code: scope.code }, { message: 'wrong_scope', code: 7 });
-assert.equal(scope.text, 'wrong_scope', 'String() is the code the Duel client reads');
-assert.deepEqual({ ...thrown(() => mod.call('sproto.room_join', hub, { code: 'ABC234' })), text: '' }, { message: 'wrong_scope', code: 7, text: '' });
-assert.deepEqual({ ...thrown(() => mod.call('sproto.room_create', duel, { v: 'x' })), text: '' }, { message: 'version_mismatch', code: 3, text: '' });
-assert.deepEqual({ ...thrown(() => mod.call('sproto.room_join', duel, { code: 'ABC234', v: 'x' })), text: '' }, { message: 'room_not_found', code: 3, text: '' });
-// A body that is not JSON reads as {} in these RPCs, as before.
-assert.deepEqual({ ...thrown(() => mod.call('sproto.room_join', duel, '{"code":')), text: '' }, { message: 'room_not_found', code: 3, text: '' });
-// Anything else is INTERNAL with no detail, and the detail is logged.
-const matchList = mod.nk.matchList;
-mod.nk.matchList = () => {
-  throw new Error('match registry unavailable on node nakama-2');
-};
-assert.deepEqual({ ...thrown(() => mod.call('sproto.room_join', duel, { code: 'ABC234', v: 'x' })), text: '' }, { message: 'internal', code: 13, text: '' });
-assert.ok(logged('match registry unavailable on node nakama-2'));
-mod.nk.matchList = matchList;
+// Sproto Duel's room RPCs are left as main has them: outside the guard, a JS Error with the code as
+// its message. The Duel client reads that code (`err.code ?? err.message`), so changing what they
+// throw is a client change for its own PR.
+function roomError(name: string, ctx: Parameters<typeof mod.call>[1], body: unknown): unknown {
+  try {
+    mod.call(name, ctx, body);
+  } catch (e) {
+    return e;
+  }
+  return assert.fail(`${name} did not throw`);
+}
+for (const [name, ctx, body, code] of [
+  ['sproto.room_create', hub, { v: 'x' }, 'wrong_scope'],
+  ['sproto.room_join', hub, { code: 'ABC234' }, 'wrong_scope'],
+  ['sproto.room_create', duel, { v: 'x' }, 'version_mismatch'],
+  ['sproto.room_join', duel, { code: 'ABC234', v: 'x' }, 'room_not_found'],
+] as const) {
+  const e = roomError(name, ctx, body);
+  assert.equal(Object.prototype.toString.call(e), '[object Error]', `${name} still throws a JS Error`);
+  assert.equal((e as Error).message, code, `${name} ${code}`);
+}
 
 console.log('rpc guard errors ok');

@@ -1,5 +1,6 @@
 // Hub codes become JSON answers, deliberate refusals keep their status, and anything else is logged
-// here and answered as INTERNAL with no error text or stack (SRV-017).
+// here and answered as INTERNAL without the original error's text or stack (SRV-017). Nakama still
+// attaches the stack of the guard's own throw; see HubRpc.refusal.
 function guard(fn: nkruntime.RpcFunction, ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
   return HubRpc.guard(fn, ctx, logger, nk, payload);
 }

@@ -33,7 +33,8 @@ const BASIC = `Basic ${Buffer.from(`${SERVER_KEY}:`).toString('base64')}`;
 type TestFn = (category: string, name: string, fn: () => Promise<void>) => Promise<void>;
 
 interface Body {
-  error?: string;
+  // A JSON error answer's code, or Nakama's { stackTrace } object when the RPC threw.
+  error?: string | { stackTrace?: string };
   message?: string;
   token?: string;
   exp?: number;
@@ -55,7 +56,10 @@ function bodyOf(result: RpcResult): Body {
 function errorCode(result: RpcResult): string {
   const body = bodyOf(result);
   if (typeof body.error === 'string' && /^[a-z0-9_]+$/.test(body.error)) return body.error;
-  const text = `${body.message ?? ''} ${body.error ?? ''}`;
+  // A thrown { message, code } refusal answers with the bare code as message, and `error` is then an
+  // object holding Nakama's stackTrace, not a code.
+  if (typeof body.message === 'string' && /^[a-z0-9_]+$/.test(body.message)) return body.message;
+  const text = `${body.message ?? ''} ${typeof body.error === 'string' ? body.error : ''}`;
   const tagged = /(?:Error:\s*)([a-z0-9_]+)/.exec(text);
   return tagged?.[1] ?? '';
 }
