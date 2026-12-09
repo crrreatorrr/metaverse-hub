@@ -64,6 +64,12 @@ interface CoopEncounter {
 interface CoopSession {
   mode: string;
   matchId: string;
+  /**
+   * createMatch sets this to the global MANIFEST; terminalFacts, beginEncounter and loadouts read it.
+   * Only the live in-VM session carries it. Keep it out of the match state returned to Nakama, which
+   * copies that state between callbacks: it is most of the state's size (CoopMatch adopt and thaw).
+   */
+  manifest?: CoopManifest;
   state: CoopSimState;
   seats: CoopSeat[];
   loops: number;
