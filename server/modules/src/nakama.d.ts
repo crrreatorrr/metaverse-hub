@@ -6,6 +6,8 @@ declare namespace nkruntime {
     /** Session vars (scope, game, sid, ranked). Null for sessions without vars; always guard. */
     vars?: { [key: string]: string } | null;
     env: { [key: string]: string };
+    /** The caller's address as Nakama reports it (X-Forwarded-For first, behind Caddy). */
+    clientIp?: string;
   }
 
   interface Logger {
@@ -163,6 +165,12 @@ declare namespace nkruntime {
     registerRtBefore(id: string, fn: RtBeforeHook): void;
     registerBeforeWriteStorageObjects(fn: BeforeHook): void;
     registerBeforeDeleteStorageObjects(fn: BeforeHook): void;
+    registerBeforeCreateGroup(fn: BeforeHook): void;
+    registerBeforeUpdateGroup(fn: BeforeHook): void;
+    registerBeforeJoinGroup(fn: BeforeHook): void;
+    registerBeforeAddGroupUsers(fn: BeforeHook): void;
+    registerBeforePromoteGroupUsers(fn: BeforeHook): void;
+    registerBeforeDemoteGroupUsers(fn: BeforeHook): void;
     registerBeforeAuthenticate(fn: BeforeHook): void;
     registerBeforeAuthenticateApple(fn: BeforeHook): void;
     registerBeforeAuthenticateCustom(fn: BeforeHook): void;
@@ -180,6 +188,7 @@ declare namespace nkruntime {
     registerBeforeUnlinkCustom(fn: BeforeHook): void;
     registerBeforeUnlink(fn: BeforeHook): void;
     registerBeforeUnlinkDevice(fn: BeforeHook): void;
+    registerBeforeUpdateAccount(fn: BeforeHook): void;
   }
 
   type RpcFunction = (ctx: Context, logger: Logger, nk: Nakama, payload: string) => string;

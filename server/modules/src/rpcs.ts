@@ -1192,6 +1192,86 @@ namespace HubRpc {
     return forceScope(data, { scope: "hub" });
   }
 
+  function refuse(code: string): never {
+    throw { message: code, code: 3 };
+  }
+
+  /** A protobuf wrapper field as the runtime hands it over: a plain value or { value }. */
+  function wrapped(value: unknown): unknown {
+    if (value && typeof value === "object" && "value" in value) return (value as { value: unknown }).value;
+    return value;
+  }
+
+  /** The text of an optional string field, or null when the request leaves it unset. */
+  function optionalText(value: unknown): string | null {
+    var inner = wrapped(value);
+    if (inner === undefined || inner === null) return null;
+    return typeof inner === "string" ? inner : String(inner);
+  }
+
+  function setText(data: { [key: string]: unknown }, key: string, text: string): void {
+    var current = data[key];
+    if (current && typeof current === "object" && "value" in current) (current as { value: unknown }).value = text;
+    else data[key] = text;
+  }
+
+  /**
+   * Email sign-in. A log-in (create=false) only gets the hub scope. A sign-up (create true or
+   * unset, which Nakama reads as true) makes an account without account.claim, so it is held to
+   * claim's rules first: a valid username, email and password.
+   */
+  export function beforeAuthenticateEmail(
+    _ctx: nkruntime.Context,
+    _logger: nkruntime.Logger,
+    _nk: nkruntime.Nakama,
+    data: { [key: string]: unknown },
+  ): { [key: string]: unknown } {
+    var next = data || {};
+    if (wrapped(next.create) !== false) {
+      var account = next.account && typeof next.account === "object" ? (next.account as { [key: string]: unknown }) : {};
+      var username = optionalText(next.username) || "";
+      var email = typeof account.email === "string" ? account.email : "";
+      var password = typeof account.password === "string" ? account.password : "";
+      if (!USERNAME.test(username)) refuse("bad_username");
+      if (email.length > 254 || !EMAIL.test(email)) refuse("bad_email");
+      if (password.length < 8 || password.length > 128) refuse("bad_password");
+    }
+    return forceScope(next, { scope: "hub" });
+  }
+
+  var AVATAR_URL = /^https:\/\/[^\s"'<>]{1,500}$/;
+
+  /**
+   * PUT /v2/account. The username changes only through account.claim. The display name follows
+   * the plaza's rules (HubMatch.displayName), the avatar URL is empty or https, and the free-text
+   * fields are bounded. A game page's token cannot change the hub account.
+   */
+  export function beforeUpdateAccount(
+    ctx: nkruntime.Context,
+    _logger: nkruntime.Logger,
+    _nk: nkruntime.Nakama,
+    data: { [key: string]: unknown },
+  ): { [key: string]: unknown } {
+    if (!ctx.userId || scopeOf(ctx) === "game") refuse("not_hub_session");
+    var next = data || {};
+    var username = optionalText(next.username);
+    if (username !== null && username !== "") refuse("username_locked");
+    var display = optionalText(next.displayName);
+    if (display !== null) {
+      var clean = HubMatch.displayName(display);
+      if (!clean && display.trim()) refuse("bad_display_name");
+      setText(next, "displayName", clean);
+    }
+    var avatar = optionalText(next.avatarUrl);
+    if (avatar !== null && avatar !== "" && !AVATAR_URL.test(avatar)) refuse("bad_avatar_url");
+    var limits: { [key: string]: number } = { langTag: 18, location: 64, timezone: 64 };
+    for (var key in limits) {
+      var value = optionalText(next[key]);
+      if (value !== null && value.length > limits[key]) refuse("bad_account_field");
+    }
+    return next;
+  }
+
   // Social providers are not configured on this server.
   export function beforeAuthenticateClosed(
     _ctx: nkruntime.Context,
