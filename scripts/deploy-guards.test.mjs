@@ -1,7 +1,7 @@
-// check-env.sh rejects an `export SHOOTER_PVP=1` line, and check-dist-secrets.sh
+// check-env.sh rejects an `export PUBLIC_LAUNCH=1` line, and check-dist-secrets.sh
 // still refuses dev credential literals and live keys while allowing the login
-// field name "password". check-nakama-drain.sh refuses a restart when a Shooter
-// hold or a hard match is open unless --allow-open is passed.
+// field name "password". check-nakama-drain.sh refuses a restart when a hard
+// match is open unless --allow-open is passed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -63,15 +63,15 @@ const ok = run('check-env.sh', [], plain.text);
 assert.equal(ok.status, 0, ok.stderr);
 assert.match(ok.stdout, /deploy\/\.env ok/);
 
-const exported = run('check-env.sh', [], validEnv('export SHOOTER_PVP=1\n').text);
+const exported = run('check-env.sh', [], validEnv('export PUBLIC_LAUNCH=1\n').text);
 assert.notEqual(exported.status, 0, exported.stdout);
-assert.match(exported.stderr, /SHOOTER_PVP/);
+assert.match(exported.stderr, /PUBLIC_LAUNCH/);
 
-const bare = run('check-env.sh', [], validEnv('SHOOTER_PVP=1\n').text);
+const bare = run('check-env.sh', [], validEnv('PUBLIC_LAUNCH=1\n').text);
 assert.notEqual(bare.status, 0);
-assert.match(bare.stderr, /SHOOTER_PVP/);
+assert.match(bare.stderr, /PUBLIC_LAUNCH/);
 
-const comment = run('check-env.sh', [], validEnv('# export SHOOTER_PVP=1\n').text);
+const comment = run('check-env.sh', [], validEnv('# export PUBLIC_LAUNCH=1\n').text);
 assert.equal(comment.status, 0, comment.stderr);
 
 function distCase(files, envText) {
@@ -104,15 +104,11 @@ const leaked = distCase({ 'bundle.js': `key=${plain.keys.NAKAMA_HTTP_KEY}` }, pl
 assert.notEqual(leaked.status, 0);
 assert.match(leaked.stderr, /NAKAMA_HTTP_KEY/);
 
-function drain(held, hard, args = [], http = 200) {
+function drain(hard, args = [], http = 200) {
   const { keys, text } = validEnv();
   const box = deployTree(text);
   const bin = join(box.tmp, 'bin');
   mkdirSync(bin);
-  writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash
-printf '%s' '${held}'
-exit 0
-`);
   writeFileSync(join(bin, 'curl'), `#!/usr/bin/env bash
 out=""
 prev=""
@@ -126,7 +122,6 @@ printf '%s' '{"hard":${hard}}' > "$out"
 printf '%s' '${http}'
 exit 0
 `);
-  chmodSync(join(bin, 'docker'), 0o755);
   chmodSync(join(bin, 'curl'), 0o755);
   const res = spawnSync('bash', [join(box.scripts, 'check-nakama-drain.sh'), ...args], {
     encoding: 'utf8',
@@ -136,27 +131,23 @@ exit 0
   return res;
 }
 
-const clear = drain('0', 0);
+const clear = drain(0);
 assert.equal(clear.status, 0, clear.stderr);
 assert.match(clear.stdout, /drain ok/);
 
-const holds = drain('2', 0);
-assert.notEqual(holds.status, 0);
-assert.match(holds.stderr, /holds=2/);
-
-const live = drain('0', 3);
+const live = drain(3);
 assert.notEqual(live.status, 0);
 assert.match(live.stderr, /hard matches=3/);
 
-const forced = drain('2', 3, ['--allow-open']);
+const forced = drain(3, ['--allow-open']);
 assert.equal(forced.status, 0, forced.stderr);
 assert.match(forced.stderr, /override/);
 
-const unread = drain('0', 0, [], 404);
+const unread = drain(0, [], 404);
 assert.notEqual(unread.status, 0);
 assert.match(unread.stderr, /could not read live matches/);
 
-const unreadOverride = drain('0', 0, ['--allow-open'], 404);
+const unreadOverride = drain(0, ['--allow-open'], 404);
 assert.equal(unreadOverride.status, 0, unreadOverride.stderr);
 assert.match(unreadOverride.stderr, /override/);
 

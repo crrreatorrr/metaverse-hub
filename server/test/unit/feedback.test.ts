@@ -11,7 +11,7 @@ mod.nk.accounts.set(A, { user: { userId: A, username: 'alice' }, email: 'alice@e
 mod.nk.accounts.set(G, { user: { userId: G, username: 'guest_1' } });
 
 const HUB = { userId: A, vars: { scope: 'hub' } };
-const GAME = { userId: A, vars: { scope: 'game', game: 'sproto-shooter', sid: '33333333-3333-4333-8333-333333333333' } };
+const GAME = { userId: A, vars: { scope: 'game', game: 'sproto-coop-battle', sid: '33333333-3333-4333-8333-333333333333' } };
 const IMAGE = 'data:image/jpeg;base64,' + 'A'.repeat(400);
 const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 
@@ -43,7 +43,7 @@ const inserts = () => mod.nk.sqlCalls.filter((c) => c.sql.includes('INSERT INTO 
 
 // A signed-in player: the game comes from the session, the username from the account.
 {
-  assert.deepEqual(mod.call('feedback.can', GAME), { ok: true, game: 'sproto-shooter', username: 'alice' });
+  assert.deepEqual(mod.call('feedback.can', GAME), { ok: true, game: 'sproto-coop-battle', username: 'alice' });
   const r = mod.call('feedback.submit', GAME, {
     categories: ['too_hard', 'too_hard', 'bogus'],
     note: '  boss two is brutal  ',
@@ -51,9 +51,9 @@ const inserts = () => mod.nk.sqlCalls.filter((c) => c.sql.includes('INSERT INTO 
     clientTime: '2026-11-11T10:00:00.000Z',
     meta: { level: 'L3', mode: 'campaign', position: { x: 1.5, y: 2, z: -3 }, gameTime: 81.2, version: '1.0.0+abc', game: 'hub' },
   });
-  assert.deepEqual(r, { ok: true, id: 'SHOOTER-0001' });
+  assert.deepEqual(r, { ok: true, id: 'COOP-0001' });
   const call = inserts()[0];
-  assert.equal(call.args[0], 'sproto-shooter');
+  assert.equal(call.args[0], 'sproto-coop-battle');
   assert.equal(call.args[2], A);
   assert.equal(call.args[3], 'alice');
   assert.equal(call.args[5], '["too_hard"]');
@@ -82,10 +82,10 @@ let token = '';
   assert.equal(mod.call('feedback.admin.list', HUB, {}).error, 'unauthorized');
   assert.equal(mod.call('feedback.admin.list', HUB, { token: token + 'x' }).error, 'unauthorized');
   assert.equal(mod.call('feedback.admin.list', HUB, { token: '333:1.' + 'a'.repeat(64) }).error, 'unauthorized');
-  const list = mod.call('feedback.admin.list', HUB, { token, game: 'sproto-shooter', status: 'open', category: 'broke', q: '50%' });
+  const list = mod.call('feedback.admin.list', HUB, { token, game: 'sproto-coop-battle', status: 'open', category: 'broke', q: '50%' });
   assert.equal(list.ok, true);
   const q = mod.nk.sqlCalls.filter((c) => c.sql.includes('FROM game.feedback WHERE')).pop()!;
-  assert.deepEqual([...q.args], ['sproto-shooter', 'open', '["broke"]', '%50\\%%']);
+  assert.deepEqual([...q.args], ['sproto-coop-battle', 'open', '["broke"]', '%50\\%%']);
   // jsonb reaches the runtime as bytes unless cast: categories and meta come back as text.
   assert.match(q.sql, /categories::text AS categories/);
   assert.equal(mod.call('feedback.admin.list', HUB, { token, game: 'nope' }).error, 'bad_game');
@@ -96,7 +96,7 @@ let token = '';
   mod.nk.onSql(/SELECT id, status, resolution, verification, fixed_commit, pr_url FROM game\.feedback/, () => [
     { id: 7, status: 'fixed', resolution: '', verification: '', fixed_commit: '', pr_url: '' },
   ]);
-  const base = { token, id: 'shooter-0001' };
+  const base = { token, id: 'coop-0001' };
   assert.equal(mod.call('feedback.admin.update', HUB, { ...base, status: 'resolved' }).error, 'resolution_required');
   assert.equal(mod.call('feedback.admin.update', HUB, { ...base, status: 'resolved', resolution: 'Lowered boss HP' }).error, 'verification_required');
   assert.equal(mod.call('feedback.admin.update', HUB, { ...base, status: 'done' }).error, 'bad_status');
@@ -395,12 +395,12 @@ const runSql = () => mod.nk.sqlCalls.slice(runBase).filter((c) => c.sql.includes
 
 // Pull requests: a note keeps the PR with its fix; the worker reports GitHub's state for it.
 {
-  const PR = 'https://github.com/crrreatorrr/sproto-shooter/pull/42';
+  const PR = 'https://github.com/crrreatorrr/Sproto-Coop-Battle/pull/42';
   const lastUpdate = () => mod.nk.sqlCalls.filter((c) => c.sql.includes('UPDATE game.feedback\n') || /UPDATE game\.feedback\s+SET status/.test(c.sql)).pop()!;
   mod.nk.onSql(/SELECT id, status, resolution, verification, fixed_commit, pr_url FROM game\.feedback/, () => [
     { id: 7, status: 'in_progress', resolution: '', verification: '', fixed_commit: '', pr_url: '' },
   ]);
-  const base = { token, id: 'SHOOTER-0001' };
+  const base = { token, id: 'COOP-0001' };
   assert.equal(mod.call('feedback.admin.update', HUB, { ...base, prUrl: 'https://evil.example/pull/1' }).error, 'bad_pr_url');
   assert.equal(mod.call('feedback.admin.update', HUB, { ...base, prUrl: PR + '/files' }).error, 'bad_pr_url');
   assert.equal(mod.call('feedback.admin.update', HUB, { ...base, status: 'fixed', prUrl: PR }).ok, true);
@@ -438,11 +438,11 @@ const runSql = () => mod.nk.sqlCalls.slice(runBase).filter((c) => c.sql.includes
   assert.equal(mod.call('feedback.admin.delete', HUB, { token, ids: ['HUB-0001', "x'; DROP"] }).error, 'bad_id');
   assert.equal(mod.call('feedback.admin.delete', HUB, { token, ids: Array.from({ length: 101 }, (_, i) => `HUB-${1000 + i}`) }).error, 'too_many');
   assert.equal(deletes().length, 0);
-  mod.nk.onSql(/DELETE FROM game\.feedback WHERE public_id/, () => [{ public_id: 'SHOOTER-0001' }, { public_id: 'HUB-0002' }]);
-  const r = mod.call('feedback.admin.delete', HUB, { token, ids: ['shooter-0001', 'HUB-0002', 'HUB-0002', 'HUB-9999'] });
-  assert.deepEqual(r, { ok: true, deleted: ['HUB-0002', 'SHOOTER-0001'] });
+  mod.nk.onSql(/DELETE FROM game\.feedback WHERE public_id/, () => [{ public_id: 'COOP-0001' }, { public_id: 'HUB-0002' }]);
+  const r = mod.call('feedback.admin.delete', HUB, { token, ids: ['coop-0001', 'HUB-0002', 'HUB-0002', 'HUB-9999'] });
+  assert.deepEqual(r, { ok: true, deleted: ['COOP-0001', 'HUB-0002'] });
   assert.equal(deletes().length, 1);
-  assert.deepEqual([...deletes()[0]!.args], ['["SHOOTER-0001","HUB-0002","HUB-9999"]']);
+  assert.deepEqual([...deletes()[0]!.args], ['["COOP-0001","HUB-0002","HUB-9999"]']);
 }
 
 console.log('feedback ok');

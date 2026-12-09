@@ -83,7 +83,7 @@ async function arcadeAndSaves(): Promise<void> {
   assert.equal(relicForEvent('sproto-arcade', HubEvent.ArcadeBossDefeated, { boss: 'bront' }), 'breakwater_coin');
   assert.equal(relicForEvent('sproto-arcade', HubEvent.ArcadeBossDefeated, { boss: 'vela' }), undefined);
   assert.equal(relicForEvent('nobu', HubEvent.ArcadeBossDefeated, { boss: 'bront' }), undefined);
-  assert.equal(relicForEvent('sproto-shooter', HubEvent.GameBeaten, {}), undefined);
+  assert.equal(relicForEvent('sproto-coop-battle', HubEvent.GameBeaten, {}), undefined);
 
   // Standalone: saves no-op.
   {
@@ -112,46 +112,36 @@ async function arcadeAndSaves(): Promise<void> {
   assert.equal(encodeSave({ a: 1 }), '{"a":1}');
 }
 
-async function coopAndShooterRelics(): Promise<void> {
+async function coopRelics(): Promise<void> {
   assert.deepEqual(GAME_IDS.slice(0, 6), ['hpos10i', 'nobu', 'peoples-bitcoin', 'sproto', 'sproto-fighter', 'sproto-arcade']);
-  assert.deepEqual(GAME_IDS.slice(6), ['sproto-shooter', 'sproto-coop-battle', 'sproto-open-world', 'sproto-racer']);
+  assert.deepEqual(GAME_IDS.slice(6), ['sproto-coop-battle', 'sproto-open-world', 'sproto-racer']);
   // Sproto Open World (0.10.0) and Sproto Racer (0.11.0) grant no Relic.
   assert.equal(RELIC_BY_GAME['sproto-open-world'], undefined);
   assert.equal(relicForEvent('sproto-open-world', HubEvent.GameBeaten, {}), undefined);
-  assert.equal(relicForEvent('sproto-open-world', HubEvent.ShooterWaveClear, { wave: 1 }), undefined);
   assert.equal(RELIC_BY_GAME['sproto-racer'], undefined);
   assert.equal(relicForEvent('sproto-racer', HubEvent.GameBeaten, {}), undefined);
-  assert.equal(relicForEvent('sproto-racer', HubEvent.ShooterWaveClear, { wave: 1 }), undefined);
+  // No game grants the Dragon Scale now; the id stays so accounts that earned it still read it.
   assert.deepEqual(RELIC_IDS.slice(6), ['marina_anchor', 'dragon_scale']);
+  assert.equal(Object.values(RELIC_BY_GAME).includes('dragon_scale'), false);
   assert.deepEqual([...FOUR_LIGHTS_RELIC_IDS], ['hpos10i_core', 'genesis_shard', 'cones_tip', 'tinubu_crown']);
   assert.equal(RELIC_BY_GAME['sproto-coop-battle'], 'marina_anchor');
-  assert.equal(RELIC_BY_GAME['sproto-shooter'], 'dragon_scale');
   assert.equal(RELIC_BY_GAME.sproto, 'tinubu_crown');
   assert.equal(HubEvent.CoopStageClear, 'coop.stage_clear');
-  assert.equal(HubEvent.ShooterWaveClear, 'shooter.wave_clear');
   assert.equal(Object.values(HubEvent).some((id) => id.endsWith('.boss_clear')), false, 'boss_clear names are server-only');
 
-  // Stage 1 / wave 1 grant, God Mode included. Other stages, waves, events and games do not.
+  // Stage 1 grants, God Mode included. Other stages, events and games do not.
   assert.equal(relicForEvent('sproto-coop-battle', HubEvent.CoopStageClear, { stage: 1 }), 'marina_anchor');
   assert.equal(relicForEvent('sproto-coop-battle', HubEvent.CoopStageClear, { stage: 1, godMode: true, players: 3 }), 'marina_anchor');
   assert.equal(relicForEvent('sproto-coop-battle', HubEvent.CoopStageClear, { stage: 2 }), undefined);
   assert.equal(relicForEvent('sproto-coop-battle', HubEvent.CoopStageClear, { stage: '1' }), undefined);
   assert.equal(relicForEvent('sproto-coop-battle', HubEvent.CoopStageClear, {}), undefined);
   assert.equal(relicForEvent('sproto-coop-battle', 'coop.boss_clear', { stage: 1, boss: '01-marina-bront' }), undefined);
-  assert.equal(relicForEvent('sproto-coop-battle', HubEvent.ShooterWaveClear, { wave: 1 }), undefined);
-  assert.equal(relicForEvent('sproto-shooter', HubEvent.ShooterWaveClear, { wave: 1 }), 'dragon_scale');
-  assert.equal(relicForEvent('sproto-shooter', HubEvent.ShooterWaveClear, { wave: 1, godMode: true }), 'dragon_scale');
-  assert.equal(relicForEvent('sproto-shooter', HubEvent.ShooterWaveClear, { wave: 2 }), undefined);
-  assert.equal(relicForEvent('sproto-shooter', 'shooter.boss_clear', { wave: 1 }), undefined);
-  assert.equal(relicForEvent('sproto-shooter', HubEvent.CoopStageClear, { stage: 1 }), undefined);
-  assert.equal(relicForEvent('sproto-shooter', HubEvent.SprotoBossDefeated, { boss: 'sahil' }), undefined);
   assert.equal(relicForEvent('sproto-coop-battle', HubEvent.ArcadeBossDefeated, { boss: 'bront' }), undefined);
   assert.equal(relicForEvent('sproto-arcade', HubEvent.CoopStageClear, { stage: 1 }), undefined);
   assert.equal(relicForEvent('sproto', HubEvent.SprotoBossDefeated, { boss: 'tinubu' }), 'tinubu_crown');
 
   const cases = [
     { game: 'sproto-coop-battle', event: HubEvent.CoopStageClear, miss: { stage: 2 }, hit: { stage: 1, godMode: true }, relic: 'marina_anchor' },
-    { game: 'sproto-shooter', event: HubEvent.ShooterWaveClear, miss: { wave: 2 }, hit: { wave: 1, godMode: true }, relic: 'dragon_scale' },
   ] as const;
   for (const row of cases) {
     const h = harness(row.game);
@@ -225,7 +215,7 @@ async function racerReadsAccountRelics(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  await coopAndShooterRelics();
+  await coopRelics();
   await racerReadsAccountRelics();
   await arcadeAndSaves();
   const signed = await mintMockTicket({ game: 'hpos10i', playerId: 'p', now: NOW, jti: 'j1' });
@@ -1192,7 +1182,7 @@ async function drainOwnGame(): Promise<void> {
 
 /** Review: drain never hides a non-server error silently, and an unreadable outbox does not fail init. */
 async function drainWarnings(): Promise<void> {
-  const token = fakeJwt('user-71', { sid: 'sid-71', ranked: '0', scope: 'game', game: 'sproto-shooter' });
+  const token = fakeJwt('user-71', { sid: 'sid-71', ranked: '0', scope: 'game', game: 'sproto-open-world' });
   let answer: 'offline' | 'bug' | 'ok' = 'offline';
   const client: NakamaClient = {
     async authenticateDevice() {
@@ -1230,10 +1220,10 @@ async function drainWarnings(): Promise<void> {
   const globals = globalThis as { indexedDB?: unknown };
   try {
     const sdk = open();
-    await sdk.init('sproto-shooter');
+    await sdk.init('sproto-open-world');
     await assert.rejects(() => sdk.earnTickets(1, 'win', 'warn-1'), TypeError);
     answer = 'bug';
-    assert.equal((await open().init('sproto-shooter')).playerId, 'user-71');
+    assert.equal((await open().init('sproto-open-world')).playerId, 'user-71');
     assert.ok(warned.some((line) => line.includes('warn-1')), 'drain_warns_on_non_hub_errors');
 
     // An outbox that cannot be opened (blocked storage) does not fail init.
@@ -1247,7 +1237,7 @@ async function drainWarnings(): Promise<void> {
         return request;
       },
     };
-    const blocked = await open().init('sproto-shooter');
+    const blocked = await open().init('sproto-open-world');
     assert.equal(blocked.playerId, 'user-71', 'unreadable_outbox_does_not_fail_init');
     assert.ok(warned.some((line) => line.includes('could not read the outbox')));
   } finally {
@@ -1255,8 +1245,8 @@ async function drainWarnings(): Promise<void> {
     delete globals.indexedDB;
   }
   answer = 'ok';
-  await open().init('sproto-shooter');
-  session.removeItem('hub:sproto-shooter:session');
+  await open().init('sproto-open-world');
+  session.removeItem('hub:sproto-open-world:session');
 }
 
 /** A game token with an `exp` claim (seconds), as Nakama issues them. */

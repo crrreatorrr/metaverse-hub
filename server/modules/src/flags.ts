@@ -1,23 +1,24 @@
 // Feature flags (plan R.12.2, migration 0042_server_flags). Launch work merges with
 // its flag off; turning a flag off is the first rollback, with no deploy.
 //
-//   if (Flags.on(nk, "shooter_pvp", ctx.userId, logger)) { ... }
+//   if (Flags.on(nk, "hub_exchange", ctx.userId, logger)) { ... }
 //   if (Flags.on(nk, "maint", ctx.userId, logger, { onReadError: true })) { ... }  // maint: pass the safe default
 //
-// Each key buckets users on its own, so a nested rollout (shooter_pvp_wager inside
-// shooter_pvp) must gate on both flags: a wager cohort is not a subset of the pvp cohort.
+// Each key buckets users on its own, so a nested rollout (one flag inside another) must gate
+// on both flags: the inner cohort is not a subset of the outer one.
 //
 // Rows are changed by the owner in SQL; this module never writes game.server_flags:
-//   UPDATE game.server_flags SET state = 'allowlist', allowlist = '{<uuid>}', updated_at = now() WHERE key = 'shooter_pvp';
-//   UPDATE game.server_flags SET state = 'percent', percent = 10, updated_at = now() WHERE key = 'shooter_pvp';
+//   UPDATE game.server_flags SET state = 'allowlist', allowlist = '{<uuid>}', updated_at = now() WHERE key = 'hub_exchange';
+//   UPDATE game.server_flags SET state = 'percent', percent = 10, updated_at = now() WHERE key = 'hub_exchange';
 // A change is seen within FLAG_CACHE_MS.
 
 namespace Flags {
-  /** The launch flags seeded off by 0042. 0062_hub_exchange_open then turns hub_exchange on. */
+  /**
+   * The launch flags seeded off by 0042 that code still reads. 0062_hub_exchange_open then turns
+   * hub_exchange on. 0042's other rows (relic_unhold and the three Sproto Shooter PvP flags) stay
+   * in place, inert.
+   */
   export var LAUNCH_FLAGS = [
-    "shooter_pvp",
-    "shooter_pvp_wager",
-    "shooter_pvp_ranked",
     "hub_exchange",
     "verse_store",
     "diagnostics_prompt",

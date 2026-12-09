@@ -7,7 +7,6 @@ export const GAME_IDS = [
   'sproto',
   'sproto-fighter',
   'sproto-arcade',
-  'sproto-shooter',
   'sproto-coop-battle',
   'sproto-open-world',
   'sproto-racer',
@@ -29,9 +28,9 @@ export type RelicId = (typeof RELIC_IDS)[number];
 
 /**
  * The four Relics that make the Four Lights. The Tidebreaker Belt (Sproto Fighter), the Breakwater
- * Coin (Sproto Arcade), the Marina Anchor (Sproto Coop Battle) and the Dragon Scale (Sproto Shooter)
- * are Relics too, but they do not count toward the Four Lights, the Hall of Champions or the Four
- * Lights pet.
+ * Coin (Sproto Arcade), the Marina Anchor (Sproto Coop Battle) and the Dragon Scale (no game grants
+ * it now; accounts that earned it keep it) are Relics too, but they do not count toward the Four
+ * Lights, the Hall of Champions or the Four Lights pet.
  */
 export const FOUR_LIGHTS_RELIC_IDS = ['hpos10i_core', 'genesis_shard', 'cones_tip', 'tinubu_crown'] as const;
 
@@ -44,7 +43,6 @@ export const RELIC_BY_GAME: Partial<Record<GameId, RelicId>> = {
   'sproto-fighter': 'tidebreaker_belt',
   'sproto-arcade': 'breakwater_coin',
   'sproto-coop-battle': 'marina_anchor',
-  'sproto-shooter': 'dragon_scale',
 };
 
 /**
@@ -267,7 +265,7 @@ export interface HubSdk {
    */
   feedbackAccess?(): Promise<FeedbackAccess>;
   /**
-   * Send one feedback note (`feedback.submit`) and get its id, e.g. `SHOOTER-0042`. Errors throw
+   * Send one feedback note (`feedback.submit`) and get its id, e.g. `COOP-0042`. Errors throw
    * `HubSdkError` (`standalone`, `sign_in_required`, `rate_limited`, `empty`, `bad_image`).
    */
   submitFeedback?(input: FeedbackSubmission): Promise<{ id: string }>;

@@ -6,20 +6,20 @@ import { GAME_LIST, MATURE_QUESTION, gameInfo, guideLede, needsMatureConfirm, pa
 import { EXPLAINER, ONBOARDING_STEPS, onboardingFinished, onboardingStep, type OnboardingState } from '../src/guide/onboarding';
 import { BAR_MARKER_LABEL, MARKER_FADE_FAR, MARKER_FADE_NEAR, markerOpacity, markerText, placeMarker, spreadMarkers } from '../src/guide/markers';
 import { TRIP_MAX_AGE_MS, encodeTrip, parseTrip, tripLines, tripSummary } from '../src/guide/trip';
-import { ARCADE_GAMES, PORTALS, SPAWN_DISTANCE } from '../src/realms/plaza/config';
+import { ARCADE_GAMES, BAR_ANGLE, PORTALS, SPAWN_DISTANCE } from '../src/realms/plaza/config';
 import { portalPosition } from '../src/layout';
 import { heldDwell, initialDwell, stepPortalDwell } from '../src/travel';
 import { gameUrl } from '../src/games';
 import { createCardTimer } from '../src/guide/trip-timer';
 import { escAction } from '../src/core/escape';
 
-// ---------- D3: the Games tab lists all ten, with the plaza's own labels and colours.
+// ---------- D3: the Games tab lists all nine, with the plaza's own labels and colours.
 // Sproto Open World and Sproto Racer grant no Relic.
 {
   assert.deepEqual([...GAME_LIST.map((game) => game.id)].sort(), [...GAME_IDS].sort());
-  assert.equal(GAME_LIST.length, 10);
-  // The first-visit card said "Nine games" after Sproto Racer made ten; it is counted now.
-  assert.equal(guideLede(), 'Ten games live here. Eight of them give a Relic.');
+  assert.equal(GAME_LIST.length, 9);
+  // The first-visit card is counted from the list, not written by hand.
+  assert.equal(guideLede(), 'Nine games live here. Seven of them give a Relic.');
   for (const portal of PORTALS) {
     const info = gameInfo(portal.id);
     assert.equal(info?.label, portal.label, portal.id);
@@ -170,10 +170,10 @@ import { escAction } from '../src/core/escape';
   assert.equal(ys[1], 302, 'the nearer label stays');
   assert.ok(Math.abs(ys[0]! - ys[1]!) >= 24, 'the farther label moves clear');
   assert.equal(ys[2], 300, 'a label with room is untouched');
-  // From spawn: seven gates and the Bar, eight labels, no two overlapping after the spread.
+  // From spawn: six gates and the Bar, seven labels, no two overlapping after the spread.
   const spawn = { x: 0, z: SPAWN_DISTANCE };
-  const points = [...PORTALS.map((portal) => ({ ...portalPosition(portal.angle, portal.distance), label: portal.label })), { ...portalPosition(PORTALS[4]!.angle, 113), label: BAR_MARKER_LABEL }];
-  assert.equal(points.length, 8);
+  const points = [...PORTALS.map((portal) => ({ ...portalPosition(portal.angle, portal.distance), label: portal.label })), { ...portalPosition(BAR_ANGLE, 113), label: BAR_MARKER_LABEL }];
+  assert.equal(points.length, 7);
   // Camera at the spawn looking north (toward -z), eye 3 m up: camera space is (x, y - 3, z - spawn.z).
   const placed = points.map((point) => {
     const cam = { x: point.x - spawn.x, y: 5.4 - 3, z: point.z - spawn.z };

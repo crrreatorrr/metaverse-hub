@@ -12,7 +12,6 @@
  *   node scripts/fetch-game-web.mjs sproto-duel   (or: sproto)
  *   node scripts/fetch-game-web.mjs sproto-fighter (the Bar's arcade cabinet)
  *   node scripts/fetch-game-web.mjs sproto-arcade  (the cabinet's second game)
- *   node scripts/fetch-game-web.mjs sproto-shooter (dark ring; no plaza placement in H0)
  *   node scripts/fetch-game-web.mjs sproto-coop-battle (Bar cabinet game; no separate portal)
  *   node scripts/fetch-game-web.mjs sproto-open-world (the ring beside the Range)
  *   node scripts/fetch-game-web.mjs sproto-racer (the ring past Open World)
@@ -51,7 +50,6 @@ export const GAMES = {
   'sproto-arcade': { repo: 'crrreatorrr/Sproto-Arcade', artifact: 'web-build', entry: 'cabinet' },
   // Cloned and built from source. No web-build artifact, no Pages fallback.
   // Pages is static practice hosting only. Online play needs the hub Nakama.
-  'sproto-shooter': { repo: 'crrreatorrr/sproto-shooter', entry: 'ring' },
   // The trailing dot is part of the GitHub repo name. The public slug has no dot.
   // Cabinet game: the fetch path is /play/sproto-coop-battle/, not a plaza ring.
   // No Pages fallback: a banked match is the hub's sproto_coop, not a static export.

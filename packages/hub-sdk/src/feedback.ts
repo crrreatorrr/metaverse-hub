@@ -78,7 +78,7 @@ export interface FeedbackTheme {
 }
 
 export interface FeedbackOptions {
-  /** Display name in the window title, e.g. "Sproto Shooter". */
+  /** Display name in the window title, e.g. "Sproto Coop Battle". */
   title: string;
   transport: FeedbackTransport;
   /** Game version or build id. */

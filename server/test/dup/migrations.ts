@@ -496,17 +496,17 @@ async function prepare(): Promise<Fixture> {
 }
 
 /**
- * 0039 adds sproto-shooter and sproto-coop-battle; their dup Relic flows (0045) leave sessions and game_beaten rows.
+ * 0039 adds sproto-coop-battle; its dup Relic flow (0045) leaves sessions and game_beaten rows.
  * 0077 adds sproto-open-world (sessions and tickets only).
  * 0081 adds sproto-racer (sessions and tickets only).
  */
-const LATER_GAMES = "('sproto-fighter', 'sproto-arcade', 'sproto-shooter', 'sproto-coop-battle', 'sproto-open-world', 'sproto-racer')";
+const LATER_GAMES = "('sproto-fighter', 'sproto-arcade', 'sproto-coop-battle', 'sproto-open-world', 'sproto-racer')";
 const PARKED_TABLES = ['game_session', 'game_beaten', 'auth_ticket'] as const;
 /**
- * Relics added after 0009's relic check (0025: breakwater_coin; 0045: marina_anchor, dragon_scale).
+ * Relics added after 0009's relic check (0025: breakwater_coin; 0045: marina_anchor).
  * 0009 and 0025 re-add narrower checks during the replay; 0045 widens them again.
  */
-const LATER_RELICS = "('breakwater_coin', 'marina_anchor', 'dragon_scale')";
+const LATER_RELICS = "('breakwater_coin', 'marina_anchor')";
 
 function parkLaterGames(): void {
   psql('CREATE SCHEMA IF NOT EXISTS dup_park');

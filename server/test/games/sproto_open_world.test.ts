@@ -75,7 +75,7 @@ const session = (game: string) => ({ userId: USER, vars: { scope: 'game', game, 
   };
   const redeem = (game: string) => HubRpc.beforeAuthenticateCustom({}, mod.logger, mod.nk, { account: { id: `t:${secret}`, vars: { game } } });
   const unauthenticated = (fn: () => void) => assert.throws(fn, (e: unknown) => String((e as { message?: unknown })?.message ?? e).includes('unauthenticated'));
-  unauthenticated(() => redeem('sproto-shooter'));
+  unauthenticated(() => redeem('sproto-coop-battle'));
   used = false;
   const out = redeem(GAME);
   assert.equal(out.account.id, `hub:${USER}`, 'the hub account carries over');
@@ -96,7 +96,7 @@ const session = (game: string) => ({ userId: USER, vars: { scope: 'game', game, 
   const back = mod.call<{ data: unknown; updatedAt: number }>('save.get', session(GAME));
   assert.deepEqual(plain(back), { data: save, updatedAt: NOW, version: mod.nk.storage.get(`game_save/${GAME}/${USER}`)?.version });
   assert.ok(mod.nk.storage.get(`game_save/${GAME}/${USER}`));
-  assert.deepEqual(plain(mod.call('save.get', session('sproto-shooter'))), { data: null, updatedAt: 0 });
+  assert.deepEqual(plain(mod.call('save.get', session('sproto-coop-battle'))), { data: null, updatedAt: 0 });
   assert.equal(mod.call<{ error?: string }>('save.put', session(GAME), { data: [1, 2] }).error, 'bad_save');
   assert.equal(mod.call<{ error?: string }>('save.get', hub).error, 'not_game_session');
 }
@@ -119,7 +119,7 @@ const session = (game: string) => ({ userId: USER, vars: { scope: 'game', game, 
 
 // Nothing to earn: no board, no wallet row, no hub exchange.
 {
-  assert.equal(mod.call<{ error?: string }>('score.submit', session(GAME), { boardId: 'shooter_story_clear_ms_v1', value: 10, meta: {} }).error, 'bad_board');
+  assert.equal(mod.call<{ error?: string }>('score.submit', session(GAME), { boardId: 'coop_stage_clear_ms_v1', value: 10, meta: {} }).error, 'bad_board');
   const HubRpc = mod.global.HubRpc as { WALLET_GAMES: string[] };
   assert.equal(HubRpc.WALLET_GAMES.includes(GAME), false);
   mod.nk.onSql('FROM game.server_flags', (args) => (String(args[0]) === 'hub_exchange' ? [{ result: JSON.stringify({ state: 'on', allowlist: [], percent: 0 }) }] : []));

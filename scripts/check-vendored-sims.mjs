@@ -23,8 +23,7 @@
 // check-pb-sim-version.mjs) also check the bundle's contract in depth (it runs in
 // a VM, the server constants, HELLO rejection). This script checks only freshness
 // against upstream main, plus the bundle bytes or header against the hub pin.
-// Sproto Shooter is not a row: the hub is retiring it, and its own checks
-// (check-shooter-sim-version.mjs, check-shooter-pvp-sim-version.mjs) stay until then.
+// Sproto Shooter is not a row: it left the hub, and the server vendors no Shooter sim.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';

@@ -206,7 +206,7 @@ async function main(): Promise<void> {
     const rig = await loadGLB(`${PUBLIC}${character.asset}`);
     const clips = buildLocomotion(rig, wizard);
     if (!onWizardSkeleton(rig.scene)) {
-      // Mixamo shooter cast, the beast, the dragon: their own clips, not retargeted (avatar.ts resolves them).
+      // Mixamo cast, the beast, the dragon: their own clips, not retargeted (avatar.ts resolves them).
       // Only gait clips with a planted foot are measured; the dragon flies, so nothing of his is.
       assert.equal(clips, rig.animations, `${character.id} keeps its own clips`);
       for (const gait of clips) {
@@ -274,11 +274,11 @@ async function main(): Promise<void> {
     }
     if (character.id === 'megatinubu') checkBootClearance(SkeletonUtils.clone(rig.scene), clips, fit);
   }
-  // 4. The Sproto Shooter cast ship a standing `idle` and a measured `run` (the plaza plays it for both gaits, see
+  // 4. The Mixamo cast ship a standing `idle` and a measured `run` (the plaza plays it for both gaits, see
   //    `walksWithRun`); the jade dragon hovers in `idle` and flies `walk` and `run`.
   //    The Sproto Soldier's `walk` is a jog authored for the plaza, so it keeps it.
-  const shooterCast = ['soldier', 'laser', 'shooterbot', 'monster', 'beast', 'cargolem', 'mole'];
-  for (const character of CHARACTERS.filter((entry) => shooterCast.includes(entry.id))) {
+  const mixamoCast = ['soldier', 'laser', 'shooterbot', 'monster', 'beast', 'cargolem', 'mole'];
+  for (const character of CHARACTERS.filter((entry) => mixamoCast.includes(entry.id))) {
     assert.equal(walksWithRun(character), character.id !== 'soldier', `${character.id} walk gait`);
     const rig = await loadGLB(`${PUBLIC}${character.asset}`);
     const clips = buildLocomotion(rig, null);
@@ -393,7 +393,7 @@ async function main(): Promise<void> {
     assert.ok(low - rest > 0.15, `Flying Midget run: toes reach ${(low - rest).toFixed(3)} above the rest floor`);
   }
 
-  // The Sproto Duel cast (wizard, the stage-one bosses and the shooter's later stages) is on the wizard's skeleton.
+  // The Sproto Duel cast (wizard, the stage-one bosses and the later duel stages) is on the wizard's skeleton.
   assert.ok(onSkeleton >= 15, `wizard-skeleton characters: ${onSkeleton}`);
   console.log(`rig: ${onSkeleton} characters on the wizard skeleton, ${offSkeleton} on their own clips`);
   console.log('rig tests passed');

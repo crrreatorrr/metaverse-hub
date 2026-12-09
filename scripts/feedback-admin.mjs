@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Read and update feedback notes from a terminal, through the same RPCs as /admin/.
 //
-//   HUB_URL=https://<domain> NAKAMA_SERVER_KEY=<client key> node scripts/feedback-admin.mjs list [--game sproto-shooter] [--status open]
+//   HUB_URL=https://<domain> NAKAMA_SERVER_KEY=<client key> node scripts/feedback-admin.mjs list [--game sproto-coop-battle] [--status open]
 //   ... list --unresolved --json   every note not resolved (open, in progress, fixed), all pages
-//   ... get SHOOTER-0042 [--image out.jpg]
-//   ... update SHOOTER-0042 --status fixed --resolution "Lowered boss HP" --commit abc1234 --pr https://github.com/<owner>/<repo>/pull/<n>
-//   ... update SHOOTER-0042 --status resolved --verification "Replayed L3 on build abc1234"
+//   ... get COOP-0042 [--image out.jpg]
+//   ... update COOP-0042 --status fixed --resolution "Lowered boss HP" --commit abc1234 --pr https://github.com/<owner>/<repo>/pull/<n>
+//   ... update COOP-0042 --status resolved --verification "Replayed L3 on build abc1234"
 //
 // The login defaults to 333 / 333 (FEEDBACK_ADMIN_USER / FEEDBACK_ADMIN_PASS override it).
 // NAKAMA_SERVER_KEY is the public client key the hub page already ships, not the HTTP key.

@@ -94,7 +94,7 @@ differ NAKAMA_SESSION_ENCRYPTION_KEY "$session_key" NAKAMA_REFRESH_ENCRYPTION_KE
 differ TICKET_HMAC_KEY "$ticket" RECOVERY_PEPPER "$pepper"
 differ POSTGRES_PASSWORD "$pg" NAKAMA_CONSOLE_PASSWORD "$console_password"
 
-for key in GAME_COOP_HPOS10I GAME_COOP_NOBU GAME_COOP_PEOPLES_BITCOIN GAME_COOP_SPROTO_DUEL GAME_COOP_SPROTO_FIGHTER GAME_COOP_SPROTO_ARCADE GAME_COOP_SPROTO_SHOOTER GAME_COOP_SPROTO_COOP_BATTLE GAME_COOP_SPROTO_OPEN_WORLD GAME_COOP_SPROTO_RACER; do
+for key in GAME_COOP_HPOS10I GAME_COOP_NOBU GAME_COOP_PEOPLES_BITCOIN GAME_COOP_SPROTO_DUEL GAME_COOP_SPROTO_FIGHTER GAME_COOP_SPROTO_ARCADE GAME_COOP_SPROTO_COOP_BATTLE GAME_COOP_SPROTO_OPEN_WORLD GAME_COOP_SPROTO_RACER; do
   val="$(read_env "$file" "$key")" || exit 1
   if [ -z "$val" ]; then
     val=0
@@ -137,7 +137,7 @@ fi
 
 # Launch flags are rows in game.server_flags. A deploy env must not carry a switch for them.
 # `export KEY=1` is the same switch as `KEY=1`. A comment is not.
-for key in SHOOTER_PVP SHOOTER_PVP_WAGER SHOOTER_PVP_RANKED PUBLIC_LAUNCH HUB_PUBLIC; do
+for key in PUBLIC_LAUNCH HUB_PUBLIC; do
   if grep -E "^(export[[:space:]]+)?${key}=" "$file" >/dev/null; then
     fail "${key} does not belong in deploy/.env; flags stay off in game.server_flags"
   fi

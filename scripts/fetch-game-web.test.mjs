@@ -45,10 +45,6 @@ try {
   utimesSync(join(stale, 'dist/index.html'), new Date(0), new Date(0));
   assert.equal(findBuildOutput(stale, since), null);
 
-  assert.equal(GAMES['sproto-shooter'].repo, 'crrreatorrr/sproto-shooter');
-  assert.equal(GAMES['sproto-shooter'].entry, 'ring');
-  assert.equal(GAMES['sproto-shooter'].artifact, undefined);
-  assert.equal(GAMES['sproto-shooter'].pages, undefined);
   assert.equal(GAMES['sproto-coop-battle'].repo, 'crrreatorrr/Sproto-Coop-Battle.');
   assert.equal(GAMES['sproto-coop-battle'].entry, 'cabinet');
   assert.equal(GAMES['sproto-coop-battle'].pages, undefined);

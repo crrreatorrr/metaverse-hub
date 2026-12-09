@@ -146,7 +146,7 @@ There is no title crawl and no ending movie. The Nassau street, the real club, a
 
 **Proposed text.** None.
 
-## 17. Sandbox realm and the Shooter relic — KEEP
+## 17. Sandbox realm and the Dragon Scale — KEEP
 
 The sandbox (`apps/hub/src/realms/sandbox/`) is an empty extra realm. Dragon Scale (`#ff5a2a`) lights a socket and is not a Light. Neither is a Club story cutscene. No still.
 

@@ -109,13 +109,14 @@ function assertUntouched(userId: string, label: string): void {
   assert.equal(purse(userId), 'tickets=0 ledger=0 verse=0 idem=0 sessions=0 wins=0 pvp=0 wagers=0 score=0', label);
 }
 
+// No Tickets, Verse or wagers. A recorded arena result does leave its capped sproto_pvp_result row
+// (#232), which the arena test counts itself.
 function assertNoEconomy(userId: string): void {
   assert.equal(ticketBalance(userId, 'sproto'), 0, purse(userId));
   assert.equal(num(`SELECT count(*) FROM game.tickets_ledger WHERE user_id = '${sqlId(userId)}'`), 0, purse(userId));
   assert.equal(verseBalance(userId), 0, purse(userId));
   assert.equal(num(`SELECT count(*) FROM game.idempotency WHERE user_id = '${sqlId(userId)}'`), 0, purse(userId));
   assert.equal(num(`SELECT count(*) FROM game.game_session WHERE user_id = '${sqlId(userId)}'`), 0, purse(userId));
-  assert.equal(num(`SELECT count(*) FROM game.sproto_pvp_result WHERE winner = '${sqlId(userId)}' OR loser = '${sqlId(userId)}'`), 0, purse(userId));
   assert.equal(num(`SELECT count(*) FROM game.sproto_wager WHERE player_a = '${sqlId(userId)}' OR player_b = '${sqlId(userId)}'`), 0, purse(userId));
 }
 
@@ -407,7 +408,10 @@ export async function runStandalone(test: TestFn): Promise<void> {
       num(`SELECT COALESCE((SELECT value FROM game.ranked_score WHERE user_id = '${sqlId(winner.userId)}' AND board_id = 'sproto_wins' AND variant = ''), 0)`),
       1,
     );
-    assert.equal(num(`SELECT count(*) FROM game.sproto_pvp_result WHERE winner = '${sqlId(winner.userId)}' OR loser = '${sqlId(winner.userId)}'`), 0);
+    // Every recorded result goes through the pair and daily caps on sproto_wins (#232), whatever the
+    // ranked marker: one counted row for this match, and still no Tickets or other economy.
+    assert.equal(num(`SELECT count(*) FROM game.sproto_pvp_result WHERE winner = '${sqlId(winner.userId)}' OR loser = '${sqlId(winner.userId)}'`), 1);
+    assert.equal(num(`SELECT count(*) FROM game.sproto_pvp_result WHERE winner = '${sqlId(winner.userId)}' AND loser = '${sqlId(winner.userId === a.userId ? b.userId : a.userId)}' AND paid`), 1);
     assertNoEconomy(a.userId);
     assertNoEconomy(b.userId);
     ra.disconnect();

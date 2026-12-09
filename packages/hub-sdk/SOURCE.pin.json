@@ -1,6 +1,6 @@
 {
   "package": "@metaverse/hub-sdk",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "entry": "src/index.ts",
   "format": "iife",
   "global": "HubSDK",
@@ -15,8 +15,8 @@
     "src/entry/realtime.ts": "742a6b0d9cc7fe3e925b969f9a7bba11cf5b5e97b6f95e1376a48230b3b1ce78",
     "src/env.ts": "cd559713b22b8a5659d5f96b0dfbf7ad1d6c1b5cd30d57d0d3dc6b78e256ea4f",
     "src/errors.ts": "885c1dd609c6b4ece7ea507bb62cff3e291e187d7173790595acb9fa4b29bcb3",
-    "src/events.ts": "584d264acb48d7e63746bc63b56767577dd4370a0b5fbdf4ddd73fc0fd2b9f64",
-    "src/feedback.ts": "3ee200cafc7d07ca4b0c995a56a0d3ef5a6046e262fc62c7aef0bb903e83cf67",
+    "src/events.ts": "a5553a48955390e8bece80e71d8f5d9429c71dbedb5784b9cf21130ff5669a1c",
+    "src/feedback.ts": "4098a2c79732d7daa459c90e6d659a05df4dfdbba5ac60ce97d88727304c522e",
     "src/index.ts": "724cb5fa2edc0ad45a91ac44421e8442c6c7d50a76c6886d120af24fc00a9030",
     "src/live.ts": "aedb41d2a320a5513e998b8ff20125ed2efc02c614620cbafdd412d6aa608390",
     "src/nakama.ts": "f946cc1c16ab883c6315cb855eb18f059d19e2d1eed1972333e1dbd8454ebfa7",
@@ -34,7 +34,7 @@
     "src/third_party/modern-screenshot.d.ts": "22372ef230b98655ee2597c8c741d75e397405f22dbb5c2f45521e6fe9950056",
     "src/third_party/modern-screenshot.js": "c1d44ba7cf8a296754c7013a12c79266235550b0564d17487a76e006f8472721",
     "src/ticket.ts": "b01e1635c7031dd0e6855ecb22b99af1654395c41f0296863b627a31ded41033",
-    "src/types.ts": "0b7997e3fee23b8cb1b166a601aeef7f0af1e607a8ac1205c10610a7a1717131"
+    "src/types.ts": "2e4e78a261b265414def1e09923a754536d2aead00a5070e20b0b5c03a26e4e6"
   },
-  "iifeSha256": "919c33b65db72d0dced04b9217b33acea80825593f5f09634ee3889741ef0e5d"
+  "iifeSha256": "1f6cc0619cbce7de9606d0aadab40c0c719245d94e4574056cb007e90c15b13e"
 }

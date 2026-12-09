@@ -23,7 +23,7 @@ const HIPS = 'Hips';
 export const FOOT_BONES = ['LeftToeBase', 'RightToeBase'] as const;
 
 /**
- * The same contact points and hips on the other skeletons the plaza plays: the Mixamo shooter cast (three.js drops
+ * The same contact points and hips on the other skeletons the plaza plays: the Mixamo cast (three.js drops
  * the `:` from `mixamorig:Hips`) and the Sproto Beast. Only the ground-speed measurement uses these.
  */
 const FOOT_ALIASES = [

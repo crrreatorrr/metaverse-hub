@@ -1,7 +1,7 @@
 // In-game feedback (docs/feedback.md). Signed-in players send a note from the hub or a game
 // (feedback.submit); the admin panel at /admin/ lists and works them (feedback.admin.*).
 //
-// A note is stored in game.feedback under a per-game id (SHOOTER-0042). Its screenshot lives in
+// A note is stored in game.feedback under a per-game id (COOP-0042). Its screenshot lives in
 // game.feedback_image and is deleted when the note is marked resolved; the note, its metadata
 // and its history stay. "resolved" needs a resolution summary and a verification note.
 // feedback.admin.delete removes whole notes (spam, tests, duplicates) for good.
@@ -35,7 +35,6 @@ namespace HubFeedback {
     sproto: "DUEL",
     "sproto-fighter": "FIGHTER",
     "sproto-arcade": "ARCADE",
-    "sproto-shooter": "SHOOTER",
     "sproto-coop-battle": "COOP",
     "sproto-open-world": "WORLD",
     "sproto-racer": "RACER",

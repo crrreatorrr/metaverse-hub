@@ -27,7 +27,6 @@ export interface GameUrlEntry {
     | 'VITE_GAME_URL_SPROTO_DUEL'
     | 'VITE_GAME_URL_SPROTO_FIGHTER'
     | 'VITE_GAME_URL_SPROTO_ARCADE'
-    | 'VITE_GAME_URL_SPROTO_SHOOTER'
     | 'VITE_GAME_URL_SPROTO_COOP_BATTLE'
     | 'VITE_GAME_URL_SPROTO_OPEN_WORLD'
     | 'VITE_GAME_URL_SPROTO_RACER';
@@ -78,13 +77,6 @@ export const GAME_URLS: readonly GameUrlEntry[] = [
     entry: 'cabinet',
   },
   {
-    // Fifth plaza ring, on the empty artist slot in front of the Bar. No Relic and no Ticket earn.
-    id: 'sproto-shooter',
-    slug: 'sproto-shooter',
-    env: 'VITE_GAME_URL_SPROTO_SHOOTER',
-    entry: 'ring',
-  },
-  {
     // Bar cabinet choice, alongside Sproto Fighter and Sproto Arcade. No plaza portal.
     // No Relic and no Ticket earn.
     id: 'sproto-coop-battle',
@@ -93,14 +85,14 @@ export const GAME_URLS: readonly GameUrlEntry[] = [
     entry: 'cabinet',
   },
   {
-    // Sixth plaza ring, beside the Range ring in front of the Bar. No Relic and no Ticket earn.
+    // Plaza ring on the avenue in front of the Bar. No Relic and no Ticket earn.
     id: 'sproto-open-world',
     slug: 'sproto-open-world',
     env: 'VITE_GAME_URL_SPROTO_OPEN_WORLD',
     entry: 'ring',
   },
   {
-    // Seventh plaza ring, beside Sproutvale on the Green Hill side of the Range. No Relic and no Ticket earn.
+    // Plaza ring beside Sproutvale, further toward Green Hill. No Relic and no Ticket earn.
     id: 'sproto-racer',
     slug: 'sproto-racer',
     env: 'VITE_GAME_URL_SPROTO_RACER',
@@ -133,7 +125,7 @@ export function playOrigin(domain: string | undefined): string | null {
 }
 
 /**
- * Page override. An own property, including `''`, wins. A missing key for Shooter, Coop Battle,
+ * Page override. An own property, including `''`, wins. A missing key for Coop Battle,
  * Open World or Racer reads their `VITE_GAME_URL_*` variable. Empty means Coming soon. Other games
  * stay on the map the shell passes.
  */
@@ -141,15 +133,13 @@ function pageOverride(id: GameId, ctx: GameUrlContext): string | undefined {
   if (ctx.overrides && Object.prototype.hasOwnProperty.call(ctx.overrides, id)) return ctx.overrides[id];
   const env = import.meta.env;
   if (!env) return undefined;
-  const value = id === 'sproto-shooter'
-    ? import.meta.env.VITE_GAME_URL_SPROTO_SHOOTER
-    : id === 'sproto-coop-battle'
-      ? import.meta.env.VITE_GAME_URL_SPROTO_COOP_BATTLE
-      : id === 'sproto-open-world'
-        ? import.meta.env.VITE_GAME_URL_SPROTO_OPEN_WORLD
-        : id === 'sproto-racer'
-          ? import.meta.env.VITE_GAME_URL_SPROTO_RACER
-          : undefined;
+  const value = id === 'sproto-coop-battle'
+    ? import.meta.env.VITE_GAME_URL_SPROTO_COOP_BATTLE
+    : id === 'sproto-open-world'
+      ? import.meta.env.VITE_GAME_URL_SPROTO_OPEN_WORLD
+      : id === 'sproto-racer'
+        ? import.meta.env.VITE_GAME_URL_SPROTO_RACER
+        : undefined;
   return typeof value === 'string' ? value : undefined;
 }
 

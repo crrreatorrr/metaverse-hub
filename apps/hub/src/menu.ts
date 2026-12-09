@@ -9,7 +9,7 @@ import { SIM_SPEEDS, cleanSimName, defaultSimName, newSimId, type SimSettings } 
 import type { MoveStick } from './core/gamepad';
 import type { GameId } from '@metaverse/hub-sdk';
 import { relicOfGame, type GameInfo } from './game-list';
-import { WALLET_CLOSED_LABEL, WALLET_CLOSED_TEXT, WALLET_OFFLINE_TEXT, WALLET_RATE_LINE, applyExchange, exchangeOffer, offerLabel, type ExchangeAnswer, type WalletState } from './wallet';
+import { WALLET_CLOSED_LABEL, WALLET_CLOSED_TEXT, WALLET_OFFLINE_TEXT, WALLET_RATE_LINE, applyExchange, exchangeOffer, offerLabel, type ExchangeAnswer, type WalletGameId, type WalletState } from './wallet';
 import { HELD_NOTE, HELD_PET_NOTE, TICKET_PET_OWNED_LINE, grantBadge, isHeld, petSourceLine, storePriceLine, ticketPriceLine } from './v2/store-info';
 
 export type MenuTab = 'games' | 'items' | 'avatar' | 'edit' | 'relics' | 'sims' | 'pets' | 'wallet';
@@ -111,7 +111,7 @@ export interface MenuOptions {
   /** Vertical look: true is the plaza's original inverted sense. */
   invertLook: () => boolean;
   setInvertLook: (inverted: boolean) => void;
-  /** The ten games, in Games-tab order. */
+  /** The nine games, in Games-tab order. */
   games: readonly GameInfo[];
   /** False when a game's page is not set: its row says "Coming soon". */
   gameAvailable: (id: GameId) => boolean;
@@ -122,7 +122,7 @@ export interface MenuOptions {
   /** Tickets per game from the server, or null when the hub server cannot be reached. */
   loadWallet: () => Promise<WalletState | null>;
   /** Exchange `tickets` of one game's Tickets for Verse. `text` says why it failed. */
-  exchangeTickets: (game: GameId, tickets: number) => Promise<{ ok: true; answer: ExchangeAnswer } | { ok: false; text: string }>;
+  exchangeTickets: (game: WalletGameId, tickets: number) => Promise<{ ok: true; answer: ExchangeAnswer } | { ok: false; text: string }>;
 }
 
 export interface Menu {
@@ -212,7 +212,7 @@ export function createMenu(options: MenuOptions): Menu {
   const gamesList = el('ul', 'menu-grid game-rows');
   gamesPage.append(
     el('h3', 'menu-h', 'Games'),
-    el('p', 'menu-note', 'Ten games, eight with a Relic. Play from here, or walk to a gate. Tickets you earn show up in Wallet.'),
+    el('p', 'menu-note', 'Nine games, seven with a Relic. Play from here, or walk to a gate. Tickets you earn show up in Wallet.'),
     gamesList,
   );
   const playButtons = new Map<GameId, HTMLButtonElement>();
@@ -336,7 +336,7 @@ export function createMenu(options: MenuOptions): Menu {
   const avatarPage = bodies.get('avatar') as HTMLElement;
   avatarPage.append(
     el('h3', 'menu-h', 'Choose avatar'),
-    el('p', 'menu-note', 'Sproto Duel and Sproto Shooter. Each one is fitted to stand with the plaza regulars.'),
+    el('p', 'menu-note', 'From Sproto Duel and the Sproto cast. Each one is fitted to stand with the plaza regulars.'),
   );
   const charGrid = el('ul', 'menu-grid chars');
   const charButtons = new Map<CharacterId, HTMLButtonElement>();

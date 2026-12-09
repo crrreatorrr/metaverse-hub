@@ -241,7 +241,7 @@ assert.equal(prStateOf({}), '');
   assert.equal(a.take(), ''); // nothing changed since
   lead([{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls', description: 'List unresolved feedback notes' } }]);
   a.apply({ type: 'system', subtype: 'task_summary', detail: 'Listing unresolved feedback notes' });
-  lead([{ type: 'tool_use', id: 'a1', name: 'Agent', input: { description: 'Fix HUB-0001 menu overlap', subagent_type: 'general-purpose', prompt: 'Notes HUB-0001 and HUB-0004. Never read SHOOTER-0002.' } }]);
+  lead([{ type: 'tool_use', id: 'a1', name: 'Agent', input: { description: 'Fix HUB-0001 menu overlap', subagent_type: 'general-purpose', prompt: 'Notes HUB-0001 and HUB-0004. Never read COOP-0002.' } }]);
   lead([{ type: 'tool_use', id: 'a2', name: 'Agent', input: { description: 'Verify WORLD-0003 floating Pepe', prompt: 'x' } }]);
   a.apply({ type: 'system', subtype: 'task_started', task_id: 'k1', tool_use_id: 'a1', task_type: 'local_agent', description: 'Fix HUB-0001 menu overlap' });
   a.apply({ type: 'system', subtype: 'task_started', task_id: 'b9', tool_use_id: 't9', task_type: 'local_bash', description: 'a shell command, not an agent' });
@@ -256,7 +256,7 @@ assert.equal(prStateOf({}), '');
   assert.deepEqual(now.lead, { step: 'Bash: List unresolved feedback notes', steps: 3, status: 'Listing unresolved feedback notes' });
   assert.deepEqual(now.agents.map((g) => [g.name, g.state, g.step, g.tools, g.notes]), [
     ['Verify WORLD-0003 floating Pepe', 'working', 'Starting', 1, ['WORLD-0003']],
-    ['Fix HUB-0001 menu overlap', 'working', 'Read: /a/menu.ts', 6, ['HUB-0001', 'HUB-0004', 'SHOOTER-0002']],
+    ['Fix HUB-0001 menu overlap', 'working', 'Read: /a/menu.ts', 6, ['HUB-0001', 'HUB-0004', 'COOP-0002']],
   ]);
   assert.equal(now.agents[1].kind, 'general-purpose');
   assert.equal(now.agents[1].tokens, 47742);
@@ -289,7 +289,7 @@ assert.equal(prStateOf({}), '');
   sub('m1', [{ type: 'tool_use', id: 't7', name: 'Bash', input: { description: 'Second pass on the menu' } }]);
   now = a.snapshot();
   assert.equal(now.agents.length, 2);
-  assert.deepEqual([now.agents[0].name, now.agents[0].state, now.agents[0].step, now.agents[0].ended, now.agents[0].notes], ['Fix HUB-0001 menu overlap', 'working', 'Bash: Second pass on the menu', '', ['HUB-0001', 'HUB-0004', 'SHOOTER-0002']]);
+  assert.deepEqual([now.agents[0].name, now.agents[0].state, now.agents[0].step, now.agents[0].ended, now.agents[0].notes], ['Fix HUB-0001 menu overlap', 'working', 'Bash: Second pass on the menu', '', ['HUB-0001', 'HUB-0004', 'COOP-0002']]);
   assert.ok(now.feed.some((f) => f.who === 'Fix HUB-0001 menu overlap' && f.text === 'resumed'));
   a.apply({ type: 'system', subtype: 'task_notification', task_id: 'k1', tool_use_id: 'm1', status: 'completed' });
   assert.equal(a.working(), 0);

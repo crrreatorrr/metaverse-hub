@@ -22,7 +22,7 @@ export const TICKET_DAILY_CAP = 1000;
 export interface RelicFlow {
   kind: 'relic';
   id: string;
-  game: 'hpos10i' | 'nobu' | 'peoples-bitcoin' | 'sproto' | 'sproto-fighter' | 'sproto-arcade' | 'sproto-shooter' | 'sproto-coop-battle';
+  game: 'hpos10i' | 'nobu' | 'peoples-bitcoin' | 'sproto' | 'sproto-fighter' | 'sproto-arcade' | 'sproto-coop-battle';
   eventId: string;
   data: Record<string, unknown>;
   /** Same key, different body. Must still be a valid-looking object. */
@@ -210,13 +210,12 @@ export const ARCADE_FLOWS: DupFlow[] = [
 ];
 
 /**
- * Sproto Coop Battle and Sproto Shooter (migration 0045). Live, Ticket-free Relics; God Mode counts,
- * so the payload carries the flag. No exchange rows: neither game has a client Ticket earn.
+ * Sproto Coop Battle (migration 0045). A live, Ticket-free Relic; God Mode counts, so the payload
+ * carries the flag. No exchange rows: the game has no client Ticket earn.
  *   reportEvent('coop.stage_clear', { stage: 1 }, key)   → marina_anchor
- *   reportEvent('shooter.wave_clear', { wave: 1 }, key)  → dragon_scale
  * The banked online Coop grant (CoopMatch.applyPay) is covered by server/test/games/stage_relics.test.ts.
  */
-export const COOP_SHOOTER_FLOWS: DupFlow[] = [
+export const COOP_FLOWS: DupFlow[] = [
   {
     kind: 'relic',
     id: 'sproto-coop-battle.marina_anchor',
@@ -226,18 +225,9 @@ export const COOP_SHOOTER_FLOWS: DupFlow[] = [
     mismatchData: { stage: 2 },
     relicId: 'marina_anchor',
   },
-  {
-    kind: 'relic',
-    id: 'sproto-shooter.dragon_scale',
-    game: 'sproto-shooter',
-    eventId: 'shooter.wave_clear',
-    data: { wave: 1, godMode: true },
-    mismatchData: { wave: 2 },
-    relicId: 'dragon_scale',
-  },
 ];
 
-export const FLOWS: DupFlow[] = [...M1_FLOWS, ...M2_FLOWS, ...M7_FLOWS, ...FIGHTER_FLOWS, ...ARCADE_FLOWS, ...COOP_SHOOTER_FLOWS];
+export const FLOWS: DupFlow[] = [...M1_FLOWS, ...M2_FLOWS, ...M7_FLOWS, ...FIGHTER_FLOWS, ...ARCADE_FLOWS, ...COOP_FLOWS];
 
 export function repeatCount(kind: 'sequential' | 'concurrent' | 'fault' | 'kill'): number {
   const fallback = { sequential: 100, concurrent: 20, fault: 100, kill: 2 }[kind];

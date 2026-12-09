@@ -17,13 +17,12 @@
 namespace HubBoards {
 
   var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  var GAMES: { [id: string]: boolean } = { hpos10i: true, nobu: true, "peoples-bitcoin": true, sproto: true, "sproto-fighter": true, "sproto-arcade": true, "sproto-shooter": true, "sproto-coop-battle": true, "sproto-open-world": true, "sproto-racer": true };
+  var GAMES: { [id: string]: boolean } = { hpos10i: true, nobu: true, "peoples-bitcoin": true, sproto: true, "sproto-fighter": true, "sproto-arcade": true, "sproto-coop-battle": true, "sproto-open-world": true, "sproto-racer": true };
   var BOARD_GAME: { [id: string]: string } = {
     hpos10i_act_time: "hpos10i",
     nobu_trial_time: "nobu",
     pb_total_xp: "peoples-bitcoin",
     sproto_wins: "sproto",
-    shooter_story_clear_ms_v1: "sproto-shooter",
     coop_stage_clear_ms_v1: "sproto-coop-battle",
   };
   /** asc keeps the lower time. desc keeps the higher total. incr adds wins. */
@@ -32,7 +31,6 @@ namespace HubBoards {
     nobu_trial_time: "asc",
     pb_total_xp: "desc",
     sproto_wins: "incr",
-    shooter_story_clear_ms_v1: "asc",
     coop_stage_clear_ms_v1: "asc",
   };
 
@@ -249,8 +247,8 @@ namespace HubBoards {
     }
     var boardId = text(body, "boardId");
     if (!boardId && text(body, "board_id")) boardId = text(body, "board_id");
-    // Clients cannot post a Shooter or Coop clear. Settlement writes the row in the same receipt.
-    if (boardId === "shooter_story_clear_ms_v1" || boardId === "coop_stage_clear_ms_v1") return fail("bad_board");
+    // Clients cannot post a Coop clear. Settlement writes the row in the same receipt.
+    if (boardId === "coop_stage_clear_ms_v1") return fail("bad_board");
     if (SERVER_BOARDS[boardId]) return JSON.stringify({ accepted: false, reason: "server_board" });
     var mode = BOARD_MODE[boardId];
     if (!mode) return fail("bad_board");

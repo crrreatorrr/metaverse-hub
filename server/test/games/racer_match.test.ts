@@ -103,7 +103,7 @@ const labelOf = (m: MatchDriver) => JSON.parse(m.match.label) as Record<string, 
   const games = mod.global.HubGames as { list(): string[]; matchmakingAllowed(scope: string, game: string, target: string): boolean };
   assert.equal(plain(games.list()).filter((id) => id === GAME).length, 1);
   assert.equal(games.matchmakingAllowed('game', GAME, GAME), true);
-  assert.equal(games.matchmakingAllowed('game', 'sproto-shooter', GAME), false);
+  assert.equal(games.matchmakingAllowed('game', 'sproto-coop-battle', GAME), false);
   assert.equal(games.matchmakingAllowed('hub', '', GAME), false);
 }
 
@@ -119,7 +119,7 @@ const labelOf = (m: MatchDriver) => JSON.parse(m.match.label) as Record<string, 
   assert.equal([...mod.nk.matches.values()].filter((m) => m.module === 'sproto_racer').length, 0);
   // Another game's ticket is none of this file's business.
   const noteAdd = (mod.global.RacerMatch as { noteAdd(ctx: unknown, logger: unknown, nk: unknown, env: unknown): void }).noteAdd;
-  assert.doesNotThrow(() => noteAdd(mod.ctx(session(A, 'sproto-shooter')), mod.logger, mod.nk, { matchmakerAdd: { stringProperties: { game: 'sproto-shooter' } } }));
+  assert.doesNotThrow(() => noteAdd(mod.ctx(session(A, 'sproto-coop-battle')), mod.logger, mod.nk, { matchmakerAdd: { stringProperties: { game: 'sproto-coop-battle' } } }));
 }
 
 const on = load('on');
@@ -132,7 +132,7 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
 {
   for (const id of ['racer.version', 'racer.room_create', 'racer.room_join', 'racer.online_count']) {
     assert.equal(on.call<{ error?: string }>(id, { userId: A, vars: { scope: 'hub' } }, {}).error, 'wrong_scope', id);
-    assert.equal(on.call<{ error?: string }>(id, session(A, 'sproto-shooter'), {}).error, 'wrong_scope', id);
+    assert.equal(on.call<{ error?: string }>(id, session(A, 'sproto-coop-battle'), {}).error, 'wrong_scope', id);
   }
   assert.equal(on.call<{ error?: string }>('racer.metrics', session(A), { matchId: 'x' }).error, 'unauthorized');
   const v = on.call<Record<string, unknown>>('racer.version', session(A));
@@ -191,7 +191,7 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
 
   // Who gets in.
   assert.deepEqual(m.joinAttempt(a1, { vars: { scope: 'hub' } }), { accept: false, rejectMessage: 'wrong_scope' });
-  assert.deepEqual(m.joinAttempt(a1, session(A, 'sproto-shooter')), { accept: false, rejectMessage: 'wrong_scope' });
+  assert.deepEqual(m.joinAttempt(a1, session(A, 'sproto-coop-battle')), { accept: false, rejectMessage: 'wrong_scope' });
   assert.deepEqual(m.joinAttempt(b1, session(B)), { accept: false, rejectMessage: 'not_admitted' });
   assert.equal(on.call<{ error?: string }>('racer.room_join', session(B), { code: 'ZZZZZZ' }).error, 'room_not_found');
   assert.equal(on.call<{ error?: string }>('racer.room_join', session(B), { code: 'nope' }).error, 'room_not_found');
@@ -459,7 +459,7 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
   assert.throws(() => on.rtBefore('MatchmakerAdd', { ...session(A), sessionId: 's-a' }, ticket({ ...props, version: '2' })), /version_mismatch/);
   assert.throws(() => on.rtBefore('MatchmakerAdd', { ...session(A), sessionId: 's-a' }, ticket({ ...props, mode: 'trial' })), /bad_mode/);
   assert.throws(() => on.rtBefore('MatchmakerAdd', { ...session(A), sessionId: 's-a' }, ticket({ ...props, courseId: 'track99' })), /invalid_course/);
-  assert.throws(() => on.rtBefore('MatchmakerAdd', { ...session(A, 'sproto-shooter'), sessionId: 's-a' }, ticket(props)), /wrong_game/);
+  assert.throws(() => on.rtBefore('MatchmakerAdd', { ...session(A, 'sproto-coop-battle'), sessionId: 's-a' }, ticket(props)), /wrong_game/);
   // The game asks for groups of up to twelve; a group this server could not seat is never formed.
   const wide = on.rtBefore('MatchmakerAdd', { ...session(A), sessionId: 's-a' }, { matchmakerAdd: { minCount: 1, maxCount: 12, query: '*', stringProperties: props } });
   assert.deepEqual([(wide.matchmakerAdd as { minCount: number }).minCount, (wide.matchmakerAdd as { maxCount: number }).maxCount], [2, 6]);
