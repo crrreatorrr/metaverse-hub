@@ -1,4 +1,4 @@
-import { HubSdkError, errorDetails, timeoutError } from '../errors';
+import { HubSdkError, bodyStatus, errorDetails, timeoutError } from '../errors';
 import type { HubSdk } from '../types';
 import { createFriendsStub } from './friends';
 import {
@@ -948,7 +948,7 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
       const parsed = (raw ? JSON.parse(raw) : {}) as T & { error?: string; message?: string };
       if (parsed && typeof parsed === 'object' && typeof parsed.error === 'string') {
         // Extra fields (retryAt, caps) ride on `details` (0.12.0).
-        throw new HubSdkError(parsed.error, parsed.message || parsed.error, undefined, undefined, undefined, undefined, errorDetails(parsed));
+        throw new HubSdkError(parsed.error, parsed.message || parsed.error, bodyStatus(parsed), undefined, undefined, undefined, errorDetails(parsed));
       }
       return parsed;
     },

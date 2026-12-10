@@ -46,7 +46,7 @@ In this repo:
 
 Then in each game: `npm run vendor:sdk -- <game-repo>` (`scripts/vendor-sdk.mjs`). It copies `dist/`, the IIFE (`dist/hub-sdk.iife.js`, global `HubSDK`), `README.md`, `package.json` and `SOURCE.pin.json`, and rewrites the header of `VENDOR.md`.
 
-The SDK is at 0.14.0 (`packages/hub-sdk/package.json`). On 2026-12-08 every game's `main` vendored 0.13.0, except Sproto Coop Battle at 0.12.0.
+The SDK is at 0.15.0 (`packages/hub-sdk/package.json`). On 2026-12-08 every game's `main` vendored 0.13.0, except Sproto Coop Battle at 0.12.0.
 
 | Game | Extra steps after the vendor script |
 |---|---|

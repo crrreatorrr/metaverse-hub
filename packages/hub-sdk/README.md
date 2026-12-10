@@ -2,6 +2,8 @@
 
 Client for a game page that was opened from the hub. The hub puts a one-time ticket in the URL fragment (`#t=`). `redeemTicket` strips that fragment immediately and exchanges it for a Nakama session using the server key only. Later calls use that session. With no ticket and no saved session, every method no-ops, so the game still runs on its own.
 
+Version 0.15.0 reads the hub's new answer for an unexpected server failure. The hub no longer answers it with an HTTP 500, which carried the stack trace of the server code to the client (SRV-017). It answers 2xx `{ "error": "rpc_failed", "message": "internal", "status": 500 }` instead. 0.15.0 turns that body into the same `HubSdkError` an HTTP 500 gave: code `rpc_failed`, `status` 500, `retryable`. Older SDKs read it as code `rpc_failed` with no `status`; their outbox still keeps the write queued, and the feedback window still retries, but `retryable` is false there. Re-vendoring is optional, and a game needs no code change.
+
 Version 0.14.0 drops the `sproto-shooter` game id and `HubEvent.ShooterWaveClear` (`shooter.wave_clear`). Sproto Shooter has left the hub: the server no longer opens a session for it, so no game can grant the Dragon Scale. `dragon_scale` stays in `RELIC_IDS`, so accounts that own it still read it in `relics`. A game that names neither the id nor the event re-vendors with no code change.
 
 Version 0.13.0 stops silent save and award loss. It is backward compatible: new fields and options are optional, and a game that re-vendors without changing code keeps working. It needs this hub release's server for compare-and-set; against an older server every save behaves as in 0.12.0. Re-vendor every game.

@@ -56,8 +56,9 @@ function bodyOf(result: RpcResult): Body {
 function errorCode(result: RpcResult): string {
   const body = bodyOf(result);
   if (typeof body.error === 'string' && /^[a-z0-9_]+$/.test(body.error)) return body.error;
-  // A thrown { message, code } refusal answers with the bare code as message, and `error` is then an
-  // object holding Nakama's stackTrace, not a code.
+  // Guarded hub RPCs answer a JSON { error } body (SRV-017). What still throws (the auth hooks'
+  // { message, code } refusals) answers with the bare code as message, and `error` is then an object
+  // holding Nakama's stackTrace, not a code. The Duel room RPCs throw a JS Error: tagged below.
   if (typeof body.message === 'string' && /^[a-z0-9_]+$/.test(body.message)) return body.message;
   const text = `${body.message ?? ''} ${typeof body.error === 'string' ? body.error : ''}`;
   const tagged = /(?:Error:\s*)([a-z0-9_]+)/.exec(text);

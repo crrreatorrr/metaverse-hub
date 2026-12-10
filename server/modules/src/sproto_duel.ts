@@ -32,18 +32,17 @@ namespace SprotoDuel {
    * computes the same states as browsers.
    */
   export function rpcReplay(ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, payload: string): string {
-    // Off, it answers like an RPC that does not exist (NOT_FOUND), as pb.bench does. These are
-    // { message, code } refusals, so the guard passes them on with their status and without JS error
-    // text. Nakama still attaches the stack of this throw (SRV-017). The only caller is Sproto-Fighter's
+    // Off, it answers not_found, as a missing RPC would be. Each refusal is a JSON { error, message }
+    // body, not a throw, so Nakama attaches no stackTrace (SRV-017). The only caller is Sproto-Fighter's
     // scripts/hub-replay-smoke.mjs, which reads only a successful answer.
-    if (!ctx.env || ctx.env["SPROTO_DEV_RPCS"] !== "1") throw HubRpc.refusal("not_found", 5);
-    if (!ctx.userId) throw HubRpc.refusal("unauthenticated", 16);
+    if (!ctx.env || ctx.env["SPROTO_DEV_RPCS"] !== "1") return HubRpc.fail("not_found", "not_found");
+    if (!ctx.userId) return HubRpc.fail("unauthenticated", "unauthenticated");
     var started = Date.now();
     var log: unknown;
     try {
       log = JSON.parse(payload);
     } catch (_e) {
-      throw HubRpc.refusal("bad_json", 3);
+      return HubRpc.fail("bad_json", "bad_json");
     }
     var result = verifyLog(log);
     return JSON.stringify({ result: result, ms: Date.now() - started, sim: SPROTO_SIM_VERSION });

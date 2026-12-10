@@ -2,14 +2,11 @@
 // SyntaxError escape, so Nakama answered HTTP 500 with the JS error text and the stack of the
 // original error. The dev replay gate threw JS Errors too.
 //
-// Now a bad body is bad_json; a hub code is still a JSON answer; a deliberate { message, code }
-// refusal keeps its status; anything else is logged in full and answered as INTERNAL without the
-// original error's text or stack.
-//
-// Limit: Nakama attaches a stackTrace to any thrown value, a { message, code } object included, so a
-// real answer still carries the index.js lines of the throw site (the guard's own throw, or the
-// refusal's). These tests check what the module throws, not that stackTrace. Removing it needs RPCs
-// to return JSON error bodies instead of throwing (a follow-up).
+// Nakama attaches the throw site's stackTrace to any value a module throws, a { message, code }
+// object included. So a guarded RPC never throws now: a bad body is bad_json, a hub code or a
+// { message, code } refusal is a JSON { error, message } answer, and anything else is logged in full
+// and answered { error: "rpc_failed", message: "internal", status: 500 }, with no text or stack of
+// the original error.
 import assert from 'node:assert/strict';
 import { loadModule } from './harness';
 
@@ -20,27 +17,22 @@ const nobu = { userId: USER, vars: { scope: 'game', game: 'nobu', sid: SID } };
 const duel = { userId: USER, vars: { scope: 'game', game: 'sproto', sid: SID } };
 const hub = { userId: USER, vars: { scope: 'hub' } };
 
-type Thrown = { message?: unknown; code?: unknown };
+const INTERNAL = { error: 'rpc_failed', message: 'internal', status: 500 };
 
 /**
- * The value an RPC threw: a { message, code } object, not a JS Error. Checks it has only those two
- * fields and no text of the original error. Nakama adds the throw site's stackTrace on top of this.
+ * What a guarded RPC answered: it must return, never throw (a throw carries Nakama's stackTrace), and
+ * the answer must hold no text of the original error.
  */
-function thrown(fn: () => unknown): Thrown & { text: string } {
-  let caught: unknown;
+function answered(fn: () => unknown): Record<string, unknown> {
+  let out: unknown;
   try {
-    fn();
+    out = fn();
   } catch (e) {
-    caught = e;
+    return assert.fail(`threw ${String(e)}: a throw reaches the client with Nakama's stackTrace`);
   }
-  assert.ok(caught !== undefined, 'did not throw');
-  assert.equal(Object.prototype.toString.call(caught), '[object Object]', 'a { message, code } object, not a JS Error');
-  assert.equal('stack' in (caught as object), false, 'not an Error with the original stack');
-  const own = { ...(caught as Thrown) };
-  assert.deepEqual(Object.keys(own).sort(), ['code', 'message'], 'only message and code');
-  const wire = JSON.stringify(own);
-  assert.doesNotMatch(wire, /index\.js|stackTrace|SyntaxError|at \w+ \(/, 'no text of the original error');
-  return { ...own, text: String(caught) };
+  const wire = typeof out === 'string' ? out : JSON.stringify(out);
+  assert.doesNotMatch(wire, /index\.js|stackTrace|SyntaxError|TypeError|connection refused|at \w+ \(/, 'no text of the original error');
+  return (typeof out === 'string' ? JSON.parse(out) : out) as Record<string, unknown>;
 }
 
 type Guard = (fn: (...args: unknown[]) => string, ctx: unknown, logger: unknown, nk: unknown, payload: string) => string;
@@ -64,9 +56,7 @@ for (const body of ['not json', '{"eventId":']) {
 mod.nk.onSql(/SELECT 1 AS result/, () => {
   throw new Error('pq: connection refused at 10.0.0.5:5432');
 });
-const health = thrown(() => mod.call('healthcheck', hub, {}));
-assert.deepEqual({ message: health.message, code: health.code }, { message: 'internal', code: 13 });
-assert.equal(health.text, 'internal', 'String() of the answer is its code, not [object Object]');
+assert.deepEqual(answered(() => mod.call('healthcheck', hub, {})), INTERNAL);
 assert.ok(logged('connection refused at 10.0.0.5:5432'), 'the detail stays in the server log');
 assert.ok(mod.logger.lines.some((l) => l.level === 'error' && /connection refused[\s\S]*\n\s+at /.test(l.message)), 'the log has the stack');
 
@@ -75,19 +65,21 @@ for (const [label, run] of [
   ['HubRpc.guard', (e: unknown) => HubRpc.guard(throwing(e), mod.ctx(hub), mod.logger, mod.nk, '')],
   ['HubRpc.wrap', (e: unknown) => HubRpc.wrap(throwing(e))(mod.ctx(hub), mod.logger, mod.nk, '')],
 ] as const) {
-  const boom = thrown(() => run(new TypeError("Cannot read properties of undefined (reading 'x')")));
-  assert.deepEqual({ message: boom.message, code: boom.code }, { message: 'internal', code: 13 }, label);
-  const syntax = thrown(() => run(new SyntaxError('Unexpected end of JSON input')));
-  assert.deepEqual({ message: syntax.message, code: syntax.code }, { message: 'internal', code: 13 }, `${label}: a SyntaxError that is not the body`);
+  assert.deepEqual(answered(() => run(new TypeError("Cannot read properties of undefined (reading 'x')"))), INTERNAL, label);
+  assert.deepEqual(answered(() => run(new SyntaxError('Unexpected end of JSON input'))), INTERNAL, `${label}: a SyntaxError that is not the body`);
+  assert.deepEqual(answered(() => run('a thrown string')), INTERNAL, `${label}: a thrown string`);
   // A hub code is a JSON answer, exactly as before.
-  assert.deepEqual(JSON.parse(run(new Error('ticket_used'))), { error: 'ticket_used', message: 'ticket_used' }, label);
-  assert.deepEqual(JSON.parse(run(new Error('ERROR: rate_limited (SQLSTATE P0001)'))), { error: 'rate_limited', message: 'rate_limited' }, label);
-  // not_found is a hub code now, but only as a whole code.
-  assert.deepEqual(JSON.parse(run(new Error('not_found'))), { error: 'not_found', message: 'not_found' }, `${label} not_found`);
-  assert.deepEqual({ ...thrown(() => run(new Error('room_not_found'))), text: '' }, { message: 'internal', code: 13, text: '' }, `${label} room_not_found is not not_found`);
-  // A deliberate refusal leaves as it is, even when its message is a hub code.
-  assert.deepEqual({ ...thrown(() => run({ message: 'bad_json', code: 3 })), text: '' }, { message: 'bad_json', code: 3, text: '' }, label);
-  assert.deepEqual({ ...thrown(() => run({ message: 'groups_closed', code: 7 })), text: '' }, { message: 'groups_closed', code: 7, text: '' }, label);
+  assert.deepEqual(answered(() => run(new Error('ticket_used'))), { error: 'ticket_used', message: 'ticket_used' }, label);
+  assert.deepEqual(answered(() => run(new Error('ERROR: rate_limited (SQLSTATE P0001)'))), { error: 'rate_limited', message: 'rate_limited' }, label);
+  // not_found is a hub code, but only as a whole code.
+  assert.deepEqual(answered(() => run(new Error('not_found'))), { error: 'not_found', message: 'not_found' }, `${label} not_found`);
+  assert.deepEqual(answered(() => run(new Error('room_not_found'))), INTERNAL, `${label} room_not_found is not not_found`);
+  // A { message, code } refusal is answered with its code, even when its message is a hub code.
+  assert.deepEqual(answered(() => run({ message: 'bad_json', code: 3 })), { error: 'bad_json', message: 'bad_json' }, label);
+  assert.deepEqual(answered(() => run({ message: 'groups_closed', code: 7 })), { error: 'groups_closed', message: 'groups_closed' }, label);
+  // A refusal whose message is not a bare code is internal: its text stays in the log.
+  assert.deepEqual(answered(() => run({ message: 'internal', code: 13 })), INTERNAL, `${label} an internal refusal`);
+  assert.deepEqual(answered(() => run({ message: 'pq: connection refused', code: 13 })), INTERNAL, `${label} refusal with text`);
 }
 assert.equal(HubRpc.mapError(new Error('not_found')), 'not_found');
 assert.equal(HubRpc.mapError(new Error('pq: not_found')), 'not_found');
@@ -96,15 +88,11 @@ assert.equal(HubRpc.mapError(new Error('match_not_found')), null);
 assert.equal(HubRpc.mapError(new Error('not_founded')), null);
 
 // sproto.dev_replay is development only. Off, it answers like a missing RPC, as pb.bench does.
-const off = thrown(() => mod.call('sproto.dev_replay', hub, {}));
-assert.deepEqual({ message: off.message, code: off.code }, { message: 'not_found', code: 5 });
-assert.equal(off.text, 'not_found');
+assert.deepEqual(answered(() => mod.call('sproto.dev_replay', hub, {})), { error: 'not_found', message: 'not_found' });
 const devEnv = { SPROTO_DEV_RPCS: '1' };
-const anon = thrown(() => mod.call('sproto.dev_replay', { env: devEnv }, {}));
-assert.deepEqual({ message: anon.message, code: anon.code }, { message: 'unauthenticated', code: 16 });
+assert.deepEqual(answered(() => mod.call('sproto.dev_replay', { env: devEnv }, {})), { error: 'unauthenticated', message: 'unauthenticated' });
 for (const body of ['not json', '{"inputs":', '']) {
-  const bad = thrown(() => mod.call('sproto.dev_replay', { ...hub, env: devEnv }, body));
-  assert.deepEqual({ message: bad.message, code: bad.code }, { message: 'bad_json', code: 3 }, `dev_replay ${JSON.stringify(body)}`);
+  assert.deepEqual(answered(() => mod.call('sproto.dev_replay', { ...hub, env: devEnv }, body)), { error: 'bad_json', message: 'bad_json' }, `dev_replay ${JSON.stringify(body)}`);
 }
 // On, with a user and a log, it still replays.
 const replayed = mod.call<{ result?: { ok?: boolean }; sim?: string }>('sproto.dev_replay', { ...hub, env: devEnv }, {});
@@ -112,8 +100,9 @@ assert.equal(typeof replayed.result?.ok, 'boolean');
 assert.equal(typeof replayed.sim, 'string');
 
 // Sproto Duel's room RPCs are left as main has them: outside the guard, a JS Error with the code as
-// its message. The Duel client reads that code (`err.code ?? err.message`), so changing what they
-// throw is a client change for its own PR.
+// its message, so their answers still carry Nakama's stackTrace. The Duel client reads that code from
+// the socket RPC's rejection (`err.code ?? err.message` in OnlineSession.ts), so answering with a body
+// is a client change: it needs a sproto-duel release that reads both before the hub switches.
 function roomError(name: string, ctx: Parameters<typeof mod.call>[1], body: unknown): unknown {
   try {
     mod.call(name, ctx, body);
