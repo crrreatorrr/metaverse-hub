@@ -66,6 +66,18 @@ export function errorDetails(body: unknown): HubSdkErrorDetails | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+/**
+ * The HTTP status a 2xx `{ error: 'rpc_failed', status }` body stands for (0.15.0). The hub answers
+ * an unexpected server failure with that body instead of an HTTP 500, so the client gets no stack
+ * trace (SRV-017); reading `status` back gives the same `HubSdkError` an HTTP 500 gave: code
+ * `rpc_failed`, `status` 500, `retryable`. Any other body has no status.
+ */
+export function bodyStatus(body: { error?: unknown; status?: unknown }): number | undefined {
+  if (body.error !== 'rpc_failed') return undefined;
+  const status = body.status;
+  return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined;
+}
+
 /** The error a request gets when it has no answer after `ms` (0.12.0). Retryable. */
 export function timeoutError(what: string, ms: number): HubSdkError {
   return new HubSdkError('timeout', `${what} timed out after ${ms} ms`, undefined, undefined, undefined, undefined, { timeoutMs: ms });

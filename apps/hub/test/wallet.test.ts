@@ -110,6 +110,9 @@ for (const code of ['exchange_off', 'verse_cap', 'insufficient_tickets', 'below_
   assert.equal(serverAnswered(new HubSdkError('verse_cap', 'cap')), true);
   assert.equal(serverAnswered(new HubSdkError('timeout', 'slow', undefined, undefined, undefined, undefined, { timeoutMs: 15000 })), false, 'an SDK timeout is not an answer');
   assert.equal(serverAnswered(new HubSdkError('rpc_failed', 'bad gateway', 502)), false);
+  // SRV-017: the hub's 2xx answer for a server failure, as SDK 0.15.0 and older SDKs read it.
+  assert.equal(serverAnswered(new HubSdkError('rpc_failed', 'internal', 500)), false);
+  assert.equal(serverAnswered(new HubSdkError('rpc_failed', 'internal')), false);
   assert.equal(serverAnswered(new TypeError('offline')), false);
   let made = 0;
   const keys = createExchangeKeys(() => `late-${made += 1}`);

@@ -1,4 +1,4 @@
-import { HubSdkError, errorDetails, timeoutError } from './errors';
+import { HubSdkError, bodyStatus, errorDetails, timeoutError } from './errors';
 import { base64UrlToBytes } from './ticket';
 
 /**
@@ -275,7 +275,7 @@ export function createNakamaClient(options: NakamaClientOptions): NakamaClient {
         const sessionCapLeft = num(parsed.sessionCapLeft);
         const dailyCapLeft = num(parsed.dailyCapLeft);
         const capLeft = num(parsed.capLeft) ?? sessionCapLeft ?? dailyCapLeft;
-        throw new HubSdkError(parsed.error, parsed.message || parsed.error, undefined, capLeft, sessionCapLeft, dailyCapLeft, errorDetails(parsed));
+        throw new HubSdkError(parsed.error, parsed.message || parsed.error, bodyStatus(parsed), capLeft, sessionCapLeft, dailyCapLeft, errorDetails(parsed));
       }
       return parsed;
     },

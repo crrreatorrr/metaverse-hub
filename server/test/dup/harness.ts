@@ -64,6 +64,8 @@ export interface RpcBody {
   error?: string;
   message?: string;
   code?: string;
+  /** The HTTP status a 2xx { error: 'rpc_failed' } answer stands for (SRV-017). */
+  status?: number;
   token?: string;
   playerId?: string;
   granted?: string;
@@ -354,9 +356,20 @@ export async function call(
   }
 }
 
+/**
+ * The server failed the request: an HTTP 5xx, or the 2xx { error: 'rpc_failed', status: 500 } body a
+ * guarded hub RPC answers instead of throwing, so no stack trace reaches the client (SRV-017). A
+ * client retries both, as SDK 0.15.0 reads the body back as the HTTP 500 it replaces.
+ */
+export function serverFailed(result: RpcResult): boolean {
+  if (result.status >= 500) return true;
+  const status = result.body.status;
+  return result.body.error === 'rpc_failed' && typeof status === 'number' && status >= 500;
+}
+
 export function faulted(result: RpcResult): boolean {
   const blob = `${result.body.error ?? ''} ${result.body.message ?? ''}`;
-  return result.status >= 500 || result.status === 0 || blob.includes('fault_injected');
+  return serverFailed(result) || result.status === 0 || blob.includes('fault_injected');
 }
 
 export function assertConflict(result: RpcResult): void {
@@ -379,7 +392,7 @@ export function assertSame(results: RpcResult[]): void {
 /**
  * Test stand-in for the client outbox. The live SDK does not retry; this
  * queue resubmits the same RPC body and idempotency key after a dropped
- * response or a 5xx.
+ * response or a server failure (a 5xx, or a 2xx rpc_failed body).
  */
 export async function outboxSend(
   name: string,
@@ -396,7 +409,7 @@ export async function outboxSend(
         lost = true;
         continue;
       }
-      if (result.status >= 500) throw new Error(`HTTP ${result.status} ${JSON.stringify(result.body)}`);
+      if (serverFailed(result)) throw new Error(`HTTP ${result.status} ${JSON.stringify(result.body)}`);
       return result;
     } catch (error) {
       last = error instanceof Error ? error.message : String(error);

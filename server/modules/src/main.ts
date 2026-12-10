@@ -1,6 +1,7 @@
-// Hub codes become JSON answers, deliberate refusals keep their status, and anything else is logged
-// here and answered as INTERNAL without the original error's text or stack (SRV-017). Nakama still
-// attaches the stack of the guard's own throw; see HubRpc.refusal.
+// A guarded RPC never throws (SRV-017): hub codes and { message, code } refusals become JSON
+// { error, message } answers, and anything else is logged here and answered as
+// { error: "rpc_failed", message: "internal", status: 500 } with no error text or stack. Nakama
+// attaches the throw site's stack to any thrown value, so only an answer keeps it from the client.
 function guard(fn: nkruntime.RpcFunction, ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
   return HubRpc.guard(fn, ctx, logger, nk, payload);
 }

@@ -66,29 +66,7 @@ namespace HubRpc {
     code: number;
   }
 
-  // String(refusal) is its code, as String(new Error(code)) holds the code. Server code and tests
-  // that read String(e) would otherwise get "[object Object]".
-  var REFUSAL = {
-    toString: function (this: Refusal): string {
-      return this.message;
-    },
-  };
-
-  /**
-   * An RPC error in the { message, code } shape. Nakama's JavaScript runtime answers it with that
-   * message and that gRPC status (so a refusal can be a 4xx), not HTTP 500 with the JS error text.
-   * It still attaches the stack of the throw site (the `throw` line in index.js) as
-   * `error.stackTrace`, as it does for any thrown value. Answering with no stack at all needs the RPC
-   * to return a JSON error body instead of throwing (SRV-017 follow-up).
-   */
-  export function refusal(message: string, code: number): Refusal {
-    var e = Object.create(REFUSAL) as Refusal;
-    e.message = message;
-    e.code = code;
-    return e;
-  }
-
-  /** A deliberate refusal: a plain object with a string message and a numeric code, not a JS Error. */
+  /** A { message, code } object some server code throws (a gRPC-style refusal), not a JS Error. */
   export function isRefusal(e: unknown): e is Refusal {
     if (!e || typeof e !== "object" || Object.prototype.toString.call(e) !== "[object Object]") return false;
     var shaped = e as { message?: unknown; code?: unknown };
@@ -96,23 +74,37 @@ namespace HubRpc {
   }
 
   /**
-   * The answer for an error an RPC threw. A deliberate { message, code } refusal leaves as it is, and
-   * a hub code is a JSON answer. Anything else is logged in full here and leaves as INTERNAL (HTTP 500,
-   * which clients still retry) without the original error's text or stack. Nakama still attaches the
-   * stack of internal()'s own throw (see refusal()).
+   * A refusal's code as a JSON answer: the message when it is a bare code, else null (internal). An
+   * "internal" refusal is a server failure, answered by internal() so clients retry it.
+   */
+  function refusalCode(e: Refusal): string | null {
+    return e.message !== "internal" && /^[a-z0-9_]{1,64}$/.test(e.message) ? e.message : null;
+  }
+
+  /**
+   * The answer for an error an RPC threw, as a JSON body: nothing leaves through Nakama's error path,
+   * so the client gets no stackTrace (SRV-017). Nakama attaches the stack of the throw site to any
+   * value a module throws, a plain object included, so a guarded RPC never throws. A hub code or a
+   * { message, code } refusal is a { error, message } answer. Anything else is logged in full here
+   * and answered by internal().
    */
   export function answerError(logger: nkruntime.Logger, e: unknown): string {
-    if (isRefusal(e)) throw e;
-    var mapped = mapError(e);
-    if (mapped) return fail(mapped, mapped);
+    var code = isRefusal(e) ? refusalCode(e) : mapError(e);
+    if (code) return fail(code, code);
     return internal(logger, e);
   }
 
-  /** Logs an unexpected error in full, with its stack, and throws INTERNAL without its text in its place. */
-  export function internal(logger: nkruntime.Logger, e: unknown): never {
+  /**
+   * Logs an unexpected error in full, with its stack, and answers without its text or stack:
+   * { error: "rpc_failed", message: "internal", status: 500 }. It is the code and status an SDK got
+   * for the HTTP 500 this answer replaces, so every SDK keeps treating it as a failure to retry, not
+   * a final refusal: the outbox keeps the write queued, and sign-in and the wallet read it as
+   * offline. SDK 0.15.0 also reads `status` back onto HubSdkError.status.
+   */
+  export function internal(logger: nkruntime.Logger, e: unknown): string {
     var stack = e && typeof e === "object" && "stack" in e ? String((e as { stack: unknown }).stack) : "";
     logger.error("rpc failure " + String(e) + (stack ? "\n" + stack : ""));
-    throw refusal("internal", 13);
+    return JSON.stringify({ error: "rpc_failed", message: "internal", status: 500 });
   }
 
   export function guard(fn: nkruntime.RpcFunction, ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {

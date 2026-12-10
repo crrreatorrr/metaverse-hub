@@ -224,12 +224,12 @@ const present = { accountId: USER, slots: 4, presentAtStart: 1, nonNeutral: 4, n
   assert.equal(event.tickets, undefined);
   const score = mod.call<{ error?: string }>('score.submit', ctx, { boardId: CoopRewards.BOARD_ID, value: 10, meta: {} });
   assert.equal(score.error, 'bad_board');
-  assert.throws(
-    () => mod.call('session.event', ctx, { eventId: 'sproto.boss_defeated', key: 'k4', data: { boss: 'sahil' } }),
-    { message: 'internal', code: 13 },
+  assert.deepEqual(
+    mod.call('session.event', ctx, { eventId: 'sproto.boss_defeated', key: 'k4', data: { boss: 'sahil' } }),
+    { error: 'rpc_failed', message: 'internal', status: 500 },
     'Duel boss events still reach SQL',
   );
-  // The fake SQL has no row for it: the guard logs that and answers INTERNAL without the error text (SRV-017).
+  // The fake SQL has no row for it: the guard logs that and answers without the error text (SRV-017).
   assert.match(mod.logger.lines.filter((l) => l.level === 'error').at(-1)?.message ?? '', /^rpc failure Error: empty_result/);
   const economy = mod.global.HubEconomy as { earn(nk: unknown, who: { userId: string; sid: string; game: string }, amount: number, reason: string, key: string): { error?: string } };
   assert.equal(economy.earn(mod.nk, { userId: USER, sid: SID, game: 'sproto-coop-battle' }, 20, CoopRewards.BANKED_REASON, 'k5').error, 'server_reason');

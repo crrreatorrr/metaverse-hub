@@ -1,6 +1,6 @@
 {
   "package": "@metaverse/hub-sdk",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "entry": "src/index.ts",
   "format": "iife",
   "global": "HubSDK",
@@ -14,17 +14,17 @@
     "src/entry/progress.ts": "c56d8661876320cda53d91809be0c0bcf12a9abc9aa15f137ebe64abfea2b9a9",
     "src/entry/realtime.ts": "742a6b0d9cc7fe3e925b969f9a7bba11cf5b5e97b6f95e1376a48230b3b1ce78",
     "src/env.ts": "cd559713b22b8a5659d5f96b0dfbf7ad1d6c1b5cd30d57d0d3dc6b78e256ea4f",
-    "src/errors.ts": "885c1dd609c6b4ece7ea507bb62cff3e291e187d7173790595acb9fa4b29bcb3",
+    "src/errors.ts": "8561014ae22d55d7a076d543805ce8cfee921aca8ab4fe0dcb36a8bc4885fd57",
     "src/events.ts": "a5553a48955390e8bece80e71d8f5d9429c71dbedb5784b9cf21130ff5669a1c",
     "src/feedback.ts": "4098a2c79732d7daa459c90e6d659a05df4dfdbba5ac60ce97d88727304c522e",
     "src/index.ts": "724cb5fa2edc0ad45a91ac44421e8442c6c7d50a76c6886d120af24fc00a9030",
     "src/live.ts": "aedb41d2a320a5513e998b8ff20125ed2efc02c614620cbafdd412d6aa608390",
-    "src/nakama.ts": "f946cc1c16ab883c6315cb855eb18f059d19e2d1eed1972333e1dbd8454ebfa7",
+    "src/nakama.ts": "a2c30bb437e5989c2938cffd7db71a4466ac98353b85056f75a73a15973351d4",
     "src/pageShot.ts": "8e562aa07991d5b716d9f83aa2f659dbd43782b5b6e063d411895f52dfc84af9",
     "src/pbShop.ts": "3bbeff5bcf3b6e2c724409eadce9907432e1e52b02988938ff5e6f2ebdfe0faf",
     "src/progress.ts": "aaae17c2cbe875cfc9d913620fcd223be6cf464c20f8f3c439dc0e76d4fd1e8d",
     "src/realtime/chatRules.ts": "26913facb5c4c28c0a3529a4ecb6a3a50fadfe067736c74fb571184a9aa81b0e",
-    "src/realtime/client.ts": "39449c78cb0fc3c37d103db4d233b5b96d94e30fe3d1d16161badadbf2777a49",
+    "src/realtime/client.ts": "28d27a7631f1db498222c2faaa82d619842111c137f2b30d446595cf16f2485c",
     "src/realtime/friends.ts": "d2b309fca509ab6e46def7d4be20e470d7d932f6eacef63287ce7697225f86ef",
     "src/realtime/mock.ts": "e476f22d8c78c0b1e0dc5cb0e7fc553bfd3534dd22d45920aeb903c8dfa049a7",
     "src/realtime/protocol.ts": "9f25c52103c82110eb518043395fed92a71f5c713f70c6e7369072ce988ea14e",
@@ -36,5 +36,5 @@
     "src/ticket.ts": "b01e1635c7031dd0e6855ecb22b99af1654395c41f0296863b627a31ded41033",
     "src/types.ts": "2e4e78a261b265414def1e09923a754536d2aead00a5070e20b0b5c03a26e4e6"
   },
-  "iifeSha256": "1f6cc0619cbce7de9606d0aadab40c0c719245d94e4574056cb007e90c15b13e"
+  "iifeSha256": "705755e0e377a1869fb8a39cf51cbc5a060c098567fd61a5d23686dba7772e99"
 }

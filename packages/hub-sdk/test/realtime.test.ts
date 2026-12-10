@@ -204,7 +204,12 @@ async function connectAndMatch(): Promise<void> {
   const rpcErr = rt.rpc('hub.join');
   await tick();
   ws.serverSend({ cid: ws.last('rpc')!.cid, rpc: { id: 'hub.join', payload: '{"error":"wrong_scope","message":"wrong_scope"}' } });
-  await assert.rejects(rpcErr, (e: unknown) => e instanceof HubSdkError && e.code === 'wrong_scope');
+  await assert.rejects(rpcErr, (e: unknown) => e instanceof HubSdkError && e.code === 'wrong_scope' && e.status === undefined);
+  // 0.15.0: the hub's answer for a server failure reads as the HTTP 500 it replaces (SRV-017).
+  const rpcFailed = rt.rpc('hub.join');
+  await tick();
+  ws.serverSend({ cid: ws.last('rpc')!.cid, rpc: { id: 'hub.join', payload: '{"error":"rpc_failed","message":"internal","status":500}' } });
+  await assert.rejects(rpcFailed, (e: unknown) => e instanceof HubSdkError && e.code === 'rpc_failed' && e.status === 500 && e.retryable);
   const loose: string[] = [];
   rt.onError((e) => loose.push(e.code));
   ws.serverSend({ error: { code: 3, message: 'Error: chat_muted at x' } });
