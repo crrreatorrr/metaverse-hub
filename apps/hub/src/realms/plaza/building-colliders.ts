@@ -126,3 +126,36 @@ export function entrancePostBoxes(portals: readonly PortalConfig[]): BoxSpec[] {
   }
   return out;
 }
+
+/**
+ * Place buildings behind two walk-through rings that have no artist slot (Sproutvale, The Paddock).
+ * Each stands `back` metres further out than its ring, facing the statue like the ring, scaled to
+ * `width`; `depth` and `height` are the scaled model's, measured from the GLB (`world_piece.py`
+ * output: Sproutvale 16.37 x 6.21 x 8 m, The Paddock 12.24 x 4.74 x 8 m). Rings stand 10 m of arc
+ * apart on the 96 m circle, about 11.25 m at 108 m, so 11 m wide keeps the two apart; the Bar's
+ * fence is at about 118 m.
+ */
+export const PLACE_BUILDINGS: Readonly<Record<string, { model: string; back: number; width: number; depth: number; height: number }>> = {
+  'sproto-open-world': { model: 'V1-sproutvale', back: 12, width: 11, depth: 4.17, height: 5.38 },
+  'sproto-racer': { model: 'R1-paddock', back: 12, width: 11, depth: 4.26, height: 7.19 },
+};
+
+/** Where a place building stands: its centre on the ground and the yaw that turns its +Z to the statue. */
+export function placeBuildingPose(portal: PortalConfig): { x: number; z: number; yaw: number } | null {
+  const place = PLACE_BUILDINGS[portal.id];
+  if (!place) return null;
+  const at = portalPosition(portal.angle, portal.distance + place.back);
+  return { x: at.x, z: at.z, yaw: Math.atan2(-Math.sin(portal.angle), Math.cos(portal.angle)) };
+}
+
+/** One solid box per place building. */
+export function placeBuildingBoxes(portals: readonly PortalConfig[]): BoxSpec[] {
+  const out: BoxSpec[] = [];
+  for (const portal of portals) {
+    const place = PLACE_BUILDINGS[portal.id];
+    const pose = placeBuildingPose(portal);
+    if (!place || !pose) continue;
+    out.push({ x: pose.x, y: place.height / 2, z: pose.z, sx: place.width, sy: place.height, sz: place.depth, rotY: pose.yaw });
+  }
+  return out;
+}

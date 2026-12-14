@@ -55,6 +55,7 @@ import {
   type PatronId,
 } from './patrons';
 import { barBillboard } from './billboard';
+import { dressBarBezel, dressHallDoor, dressPatrons, dressSagaDoors, placeBuildings } from './art';
 import { buildFloor, buildPedestal } from './plaza';
 import { loadSignFont } from '../../v2/signs';
 
@@ -250,6 +251,7 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
   let greeterWasNear: PatronId | null = null;
   outsidePatrons = buildOutsidePatrons();
   outdoor.add(outsidePatrons.group);
+  dressPatrons(outsidePatrons, ['plaza-wizard', 'grey-suit', 'rugger'], { lod: 'lod0' });
 
   function playerLocal(): { x: number; z: number } {
     return {
@@ -346,6 +348,8 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
       const node = outsidePatronNode(outsidePatrons, id);
       if (!node) continue;
       node.position.set(originX + inwardX * 3.6 + sideX * side * 2.4, 0, originZ + inwardZ * 3.6 + sideZ * side * 2.4);
+      // Face the plaza, where the visitor walks up from.
+      node.rotation.y = Math.atan2(inwardX, inwardZ);
     }
   }
   let jobBoard: ReturnType<typeof buildJobBoard> | null = null;
@@ -358,6 +362,14 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
   const living = addLivingPortals(outdoor, { placeholder: devPreview, placements: defaultPortalPlacements(), effects: false });
   const hall = addHallOfChampions(scene, { placeholder: devPreview, open: false });
   outdoor.add(hall.door);
+  dressHallDoor(hall.door);
+  // Sproutvale and The Paddock behind their rings (lod1 until the player is near).
+  let places: Object3D[] = [];
+  let placesNear = false;
+  void placeBuildings(PORTALS).then((list) => {
+    places = list;
+    for (const place of list) outdoor.add(place);
+  });
   let hallOpen = false;
   let boardProvider = createEmptyLeaderboardProvider();
   if (devPreview) {
@@ -385,6 +397,7 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     },
   });
   bar.root.visible = false;
+  dressBarBezel(bar.root);
 
   /** The M2 wall screen sits behind the live board; hide it so the two canvases do not stack. */
   function hideWallScreen(): void {
@@ -413,7 +426,9 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
       jobBoard = buildJobBoard();
       jobBoard.paint(owned);
       sagaDoors = buildSagaDoors();
+      dressSagaDoors(sagaDoors);
       clubPatrons = buildClubPatrons();
+      dressPatrons(clubPatrons, ['little-blue', 'stool', 'foosball', 'darts', 'awakened'], { lod: 'lod0', parentScale: CLUB_INTERIOR_SCALE });
       built.group.add(arcade.group, jobBoard.root, sagaDoors.group, clubPatrons.group);
       applyBoard();
       for (const listener of storeListeners) listener(built.storeAnchor);
@@ -547,6 +562,12 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
       billboardNear = true;
       void upgradeToLod0(billboard);
     }
+    if (!placesNear && places.length > 0 && places.some((place) => player.distanceTo(place.position) < NEAR / 2)) {
+      placesNear = true;
+      for (const place of places) void upgradeToLod0(place);
+    }
+    clubPatrons?.update(dt);
+    outsidePatrons?.update(dt);
     zone = null;
     placeGreeters();
     const patronState = patronWorld();
