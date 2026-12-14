@@ -383,7 +383,9 @@ export function createRemotes(scene: Scene, world: RemoteWorld, opts: RemotesOpt
       return nearBySlot.get(p.slot)?.root ?? null;
     },
     forEachNear(fn) {
-      for (const n of near) {
+      // Indexed: runs every frame for the audio layer, without an iterator.
+      for (let i = 0; i < near.length; i += 1) {
+        const n = near[i]!;
         if (n.slot === null || !n.root.visible) continue;
         fn(n.slot, n.root.position, !n.airborne);
       }

@@ -2,6 +2,9 @@
 
 export type Random = () => number;
 
+/** Gain spread of every varied one-shot (AUDIO_SPEC §4). Pitch spread is per sound: manifest `pitchJitter`. */
+export const GAIN_JITTER_DB = 1.5;
+
 /** Picks the next variant index; never the same one twice in a row when there is a choice. */
 export function nextVariant(count: number, last: number, random: Random = Math.random): number {
   if (count <= 1) return 0;
@@ -16,8 +19,8 @@ export function jitterRate(jitter: number, random: Random = Math.random): number
   return 1 + (random() * 2 - 1) * jitter;
 }
 
-/** Gain jitter in dB (±1.5 dB by default) on top of a base, as a linear gain. */
-export function jitterGain(baseDb: number, spreadDb = 1.5, random: Random = Math.random): number {
+/** Gain jitter in dB (±GAIN_JITTER_DB by default) on top of a base, as a linear gain. */
+export function jitterGain(baseDb: number, spreadDb = GAIN_JITTER_DB, random: Random = Math.random): number {
   return dbToGain(baseDb + (random() * 2 - 1) * spreadDb);
 }
 

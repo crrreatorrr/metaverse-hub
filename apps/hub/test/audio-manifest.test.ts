@@ -46,8 +46,14 @@ for (const s of manifest.sounds) {
   assert.ok(source.takes?.length && source.takes.every((t) => t.generation_id), `${s.id}: generation ids`);
   assert.ok(typeof source.credits === 'number');
   // Loops on the bar grid carry their tempo.
-  if (s.bus === 'music' && s.loop) assert.ok(s.bpm && s.bars, `${s.id}: music loops carry bpm and bars`);
-  if (s.positional) assert.ok(s.spatial, `${s.id}: positional entries carry spatial settings`);
+  if (s.bus === 'music' && s.loop) {
+    const m = s.music;
+    assert.ok(m && m.bpm > 0 && m.beatsPerBar > 0 && m.bars > 0, `${s.id}: music loops carry music { bpm, beatsPerBar, bars }`);
+    assert.ok(m.loopSeconds !== undefined && Math.abs(m.loopSeconds - (Math.round(m.bars) * m.beatsPerBar * 60) / m.bpm) < 1e-3, `${s.id}: loopSeconds matches the tempo`);
+  }
+  assert.ok(s.spatial === false || s.spatial === '2d' || s.spatial === '3d', `${s.id}: spatial is false, '2d' or '3d'`);
+  if (s.spatial === '3d') assert.ok(s.distance, `${s.id}: 3d entries carry distance settings`);
+  for (const key of Object.keys(s)) assert.ok(!key.includes('_'), `${s.id}: camelCase field names (${key})`);
 }
 assert.ok(!readFileSync(join(audioDir, 'sound_manifest.json'), 'utf8').includes('://'), 'no URLs (signed links expire)');
 

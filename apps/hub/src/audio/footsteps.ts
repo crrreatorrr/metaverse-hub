@@ -31,10 +31,12 @@ export function stepIntensity(speed: number): number {
 export class FootstepClock {
   private travelled = 0;
   private left = true;
+  private readonly event: StepEvent = { foot: 'left', intensity: 0 };
 
   /**
    * Advance by one frame. Returns a step when a footfall lands. Pass grounded=false while jumping
    * or flying: no steps, and the first step after landing comes half a step later.
+   * The event belongs to the clock and is overwritten by the next step: read it, don't keep it.
    */
   advance(speed: number, dt: number, grounded: boolean): StepEvent | null {
     if (!grounded || speed < MIN_SPEED || !(dt > 0)) {
@@ -47,9 +49,10 @@ export class FootstepClock {
     if (this.travelled < length) return null;
     this.travelled -= length;
     if (this.travelled > length) this.travelled = 0;
-    const foot = this.left ? 'left' : 'right';
+    this.event.foot = this.left ? 'left' : 'right';
+    this.event.intensity = stepIntensity(speed);
     this.left = !this.left;
-    return { foot, intensity: stepIntensity(speed) };
+    return this.event;
   }
 
   reset(): void {

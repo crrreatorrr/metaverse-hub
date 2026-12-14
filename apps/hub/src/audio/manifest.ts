@@ -7,10 +7,19 @@
 export type Bus = 'music' | 'ambience' | 'sfx' | 'ui';
 export const BUSES: readonly Bus[] = ['music', 'ambience', 'sfx', 'ui'];
 
-export interface Spatial {
+/** Panner distances for a `spatial: '3d'` entry (AUDIO_SPEC §4). */
+export interface Distance {
   refDistance: number;
   maxDistance: number;
   rolloff: number;
+}
+
+/** Tempo data for a music loop (AUDIO_SPEC §9): `loopSeconds` = bars × beatsPerBar × 60 / bpm. */
+export interface MusicTiming {
+  bpm: number;
+  beatsPerBar: number;
+  bars: number;
+  loopSeconds?: number;
 }
 
 export interface SoundEntry {
@@ -26,14 +35,15 @@ export interface SoundEntry {
   gainDb: number;
   pitchJitter: number;
   scope: string;
-  positional?: boolean;
-  spatial?: Spatial;
+  /** `'3d'`: positioned through a panner when played with a position; `false`/`'2d'`: never panned. */
+  spatial?: false | '2d' | '3d';
+  distance?: Distance;
   triggers?: string[];
   /** `pending`: listed and wired, but no file generated yet: the engine treats it as silent. */
   status: 'existing' | 'new' | 'synth' | 'pending';
-  bpm?: number;
-  beats_per_bar?: number;
-  bars?: number;
+  music?: MusicTiming;
+  /** One-shots: milliseconds within which a same-id start at no higher priority is dropped (engine default 25). */
+  minGapMs?: number;
 }
 
 export interface Manifest {
@@ -62,6 +72,7 @@ export function parseManifest(raw: unknown): Manifest {
       gainDb: Number.isFinite(s.gainDb) ? s.gainDb : 0,
       pitchJitter: Number.isFinite(s.pitchJitter) ? s.pitchJitter : 0.03,
       scope: typeof s.scope === 'string' ? s.scope : 'boot',
+      minGapMs: typeof s.minGapMs === 'number' && s.minGapMs >= 0 ? s.minGapMs : undefined,
     });
   }
   return { version: m.version ?? 1, base: typeof m.base === 'string' ? m.base : 'world/audio/', sounds };

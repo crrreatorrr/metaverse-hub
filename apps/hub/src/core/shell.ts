@@ -58,7 +58,7 @@ import { canEmote, emoteForKey, emoteLine, type EmoteId } from '../emotes';
 import { LAUNCH_TIMEOUT_MS, LaunchTimeoutError, OFFLINE_STATUS_TEXT, SERVER_SILENT_TEXT, SESSION_RETRY_MS, launchErrorText, restoreErrorText, withTimeout } from './launch-errors';
 import type { RealmDefinition, RealmContent } from './realm';
 import { audio } from '../audio';
-import { createHubAudio, nextThemeVariant, type Emitter, type RemoteStep } from '../audio/hooks';
+import { RemoteStepPool, createHubAudio, nextThemeVariant, type AudioFrame, type Emitter } from '../audio/hooks';
 
 /** loadout.set_hub reply (server/modules/src/pets.ts `ack`). */
 interface HubPetAck {
@@ -350,9 +350,30 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   // click; the manifest loads after the first frame. Audio never throws into the loop.
   audio.init();
   const hubAudio = createHubAudio(audio, audioSetup());
-  const remoteSteps: RemoteStep[] = [];
+  // Reused every frame by feedAudio(): the audio frame path allocates nothing.
+  const remoteSteps = new RemoteStepPool();
   const listenerPos = new Vector3();
   const listenerFwd = new Vector3();
+  const listenerUp = new Vector3();
+  const audioDwell = { id: '', elapsed: 0, held: false };
+  const audioFrame: AudioFrame = {
+    dt: 0,
+    listener: listenerPos,
+    forward: listenerFwd,
+    up: listenerUp,
+    player: player.position,
+    grounded: true,
+    vy: 0,
+    speed: 0,
+    traveling: false,
+    dwell: null,
+    present: 0,
+    remotes: remoteSteps.steps,
+    remoteCount: 0,
+  };
+  const PAD_BUTTONS = Object.values(PAD);
+  let listenerCharacter = '';
+  let listenerHeadY = 0;
 
   // Onboarding and discovery (plan D1, D2, D4, D5): first-visit card, gate markers, return card, 18+ confirm.
   const guide = createHudGuide(hudRoot instanceof HTMLElement ? hudRoot : document.body, () => {
@@ -729,7 +750,9 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     preview = cameraPreview.step(dt, menu.open);
     if (!menu.open) orbitCamera(dt);
     const pads = navigator.getGamepads?.() ?? [];
-    const padMove = readPad(pad.poll(pads, timestamp), dt, pads);
+    const padFrame = pad.poll(pads, timestamp);
+    if (hubAudio.locked && anyPadPress(padFrame)) hubAudio.padPressed();
+    const padMove = readPad(padFrame, dt, pads);
     if (controlsBlocked()) cameraPitch.reset();
     else pitch += cameraPitch.step(dt, MOVEMENT.pitchMin - pitch, MOVEMENT.pitchMax - pitch);
     const input = readInput(padMove);
@@ -862,7 +885,14 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       barSpeakers: [{ x: -13.4, y: -294.5, z: 18.0 }, { x: -16.9, y: -294.4, z: 18.0 }],
       arrival: parseReturnGame(window.location.hash) !== null,
       themeVariant: nextThemeVariant(sessionStorageOrNull()),
+      notice: (line: string) => chat.system(line),
     };
+  }
+
+  /** A pad button went down this frame (gamepad-only players unlock sound with it). */
+  function anyPadPress(frame: PadFrame): boolean {
+    for (let i = 0; i < PAD_BUTTONS.length; i += 1) if (frame.pressed(PAD_BUTTONS[i]!)) return true;
+    return false;
   }
 
   function sessionStorageOrNull(): Storage | null {
@@ -873,26 +903,36 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     }
   }
 
-  /** Once per frame, after the portal check: the listener sits between the head and the camera. */
+  /**
+   * Once per frame, after the portal check: the listener sits between the head and the camera and
+   * faces where the camera looks. Fills the same frame object every time.
+   */
   function feedAudio(dt: number, speed: number): void {
-    listenerPos.set(player.position.x, player.position.y - STAND_Y + bodyHeight() * 0.92, player.position.z);
-    listenerPos.lerp(world.camera.position, 0.35);
-    world.camera.getWorldDirection(listenerFwd);
-    remoteSteps.length = 0;
-    remotes.forEachNear((key, position, grounded) => remoteSteps.push({ key, position, grounded }));
-    hubAudio.frame({
-      dt,
-      listener: listenerPos,
-      forward: listenerFwd,
-      player: player.position,
-      grounded: player.grounded,
-      vy: player.velocity.y,
-      speed,
-      traveling,
-      dwell: dwell.id ? { id: dwell.id, elapsed: dwell.elapsed } : null,
-      present: remoteWorld.presentCount(),
-      remotes: remoteSteps,
-    });
+    if (look.character !== listenerCharacter) {
+      listenerCharacter = look.character;
+      listenerHeadY = bodyHeight() * 0.92 - STAND_Y;
+    }
+    const camera = world.camera;
+    listenerPos.set(player.position.x, player.position.y + listenerHeadY, player.position.z).lerp(camera.position, 0.35);
+    camera.getWorldDirection(listenerFwd);
+    // getWorldDirection refreshed matrixWorld: its second column is the camera's up in world space.
+    listenerUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+    remoteSteps.clear();
+    remotes.forEachNear(remoteSteps.add);
+    audioDwell.id = dwell.id ?? '';
+    audioDwell.elapsed = dwell.elapsed;
+    audioDwell.held = dwell.held;
+    const frame = audioFrame;
+    frame.dt = dt;
+    frame.player = player.position;
+    frame.grounded = player.grounded;
+    frame.vy = player.velocity.y;
+    frame.speed = speed;
+    frame.traveling = traveling;
+    frame.dwell = dwell.id ? audioDwell : null;
+    frame.present = remoteWorld.presentCount();
+    frame.remoteCount = remoteSteps.count;
+    hubAudio.frame(frame);
   }
 
   /** Keys 1 / 2 / 3: show the emote over your own head at once and send it to the shard. */

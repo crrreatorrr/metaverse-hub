@@ -3,14 +3,16 @@
  * never throws into the plaza (AUDIO_SPEC §1–§2).
  *
  * Boot: `audio.init()` early (no AudioContext yet), `audio.afterFirstFrame()` once the plaza has
- * rendered (fetches the manifest and the boot scope), and the first key or click anywhere unlocks.
+ * rendered (fetches the manifest and the boot scope), and the first key, click or touch anywhere unlocks.
  */
-import { AudioEngine, type PlayOptions, type Vec3, type Voice } from './engine';
+import { AudioEngine, type DuckOptions, type PlayOptions, type Vec3, type Voice } from './engine';
 import { MusicDirector, type DirectorConfig, type DirectorInput } from './director';
-import { parseManifest, pickFormat } from './manifest';
+import { parseManifest, pickFormat, type SoundEntry } from './manifest';
+import { type AudioLogEntry, appendAudioLog, audioLogRequested } from './log';
 import { type SoundSettings, type VolumeKey, loadSoundSettings, saveMuted, saveVolume } from './settings';
 
-export type { Vec3, Voice } from './engine';
+export type { DuckOptions, Vec3, Voice } from './engine';
+export { STINGER_DUCK } from './engine';
 export type { VolumeKey } from './settings';
 
 const MANIFEST_PATH = 'world/audio/sound_manifest.json';
@@ -20,7 +22,6 @@ let director: MusicDirector | null = null;
 let settings: SoundSettings = { volumes: { master: 0.8, music: 0.7, ambience: 0.8, sfx: 0.9, ui: 0.8 }, muted: false };
 let manifestRequested = false;
 const settingsListeners = new Set<() => void>();
-const readyListeners = new Set<() => void>();
 // Read through a cast: modules that play sounds are also imported by node tests (no Vite env there).
 // Each field is read on its own so Vite substitutes just that value (not the whole env object);
 // under node `import.meta.env` is undefined and the read throws, hence the try.
@@ -34,13 +35,30 @@ function viteEnv(): { dev: boolean; base: string } {
 }
 const { dev, base: baseUrl } = viteEnv();
 
+// `?audiolog=1`: transitions go to window.__audioLog. Without the flag this stays null and logging is a no-op.
+const audioLogEntries: AudioLogEntry[] | null = guard(null, () => {
+  if (typeof window === 'undefined' || !audioLogRequested(window.location.search)) return null;
+  const entries: AudioLogEntry[] = [];
+  (window as unknown as { __audioLog?: AudioLogEntry[] }).__audioLog = entries;
+  return entries;
+});
+
+function traceAudio(from: string, to: string, reason: string): void {
+  if (audioLogEntries) appendAudioLog(audioLogEntries, { t: Math.round(performance.now()), from, to, reason });
+}
+
 function guard<T>(fallback: T, fn: () => T): T {
   try {
     return fn();
   } catch (error) {
-    if (dev) console.warn('audio:', error);
+    report(error);
     return fallback;
   }
+}
+
+/** For the per-frame and per-play calls, which use try/catch directly instead of a guard closure. */
+function report(error: unknown): void {
+  if (dev) console.warn('audio:', error);
 }
 
 function canPlay(type: string): string {
@@ -72,20 +90,26 @@ export const audio = {
         format: pickFormat(canPlay),
         settings,
         debug: dev,
+        trace: audioLogEntries ? traceAudio : undefined,
       });
+      // Every gesture, not just the first: it also resumes a context the browser suspended or
+      // interrupted (iOS calls, audio route changes). Capture phase: runs before handlers that stop
+      // propagation (the login gate, the menu).
       const unlock = (): void => audio.unlock();
-      // Capture phase: runs before handlers that stop propagation (the login gate, the menu).
       window.addEventListener('pointerdown', unlock, { capture: true });
       window.addEventListener('keydown', unlock, { capture: true });
       window.addEventListener('touchend', unlock, { capture: true });
-      document.addEventListener('visibilitychange', () => engine?.setHidden(document.visibilityState === 'hidden'));
-      // bfcache: coming back from a game with the Back button restores this page; wake it up.
-      window.addEventListener('pageshow', (event) => {
-        if (event.persisted) {
-          engine?.restoreAll(0.2);
-          director?.resume();
-        }
-      });
+      window.addEventListener('click', unlock, { capture: true });
+      document.addEventListener('visibilitychange', () => guard(undefined, () => engine?.setHidden(document.visibilityState === 'hidden')));
+      // Leaving for a game unloads the page (the context closes) or puts it in the back/forward
+      // cache (suspended). Back with the Back button: resume, restore the buses and the music.
+      window.addEventListener('pagehide', (event) => guard(undefined, () => engine?.pageHide(event.persisted)));
+      window.addEventListener('pageshow', (event) =>
+        guard(undefined, () => {
+          engine?.pageShow(event.persisted);
+          if (event.persisted) director?.resume();
+        }),
+      );
     });
   },
 
@@ -99,7 +123,6 @@ export const audio = {
         .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
         .then((raw) => {
           e.setManifest(parseManifest(raw));
-          for (const listener of readyListeners) guard(undefined, listener);
           return e.loadScope('boot');
         })
         .then(() => e.loadScope('plaza'))
@@ -109,22 +132,27 @@ export const audio = {
     });
   },
 
-  /** Runs `fn` once the manifest has loaded (now, if it already has). */
-  onReady(fn: () => void): void {
-    if (engine?.ready) guard(undefined, fn);
-    else readyListeners.add(fn);
-  },
-
   unlock(): void {
     guard(undefined, () => engine?.unlock());
   },
 
+  /** A context exists (a gesture happened); it may still be suspended. */
   get unlocked(): boolean {
     return !!engine?.unlocked;
   },
 
+  /** The context exists and is running: sound is actually coming out. */
+  get running(): boolean {
+    return !!engine?.running;
+  },
+
   play(id: string, options?: PlayOptions): Voice | null {
-    return guard(null, () => engine?.play(id, options) ?? null);
+    try {
+      return engine?.play(id, options) ?? null;
+    } catch (error) {
+      report(error);
+      return null;
+    }
   },
 
   loadScope(scope: string): void {
@@ -139,12 +167,37 @@ export const audio = {
     return !!engine?.isLoaded(id, variant);
   },
 
-  duck(db: number, hold?: number): void {
-    guard(undefined, () => engine?.duck('music', db, hold));
+  /** A sound's manifest entry (radii, priority) once the manifest has loaded. */
+  entry(id: string): SoundEntry | undefined {
+    return engine?.entry(id);
   },
 
+  /**
+   * `duck(db, hold)` ducks the music bus for `hold` seconds (30 ms attack, 300 ms release);
+   * `duck(key, { bus, db, attack, hold, release })` is a keyed duck (see AudioEngine.duck), ended
+   * early or, without `hold`, at all by `unduck(key)`. The deepest duck in force wins.
+   */
+  duck(dbOrKey: number | string, holdOrOptions?: number | DuckOptions): void {
+    guard(undefined, () => {
+      if (typeof dbOrKey === 'string') {
+        if (typeof holdOrOptions === 'object') engine?.duck(dbOrKey, holdOrOptions);
+      } else {
+        engine?.duck('music', dbOrKey, typeof holdOrOptions === 'number' ? holdOrOptions : undefined);
+      }
+    });
+  },
+
+  unduck(key: string, release?: number): void {
+    guard(undefined, () => engine?.unduck(key, release));
+  },
+
+  /** Every frame; allocates nothing. */
   setListener(position: Vec3, forward: Vec3, up?: Vec3): void {
-    guard(undefined, () => engine?.setListener(position, forward, up));
+    try {
+      engine?.setListener(position, forward, up);
+    } catch (error) {
+      report(error);
+    }
   },
 
   // ---- music director ----------------------------------------------------------------------
@@ -152,12 +205,20 @@ export const audio = {
   startDirector(config: DirectorConfig): void {
     guard(undefined, () => {
       if (!engine || director) return;
-      director = new MusicDirector(engine, config, dev ? (line) => console.debug('[audio]', line) : undefined);
+      director = new MusicDirector(engine, config, dev ? (line) => console.debug('[audio]', line) : undefined, audioLogEntries ? traceAudio : undefined);
     });
   },
 
+  /** Every frame; allocates nothing: `unlocked` is written onto the caller's (reused) input object. */
   updateDirector(input: Omit<DirectorInput, 'unlocked'>): void {
-    guard(undefined, () => director?.update({ ...input, unlocked: !!engine?.unlocked && !!engine.ready }));
+    try {
+      if (!director) return;
+      const feed = input as DirectorInput;
+      feed.unlocked = !!engine?.unlocked && !!engine.ready;
+      director.update(feed);
+    } catch (error) {
+      report(error);
+    }
   },
 
   stinger(id: string): void {

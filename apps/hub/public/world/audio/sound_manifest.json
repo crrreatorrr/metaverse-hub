@@ -21,7 +21,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "ui.click"
       ],
@@ -78,7 +78,7 @@
       "gainDb": -9,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "ui.focus.move"
       ],
@@ -126,7 +126,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "ui.tab"
       ],
@@ -167,7 +167,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "ui.open"
       ],
@@ -208,7 +208,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "ui.close"
       ],
@@ -249,7 +249,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "ui.confirm"
       ],
@@ -290,7 +290,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "ui.cancel"
       ],
@@ -331,7 +331,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "ui.error"
       ],
@@ -372,7 +372,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "ui.toggle"
       ],
@@ -413,7 +413,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "ui.locked"
       ],
@@ -454,7 +454,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "chat.open"
       ],
@@ -495,7 +495,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "chat.send"
       ],
@@ -538,7 +538,7 @@
       "gainDb": -9,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "chat.receive"
       ],
@@ -586,7 +586,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "ui.notify",
         "chat.system"
@@ -628,7 +628,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "store.purchase.ok"
       ],
@@ -669,7 +669,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "login.enter"
       ],
@@ -710,7 +710,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "net.lost"
       ],
@@ -751,7 +751,7 @@
       "gainDb": -6,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "net.back"
       ],
@@ -792,7 +792,7 @@
       "gainDb": -12,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "hint.show"
       ],
@@ -843,8 +843,8 @@
       "gainDb": -8,
       "pitchJitter": 0.06,
       "scope": "boot",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 30,
         "rolloff": 1.5
@@ -935,8 +935,8 @@
       "gainDb": -8,
       "pitchJitter": 0.06,
       "scope": "bar",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 25,
         "rolloff": 1.5
@@ -1021,8 +1021,8 @@
       "gainDb": -6,
       "pitchJitter": 0.06,
       "scope": "boot",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 30,
         "rolloff": 1.5
@@ -1086,8 +1086,8 @@
       "gainDb": -6,
       "pitchJitter": 0.06,
       "scope": "boot",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 30,
         "rolloff": 1.5
@@ -1147,7 +1147,7 @@
       "gainDb": -3,
       "pitchJitter": 0.06,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "player.land.heavy"
       ],
@@ -1188,7 +1188,7 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "player.warp"
       ],
@@ -1229,7 +1229,7 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "player.fall.rescue"
       ],
@@ -1270,7 +1270,7 @@
       "gainDb": -10,
       "pitchJitter": 0,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "player.fly"
       ],
@@ -1311,8 +1311,8 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 4,
         "maxDistance": 30,
         "rolloff": 1
@@ -1357,7 +1357,7 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "portal.dwell"
       ],
@@ -1398,7 +1398,7 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "portal.enter"
       ],
@@ -1439,7 +1439,7 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "portal.fail"
       ],
@@ -1480,7 +1480,7 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "hub.arrive"
       ],
@@ -1521,8 +1521,8 @@
       "gainDb": -4,
       "pitchJitter": 0,
       "scope": "portal:hpos10i",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 3,
         "maxDistance": 45,
         "rolloff": 1.2
@@ -1567,8 +1567,8 @@
       "gainDb": -4,
       "pitchJitter": 0,
       "scope": "portal:nobu",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 3,
         "maxDistance": 45,
         "rolloff": 1.2
@@ -1613,8 +1613,8 @@
       "gainDb": -4,
       "pitchJitter": 0,
       "scope": "portal:peoples-bitcoin",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 3,
         "maxDistance": 45,
         "rolloff": 1.2
@@ -1659,8 +1659,8 @@
       "gainDb": -4,
       "pitchJitter": 0,
       "scope": "portal:sproto",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 3,
         "maxDistance": 45,
         "rolloff": 1.2
@@ -1705,8 +1705,8 @@
       "gainDb": -4,
       "pitchJitter": 0,
       "scope": "portal:sproto-open-world",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 3,
         "maxDistance": 45,
         "rolloff": 1.2
@@ -1751,8 +1751,8 @@
       "gainDb": -4,
       "pitchJitter": 0,
       "scope": "portal:sproto-racer",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 3,
         "maxDistance": 45,
         "rolloff": 1.2
@@ -1797,8 +1797,8 @@
       "gainDb": 0,
       "pitchJitter": 0.06,
       "scope": "arcade",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 15,
         "rolloff": 1.2
@@ -1843,8 +1843,8 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "arcade",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 15,
         "rolloff": 1.2
@@ -1889,8 +1889,8 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 6,
         "maxDistance": 60,
         "rolloff": 1
@@ -1935,7 +1935,7 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "hall.open"
       ],
@@ -1976,7 +1976,7 @@
       "gainDb": -4,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "verse.gain"
       ],
@@ -2017,7 +2017,7 @@
       "gainDb": -3,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "tickets.exchange"
       ],
@@ -2058,7 +2058,7 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "bar",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "pet.buy"
       ],
@@ -2099,8 +2099,8 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 20,
         "rolloff": 1.2
@@ -2146,8 +2146,8 @@
       "gainDb": 0,
       "pitchJitter": 0.06,
       "scope": "bar",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 15,
         "rolloff": 1.2
@@ -2192,8 +2192,8 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "bar",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 15,
         "rolloff": 1.2
@@ -2218,8 +2218,8 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "bar",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 15,
         "rolloff": 1.2
@@ -2244,8 +2244,8 @@
       "gainDb": -10,
       "pitchJitter": 0.03,
       "scope": "bar",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 12,
         "rolloff": 1.5
@@ -2270,8 +2270,8 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 15,
         "rolloff": 1.2
@@ -2296,7 +2296,7 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "bar.exit"
       ],
@@ -2323,8 +2323,8 @@
       "gainDb": -6,
       "pitchJitter": 0.06,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 20,
         "rolloff": 1.2
@@ -2349,8 +2349,8 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "bar",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 15,
         "rolloff": 1.2
@@ -2375,8 +2375,8 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 30,
         "rolloff": 1.2
@@ -2402,8 +2402,8 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 30,
         "rolloff": 1.2
@@ -2429,8 +2429,8 @@
       "gainDb": 0,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 30,
         "rolloff": 1.2
@@ -2456,7 +2456,7 @@
       "gainDb": -8,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "plaza.join"
       ],
@@ -2477,7 +2477,7 @@
       "gainDb": -10,
       "pitchJitter": 0.03,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "plaza.leave"
       ],
@@ -2498,7 +2498,7 @@
       "gainDb": 0,
       "pitchJitter": 0,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "zone.plaza"
       ],
@@ -2519,7 +2519,7 @@
       "gainDb": -6,
       "pitchJitter": 0,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "crowd.level"
       ],
@@ -2540,8 +2540,8 @@
       "gainDb": -4,
       "pitchJitter": 0,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 6,
         "maxDistance": 50,
         "rolloff": 1
@@ -2566,8 +2566,8 @@
       "gainDb": -2,
       "pitchJitter": 0,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 8,
         "maxDistance": 60,
         "rolloff": 1
@@ -2592,8 +2592,8 @@
       "gainDb": -6,
       "pitchJitter": 0,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 3,
         "maxDistance": 25,
         "rolloff": 1.2
@@ -2618,8 +2618,8 @@
       "gainDb": -8,
       "pitchJitter": 0,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 5,
         "maxDistance": 35,
         "rolloff": 1
@@ -2644,8 +2644,8 @@
       "gainDb": -8,
       "pitchJitter": 0,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 4,
         "maxDistance": 30,
         "rolloff": 1.2
@@ -2670,8 +2670,8 @@
       "gainDb": -4,
       "pitchJitter": 0,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 20,
         "maxDistance": 90,
         "rolloff": 1
@@ -2696,8 +2696,8 @@
       "gainDb": -4,
       "pitchJitter": 0,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 20,
         "maxDistance": 90,
         "rolloff": 1
@@ -2722,8 +2722,8 @@
       "gainDb": -4,
       "pitchJitter": 0,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 20,
         "maxDistance": 90,
         "rolloff": 1
@@ -2748,8 +2748,8 @@
       "gainDb": -4,
       "pitchJitter": 0,
       "scope": "plaza",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 20,
         "maxDistance": 90,
         "rolloff": 1
@@ -2774,7 +2774,7 @@
       "gainDb": 0,
       "pitchJitter": 0,
       "scope": "bar",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "zone.bar"
       ],
@@ -2795,8 +2795,8 @@
       "gainDb": -10,
       "pitchJitter": 0,
       "scope": "bar",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 1.5,
         "maxDistance": 10,
         "rolloff": 1.5
@@ -2823,14 +2823,17 @@
       "gainDb": 0,
       "pitchJitter": 0,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "music.plaza"
       ],
       "status": "new",
-      "bpm": 100,
-      "beats_per_bar": 4,
-      "bars": 31,
+      "music": {
+        "bpm": 100,
+        "beatsPerBar": 4,
+        "bars": 31,
+        "loopSeconds": 74.4
+      },
       "source": {
         "generator": "elevenlabs",
         "model": "eleven_music_v2_5",
@@ -2873,8 +2876,8 @@
       "gainDb": 0,
       "pitchJitter": 0,
       "scope": "bar",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 3,
         "maxDistance": 30,
         "rolloff": 0.8
@@ -2884,9 +2887,12 @@
         "music.bar.leak"
       ],
       "status": "new",
-      "bpm": 112,
-      "beats_per_bar": 4,
-      "bars": 32,
+      "music": {
+        "bpm": 112,
+        "beatsPerBar": 4,
+        "bars": 32,
+        "loopSeconds": 68.5714
+      },
       "source": {
         "generator": "elevenlabs",
         "model": "eleven_music_v2_5",
@@ -2923,8 +2929,8 @@
       "gainDb": 0,
       "pitchJitter": 0,
       "scope": "portal:hpos10i",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 3,
         "maxDistance": 20,
         "rolloff": 1
@@ -2933,9 +2939,12 @@
         "music.portal.hpos10i"
       ],
       "status": "new",
-      "bpm": 150,
-      "beats_per_bar": 4,
-      "bars": 7,
+      "music": {
+        "bpm": 150,
+        "beatsPerBar": 4,
+        "bars": 7,
+        "loopSeconds": 11.2
+      },
       "source": {
         "generator": "elevenlabs",
         "model": "eleven_music_v2_5",
@@ -2972,8 +2981,8 @@
       "gainDb": 0,
       "pitchJitter": 0,
       "scope": "portal:nobu",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 3,
         "maxDistance": 20,
         "rolloff": 1
@@ -2982,9 +2991,12 @@
         "music.portal.nobu"
       ],
       "status": "new",
-      "bpm": 128,
-      "beats_per_bar": 4,
-      "bars": 7,
+      "music": {
+        "bpm": 128,
+        "beatsPerBar": 4,
+        "bars": 7,
+        "loopSeconds": 13.125
+      },
       "source": {
         "generator": "elevenlabs",
         "model": "eleven_music_v2_5",
@@ -3021,8 +3033,8 @@
       "gainDb": 0,
       "pitchJitter": 0,
       "scope": "portal:peoples-bitcoin",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 3,
         "maxDistance": 20,
         "rolloff": 1
@@ -3031,9 +3043,12 @@
         "music.portal.peoples-bitcoin"
       ],
       "status": "new",
-      "bpm": 112,
-      "beats_per_bar": 4,
-      "bars": 7,
+      "music": {
+        "bpm": 112,
+        "beatsPerBar": 4,
+        "bars": 7,
+        "loopSeconds": 15.0
+      },
       "source": {
         "generator": "elevenlabs",
         "model": "eleven_music_v2_5",
@@ -3070,8 +3085,8 @@
       "gainDb": 0,
       "pitchJitter": 0,
       "scope": "portal:sproto",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 3,
         "maxDistance": 20,
         "rolloff": 1
@@ -3080,9 +3095,12 @@
         "music.portal.sproto"
       ],
       "status": "new",
-      "bpm": 120,
-      "beats_per_bar": 4,
-      "bars": 7,
+      "music": {
+        "bpm": 120,
+        "beatsPerBar": 4,
+        "bars": 7,
+        "loopSeconds": 14.0
+      },
       "source": {
         "generator": "elevenlabs",
         "model": "eleven_music_v2_5",
@@ -3119,8 +3137,8 @@
       "gainDb": 0,
       "pitchJitter": 0,
       "scope": "portal:sproto-open-world",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 3,
         "maxDistance": 20,
         "rolloff": 1
@@ -3129,9 +3147,12 @@
         "music.portal.sproto-open-world"
       ],
       "status": "new",
-      "bpm": 110,
-      "beats_per_bar": 4,
-      "bars": 7,
+      "music": {
+        "bpm": 110,
+        "beatsPerBar": 4,
+        "bars": 7,
+        "loopSeconds": 15.2727
+      },
       "source": {
         "generator": "elevenlabs",
         "model": "eleven_music_v2_5",
@@ -3168,8 +3189,8 @@
       "gainDb": 0,
       "pitchJitter": 0,
       "scope": "portal:sproto-racer",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 3,
         "maxDistance": 20,
         "rolloff": 1
@@ -3178,9 +3199,12 @@
         "music.portal.sproto-racer"
       ],
       "status": "new",
-      "bpm": 140,
-      "beats_per_bar": 4,
-      "bars": 7,
+      "music": {
+        "bpm": 140,
+        "beatsPerBar": 4,
+        "bars": 7,
+        "loopSeconds": 12.0
+      },
       "source": {
         "generator": "elevenlabs",
         "model": "eleven_music_v2_5",
@@ -3217,8 +3241,8 @@
       "gainDb": -6,
       "pitchJitter": 0,
       "scope": "arcade",
-      "positional": true,
-      "spatial": {
+      "spatial": "3d",
+      "distance": {
         "refDistance": 2,
         "maxDistance": 14,
         "rolloff": 1.2
@@ -3227,9 +3251,12 @@
         "music.arcade"
       ],
       "status": "new",
-      "bpm": 130,
-      "beats_per_bar": 4,
-      "bars": 7,
+      "music": {
+        "bpm": 130,
+        "beatsPerBar": 4,
+        "bars": 7,
+        "loopSeconds": 12.9231
+      },
       "source": {
         "generator": "elevenlabs",
         "model": "eleven_music_v2_5",
@@ -3266,7 +3293,7 @@
       "gainDb": 0,
       "pitchJitter": 0,
       "scope": "boot",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "stinger.arrival"
       ],
@@ -3307,7 +3334,7 @@
       "gainDb": 0,
       "pitchJitter": 0,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "relic.gain"
       ],
@@ -3348,7 +3375,7 @@
       "gainDb": 0,
       "pitchJitter": 0,
       "scope": "plaza",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "hall.open.stinger"
       ],
@@ -3389,7 +3416,7 @@
       "gainDb": 0,
       "pitchJitter": 0,
       "scope": "bar",
-      "positional": false,
+      "spatial": false,
       "triggers": [
         "board.record"
       ],

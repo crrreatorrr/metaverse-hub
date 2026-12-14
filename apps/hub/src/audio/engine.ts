@@ -1,20 +1,22 @@
 /**
- * The hub's audio engine (AUDIO_SPEC §3–§4): one AudioContext, buses with user volumes, a master
- * limiter, decode-once buffers by scope, voice limits with stealing, variation, 3D panners and
- * ducking. Nothing here throws into callers; a missing sound is a silent no-op (logged once in debug).
+ * The hub's audio engine (AUDIO_SPEC §3–§4): one AudioContext, the mixer (mixer.ts), decode-once
+ * buffers by scope, voice limits with stealing, variation, 3D panners and pooled voice chains
+ * (voice.ts). Nothing here throws into callers; a missing sound is a silent no-op (logged once in debug).
  *
  * The context is created on the first user gesture (`unlock`), so the page never logs an autoplay
- * warning. Sounds asked for before then (loops) wait and start once unlocked and loaded.
+ * warning. Sounds asked for before then (loops) wait and start once unlocked and loaded. Later
+ * gestures resume a context the browser suspended or interrupted (iOS calls, audio route changes);
+ * a hidden tab or a page in the back/forward cache is suspended, an unloading page closes it.
  */
-import { type Bus, BUSES, type Format, type Manifest, type SoundEntry, variantFiles } from './manifest';
-import { type SoundSettings, type VolumeKey, sliderGain } from './settings';
-import { type Random, dbToGain, jitterGain, jitterRate, nextVariant } from './variation';
+import { type Bus, type Format, type Manifest, type SoundEntry, variantFiles } from './manifest';
+import { DUCK_ATTACK, DUCK_HOLD, DUCK_RELEASE, type DuckOptions, HIDE_FADE, Mixer } from './mixer';
+import type { SoundSettings, VolumeKey } from './settings';
+import { GAIN_JITTER_DB, type Random, dbToGain, jitterGain, jitterRate, nextVariant } from './variation';
+import { DEFAULT_DISTANCE, HRTF_CAP, HRTF_PRIORITY, NodePool, edgeGain, type PlayOptions, type Vec3, type Voice, type VoiceHost, VoiceImpl, glide, setupPanner } from './voice';
 
-export interface Vec3 {
-  x: number;
-  y: number;
-  z: number;
-}
+export type { PlayOptions, Vec3, Voice } from './voice';
+export type { DuckOptions } from './mixer';
+export { STINGER_DUCK } from './mixer';
 
 export interface EngineOptions {
   createContext: () => AudioContext;
@@ -26,174 +28,29 @@ export interface EngineOptions {
   random?: Random;
   debug?: boolean;
   log?: (message: string) => void;
+  /** Runs `fn` after `ms` (the hidden-tab suspend); defaults to setTimeout. */
+  schedule?: (fn: () => void, ms: number) => void;
+  /** Lifecycle transitions (context state, tab, page) for the `?audiolog=1` log. */
+  trace?: (from: string, to: string, reason: string) => void;
 }
 
-export interface PlayOptions {
-  /** World position for positional sounds; omit for 2D. */
-  position?: Vec3;
-  /** Extra gain in dB on top of the manifest gain. */
-  gainDb?: number;
-  /** Playback rate; when omitted, the manifest pitch jitter applies. */
-  rate?: number;
-  /** Overrides the manifest loop flag. */
-  loop?: boolean;
-  /** Fade in over seconds (loops and music). */
-  fadeIn?: number;
-  /** Context time to start at (for quantised music). Defaults to now. */
-  at?: number;
-  /** Start offset into the buffer in seconds. */
-  offset?: number;
-  /** Which variant to use; otherwise round-robin. */
-  variant?: number;
-  /** Voice priority for limits (e.g. remote players' copies of the local player's sounds). */
-  priority?: number;
-  /** Give the voice its own low-pass filter, starting at this cutoff (Hz); see Voice.setLowpass. */
-  lowpass?: number;
-  /**
-   * Start once the buffer (and the context) is ready instead of being dropped. Defaults to true
-   * for loops and false for one-shots, so a late UI click never plays seconds after the fact.
-   */
-  waitForLoad?: boolean;
-}
+/** Live (not stopping) voices per bus; past it the lowest priority, oldest among equals, is stolen. */
+export const BUS_CAP: Readonly<Record<Bus, number>> = { music: 8, ambience: 20, sfx: 28, ui: 8 };
+/** Live (not stopping) voices in all (AUDIO_SPEC §9), on top of the bus caps. */
+export const VOICE_CAP = 32;
+/** Default PlayOptions.minGapMs for one-shots (AUDIO_SPEC §9): same-id starts closer than this collapse. */
+export const DEFAULT_MIN_GAP_MS = 25;
+/** Fade on a voice stolen by the limits (AUDIO_SPEC §9). */
+const STEAL_FADE = 0.015;
+const WORLD_UP: Readonly<Vec3> = Object.freeze({ x: 0, y: 1, z: 0 });
 
-export interface Voice {
-  readonly id: string;
-  /** True once stopped or ended (or dropped). */
-  readonly done: boolean;
-  /** Context time the sound started, or -1 while waiting. */
-  readonly startedAt: number;
-  /** Seconds of the chosen buffer at its rate, 0 while waiting. */
-  readonly duration: number;
-  stop(fade?: number, at?: number): void;
-  /** Linear gain multiplier on top of the manifest gain, ramped over `ramp` seconds. */
-  setGain(gain: number, ramp?: number): void;
-  setPosition(position: Vec3): void;
-  /** Ramps the voice's own low-pass (only when played with `lowpass`). */
-  setLowpass(hz: number, ramp?: number): void;
-}
+/** iOS Safari adds `interrupted` (calls, Siri, other apps taking the audio session). */
+type ContextState = AudioContextState | 'interrupted';
 
-interface BusNodes {
-  input: AudioNode;
-  duck: GainNode;
-  volume: GainNode;
-  filter?: BiquadFilterNode;
-}
-
-const BUS_CAP: Record<Bus, number> = { music: 8, ambience: 20, sfx: 28, ui: 8 };
-const DEFAULT_SPATIAL = { refDistance: 2, maxDistance: 60, rolloff: 1 };
-
-class VoiceImpl implements Voice {
-  done = false;
-  startedAt = -1;
-  duration = 0;
-  source: AudioBufferSourceNode | null = null;
-  gain: GainNode | null = null;
-  panner: PannerNode | null = null;
-  filter: BiquadFilterNode | null = null;
-  cutoff: number;
-  level = 1;
-  position: Vec3 | undefined;
-  stopAt: number | null = null;
-
-  constructor(
-    readonly id: string,
-    readonly entry: SoundEntry,
-    readonly options: PlayOptions,
-    private readonly engine: AudioEngine,
-  ) {
-    this.position = options.position;
-    this.cutoff = options.lowpass ?? 20000;
-  }
-
-  get priority(): number {
-    return this.options.priority ?? this.entry.priority;
-  }
-
-  stop(fade = 0, at?: number): void {
-    if (this.done) return;
-    if (!this.source || !this.gain) {
-      this.finish();
-      return;
-    }
-    const ctx = this.source.context;
-    const when = Math.max(ctx.currentTime, at ?? ctx.currentTime);
-    try {
-      const g = this.gain.gain;
-      if (fade > 0) {
-        g.cancelScheduledValues(when);
-        g.setValueAtTime(g.value, when);
-        g.linearRampToValueAtTime(0, when + fade);
-        this.source.stop(when + fade + 0.02);
-      } else {
-        this.source.stop(when);
-      }
-      this.stopAt = when + fade;
-    } catch {
-      this.finish();
-    }
-  }
-
-  setGain(gain: number, ramp = 0.05): void {
-    this.level = gain;
-    if (!this.gain) return;
-    try {
-      const ctx = this.gain.context;
-      const g = this.gain.gain;
-      const target = gain * this.engine.baseGain(this.entry, this.options);
-      g.cancelScheduledValues(ctx.currentTime);
-      g.setValueAtTime(g.value, ctx.currentTime);
-      g.linearRampToValueAtTime(target, ctx.currentTime + Math.max(0.005, ramp));
-    } catch {
-      // A closed context ignores gain changes.
-    }
-  }
-
-  setPosition(position: Vec3): void {
-    this.position = position;
-    if (this.panner) setPannerPosition(this.panner, position);
-  }
-
-  setLowpass(hz: number, ramp = 0.4): void {
-    this.cutoff = Math.min(20000, Math.max(80, hz));
-    if (!this.filter) return;
-    try {
-      const f = this.filter.frequency;
-      f.cancelScheduledValues(this.filter.context.currentTime);
-      f.setTargetAtTime(this.cutoff, this.filter.context.currentTime, Math.max(0.01, ramp / 3));
-    } catch {
-      // Cosmetic.
-    }
-  }
-
-  finish(): void {
-    if (this.done) return;
-    this.done = true;
-    try {
-      this.source?.disconnect();
-      this.gain?.disconnect();
-      this.panner?.disconnect();
-      this.filter?.disconnect();
-    } catch {
-      // Already disconnected.
-    }
-    this.engine.release(this);
-  }
-}
-
-function setPannerPosition(panner: PannerNode, p: Vec3): void {
-  if (panner.positionX) {
-    panner.positionX.value = p.x;
-    panner.positionY.value = p.y;
-    panner.positionZ.value = p.z;
-  } else {
-    (panner as unknown as { setPosition(x: number, y: number, z: number): void }).setPosition(p.x, p.y, p.z);
-  }
-}
-
-export class AudioEngine {
+export class AudioEngine implements VoiceHost {
   private ctx: AudioContext | null = null;
-  private master: GainNode | null = null;
-  private buses = new Map<Bus, BusNodes>();
+  private mixer: Mixer | null = null;
+  private pool: NodePool | null = null;
   private entries = new Map<string, SoundEntry>();
   /** Decoded buffers per id, sparse by variant index. */
   private buffers = new Map<string, (AudioBuffer | undefined)[]>();
@@ -203,11 +60,28 @@ export class AudioEngine {
   private failed = new Set<string>();
   private logged = new Set<string>();
   private lastVariant = new Map<string, number>();
+  /** Context time and priority of each id's last one-shot start (minGap). */
+  private lastStartAt = new Map<string, number>();
+  private lastStartPriority = new Map<string, number>();
   private active: VoiceImpl[] = [];
   private pending: VoiceImpl[] = [];
+  /** Waiting voices that already have a load → flush queued. */
+  private watched = new WeakSet<VoiceImpl>();
   private manifest: Manifest | null = null;
   private settings: SoundSettings;
   private hidden = false;
+  /** pagehide (back/forward cache) until pageshow. */
+  private pageAway = false;
+  /** resume() calls in flight. */
+  private resuming = 0;
+  /** Bumped on every hide/show, so a late hidden-tab suspend from an earlier hide does nothing. */
+  private visibility = 0;
+  private hrtfInUse = 0;
+  private duckSerial = 0;
+  /** Last listener position, forward and up, to skip unchanged frames. */
+  private readonly listener = new Float64Array(9).fill(NaN);
+  private listenerAt = -1;
+  private readonly variants: number[] = [];
   private readonly random: Random;
 
   constructor(private readonly options: EngineOptions) {
@@ -215,7 +89,7 @@ export class AudioEngine {
     this.random = options.random ?? Math.random;
   }
 
-  // ---- setup -------------------------------------------------------------------------------
+  // ---- setup and lifecycle -----------------------------------------------------------------
 
   setManifest(manifest: Manifest): void {
     this.manifest = manifest;
@@ -224,6 +98,7 @@ export class AudioEngine {
     for (const voice of this.pending) {
       const entry = this.entries.get(voice.id);
       if (!entry || entry.status === 'pending' || !(voice.options.waitForLoad ?? voice.options.loop ?? entry.loop)) voice.done = true;
+      else voice.entry = entry;
     }
     this.pending = this.pending.filter((v) => !v.done);
     this.flushPending();
@@ -233,19 +108,25 @@ export class AudioEngine {
     return this.manifest !== null;
   }
 
+  /** A context exists (a gesture happened); it may still be suspended or interrupted. */
   get unlocked(): boolean {
     return this.ctx !== null;
+  }
+
+  /** The context exists and is running. */
+  get running(): boolean {
+    return this.ctx?.state === 'running';
   }
 
   entry(id: string): SoundEntry | undefined {
     return this.entries.get(id);
   }
 
-  /** Creates or resumes the context. Call from a user gesture handler. Safe to call often. */
+  /** Creates or resumes the context. Call from every user gesture: cheap when already running. */
   unlock(): void {
     try {
       if (!this.ctx) this.build();
-      if (this.ctx && this.ctx.state !== 'running' && !this.hidden) void this.ctx.resume().catch(() => undefined);
+      this.resume();
       this.flushPending();
     } catch (error) {
       this.note('unlock', `audio: could not start (${String(error)})`);
@@ -256,37 +137,126 @@ export class AudioEngine {
     return this.ctx?.currentTime ?? 0;
   }
 
+  /**
+   * Hidden tab: fade out over 50 ms, then suspend; visible again: resume and fade in over 150 ms
+   * (AUDIO_SPEC §9). While the page is in the back/forward cache, pageShow does the waking.
+   */
+  setHidden(hidden: boolean): void {
+    if (hidden === this.hidden) return;
+    this.hidden = hidden;
+    this.trace('tab', hidden ? 'hidden' : 'visible', 'visibilitychange');
+    const token = ++this.visibility;
+    if (!this.live()) return;
+    if (hidden) {
+      this.mixerCall((m) => m.hide());
+      const schedule = this.options.schedule ?? ((fn: () => void, ms: number) => void setTimeout(fn, ms));
+      schedule(() => {
+        if (token === this.visibility && this.hidden) this.suspend();
+      }, HIDE_FADE * 1000);
+    } else {
+      this.wake();
+    }
+  }
+
+  /**
+   * `pagehide`: a page going into the back/forward cache is suspended; one being unloaded (leaving
+   * for a game) closes its context. Nothing plays until `pageShow`.
+   */
+  pageHide(persisted: boolean): void {
+    this.pageAway = true;
+    this.trace('page', persisted ? 'cached' : 'unloaded', 'pagehide');
+    if (persisted) this.suspend();
+    else this.teardown();
+  }
+
+  /** `pageshow`: back from the back/forward cache, resume and bring the buses back up. */
+  pageShow(persisted: boolean): void {
+    this.pageAway = false;
+    if (!persisted) return;
+    this.trace('page', 'shown', 'pageshow');
+    this.wake();
+    this.restoreAll(0.2);
+  }
+
+  /** Resume and fade the master back in, unless the tab is hidden or the page is cached. */
+  private wake(): void {
+    if (this.hidden || this.pageAway || !this.live()) return;
+    this.resume();
+    this.mixerCall((m) => m.show(this.settings));
+  }
+
   private build(): void {
     const ctx = this.options.createContext();
-    this.ctx = ctx;
-    const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -6;
-    limiter.knee.value = 0;
-    limiter.ratio.value = 8;
-    limiter.attack.value = 0.003;
-    limiter.release.value = 0.25;
-    limiter.connect(ctx.destination);
-    const master = ctx.createGain();
-    master.connect(limiter);
-    this.master = master;
-    for (const bus of BUSES) {
-      const volume = ctx.createGain();
-      volume.connect(master);
-      const duck = ctx.createGain();
-      duck.connect(volume);
-      let input: AudioNode = duck;
-      let filter: BiquadFilterNode | undefined;
-      if (bus === 'music') {
-        filter = ctx.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.value = 20000;
-        filter.Q.value = 0.7;
-        filter.connect(duck);
-        input = filter;
-      }
-      this.buses.set(bus, { input, duck, volume, filter });
+    try {
+      this.mixer = new Mixer(ctx, this.settings);
+      this.pool = new NodePool(ctx);
+    } catch (error) {
+      settle(() => ctx.close());
+      throw error;
     }
-    this.applyVolumes();
+    this.ctx = ctx;
+    this.listener.fill(NaN);
+    this.listenerAt = -1;
+    ctx.addEventListener('statechange', this.onStateChange);
+  }
+
+  /** The browser suspended or interrupted the context while we want sound: try to resume (gestures retry). */
+  private readonly onStateChange = (): void => {
+    const state = this.ctx?.state as ContextState | undefined;
+    this.trace('context', state ?? 'none', 'statechange');
+    if (state === 'closed') this.teardown();
+    else if (state && state !== 'running') this.resume();
+  };
+
+  private resume(): void {
+    const ctx = this.ctx;
+    const state = ctx?.state as ContextState | undefined;
+    if (!ctx || this.hidden || this.pageAway || state === 'running' || state === 'closed') return;
+    this.resuming++;
+    settle(
+      () => ctx.resume(),
+      () => (this.resuming = Math.max(0, this.resuming - 1)),
+    );
+  }
+
+  private suspend(): void {
+    const ctx = this.ctx;
+    if (ctx && ctx.state !== 'closed') settle(() => ctx.suspend());
+  }
+
+  /** Ends every voice, releases the graph and closes the context. Buffers stay (they outlive contexts). */
+  private teardown(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    for (const voice of this.active.splice(0)) voice.finish();
+    for (const voice of this.pending.splice(0)) voice.finish();
+    this.mixer?.disconnect();
+    this.ctx = null;
+    this.mixer = null;
+    this.pool = null;
+    this.resuming = 0;
+    this.hrtfInUse = 0;
+    // Start times are on this context's clock; a new context starts again from 0.
+    this.lastStartAt.clear();
+    this.lastStartPriority.clear();
+    try {
+      ctx.removeEventListener('statechange', this.onStateChange);
+    } catch {
+      // Ignore.
+    }
+    if (ctx.state !== 'closed') settle(() => ctx.close());
+  }
+
+  /** The context while it can take calls (not closed). */
+  private live(): AudioContext | null {
+    const ctx = this.ctx;
+    return ctx && ctx.state !== 'closed' ? ctx : null;
+  }
+
+  /** True when a sound started now is heard now (not queued for when the context wakes). */
+  private audible(ctx: AudioContext): boolean {
+    if (this.hidden || this.pageAway) return false;
+    return ctx.state === 'running' || (ctx.state === 'suspended' && this.resuming > 0);
   }
 
   // ---- settings ----------------------------------------------------------------------------
@@ -310,25 +280,21 @@ export class AudioEngine {
   }
 
   private applyVolumes(): void {
-    const ctx = this.ctx;
-    if (!ctx || !this.master) return;
-    const t = ctx.currentTime;
-    const masterGain = this.settings.muted ? 0 : sliderGain(this.settings.volumes.master);
-    this.master.gain.setTargetAtTime(masterGain, t, 0.03);
-    for (const [bus, nodes] of this.buses) nodes.volume.gain.setTargetAtTime(sliderGain(this.settings.volumes[bus]), t, 0.03);
+    this.mixerCall((m) => m.applyVolumes(this.settings));
   }
 
-  /** Hidden tab: suspend the context; visible again: resume (AUDIO_SPEC §4). */
-  setHidden(hidden: boolean): void {
-    this.hidden = hidden;
-    const ctx = this.ctx;
-    if (!ctx) return;
+  /** Runs a mixer change on a live context; mixer changes are cosmetic and never throw out. */
+  private mixerCall(change: (mixer: Mixer) => void): void {
+    if (!this.live() || !this.mixer) return;
     try {
-      if (hidden) void ctx.suspend().catch(() => undefined);
-      else void ctx.resume().catch(() => undefined);
+      change(this.mixer);
     } catch {
-      // Older browsers without suspend/resume promises.
+      // Cosmetic.
     }
+  }
+
+  private trace(from: string, to: string, reason: string): void {
+    this.options.trace?.(from, to, reason);
   }
 
   // ---- loading -----------------------------------------------------------------------------
@@ -381,12 +347,13 @@ export class AudioEngine {
       });
       this.bytes.set(key, bytes);
     }
-    const ctx = this.ctx;
+    const ctx = this.live();
     if (!ctx) return bytes.then(() => undefined);
     let job = this.decoding.get(key);
     if (!job) {
       job = bytes
-        .then((data) => (data ? ctx.decodeAudioData(data.slice(0)) : null))
+        // decodeAudioData detaches its input: decode a copy so the bytes survive an unload.
+        .then((data) => (data ? decode(ctx, data.slice(0)) : null))
         .then((buffer) => {
           if (buffer) {
             const list = this.buffers.get(id) ?? [];
@@ -409,13 +376,14 @@ export class AudioEngine {
 
   /**
    * Plays a sound. Returns a voice handle (possibly waiting for load) or null when the sound is
-   * unknown, dropped by voice limits, or a one-shot that is not ready.
+   * unknown, dropped by voice limits, or a one-shot that cannot be heard now.
    */
   play(id: string, options: PlayOptions = {}): Voice | null {
     try {
+      const { position, ...rest } = options;
       if (!this.manifest) {
         // Unknown yet whether this is a loop: hold it; setManifest drops it if it is a one-shot.
-        const voice = new VoiceImpl(id, placeholderEntry(id), options, this);
+        const voice = new VoiceImpl(id, placeholderEntry(id), rest, position, this);
         this.pending.push(voice);
         return voice;
       }
@@ -425,14 +393,18 @@ export class AudioEngine {
         return null;
       }
       if (entry.status === 'pending') return null;
-      const loop = options.loop ?? entry.loop;
-      const voice = new VoiceImpl(id, entry, options, this);
-      if (this.ctx && this.isLoaded(id, options.variant) && this.ctx.state !== 'closed') {
+      const waits = options.waitForLoad ?? options.loop ?? entry.loop;
+      const ctx = this.live();
+      if (ctx && this.isLoaded(id, options.variant)) {
+        // A one-shot while the context sleeps would play late, all at once, when it wakes.
+        if (!waits && !this.audible(ctx)) return null;
+        const voice = new VoiceImpl(id, entry, rest, position, this);
         return this.start(voice) ? voice : null;
       }
-      if (options.waitForLoad ?? loop) {
+      if (waits) {
+        const voice = new VoiceImpl(id, entry, rest, position, this);
         this.pending.push(voice);
-        void this.load(id, options.variant).then(() => this.flushPending());
+        this.watch(voice);
         return voice;
       }
       void this.load(id, options.variant);
@@ -443,36 +415,30 @@ export class AudioEngine {
     }
   }
 
-  /** Ducks a bus by `db` for `hold` seconds (AUDIO_SPEC §3: 30 ms attack, 300 ms release). */
-  duck(bus: Bus, db: number, hold = 0.25, attack = 0.03, release = 0.3): void {
-    const nodes = this.buses.get(bus);
-    const ctx = this.ctx;
-    if (!nodes || !ctx) return;
-    try {
-      const g = nodes.duck.gain;
-      const t = ctx.currentTime;
-      const target = Math.min(g.value, dbToGain(-Math.abs(db)));
-      g.cancelScheduledValues(t);
-      g.setValueAtTime(g.value, t);
-      g.linearRampToValueAtTime(target, t + attack);
-      g.setValueAtTime(target, t + attack + hold);
-      g.linearRampToValueAtTime(1, t + attack + hold + release);
-    } catch {
-      // Ignore: ducking is cosmetic.
-    }
+  /**
+   * Ducks a bus (AUDIO_SPEC §3, §9). Two forms:
+   * - `duck(key, { bus, db, attack, hold, release })`: keyed; the same key re-ducks in place and
+   *   `unduck(key)` ends it. Without `hold` it lasts until unducked.
+   * - `duck(bus, db, hold, attack, release)`: an anonymous duck with a hold (defaults 250 ms hold,
+   *   30 ms attack, 300 ms release).
+   * Ducks never multiply or cut each other short: the deepest in force wins and the bus comes
+   * fully back only after the last hold ends. The ui bus is never ducked.
+   */
+  duck(key: string, options: DuckOptions): void;
+  duck(bus: Bus, db: number, hold?: number, attack?: number, release?: number): void;
+  duck(target: string, dbOrOptions: number | DuckOptions, hold = DUCK_HOLD, attack = DUCK_ATTACK, release = DUCK_RELEASE): void {
+    if (typeof dbOrOptions === 'object') this.mixerCall((m) => m.duck(target, dbOrOptions));
+    else this.mixerCall((m) => m.duck(`duck#${++this.duckSerial}`, { bus: target as Bus, db: dbOrOptions, hold, attack, release }));
   }
 
-  /** Music low-pass (portal focus); 20000 = open. */
-  setMusicLowpass(hz: number, ramp = 0.4): void {
-    const filter = this.buses.get('music')?.filter;
-    const ctx = this.ctx;
-    if (!filter || !ctx) return;
-    try {
-      filter.frequency.cancelScheduledValues(ctx.currentTime);
-      filter.frequency.setTargetAtTime(Math.min(20000, Math.max(80, hz)), ctx.currentTime, ramp / 3);
-    } catch {
-      // Cosmetic.
-    }
+  /** The keyed form of `duck` under the name the director's MusicPort uses. */
+  duckKeyed(key: string, options: DuckOptions): void {
+    this.mixerCall((m) => m.duck(key, options));
+  }
+
+  /** Ends a keyed duck, releasing over `release` seconds (default: the duck's own). */
+  unduck(key: string, release?: number): void {
+    this.mixerCall((m) => m.unduck(key, release));
   }
 
   /**
@@ -480,56 +446,49 @@ export class AudioEngine {
    * that plays as the wipe comes down is heard whole.
    */
   fadeAll(seconds: number, keep: readonly Bus[] = []): void {
-    const ctx = this.ctx;
-    if (!ctx) return;
-    try {
-      const t = ctx.currentTime;
-      for (const [bus, nodes] of this.buses) {
-        if (keep.includes(bus)) continue;
-        const g = nodes.volume.gain;
-        g.cancelScheduledValues(t);
-        g.setValueAtTime(g.value, t);
-        g.linearRampToValueAtTime(0, t + seconds);
-      }
-    } catch {
-      // Cosmetic.
-    }
+    this.mixerCall((m) => m.fadeAll(seconds, keep));
   }
 
   /** Undo fadeAll (a launch that failed, or a bfcache return). */
   restoreAll(seconds = 0.3): void {
-    const ctx = this.ctx;
-    if (!ctx) return;
-    try {
-      const t = ctx.currentTime;
-      for (const [bus, nodes] of this.buses) {
-        nodes.volume.gain.cancelScheduledValues(t);
-        nodes.volume.gain.setTargetAtTime(sliderGain(this.settings.volumes[bus]), t, seconds / 3);
-      }
-    } catch {
-      // Cosmetic.
-    }
+    this.mixerCall((m) => m.restoreAll(this.settings, seconds));
   }
 
-  setListener(position: Vec3, forward: Vec3, up: Vec3 = { x: 0, y: 1, z: 0 }): void {
-    const ctx = this.ctx;
-    if (!ctx) return;
-    const l = ctx.listener;
+  /**
+   * Moves the listener. Call every frame: the AudioParams glide over SPATIAL_RAMP (no zipper),
+   * unchanged frames are skipped, and older browsers get setPosition/setOrientation.
+   */
+  setListener(position: Vec3, forward: Vec3, up: Vec3 = WORLD_UP): void {
+    const ctx = this.live();
+    if (!ctx || (forward.x === 0 && forward.y === 0 && forward.z === 0)) return;
+    const s = this.listener;
+    if (
+      s[0] === position.x && s[1] === position.y && s[2] === position.z &&
+      s[3] === forward.x && s[4] === forward.y && s[5] === forward.z &&
+      s[6] === up.x && s[7] === up.y && s[8] === up.z
+    ) return;
+    s[0] = position.x; s[1] = position.y; s[2] = position.z;
+    s[3] = forward.x; s[4] = forward.y; s[5] = forward.z;
+    s[6] = up.x; s[7] = up.y; s[8] = up.z;
     try {
+      const l = ctx.listener;
       if (l.positionX) {
-        l.positionX.value = position.x;
-        l.positionY.value = position.y;
-        l.positionZ.value = position.z;
-        l.forwardX.value = forward.x;
-        l.forwardY.value = forward.y;
-        l.forwardZ.value = forward.z;
-        l.upX.value = up.x;
-        l.upY.value = up.y;
-        l.upZ.value = up.z;
+        const t = ctx.currentTime;
+        const last = this.listenerAt;
+        this.listenerAt = t;
+        glide(l.positionX, position.x, t, last);
+        glide(l.positionY, position.y, t, last);
+        glide(l.positionZ, position.z, t, last);
+        glide(l.forwardX, forward.x, t, last);
+        glide(l.forwardY, forward.y, t, last);
+        glide(l.forwardZ, forward.z, t, last);
+        glide(l.upX, up.x, t, last);
+        glide(l.upY, up.y, t, last);
+        glide(l.upZ, up.z, t, last);
       } else {
         const legacy = l as unknown as {
           setPosition(x: number, y: number, z: number): void;
-          setOrientation(a: number, b: number, c: number, d: number, e: number, f: number): void;
+          setOrientation(fx: number, fy: number, fz: number, ux: number, uy: number, uz: number): void;
         };
         legacy.setPosition(position.x, position.y, position.z);
         legacy.setOrientation(forward.x, forward.y, forward.z, up.x, up.y, up.z);
@@ -537,143 +496,206 @@ export class AudioEngine {
     } catch {
       // Cosmetic.
     }
+    for (const v of this.active) if (v.edged) v.setEdge(this.edgeOf(v));
   }
 
-  /** Number of live (started) voices, optionally for one id. For tests and the debug overlay. */
+  /** Number of live (started, not ended) voices, optionally for one id. For tests and the debug overlay. */
   activeCount(id?: string): number {
-    return this.active.filter((v) => !v.done && (id === undefined || v.id === id)).length;
+    let n = 0;
+    for (const v of this.active) if (!v.done && (id === undefined || v.id === id)) n++;
+    return n;
   }
 
-  stopAll(fade = 0.2): void {
-    for (const v of [...this.active, ...this.pending]) v.stop(fade);
+  // ---- VoiceHost ---------------------------------------------------------------------------
+
+  release(voice: VoiceImpl): void {
+    if (!removeFrom(this.active, voice)) removeFrom(this.pending, voice);
+  }
+
+  moved(voice: VoiceImpl): void {
+    if (voice.edged) voice.setEdge(this.edgeOf(voice));
+  }
+
+  recycle(voice: VoiceImpl): void {
+    if (voice.hrtf) {
+      voice.hrtf = false;
+      this.hrtfInUse--;
+    }
+    this.pool?.take(voice);
   }
 
   // ---- internals ---------------------------------------------------------------------------
 
-  /** Manifest gain plus per-play gain, as linear (without jitter). */
-  baseGain(entry: SoundEntry, options: PlayOptions): number {
-    return dbToGain(entry.gainDb + (options.gainDb ?? 0));
-  }
-
-  release(voice: VoiceImpl): void {
-    this.active = this.active.filter((v) => v !== voice);
-    this.pending = this.pending.filter((v) => v !== voice);
+  /** Queues one flush for when a waiting voice's buffer has loaded. */
+  private watch(voice: VoiceImpl): void {
+    if (this.watched.has(voice)) return;
+    this.watched.add(voice);
+    void this.load(voice.id, voice.options.variant).then(() => {
+      this.watched.delete(voice);
+      this.flushPending();
+    });
   }
 
   private flushPending(): void {
-    if (!this.ctx || !this.manifest) {
-      // Without a manifest yet, keep placeholders; once it arrives, rebind them.
-      return;
-    }
+    // Without a context or a manifest yet, waiting voices keep waiting.
+    if (!this.live() || !this.manifest) return;
     const waiting = this.pending;
     this.pending = [];
     for (const voice of waiting) {
       if (voice.done) continue;
-      const entry = this.entries.get(voice.id);
-      if (!entry) {
-        voice.done = true;
-        continue;
-      }
-      const bound = voice.entry === entry ? voice : rebind(voice, entry, this);
       if (this.isLoaded(voice.id, voice.options.variant)) {
-        if (!this.start(bound)) bound.done = true;
+        if (!this.start(voice)) voice.done = true;
       } else if (!this.failed.has(voice.id)) {
-        this.pending.push(bound);
-        void this.load(voice.id, voice.options.variant).then(() => this.flushPending());
+        this.pending.push(voice);
+        this.watch(voice);
       } else {
-        bound.done = true;
+        voice.done = true;
       }
     }
   }
 
   private start(voice: VoiceImpl): boolean {
-    const ctx = this.ctx!;
-    const entry = voice.entry;
+    const ctx = this.live();
+    const mixer = this.mixer;
+    const pool = this.pool;
     const list = this.buffers.get(voice.id);
+    if (!ctx || !mixer || !pool || !list) return false;
+    const entry = voice.entry;
     const o = voice.options;
-    const loaded = list ? list.map((b, i) => (b ? i : -1)).filter((i) => i >= 0) : [];
-    if (loaded.length === 0 || (o.variant !== undefined && !list![o.variant])) return false;
-    if (!this.makeRoom(entry, voice.priority)) return false;
-    let index: number;
-    if (o.variant !== undefined) index = o.variant;
-    else {
-      const last = loaded.indexOf(this.lastVariant.get(voice.id) ?? -1);
-      index = loaded[nextVariant(loaded.length, last, this.random)]!;
-    }
-    this.lastVariant.set(voice.id, index);
-    const buffer = list![index]!;
+    const index = this.pickVariant(voice.id, list, o.variant);
+    if (index < 0) return false;
     const loop = o.loop ?? entry.loop;
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.loop = loop;
-    // Music loops are whole bars: loop on the bar grid, not the buffer end (AAC adds padding).
-    const grid = loop ? loopSeconds(entry) : null;
-    if (grid && Math.abs(grid - buffer.duration) < 0.25) {
-      source.loopStart = 0;
-      source.loopEnd = Math.min(grid, buffer.duration);
+    const now = ctx.currentTime;
+    if (!this.admit(voice, loop, now)) return false;
+    this.lastVariant.set(voice.id, index);
+    const buffer = list[index]!;
+    try {
+      voice.loop = loop;
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = loop;
+      // Music loops are whole bars: loop on the bar grid, not the buffer end (AAC adds padding).
+      const grid = loop ? loopSeconds(entry) : null;
+      if (grid && Math.abs(grid - buffer.duration) < 0.25) {
+        source.loopStart = 0;
+        source.loopEnd = Math.min(grid, buffer.duration);
+      }
+      // Variation (AUDIO_SPEC §4): pitch and gain jitter on everything but music; no gain jitter on loops.
+      const music = entry.bus === 'music';
+      const rate = o.rate ?? (music ? 1 : jitterRate(entry.pitchJitter, this.random));
+      source.playbackRate.value = rate;
+      const baseDb = entry.gainDb + (o.gainDb ?? 0);
+      voice.base = !music && !loop && entry.pitchJitter > 0 ? jitterGain(baseDb, GAIN_JITTER_DB, this.random) : dbToGain(baseDb);
+      voice.source = source;
+      const fade = (voice.fade = pool.gain());
+      const gain = (voice.gain = pool.gain());
+      const at = Math.max(now, o.at ?? now);
+      if (o.fadeIn && o.fadeIn > 0) {
+        fade.gain.setValueAtTime(0, at);
+        fade.gain.linearRampToValueAtTime(1, at + o.fadeIn);
+      }
+      if (o.lowpass !== undefined) {
+        const filter = (voice.filter = pool.filter());
+        filter.type = 'lowpass';
+        filter.Q.value = 0.7;
+        filter.frequency.value = voice.cutoff;
+        source.connect(filter);
+        filter.connect(fade);
+      } else {
+        source.connect(fade);
+      }
+      fade.connect(gain);
+      let out: AudioNode = gain;
+      if (voice.positioned && entry.spatial === '3d') {
+        const panner = (voice.panner = pool.panner());
+        if (voice.priority >= HRTF_PRIORITY && this.hrtfInUse < HRTF_CAP) {
+          voice.hrtf = true;
+          this.hrtfInUse++;
+        }
+        setupPanner(panner, entry.distance ?? DEFAULT_DISTANCE, voice.hrtf, voice.px, voice.py, voice.pz);
+        gain.connect(panner);
+        out = panner;
+        voice.edged = loop;
+        if (loop) voice.edge = this.edgeOf(voice);
+      }
+      gain.gain.value = voice.base * voice.level * voice.edge;
+      out.connect(mixer.input(entry.bus, entry.group === 'stinger'));
+      source.onended = () => voice.finish();
+      source.start(at, Math.max(0, o.offset ?? 0) % Math.max(0.001, buffer.duration));
+      voice.startedAt = at;
+      voice.duration = buffer.duration / rate;
+    } catch (error) {
+      voice.finish();
+      this.note('start:' + voice.id, `audio: ${voice.id} could not start (${String(error)})`);
+      return false;
     }
-    const rate = o.rate ?? jitterRate(entry.pitchJitter, this.random);
-    source.playbackRate.value = rate;
-    const gain = ctx.createGain();
-    const jittered = entry.bus === 'music' || loop ? this.baseGain(entry, o) : jitterGain(entry.gainDb + (o.gainDb ?? 0), entry.pitchJitter > 0 ? 1.5 : 0, this.random);
-    const target = jittered * voice.level;
-    const at = Math.max(ctx.currentTime, o.at ?? ctx.currentTime);
-    if (o.fadeIn && o.fadeIn > 0) {
-      gain.gain.setValueAtTime(0, at);
-      gain.gain.linearRampToValueAtTime(target, at + o.fadeIn);
-    } else {
-      gain.gain.value = target;
-    }
-    let out: AudioNode = gain;
-    if (o.lowpass !== undefined) {
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = voice.cutoff;
-      filter.Q.value = 0.7;
-      source.connect(filter);
-      filter.connect(gain);
-      voice.filter = filter;
-    } else {
-      source.connect(gain);
-    }
-    const position = voice.position;
-    if (position && (entry.positional ?? true)) {
-      const panner = ctx.createPanner();
-      const sp = entry.spatial ?? DEFAULT_SPATIAL;
-      panner.panningModel = voice.priority >= 60 ? 'HRTF' : 'equalpower';
-      panner.distanceModel = 'inverse';
-      panner.refDistance = sp.refDistance;
-      panner.maxDistance = sp.maxDistance;
-      panner.rolloffFactor = sp.rolloff;
-      setPannerPosition(panner, position);
-      gain.connect(panner);
-      out = panner;
-      voice.panner = panner;
-    }
-    // Stingers skip the bus duck (and filter): they are what the rest of the music ducks under.
-    const nodes = this.buses.get(entry.bus)!;
-    out.connect(entry.group === 'stinger' ? nodes.volume : nodes.input);
-    source.onended = () => voice.finish();
-    source.start(at, Math.max(0, o.offset ?? 0) % Math.max(0.001, buffer.duration));
-    voice.source = source;
-    voice.gain = gain;
-    voice.startedAt = at;
-    voice.duration = buffer.duration / rate;
     this.active.push(voice);
+    if (!loop) {
+      this.lastStartAt.set(voice.id, now);
+      this.lastStartPriority.set(voice.id, voice.priority);
+    }
     return true;
   }
 
-  /** Voice limits: per-sound cap steals that sound's oldest; per-bus cap steals the lowest priority. */
-  private makeRoom(entry: SoundEntry, priority: number): boolean {
-    this.active = this.active.filter((v) => !v.done && !(v.stopAt !== null && v.stopAt <= this.now()));
-    const same = this.active.filter((v) => v.id === entry.id);
-    if (same.length >= entry.maxInstances) same[0]!.stop(0.02);
-    const onBus = this.active.filter((v) => v.entry.bus === entry.bus && !v.done && v.stopAt === null);
-    if (onBus.length >= BUS_CAP[entry.bus]) {
-      const victim = [...onBus].sort((a, b) => a.priority - b.priority || a.startedAt - b.startedAt)[0]!;
-      if (victim.priority > priority) return false;
-      victim.stop(0.03);
+  /** Edge fade for a positioned voice from the listener's last position (1 before the first). */
+  private edgeOf(voice: VoiceImpl): number {
+    const s = this.listener;
+    if (Number.isNaN(s[0])) return 1;
+    const dx = voice.px - s[0]!;
+    const dy = voice.py - s[1]!;
+    const dz = voice.pz - s[2]!;
+    return edgeGain(Math.sqrt(dx * dx + dy * dy + dz * dz), voice.entry.distance ?? DEFAULT_DISTANCE);
+  }
+
+  /** The requested variant if decoded, else a decoded one other than the last played (-1: none). */
+  private pickVariant(id: string, list: readonly (AudioBuffer | undefined)[], requested: number | undefined): number {
+    if (requested !== undefined) return list[requested] ? requested : -1;
+    const loaded = this.variants;
+    loaded.length = 0;
+    for (let i = 0; i < list.length; i++) if (list[i]) loaded.push(i);
+    if (loaded.length === 0) return -1;
+    return loaded[nextVariant(loaded.length, loaded.indexOf(this.lastVariant.get(id) ?? -1), this.random)]!;
+  }
+
+  /**
+   * Voice limits (AUDIO_SPEC §4, §9). One-shots of an id restarted within its minGapMs at no higher
+   * priority are dropped. Then the caps, in order: per sound (maxInstances), per bus (BUS_CAP), in
+   * all (VOICE_CAP). At a full cap the weakest voice under it (lowest priority, then oldest) is the
+   * victim; one victim frees a slot under every cap it counts toward. The victim is stopped only
+   * once the new voice is accepted: it is refused when the victim has a higher priority, or the
+   * same priority and both are loops (a running loop is not swapped for its equal). Stopping
+   * voices do not count.
+   */
+  private admit(voice: VoiceImpl, loop: boolean, now: number): boolean {
+    const entry = voice.entry;
+    const priority = voice.priority;
+    if (!loop) {
+      const gap = (voice.options.minGapMs ?? entry.minGapMs ?? DEFAULT_MIN_GAP_MS) / 1000;
+      const last = this.lastStartAt.get(entry.id);
+      if (last !== undefined && now - last < gap && priority <= (this.lastStartPriority.get(entry.id) ?? 0)) return false;
     }
+    let all = 0;
+    let onBus = 0;
+    let same = 0;
+    let allVictim: VoiceImpl | null = null;
+    let busVictim: VoiceImpl | null = null;
+    let sameVictim: VoiceImpl | null = null;
+    for (const v of this.active) {
+      if (v.done || v.stopAt !== null) continue;
+      all++;
+      if (!allVictim || weaker(v, allVictim)) allVictim = v;
+      if (v.entry.bus !== entry.bus) continue;
+      onBus++;
+      if (!busVictim || weaker(v, busVictim)) busVictim = v;
+      if (v.id !== entry.id) continue;
+      same++;
+      if (!sameVictim || weaker(v, sameVictim)) sameVictim = v;
+    }
+    const victim =
+      same >= entry.maxInstances ? sameVictim : onBus >= BUS_CAP[entry.bus] ? busVictim : all >= VOICE_CAP ? allVictim : null;
+    if (!victim) return true;
+    if (victim.priority > priority || (victim.priority === priority && loop && victim.loop)) return false;
+    victim.stop(STEAL_FADE);
     return true;
   }
 
@@ -686,25 +708,45 @@ export class AudioEngine {
 
 /** Loop length from tempo metadata (bars × beats per bar × 60 / bpm), or null. */
 export function loopSeconds(entry: SoundEntry): number | null {
-  if (!entry.bpm || !entry.bars) return null;
-  return (Math.round(entry.bars) * (entry.beats_per_bar ?? 4) * 60) / entry.bpm;
+  const m = entry.music;
+  if (!m?.bpm || !m.bars) return null;
+  return (Math.round(m.bars) * (m.beatsPerBar || 4) * 60) / m.bpm;
+}
+
+function weaker(a: VoiceImpl, b: VoiceImpl): boolean {
+  return a.priority < b.priority || (a.priority === b.priority && a.startedAt < b.startedAt);
+}
+
+function removeFrom(list: VoiceImpl[], voice: VoiceImpl): boolean {
+  const i = list.indexOf(voice);
+  if (i < 0) return false;
+  list[i] = list[list.length - 1]!;
+  list.pop();
+  return true;
+}
+
+/** decodeAudioData as a promise; old Safari only has the callback form. */
+function decode(ctx: AudioContext, data: ArrayBuffer): Promise<AudioBuffer> {
+  return new Promise((resolve, reject) => {
+    const result = ctx.decodeAudioData(data, resolve, reject) as Promise<AudioBuffer> | undefined;
+    result?.then(resolve, reject);
+  });
+}
+
+/** Runs a context call that may return a promise, may return nothing (old Safari) or may throw. */
+function settle(call: () => Promise<unknown> | undefined, done: () => void = () => undefined): void {
+  try {
+    const result = call();
+    if (result && typeof result.then === 'function') {
+      result.then(done, done);
+      return;
+    }
+  } catch {
+    // A closed or broken context: nothing to do.
+  }
+  done();
 }
 
 function placeholderEntry(id: string): SoundEntry {
   return { id, bus: 'sfx', group: 'pending', files: [], variants: 1, loop: true, priority: 0, maxInstances: 1, gainDb: 0, pitchJitter: 0, scope: 'boot', status: 'synth' };
-}
-
-function rebind(voice: VoiceImpl, entry: SoundEntry, engine: AudioEngine): VoiceImpl {
-  const next = new VoiceImpl(voice.id, entry, voice.options, engine);
-  next.level = voice.level;
-  next.position = voice.position;
-  // The caller holds the old handle: forward its controls to the bound voice.
-  voice.stop = (fade?: number, at?: number) => next.stop(fade, at);
-  voice.setGain = (gain: number, ramp?: number) => next.setGain(gain, ramp);
-  voice.setPosition = (p: Vec3) => next.setPosition(p);
-  voice.setLowpass = (hz: number, ramp?: number) => next.setLowpass(hz, ramp);
-  Object.defineProperty(voice, 'done', { get: () => next.done });
-  Object.defineProperty(voice, 'startedAt', { get: () => next.startedAt });
-  Object.defineProperty(voice, 'duration', { get: () => next.duration });
-  return next;
 }
