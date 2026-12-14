@@ -349,7 +349,7 @@ Every item ends with three lines: **SDK CHANGE**, **SERVER DEPLOY**, **ECONOMY R
 - Effort: S for icons, M with clips. SDK CHANGE: no. SERVER DEPLOY: no. ECONOMY RISK: none.
 
 **E2. Sound** (fixes F9)
-- Change: a small audio module (Web Audio, unlocked on the first input): one ambient loop outdoors, one in the Bar, footsteps tied to the gait phase, portal hum by distance, wipe whoosh, UI ticks, a Relic chime for D4. A volume slider and mute in the menu, saved per browser. Budget: under 1 MB total, loaded after the first frame.
+- Change: a small audio module (Web Audio, unlocked on the first input): one ambient loop outdoors, one in the Bar, footsteps tied to the gait phase, portal hum by distance, wipe whoosh, UI ticks, a Relic chime for D4. A volume slider and mute in the menu, saved per browser. Budget: under 1 MB total, loaded after the first frame. (Changed 2026-12-14: the `boot` scope stays ≤ 1 MB after the first frame; the full plaza set is ≤ 12 MB Opus / 16 MB AAC, loaded by scope. See docs/audio/SOUND_ARCHITECTURE.md.)
 - Tests: none automated beyond "module loads without audio support".
 - Acceptance: muted by default until first input; no console errors with audio blocked.
 - Effort: M (assets). SDK CHANGE: no. SERVER DEPLOY: no. ECONOMY RISK: none.

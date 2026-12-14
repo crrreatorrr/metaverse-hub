@@ -3,6 +3,7 @@ import {
   type AnimationAction, type AnimationClip, type Object3D,
 } from 'three';
 import meta from '../../v2/sprotel.meta.json';
+import { audio } from '../../audio';
 
 /**
  * Sprotel Bitcoin, the Club barman / Verse store NPC (hub-world/sprotel/drop-for-tech, final v4).
@@ -85,7 +86,10 @@ export function createSprotelController(root: Object3D, clips: readonly Animatio
         root.worldToLocal(v.copy(player));
         inside = Math.hypot(v.x, v.z) < interactRadius;
       }
-      if (inside && !near && greet && !storeOpen) greet.reset().play();
+      if (inside && !near && !storeOpen) {
+        greet?.reset().play();
+        audio.play('sfx_sprotel_greet', { position: root.getWorldPosition(new Vector3()) });
+      }
       near = inside;
       if (storeOpen) fade(talk);
       else fade(near ? idle : rest);

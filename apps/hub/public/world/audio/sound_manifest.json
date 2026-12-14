@@ -1,0 +1,3446 @@
+{
+  "version": 1,
+  "base": "world/audio/",
+  "sounds": [
+    {
+      "id": "ui_click",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_click_01.ogg",
+        "ui/ui_click_01.m4a",
+        "ui/ui_click_02.ogg",
+        "ui/ui_click_02.m4a",
+        "ui/ui_click_03.ogg",
+        "ui/ui_click_03.m4a"
+      ],
+      "variants": 3,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 3,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "ui.click"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Single short soft synth click, rounded glassy tick with a tiny high sparkle, very quick decay, dry, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_click_01",
+            "generation_id": "rJeBEvp78NfYgpG8YcP1",
+            "node_id": "IUBP952AdQPsmQT66wt3",
+            "credits": 1
+          },
+          {
+            "file": "ui_click_02",
+            "generation_id": "NjFXD9qRtmwoab0iDTTh",
+            "node_id": "Vkfvmc6DSCrIxRLanQDY",
+            "credits": 1,
+            "prompt": "One short soft synth tap, muted plastic-like tick with a small airy click, very quick, dry, soft synth UI sound, clean"
+          },
+          {
+            "file": "ui_click_03",
+            "generation_id": "VTiSsYDDGKzeT0XQX2z6",
+            "node_id": "yJJAGQRUbo5QoBUnDdIV",
+            "credits": 1,
+            "prompt": "Single quick soft synth pluck click, light woody tick with a faint bright tail, very short, dry, soft synth UI sound, clean"
+          }
+        ],
+        "credits": 3
+      }
+    },
+    {
+      "id": "ui_move",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_move_01.ogg",
+        "ui/ui_move_01.m4a",
+        "ui/ui_move_02.ogg",
+        "ui/ui_move_02.m4a"
+      ],
+      "variants": 2,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 3,
+      "gainDb": -9,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "ui.focus.move"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Tiny soft synth blip, one short high plucked tone, very light and quick, dry, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_move_01",
+            "generation_id": "g6T1zSveL51NIKN0zmpN",
+            "node_id": "qSDBzBthQRQq1Tu4VBKi",
+            "credits": 1
+          },
+          {
+            "file": "ui_move_02",
+            "generation_id": "9xNHFbxZHLycngo9oePa",
+            "node_id": "n3nnSvxyYep8PXR4iCiX",
+            "credits": 1,
+            "prompt": "Tiny soft synth tick, one short mid-high glassy tone, very light and quick, dry, soft synth UI sound, clean"
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "ui_tab",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_tab.ogg",
+        "ui/ui_tab.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 2,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "ui.tab"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Quick two-note soft synth tick rising a fifth, light glassy pluck, short decay, dry, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_tab",
+            "generation_id": "HVr1Mn54laUhgw2ThKEQ",
+            "node_id": "vplTaOuZpUxS0A8WycPl",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "ui_open",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_open.ogg",
+        "ui/ui_open.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 2,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "ui.open"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Short airy synth swoosh upward ending in a soft bright chime, quick, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 0.6,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_open",
+            "generation_id": "iOo1DnBmcDSgJuSX04l8",
+            "node_id": "ittAhLQ0Ev8iwKRU2YGf",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "ui_close",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_close.ogg",
+        "ui/ui_close.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 2,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "ui.close"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Short soft synth swoosh downward ending in a muted low tick, quick, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_close",
+            "generation_id": "Hp57yybcsZdqAFZ0bfA7",
+            "node_id": "6XZfgHDSLGzJ1OxBlc89",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "ui_confirm",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_confirm.ogg",
+        "ui/ui_confirm.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 2,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "ui.confirm"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Bright positive two-tone synth chime, rising major third, rounded bell-like tone, short clean tail, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 0.6,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_confirm",
+            "generation_id": "TnuaeINu6ttpdlaR9Hpe",
+            "node_id": "TzMBEewI7uOuRr6V1aoW",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "ui_cancel",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_cancel.ogg",
+        "ui/ui_cancel.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 2,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "ui.cancel"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Soft falling two-tone synth blip, gentle descending interval, muted and short, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_cancel",
+            "generation_id": "C0SYWZG9q9sxO3LY15sW",
+            "node_id": "bO7Su8HzWmwbPUNKQ7g6",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "ui_error",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_error.ogg",
+        "ui/ui_error.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 2,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "ui.error"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Short low double buzz, soft square-wave synth tone, two quick muted pulses, not harsh, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 0.6,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_error",
+            "generation_id": "eDZiBIgPxgZojfDG02Nu",
+            "node_id": "WFitbuGYBKzHYRcSZ1n0",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "ui_toggle",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_toggle.ogg",
+        "ui/ui_toggle.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 2,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "ui.toggle"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Crisp small switch click with a short synth pip, tight and dry, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_toggle",
+            "generation_id": "blNesATTBfzBewPIz1ey",
+            "node_id": "OtRUxCq4URP6m9NFVz3n",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "ui_locked",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_locked.ogg",
+        "ui/ui_locked.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 2,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "ui.locked"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Dull muted thunk with a low short synth tone, dry and quick, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_locked",
+            "generation_id": "SzGNijo5TU1hVTeBVKgi",
+            "node_id": "N1M6y7Au0cyuhvYiexdv",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "ui_chat_open",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_chat_open.ogg",
+        "ui/ui_chat_open.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 2,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "chat.open"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Quick soft upward synth pop, light bubbly tone, very short, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_chat_open",
+            "generation_id": "bVCxVFQh0aipOkDtchm4",
+            "node_id": "KdKzNU6H1EDkCRYDpCsC",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "ui_chat_send",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_chat_send.ogg",
+        "ui/ui_chat_send.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 2,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "chat.send"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Short soft synth swipe upward with a tiny pluck at the end, quick, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_chat_send",
+            "generation_id": "1g7lTGpPYoGpCfEsqeXo",
+            "node_id": "NOuwU9XehqlWFtwLSS7j",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "ui_chat_receive",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_chat_receive_01.ogg",
+        "ui/ui_chat_receive_01.m4a",
+        "ui/ui_chat_receive_02.ogg",
+        "ui/ui_chat_receive_02.m4a"
+      ],
+      "variants": 2,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 2,
+      "gainDb": -9,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "chat.receive"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Gentle two-note synth ping, soft bell tone, light and friendly, short decay, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_chat_receive_01",
+            "generation_id": "qJj4zcKPpqit2b5HPgCW",
+            "node_id": "zwoWdiwcgiMR2LPFuHgF",
+            "credits": 1
+          },
+          {
+            "file": "ui_chat_receive_02",
+            "generation_id": "CGslP51JFY1kuRs7zcFZ",
+            "node_id": "gn3Vay4FlS9IEdR30ISQ",
+            "credits": 1,
+            "prompt": "Gentle single soft synth ding with a tiny upward bend, warm bell tone, short decay, soft synth UI sound, clean"
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "ui_notify",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_notify.ogg",
+        "ui/ui_notify.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 2,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "ui.notify",
+        "chat.system"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Soft three-note ascending synth chime, warm bell tones, light shimmer tail, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 0.8,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_notify",
+            "generation_id": "6qzXzCkkVBwtZnlAvBOx",
+            "node_id": "Ln6dVvXO1wlistcWxBx1",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "ui_purchase",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_purchase.ogg",
+        "ui/ui_purchase.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 1,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "store.purchase.ok"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Bright cash-register style synth chime with a quick sparkle of tiny coin clinks, positive and short, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 1,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_purchase",
+            "generation_id": "dCD9mksGbjRVDh88vQDU",
+            "node_id": "hiWlucwEPZTGSxVMluaS",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "ui_login_enter",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_login_enter.ogg",
+        "ui/ui_login_enter.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 1,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "login.enter"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Rising soft synth sweep that resolves into a warm bright chord swell, short welcoming whoosh, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 1.2,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_login_enter",
+            "generation_id": "kzZpPObPmdGEptPkA3y3",
+            "node_id": "CMQMS1Dn1RBard0m6aD0",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "ui_connection_lost",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_connection_lost.ogg",
+        "ui/ui_connection_lost.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 1,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "net.lost"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Descending soft synth tone with a brief digital glitch stutter, short and muted, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 1,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_connection_lost",
+            "generation_id": "uL07pnldBQe3XlpmaTgt",
+            "node_id": "skDJOginJ8FD4lw9Qp0G",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "ui_connection_back",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_connection_back.ogg",
+        "ui/ui_connection_back.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 1,
+      "gainDb": -6,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "net.back"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Ascending soft synth tone that locks into a steady bright beep, short, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 1,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_connection_back",
+            "generation_id": "d8vvYGMlWMzi0WvGxTHH",
+            "node_id": "VCRXiLIAYoDtNfszIrdS",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "ui_prompt",
+      "bus": "ui",
+      "group": "ui",
+      "files": [
+        "ui/ui_prompt.ogg",
+        "ui/ui_prompt.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 20,
+      "maxInstances": 1,
+      "gainDb": -12,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "hint.show"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Very soft tiny synth pip, short airy high tone, subtle and quiet, soft synth UI sound, clean",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "ui_prompt",
+            "generation_id": "NEPwtdq24fkcIZi5urlp",
+            "node_id": "xBw6HIzRbaVO0a3nnSmM",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "sfx_step_stone",
+      "bus": "sfx",
+      "group": "player",
+      "files": [
+        "sfx/sfx_step_stone_01.ogg",
+        "sfx/sfx_step_stone_01.m4a",
+        "sfx/sfx_step_stone_02.ogg",
+        "sfx/sfx_step_stone_02.m4a",
+        "sfx/sfx_step_stone_03.ogg",
+        "sfx/sfx_step_stone_03.m4a",
+        "sfx/sfx_step_stone_04.ogg",
+        "sfx/sfx_step_stone_04.m4a",
+        "sfx/sfx_step_stone_05.ogg",
+        "sfx/sfx_step_stone_05.m4a",
+        "sfx/sfx_step_stone_06.ogg",
+        "sfx/sfx_step_stone_06.m4a"
+      ],
+      "variants": 6,
+      "loop": false,
+      "priority": 60,
+      "maxInstances": 4,
+      "gainDb": -8,
+      "pitchJitter": 0.06,
+      "scope": "boot",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 30,
+        "rolloff": 1.5
+      },
+      "triggers": [
+        "player.footstep.stone",
+        "remote.footstep.stone"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Single sneaker footstep on hard granite paving outdoors, soft rubber sole tap with a slight grit scuff, short and dry, close-mic, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_step_stone_01",
+            "generation_id": "1CsBnsEhw1svUKWic6SQ",
+            "node_id": "EeRFg3RQa8piS0CwL58C",
+            "credits": 1
+          },
+          {
+            "file": "sfx_step_stone_02",
+            "generation_id": "nLZQi2Z0CFc6mgeYymEm",
+            "node_id": "4LbPQ125DEgY4Vfpu0bi",
+            "credits": 1,
+            "prompt": "One sneaker step on smooth granite plaza stone, light heel-to-toe rubber pat with faint grit, short, close-mic, clean modern sci-fi game sound, polished"
+          },
+          {
+            "file": "sfx_step_stone_03",
+            "generation_id": "nv362TOBTbIjzYIELfU7",
+            "node_id": "J1KDuapJUHgB0hNGDDFn",
+            "credits": 1,
+            "prompt": "Single rubber-soled sneaker footfall on a stone paving slab, soft muffled tap with a tiny scrape, dry outdoor, close-mic, clean modern sci-fi game sound, polished"
+          },
+          {
+            "file": "sfx_step_stone_04",
+            "generation_id": "vsZEbOCx0mr1Uq3OxuZH",
+            "node_id": "Ls7aiSTH4YoJCWMsDBlw",
+            "credits": 1,
+            "prompt": "One light sneaker step on granite paving, quick soft rubber thud with a little sandy crunch, short, close-mic, clean modern sci-fi game sound, polished"
+          },
+          {
+            "file": "sfx_step_stone_05",
+            "generation_id": "rrwrksXcYxiWPYfLAvkB",
+            "node_id": "jdywrHsSZMnGDSPhQzxQ",
+            "credits": 1,
+            "prompt": "Single brisk sneaker step on dry stone paving, crisp rubber tap with a faint gritty twist, short, close-mic, clean modern sci-fi game sound, polished"
+          },
+          {
+            "file": "sfx_step_stone_06",
+            "generation_id": "JpTHbUMGyFj5cy0HLH1j",
+            "node_id": "HFD4P6WyGGwSt43wuckj",
+            "credits": 1,
+            "prompt": "One soft sneaker footfall on a granite slab, dull rubber pat with a light dusty scrape, short and dry, close-mic, clean modern sci-fi game sound, polished"
+          }
+        ],
+        "credits": 6
+      }
+    },
+    {
+      "id": "sfx_step_gloss",
+      "bus": "sfx",
+      "group": "player",
+      "files": [
+        "sfx/sfx_step_gloss_01.ogg",
+        "sfx/sfx_step_gloss_01.m4a",
+        "sfx/sfx_step_gloss_02.ogg",
+        "sfx/sfx_step_gloss_02.m4a",
+        "sfx/sfx_step_gloss_03.ogg",
+        "sfx/sfx_step_gloss_03.m4a",
+        "sfx/sfx_step_gloss_04.ogg",
+        "sfx/sfx_step_gloss_04.m4a",
+        "sfx/sfx_step_gloss_05.ogg",
+        "sfx/sfx_step_gloss_05.m4a",
+        "sfx/sfx_step_gloss_06.ogg",
+        "sfx/sfx_step_gloss_06.m4a"
+      ],
+      "variants": 6,
+      "loop": false,
+      "priority": 60,
+      "maxInstances": 4,
+      "gainDb": -8,
+      "pitchJitter": 0.06,
+      "scope": "bar",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 25,
+        "rolloff": 1.5
+      },
+      "triggers": [
+        "player.footstep.gloss",
+        "remote.footstep.gloss"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Single sneaker footstep on a glossy polished floor indoors, soft rubber tap with a faint squeak, short, small room, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_step_gloss_01",
+            "generation_id": "fIi69jKLoqOsJ3Sw9HRg",
+            "node_id": "sC0gLfpwUPrNCfEuEOa0",
+            "credits": 1
+          },
+          {
+            "file": "sfx_step_gloss_02",
+            "generation_id": "jD1W8pMNAZtvYSotUaN3",
+            "node_id": "skPHvHCmmjIaRxNSsTBE",
+            "credits": 1,
+            "prompt": "One sneaker step on a shiny lacquered club floor, light rubber pat with a tiny squeak at the end, short, close-mic, clean modern sci-fi game sound, polished"
+          },
+          {
+            "file": "sfx_step_gloss_03",
+            "generation_id": "rNTpYbM7HItrKOqSnTap",
+            "node_id": "TQDbDVPd7pL1JvE8tJYd",
+            "credits": 1,
+            "prompt": "Single rubber sole footfall on polished glossy tiles, clean soft tap with a very slight squeak, short indoor reflection, clean modern sci-fi game sound, polished"
+          },
+          {
+            "file": "sfx_step_gloss_04",
+            "generation_id": "R6NKFhLnFJPLmzVTDf1P",
+            "node_id": "tUjD07v7Fq13yK8Rkgk8",
+            "credits": 1,
+            "prompt": "One light sneaker step on a smooth polished floor, soft muted pat with a short sticky squeak, dry, clean modern sci-fi game sound, polished"
+          },
+          {
+            "file": "sfx_step_gloss_05",
+            "generation_id": "M7ZWRYmhOCAjvtmKZ4Cv",
+            "node_id": "ofnXSUW5orqCsVwJ1WFc",
+            "credits": 1,
+            "prompt": "Single brisk sneaker step on a glossy club floor, crisp rubber tap with a tiny chirpy squeak, short, small room, clean modern sci-fi game sound, polished"
+          },
+          {
+            "file": "sfx_step_gloss_06",
+            "generation_id": "Q3tzFGQw0dNNPOx5GnVu",
+            "node_id": "NHZO2G4danB1Tp1yqVhj",
+            "credits": 1,
+            "prompt": "One soft sneaker footfall on polished lacquer, gentle rubber pat with no squeak, short, slight indoor reflection, clean modern sci-fi game sound, polished"
+          }
+        ],
+        "credits": 6
+      }
+    },
+    {
+      "id": "sfx_jump",
+      "bus": "sfx",
+      "group": "player",
+      "files": [
+        "sfx/sfx_jump_01.ogg",
+        "sfx/sfx_jump_01.m4a",
+        "sfx/sfx_jump_02.ogg",
+        "sfx/sfx_jump_02.m4a",
+        "sfx/sfx_jump_03.ogg",
+        "sfx/sfx_jump_03.m4a"
+      ],
+      "variants": 3,
+      "loop": false,
+      "priority": 60,
+      "maxInstances": 3,
+      "gainDb": -6,
+      "pitchJitter": 0.06,
+      "scope": "boot",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 30,
+        "rolloff": 1.5
+      },
+      "triggers": [
+        "player.jump",
+        "remote.jump"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Light springy jump takeoff, quick soft sneaker push-off with a short airy synth swish upward, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_jump_01",
+            "generation_id": "YqBZ6DmYdUawXY2dXOK8",
+            "node_id": "2h2jfD1BAyyBnyr7ZRAa",
+            "credits": 1
+          },
+          {
+            "file": "sfx_jump_02",
+            "generation_id": "8ki0vRp9mC9PTgrv4J8E",
+            "node_id": "TUUfDXLO4C7y99wSAHKy",
+            "credits": 1,
+            "prompt": "Quick bouncy jump launch, soft rubber sole push with a brief rising synth whoosh, light, clean modern sci-fi game sound, polished"
+          },
+          {
+            "file": "sfx_jump_03",
+            "generation_id": "XtFBmmLR55KNUkwTMRs5",
+            "node_id": "mk6khLIGy4AG0Mybe6uO",
+            "credits": 1,
+            "prompt": "Short nimble jump, soft sneaker scuff push-off with a quick airy upward swish and a faint synth pip, clean modern sci-fi game sound, polished"
+          }
+        ],
+        "credits": 3
+      }
+    },
+    {
+      "id": "sfx_land",
+      "bus": "sfx",
+      "group": "player",
+      "files": [
+        "sfx/sfx_land_01.ogg",
+        "sfx/sfx_land_01.m4a",
+        "sfx/sfx_land_02.ogg",
+        "sfx/sfx_land_02.m4a",
+        "sfx/sfx_land_03.ogg",
+        "sfx/sfx_land_03.m4a"
+      ],
+      "variants": 3,
+      "loop": false,
+      "priority": 60,
+      "maxInstances": 3,
+      "gainDb": -6,
+      "pitchJitter": 0.06,
+      "scope": "boot",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 30,
+        "rolloff": 1.5
+      },
+      "triggers": [
+        "player.land",
+        "remote.land"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Soft landing of two sneakers on stone paving, short padded double thump, light, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_land_01",
+            "generation_id": "LQTEnzNMqzJ74nykPOJ0",
+            "node_id": "kgJMnzzhOb6Afg1u7Dvx",
+            "credits": 1
+          },
+          {
+            "file": "sfx_land_02",
+            "generation_id": "ucuOCyWgne7ZBEcA5b8K",
+            "node_id": "2xScXHsLGzcZEChZe9n4",
+            "credits": 1,
+            "prompt": "Light two-foot landing on a hard floor, quick muffled rubber thud with a tiny scuff, clean modern sci-fi game sound, polished"
+          },
+          {
+            "file": "sfx_land_03",
+            "generation_id": "OGkngmxxgrIBikQhvNDS",
+            "node_id": "filX3OHvbYGn4QboYpU5",
+            "credits": 1,
+            "prompt": "Soft sneaker landing on stone, single rounded rubber thump with a brief gritty slide, clean modern sci-fi game sound, polished"
+          }
+        ],
+        "credits": 3
+      }
+    },
+    {
+      "id": "sfx_land_heavy",
+      "bus": "sfx",
+      "group": "player",
+      "files": [
+        "sfx/sfx_land_heavy.ogg",
+        "sfx/sfx_land_heavy.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 60,
+      "maxInstances": 1,
+      "gainDb": -3,
+      "pitchJitter": 0.06,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "player.land.heavy"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Heavy landing on stone after a high fall, deep padded thump with a low synth bass punch and a short gritty scuff, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 0.8,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_land_heavy",
+            "generation_id": "JopwCSKS2Xak5dCo8aSo",
+            "node_id": "BsPD8ZE7y44m6Cx9CSr2",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "sfx_warp",
+      "bus": "sfx",
+      "group": "player",
+      "files": [
+        "sfx/sfx_warp.ogg",
+        "sfx/sfx_warp.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 65,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "player.warp"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Short teleport warp, quick bright synth zap with a reversed whoosh and a sparkling pop at the end, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1.2,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_warp",
+            "generation_id": "qwt72WVqQgnOPkUFkGRk",
+            "node_id": "cIJtfyLHari62mbzxiKJ",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "sfx_fall_rescue",
+      "bus": "sfx",
+      "group": "player",
+      "files": [
+        "sfx/sfx_fall_rescue.ogg",
+        "sfx/sfx_fall_rescue.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 65,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "player.fall.rescue"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Falling wind whoosh cut off by a rising shimmering synth sweep that ends in a soft pop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_fall_rescue",
+            "generation_id": "j87Oz6Qb2nzAjOfUDckS",
+            "node_id": "f88wmEYuLdgkYvS0hw7d",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "sfx_fly_whoosh",
+      "bus": "sfx",
+      "group": "player",
+      "files": [
+        "sfx/sfx_fly_whoosh.ogg",
+        "sfx/sfx_fly_whoosh.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 60,
+      "maxInstances": 1,
+      "gainDb": -10,
+      "pitchJitter": 0,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "player.fly"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Continuous soft hover flight loop, steady airy wind rush with a gentle buzzing wing flutter and a low hum, even, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 10,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "sfx_fly_whoosh",
+            "generation_id": "c6BJV6Bq6I8mALjAGDcW",
+            "node_id": "S7ZgrFmErtAmZqgv0FYo",
+            "credits": 17
+          }
+        ],
+        "credits": 17
+      }
+    },
+    {
+      "id": "sfx_portal_approach",
+      "bus": "sfx",
+      "group": "portal",
+      "files": [
+        "sfx/sfx_portal_approach.ogg",
+        "sfx/sfx_portal_approach.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 80,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 4,
+        "maxDistance": 30,
+        "rolloff": 1
+      },
+      "triggers": [
+        "portal.approach"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Soft rising shimmer of glassy synth bells over an airy energy swell, gentle and inviting, open-air reverb, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_portal_approach",
+            "generation_id": "vCsKI91DIlzJJeuoIiG1",
+            "node_id": "wbd7RSKT74QBDuvkEqJu",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "sfx_portal_dwell",
+      "bus": "sfx",
+      "group": "portal",
+      "files": [
+        "sfx/sfx_portal_dwell.ogg",
+        "sfx/sfx_portal_dwell.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 85,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "portal.dwell"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Charging energy riser, rising synth tone and building electric hum that speeds up to a bright peak, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1.2,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_portal_dwell",
+            "generation_id": "fLc5HiGFsjqgXr7cigWx",
+            "node_id": "S54Vhuwc0zk89iQBKjDT",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "sfx_portal_enter",
+      "bus": "sfx",
+      "group": "portal",
+      "files": [
+        "sfx/sfx_portal_enter.ogg",
+        "sfx/sfx_portal_enter.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 90,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "portal.enter"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Fast powerful whoosh into a portal, sharp bright synth zap with a rushing air suck, very quick attack, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.7,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_portal_enter",
+            "generation_id": "AMzDuYj2mmhr5bBpNGT6",
+            "node_id": "PpbHBy3sbmxqwAJpN3PG",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "sfx_portal_fail",
+      "bus": "sfx",
+      "group": "portal",
+      "files": [
+        "sfx/sfx_portal_fail.ogg",
+        "sfx/sfx_portal_fail.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 85,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "portal.fail"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Energy fizzle and power-down, descending synth tone with a short electric sputter, muted and short, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 0.8,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_portal_fail",
+            "generation_id": "e7RhULbzJMDLyzxGeVax",
+            "node_id": "b1eb4KFzlEIB6UFt6nHs",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "sfx_arrive_whoosh",
+      "bus": "sfx",
+      "group": "portal",
+      "files": [
+        "sfx/sfx_arrive_whoosh.ogg",
+        "sfx/sfx_arrive_whoosh.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 85,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "hub.arrive"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Arrival whoosh out of a portal, reversed airy swell that blooms into a soft sparkling synth shimmer, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1.2,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_arrive_whoosh",
+            "generation_id": "zZCKbBukQSzN13a5dAbd",
+            "node_id": "QL0ZHfp75Ef6dGo4qsGZ",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "amb_portal_hum_hpos10i",
+      "bus": "ambience",
+      "group": "portal",
+      "files": [
+        "ambience/amb_portal_hum_hpos10i.ogg",
+        "ambience/amb_portal_hum_hpos10i.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 80,
+      "maxInstances": 1,
+      "gainDb": -4,
+      "pitchJitter": 0,
+      "scope": "portal:hpos10i",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 3,
+        "maxDistance": 45,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "portal.idle.hpos10i"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Steady humming energy portal loop with bright digital chirps and tiny 16-bit style bleeps sparkling over a soft electric drone, continuous, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 20,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_portal_hum_hpos10i",
+            "generation_id": "JnqQXSnkdp48UcKi1tIl",
+            "node_id": "GfwXvPDy9hSB0uDpB9Yq",
+            "credits": 33
+          }
+        ],
+        "credits": 33
+      }
+    },
+    {
+      "id": "amb_portal_hum_nobu",
+      "bus": "ambience",
+      "group": "portal",
+      "files": [
+        "ambience/amb_portal_hum_nobu.ogg",
+        "ambience/amb_portal_hum_nobu.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 80,
+      "maxInstances": 1,
+      "gainDb": -4,
+      "pitchJitter": 0,
+      "scope": "portal:nobu",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 3,
+        "maxDistance": 45,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "portal.idle.nobu"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Steady warm energy portal hum loop, mellow drone with soft wooden marimba taps and a faint playful springy boing now and then, continuous, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 20,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_portal_hum_nobu",
+            "generation_id": "M8TPEGzXzYI9VkjvzfDu",
+            "node_id": "0l3sca0xZV3gLeaCWnDs",
+            "credits": 33
+          }
+        ],
+        "credits": 33
+      }
+    },
+    {
+      "id": "amb_portal_hum_peoples_bitcoin",
+      "bus": "ambience",
+      "group": "portal",
+      "files": [
+        "ambience/amb_portal_hum_peoples_bitcoin.ogg",
+        "ambience/amb_portal_hum_peoples_bitcoin.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 80,
+      "maxInstances": 1,
+      "gainDb": -4,
+      "pitchJitter": 0,
+      "scope": "portal:peoples-bitcoin",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 3,
+        "maxDistance": 45,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "portal.idle.peoples-bitcoin"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Steady energy portal hum loop with a low brassy horn drone and light jingling gold coins shimmering on top, continuous, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 20,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_portal_hum_peoples_bitcoin",
+            "generation_id": "rKDmOefph4Yhz3dgKvl1",
+            "node_id": "bzjzGzGTSAzEYDfu42Ko",
+            "credits": 33
+          }
+        ],
+        "credits": 33
+      }
+    },
+    {
+      "id": "amb_portal_hum_sproto",
+      "bus": "ambience",
+      "group": "portal",
+      "files": [
+        "ambience/amb_portal_hum_sproto.ogg",
+        "ambience/amb_portal_hum_sproto.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 80,
+      "maxInstances": 1,
+      "gainDb": -4,
+      "pitchJitter": 0,
+      "scope": "portal:sproto",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 3,
+        "maxDistance": 45,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "portal.idle.sproto"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Steady arcane portal hum loop, deep mystical drone with crackling magical sparks and soft whispery chime swells, continuous, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 20,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_portal_hum_sproto",
+            "generation_id": "9mlutv4QAldWhk79Jzi4",
+            "node_id": "EXQUldeKP6EXHH6LoGQn",
+            "credits": 33
+          }
+        ],
+        "credits": 33
+      }
+    },
+    {
+      "id": "amb_portal_hum_sproto_open_world",
+      "bus": "ambience",
+      "group": "portal",
+      "files": [
+        "ambience/amb_portal_hum_sproto_open_world.ogg",
+        "ambience/amb_portal_hum_sproto_open_world.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 80,
+      "maxInstances": 1,
+      "gainDb": -4,
+      "pitchJitter": 0,
+      "scope": "portal:sproto-open-world",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 3,
+        "maxDistance": 45,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "portal.idle.sproto-open-world"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Steady soft portal hum loop, gentle airy drone with rustling leaves and delicate wooden wind chimes in a light breeze, continuous, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 20,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_portal_hum_sproto_open_world",
+            "generation_id": "M7H90mL5BUPSWEITJjkn",
+            "node_id": "zPtPM1hdXMqXZ3riPF5G",
+            "credits": 33
+          }
+        ],
+        "credits": 33
+      }
+    },
+    {
+      "id": "amb_portal_hum_sproto_racer",
+      "bus": "ambience",
+      "group": "portal",
+      "files": [
+        "ambience/amb_portal_hum_sproto_racer.ogg",
+        "ambience/amb_portal_hum_sproto_racer.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 80,
+      "maxInstances": 1,
+      "gainDb": -4,
+      "pitchJitter": 0,
+      "scope": "portal:sproto-racer",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 3,
+        "maxDistance": 45,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "portal.idle.sproto-racer"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Steady energy portal hum loop, low idling kart engine rumble with occasional soft engine revs under an electric drone, continuous, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 20,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_portal_hum_sproto_racer",
+            "generation_id": "k6cfgwMAFylSG6o7hQbr",
+            "node_id": "efPBVVJMJLC4sYmjXHOV",
+            "credits": 33
+          }
+        ],
+        "credits": 33
+      }
+    },
+    {
+      "id": "sfx_cab_coin_in",
+      "bus": "sfx",
+      "group": "world",
+      "files": [
+        "sfx/sfx_cab_coin_in.ogg",
+        "sfx/sfx_cab_coin_in.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 70,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.06,
+      "scope": "arcade",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 15,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "arcade.coin"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Metal coin dropped into an arcade machine slot, bright clink and short rattle down a metal chute, ending in a tiny 8-bit credit blip, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 0.8,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_cab_coin_in",
+            "generation_id": "lsctnttSAjOIC89H5opa",
+            "node_id": "7XGago1III9lgaRzwjzY",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "sfx_cab_start",
+      "bus": "sfx",
+      "group": "world",
+      "files": [
+        "sfx/sfx_cab_start.ogg",
+        "sfx/sfx_cab_start.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 75,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "arcade",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 15,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "arcade.start"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Arcade game start, quick burst of rising 8-bit square-wave blips ending in a bright confirming chime, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_cab_start",
+            "generation_id": "TxIniNefz5EQFbjmrnEr",
+            "node_id": "qxm8m7pBTrRsk2DoHPTK",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "sfx_relic_socket",
+      "bus": "sfx",
+      "group": "relic",
+      "files": [
+        "sfx/sfx_relic_socket.ogg",
+        "sfx/sfx_relic_socket.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 85,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 6,
+        "maxDistance": 60,
+        "rolloff": 1
+      },
+      "triggers": [
+        "relic.socket"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Heavy crystal locking into a stone socket, solid stone clunk followed by a bright resonant energy chime and a soft rising hum, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_relic_socket",
+            "generation_id": "swGwOVVSbMgdttQQ6Be5",
+            "node_id": "3M6JhuPS9rNb4RSTQq4J",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "sfx_hall_rumble",
+      "bus": "sfx",
+      "group": "relic",
+      "files": [
+        "sfx/sfx_hall_rumble.ogg",
+        "sfx/sfx_hall_rumble.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 90,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "hall.open"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Massive stone doors grinding open, deep low rumble with heavy stone scraping and a swelling energy hum, large open space, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 3,
+          "prompt_influence": 0.5,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_hall_rumble",
+            "generation_id": "jSWW6FVFMMPRNgqXv4tX",
+            "node_id": "hMKqnOrouPRdozKh8Qgd",
+            "credits": 5
+          }
+        ],
+        "credits": 5
+      }
+    },
+    {
+      "id": "sfx_verse_gain",
+      "bus": "sfx",
+      "group": "ui",
+      "files": [
+        "sfx/sfx_verse_gain.ogg",
+        "sfx/sfx_verse_gain.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 50,
+      "maxInstances": 2,
+      "gainDb": -4,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "verse.gain"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Bright cascade of small gold coins clinking with a quick sparkling synth twinkle, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_verse_gain",
+            "generation_id": "LtxIfqd4xRKVw5XQl1oW",
+            "node_id": "edyjVmiyTFErfOkyOQdD",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "sfx_ticket_exchange",
+      "bus": "sfx",
+      "group": "ui",
+      "files": [
+        "sfx/sfx_ticket_exchange.ogg",
+        "sfx/sfx_ticket_exchange.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 50,
+      "maxInstances": 1,
+      "gainDb": -3,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "tickets.exchange"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Paper tickets fed quickly through a mechanical counter with a fast rattling whirr, then a short cascade of jingling coins, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_ticket_exchange",
+            "generation_id": "It1cThHWSyiLAybcVvWz",
+            "node_id": "7YqKtZYT1v8HwjnDDH3F",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "sfx_pet_buy",
+      "bus": "sfx",
+      "group": "world",
+      "files": [
+        "sfx/sfx_pet_buy.ogg",
+        "sfx/sfx_pet_buy.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 55,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "bar",
+      "spatial": false,
+      "triggers": [
+        "pet.buy"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Cute rising bubbly synth notes ending in a small happy creature chirp, short and cheerful, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_pet_buy",
+            "generation_id": "kCaZRycQFFlmxIJiOfQy",
+            "node_id": "dvmRC8UivMVrXSdFYWCt",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
+    },
+    {
+      "id": "sfx_pet_poof",
+      "bus": "sfx",
+      "group": "world",
+      "files": [
+        "sfx/sfx_pet_poof.ogg",
+        "sfx/sfx_pet_poof.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 45,
+      "maxInstances": 2,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 20,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "pet.spawn",
+        "pet.recall"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Soft magical poof, quick puff of air with a bubbly sparkle burst, light and cute, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 0.8,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_pet_poof",
+            "generation_id": "LgMdFn0BnEf0AHJhqlTZ",
+            "node_id": "53mwC1C8x29JmQieOvBN",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "sfx_door_locked",
+      "bus": "sfx",
+      "group": "world",
+      "files": [
+        "sfx/sfx_door_locked.ogg",
+        "sfx/sfx_door_locked.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 50,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.06,
+      "scope": "bar",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 15,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "door.locked"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Heavy wooden door rattling against its lock, two short muffled knocks of a bolt holding firm, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 0.8,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_door_locked",
+            "generation_id": "6uKj8BHTupjug5vuTHp9",
+            "node_id": "3O4wUsyc03TAKfHjlCuI",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
+    },
+    {
+      "id": "sfx_door_closer",
+      "bus": "sfx",
+      "group": "world",
+      "files": [
+        "sfx/sfx_door_closer.ogg",
+        "sfx/sfx_door_closer.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 50,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "bar",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 15,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "door.closer"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "sfx_door_unlock",
+      "bus": "sfx",
+      "group": "world",
+      "files": [
+        "sfx/sfx_door_unlock.ogg",
+        "sfx/sfx_door_unlock.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 60,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "bar",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 15,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "door.unlock"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "sfx_board_flip",
+      "bus": "sfx",
+      "group": "world",
+      "files": [
+        "sfx/sfx_board_flip.ogg",
+        "sfx/sfx_board_flip.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 25,
+      "maxInstances": 1,
+      "gainDb": -10,
+      "pitchJitter": 0.03,
+      "scope": "bar",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 12,
+        "rolloff": 1.5
+      },
+      "triggers": [
+        "board.flip"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "sfx_bar_door_open",
+      "bus": "sfx",
+      "group": "world",
+      "files": [
+        "sfx/sfx_bar_door_open.ogg",
+        "sfx/sfx_bar_door_open.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 55,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 15,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "bar.enter"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "sfx_bar_door_close",
+      "bus": "sfx",
+      "group": "world",
+      "files": [
+        "sfx/sfx_bar_door_close.ogg",
+        "sfx/sfx_bar_door_close.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 55,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "bar.exit"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "sfx_npc_blip",
+      "bus": "sfx",
+      "group": "npc",
+      "files": [
+        "sfx/sfx_npc_blip_01.ogg",
+        "sfx/sfx_npc_blip_01.m4a",
+        "sfx/sfx_npc_blip_02.ogg",
+        "sfx/sfx_npc_blip_02.m4a",
+        "sfx/sfx_npc_blip_03.ogg",
+        "sfx/sfx_npc_blip_03.m4a",
+        "sfx/sfx_npc_blip_04.ogg",
+        "sfx/sfx_npc_blip_04.m4a"
+      ],
+      "variants": 4,
+      "loop": false,
+      "priority": 35,
+      "maxInstances": 3,
+      "gainDb": -6,
+      "pitchJitter": 0.06,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 20,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "npc.talk"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "sfx_sprotel_greet",
+      "bus": "sfx",
+      "group": "npc",
+      "files": [
+        "sfx/sfx_sprotel_greet.ogg",
+        "sfx/sfx_sprotel_greet.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 40,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "bar",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 15,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "sprotel.greet"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "sfx_emote_wave",
+      "bus": "sfx",
+      "group": "player",
+      "files": [
+        "sfx/sfx_emote_wave.ogg",
+        "sfx/sfx_emote_wave.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 60,
+      "maxInstances": 3,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 30,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "emote.wave",
+        "remote.emote.wave"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "sfx_emote_dance",
+      "bus": "sfx",
+      "group": "player",
+      "files": [
+        "sfx/sfx_emote_dance.ogg",
+        "sfx/sfx_emote_dance.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 60,
+      "maxInstances": 3,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 30,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "emote.dance",
+        "remote.emote.dance"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "sfx_emote_cheer",
+      "bus": "sfx",
+      "group": "player",
+      "files": [
+        "sfx/sfx_emote_cheer.ogg",
+        "sfx/sfx_emote_cheer.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 60,
+      "maxInstances": 3,
+      "gainDb": 0,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 30,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "emote.cheer",
+        "remote.emote.cheer"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "sfx_player_join",
+      "bus": "sfx",
+      "group": "remote",
+      "files": [
+        "sfx/sfx_player_join.ogg",
+        "sfx/sfx_player_join.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 40,
+      "maxInstances": 1,
+      "gainDb": -8,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "plaza.join"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "sfx_player_leave",
+      "bus": "sfx",
+      "group": "remote",
+      "files": [
+        "sfx/sfx_player_leave.ogg",
+        "sfx/sfx_player_leave.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 40,
+      "maxInstances": 1,
+      "gainDb": -10,
+      "pitchJitter": 0.03,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "plaza.leave"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "amb_plaza_bed",
+      "bus": "ambience",
+      "group": "world",
+      "files": [
+        "ambience/amb_plaza_bed.ogg",
+        "ambience/amb_plaza_bed.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 30,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "zone.plaza"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "amb_plaza_crowd",
+      "bus": "ambience",
+      "group": "world",
+      "files": [
+        "ambience/amb_plaza_crowd.ogg",
+        "ambience/amb_plaza_crowd.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 30,
+      "maxInstances": 1,
+      "gainDb": -6,
+      "pitchJitter": 0,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "crowd.level"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "amb_holo_hum",
+      "bus": "ambience",
+      "group": "world",
+      "files": [
+        "ambience/amb_holo_hum.ogg",
+        "ambience/amb_holo_hum.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 30,
+      "maxInstances": 1,
+      "gainDb": -4,
+      "pitchJitter": 0,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 6,
+        "maxDistance": 50,
+        "rolloff": 1
+      },
+      "triggers": [
+        "emitter.monument"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "amb_waterfall",
+      "bus": "ambience",
+      "group": "world",
+      "files": [
+        "ambience/amb_waterfall.ogg",
+        "ambience/amb_waterfall.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 30,
+      "maxInstances": 1,
+      "gainDb": -2,
+      "pitchJitter": 0,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 8,
+        "maxDistance": 60,
+        "rolloff": 1
+      },
+      "triggers": [
+        "emitter.waterfall"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "amb_flag",
+      "bus": "ambience",
+      "group": "world",
+      "files": [
+        "ambience/amb_flag.ogg",
+        "ambience/amb_flag.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 30,
+      "maxInstances": 1,
+      "gainDb": -6,
+      "pitchJitter": 0,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 3,
+        "maxDistance": 25,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "emitter.flag"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "amb_coin_shimmer",
+      "bus": "ambience",
+      "group": "world",
+      "files": [
+        "ambience/amb_coin_shimmer.ogg",
+        "ambience/amb_coin_shimmer.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 30,
+      "maxInstances": 1,
+      "gainDb": -8,
+      "pitchJitter": 0,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 5,
+        "maxDistance": 35,
+        "rolloff": 1
+      },
+      "triggers": [
+        "emitter.coins"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "amb_billboard_buzz",
+      "bus": "ambience",
+      "group": "world",
+      "files": [
+        "ambience/amb_billboard_buzz.ogg",
+        "ambience/amb_billboard_buzz.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 30,
+      "maxInstances": 1,
+      "gainDb": -8,
+      "pitchJitter": 0,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 4,
+        "maxDistance": 30,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "emitter.billboard"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "amb_zone_castle",
+      "bus": "ambience",
+      "group": "world",
+      "files": [
+        "ambience/amb_zone_castle.ogg",
+        "ambience/amb_zone_castle.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 30,
+      "maxInstances": 1,
+      "gainDb": -4,
+      "pitchJitter": 0,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 20,
+        "maxDistance": 90,
+        "rolloff": 1
+      },
+      "triggers": [
+        "zone.area.castle"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "amb_zone_white_house",
+      "bus": "ambience",
+      "group": "world",
+      "files": [
+        "ambience/amb_zone_white_house.ogg",
+        "ambience/amb_zone_white_house.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 30,
+      "maxInstances": 1,
+      "gainDb": -4,
+      "pitchJitter": 0,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 20,
+        "maxDistance": 90,
+        "rolloff": 1
+      },
+      "triggers": [
+        "zone.area.white_house"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "amb_zone_green_hill",
+      "bus": "ambience",
+      "group": "world",
+      "files": [
+        "ambience/amb_zone_green_hill.ogg",
+        "ambience/amb_zone_green_hill.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 30,
+      "maxInstances": 1,
+      "gainDb": -4,
+      "pitchJitter": 0,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 20,
+        "maxDistance": 90,
+        "rolloff": 1
+      },
+      "triggers": [
+        "zone.area.green_hill"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "amb_zone_kennel",
+      "bus": "ambience",
+      "group": "world",
+      "files": [
+        "ambience/amb_zone_kennel.ogg",
+        "ambience/amb_zone_kennel.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 30,
+      "maxInstances": 1,
+      "gainDb": -4,
+      "pitchJitter": 0,
+      "scope": "plaza",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 20,
+        "maxDistance": 90,
+        "rolloff": 1
+      },
+      "triggers": [
+        "zone.area.kennel"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "amb_bar_room",
+      "bus": "ambience",
+      "group": "world",
+      "files": [
+        "ambience/amb_bar_room.ogg",
+        "ambience/amb_bar_room.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 30,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0,
+      "scope": "bar",
+      "spatial": false,
+      "triggers": [
+        "zone.bar"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "amb_neon_buzz",
+      "bus": "ambience",
+      "group": "world",
+      "files": [
+        "ambience/amb_neon_buzz.ogg",
+        "ambience/amb_neon_buzz.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 30,
+      "maxInstances": 1,
+      "gainDb": -10,
+      "pitchJitter": 0,
+      "scope": "bar",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 1.5,
+        "maxDistance": 10,
+        "rolloff": 1.5
+      },
+      "triggers": [
+        "emitter.neon"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "mus_plaza_theme",
+      "bus": "music",
+      "group": "music",
+      "files": [
+        "music/mus_plaza_theme_a.ogg",
+        "music/mus_plaza_theme_a.m4a",
+        "music/mus_plaza_theme_b.ogg",
+        "music/mus_plaza_theme_b.m4a"
+      ],
+      "variants": 2,
+      "loop": true,
+      "priority": 100,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "music.plaza"
+      ],
+      "status": "new",
+      "music": {
+        "bpm": 100,
+        "beatsPerBar": 4,
+        "bars": 31,
+        "loopSeconds": 74.4
+      },
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_music_v2_5",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Warm retro-futurist synthwave theme for a bustling virtual-world plaza, shimmering analog synth pads, plucky arpeggiated lead, round analog bass, punchy gated drums, light chiptune sparkles, 100 BPM, hopeful and inviting with a sense of wonder, steady medium energy throughout, seamless loop, no intro fade, no ending.",
+        "settings": {
+          "duration_seconds": 79,
+          "instrumental": true,
+          "lyrics_type": "instrumental"
+        },
+        "takes": [
+          {
+            "file": "mus_plaza_theme_a",
+            "generation_id": "bS6v2m189ha4bo9gevu2",
+            "node_id": "gN2YBuFuY1GBxqAaP0B7",
+            "credits": 592
+          },
+          {
+            "file": "mus_plaza_theme_b",
+            "generation_id": "2VvlHKQaaFF5bxY49bDO",
+            "node_id": "gN2YBuFuY1GBxqAaP0B7",
+            "credits": 592
+          }
+        ],
+        "credits": 1184
+      }
+    },
+    {
+      "id": "mus_bar_club",
+      "bus": "music",
+      "group": "music",
+      "files": [
+        "music/mus_bar_club.ogg",
+        "music/mus_bar_club.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 100,
+      "maxInstances": 3,
+      "gainDb": 0,
+      "pitchJitter": 0,
+      "scope": "bar",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 3,
+        "maxDistance": 30,
+        "rolloff": 0.8
+      },
+      "triggers": [
+        "music.bar",
+        "music.bar.leak"
+      ],
+      "status": "new",
+      "music": {
+        "bpm": 112,
+        "beatsPerBar": 4,
+        "bars": 32,
+        "loopSeconds": 68.5714
+      },
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_music_v2_5",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Laid-back nu-disco lounge groove for a neon cyber bar, funky muted guitar, warm electric piano chords, round synth bass, soft four-on-the-floor kick with crisp hi-hats, 112 BPM, cool and social, steady energy throughout, seamless loop, no intro fade, no ending.",
+        "settings": {
+          "duration_seconds": 71,
+          "instrumental": true,
+          "lyrics_type": "instrumental"
+        },
+        "takes": [
+          {
+            "file": "mus_bar_club",
+            "generation_id": "bEYhE11vP7osqxDaWKSZ",
+            "node_id": "rheqdiXkspSRywnHeTr1",
+            "credits": 532
+          }
+        ],
+        "credits": 532
+      }
+    },
+    {
+      "id": "mus_portal_hpos10i",
+      "bus": "music",
+      "group": "portal",
+      "files": [
+        "music/mus_portal_hpos10i.ogg",
+        "music/mus_portal_hpos10i.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 100,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0,
+      "scope": "portal:hpos10i",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 3,
+        "maxDistance": 20,
+        "rolloff": 1
+      },
+      "triggers": [
+        "music.portal.hpos10i"
+      ],
+      "status": "new",
+      "music": {
+        "bpm": 150,
+        "beatsPerBar": 4,
+        "bars": 7,
+        "loopSeconds": 11.2
+      },
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_music_v2_5",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Fast bright 16-bit chiptune platformer loop, sparkling square-wave lead, bubbly bass, crisp drum machine, 150 BPM, speedy and cheerful, steady energy, seamless loop, no intro fade, no ending.",
+        "settings": {
+          "duration_seconds": 14,
+          "instrumental": true,
+          "lyrics_type": "instrumental"
+        },
+        "takes": [
+          {
+            "file": "mus_portal_hpos10i",
+            "generation_id": "UU7dOQj1z4kIjbNvufGL",
+            "node_id": "IK4PN8vsbC5OQXwKiywz",
+            "credits": 105
+          }
+        ],
+        "credits": 105
+      }
+    },
+    {
+      "id": "mus_portal_nobu",
+      "bus": "music",
+      "group": "portal",
+      "files": [
+        "music/mus_portal_nobu.ogg",
+        "music/mus_portal_nobu.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 100,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0,
+      "scope": "portal:nobu",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 3,
+        "maxDistance": 20,
+        "rolloff": 1
+      },
+      "triggers": [
+        "music.portal.nobu"
+      ],
+      "status": "new",
+      "music": {
+        "bpm": 128,
+        "beatsPerBar": 4,
+        "bars": 7,
+        "loopSeconds": 13.125
+      },
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_music_v2_5",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Bouncy cartoon 3D platformer loop, marimba melody, pizzicato strings, playful whistle, light shaker and kick, 128 BPM, cheeky and heroic, steady energy, seamless loop, no intro fade, no ending.",
+        "settings": {
+          "duration_seconds": 16,
+          "instrumental": true,
+          "lyrics_type": "instrumental"
+        },
+        "takes": [
+          {
+            "file": "mus_portal_nobu",
+            "generation_id": "MJzInKaFPgHaKdNp94x8",
+            "node_id": "pTmonLx5PLImcuRRMsAQ",
+            "credits": 120
+          }
+        ],
+        "credits": 120
+      }
+    },
+    {
+      "id": "mus_portal_peoples_bitcoin",
+      "bus": "music",
+      "group": "portal",
+      "files": [
+        "music/mus_portal_peoples_bitcoin.ogg",
+        "music/mus_portal_peoples_bitcoin.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 100,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0,
+      "scope": "portal:peoples-bitcoin",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 3,
+        "maxDistance": 20,
+        "rolloff": 1
+      },
+      "triggers": [
+        "music.portal.peoples-bitcoin"
+      ],
+      "status": "new",
+      "music": {
+        "bpm": 112,
+        "beatsPerBar": 4,
+        "bars": 7,
+        "loopSeconds": 15.0
+      },
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_music_v2_5",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Tongue-in-cheek pompous brass march, bold trumpets, oom-pah tuba, snare drum rolls, cymbal crashes, 112 BPM, satirical and grandiose, steady energy, seamless loop, no intro fade, no ending.",
+        "settings": {
+          "duration_seconds": 18,
+          "instrumental": true,
+          "lyrics_type": "instrumental"
+        },
+        "takes": [
+          {
+            "file": "mus_portal_peoples_bitcoin",
+            "generation_id": "1pSGVkYlTsJWdw4T9nH7",
+            "node_id": "1HJ8G3pupii70VqSUADY",
+            "credits": 135
+          }
+        ],
+        "credits": 135
+      }
+    },
+    {
+      "id": "mus_portal_sproto",
+      "bus": "music",
+      "group": "portal",
+      "files": [
+        "music/mus_portal_sproto.ogg",
+        "music/mus_portal_sproto.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 100,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0,
+      "scope": "portal:sproto",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 3,
+        "maxDistance": 20,
+        "rolloff": 1
+      },
+      "triggers": [
+        "music.portal.sproto"
+      ],
+      "status": "new",
+      "music": {
+        "bpm": 120,
+        "beatsPerBar": 4,
+        "bars": 7,
+        "loopSeconds": 14.0
+      },
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_music_v2_5",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Mystical wizard duel loop, driving harpsichord ostinato, choir pads, crackling arcane synth arpeggios, taiko hits, 120 BPM, tense and magical, steady energy, seamless loop, no intro fade, no ending.",
+        "settings": {
+          "duration_seconds": 17,
+          "instrumental": true,
+          "lyrics_type": "instrumental"
+        },
+        "takes": [
+          {
+            "file": "mus_portal_sproto",
+            "generation_id": "gWvb4vJv6xvBDNDLaqzi",
+            "node_id": "fTB1Av4gmDFyArQyPjIS",
+            "credits": 127
+          }
+        ],
+        "credits": 127
+      }
+    },
+    {
+      "id": "mus_portal_sproto_open_world",
+      "bus": "music",
+      "group": "portal",
+      "files": [
+        "music/mus_portal_sproto_open_world.ogg",
+        "music/mus_portal_sproto_open_world.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 100,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0,
+      "scope": "portal:sproto-open-world",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 3,
+        "maxDistance": 20,
+        "rolloff": 1
+      },
+      "triggers": [
+        "music.portal.sproto-open-world"
+      ],
+      "status": "new",
+      "music": {
+        "bpm": 110,
+        "beatsPerBar": 4,
+        "bars": 7,
+        "loopSeconds": 15.2727
+      },
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_music_v2_5",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Adventurous fantasy action RPG loop, lively tin whistle melody, plucked strings, hand drums, warm strings, 110 BPM, open-air and brave, steady energy, seamless loop, no intro fade, no ending.",
+        "settings": {
+          "duration_seconds": 19,
+          "instrumental": true,
+          "lyrics_type": "instrumental"
+        },
+        "takes": [
+          {
+            "file": "mus_portal_sproto_open_world",
+            "generation_id": "oMPyGc7G28lvBxE7jipP",
+            "node_id": "KJe7Bdw05TNgDS2Hl1XK",
+            "credits": 142
+          }
+        ],
+        "credits": 142
+      }
+    },
+    {
+      "id": "mus_portal_sproto_racer",
+      "bus": "music",
+      "group": "portal",
+      "files": [
+        "music/mus_portal_sproto_racer.ogg",
+        "music/mus_portal_sproto_racer.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 100,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0,
+      "scope": "portal:sproto-racer",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 3,
+        "maxDistance": 20,
+        "rolloff": 1
+      },
+      "triggers": [
+        "music.portal.sproto-racer"
+      ],
+      "status": "new",
+      "music": {
+        "bpm": 140,
+        "beatsPerBar": 4,
+        "bars": 7,
+        "loopSeconds": 12.0
+      },
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_music_v2_5",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "High-energy arcade kart racing loop, driving electric rock guitar riff, synth bass, fast punchy drums, 140 BPM, fun and competitive, steady energy, seamless loop, no intro fade, no ending.",
+        "settings": {
+          "duration_seconds": 15,
+          "instrumental": true,
+          "lyrics_type": "instrumental"
+        },
+        "takes": [
+          {
+            "file": "mus_portal_sproto_racer",
+            "generation_id": "2uQszuZO3e5R8QYUZJqI",
+            "node_id": "ZmkRWcsAtnhHWSvjZL2w",
+            "credits": 112
+          }
+        ],
+        "credits": 112
+      }
+    },
+    {
+      "id": "mus_arcade_attract",
+      "bus": "music",
+      "group": "world",
+      "files": [
+        "music/mus_arcade_attract.ogg",
+        "music/mus_arcade_attract.m4a"
+      ],
+      "variants": 1,
+      "loop": true,
+      "priority": 100,
+      "maxInstances": 1,
+      "gainDb": -6,
+      "pitchJitter": 0,
+      "scope": "arcade",
+      "spatial": "3d",
+      "distance": {
+        "refDistance": 2,
+        "maxDistance": 14,
+        "rolloff": 1.2
+      },
+      "triggers": [
+        "music.arcade"
+      ],
+      "status": "new",
+      "music": {
+        "bpm": 130,
+        "beatsPerBar": 4,
+        "bars": 7,
+        "loopSeconds": 12.9231
+      },
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_music_v2_5",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Retro 1980s arcade cabinet attract-mode chiptune loop, bright bleepy square lead, simple pulsing bass, tight noise-channel drums, 130 BPM, inviting and nostalgic, steady energy, seamless loop, no intro fade, no ending.",
+        "settings": {
+          "duration_seconds": 16,
+          "instrumental": true,
+          "lyrics_type": "instrumental"
+        },
+        "takes": [
+          {
+            "file": "mus_arcade_attract",
+            "generation_id": "uQPEMcnnVQYusBl1Wd4Q",
+            "node_id": "IGCh7adZRFDjxhYv2pqH",
+            "credits": 120
+          }
+        ],
+        "credits": 120
+      }
+    },
+    {
+      "id": "stg_arrival",
+      "bus": "music",
+      "group": "stinger",
+      "files": [
+        "music/stg_arrival.ogg",
+        "music/stg_arrival.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 95,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0,
+      "scope": "boot",
+      "spatial": false,
+      "triggers": [
+        "stinger.arrival"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_music_v2_5",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Short welcoming synthwave arrival sting, shimmering rising synth swell resolving to a warm major chord, sparkling arpeggio, 4 seconds, clear ending.",
+        "settings": {
+          "duration_seconds": 4,
+          "instrumental": true,
+          "lyrics_type": "instrumental"
+        },
+        "takes": [
+          {
+            "file": "stg_arrival",
+            "generation_id": "9kVM28sa8sx3raE6uZOF",
+            "node_id": "IgKuEeVCDd6tL1nIgUjb",
+            "credits": 30
+          }
+        ],
+        "credits": 30
+      }
+    },
+    {
+      "id": "stg_relic_gain",
+      "bus": "music",
+      "group": "stinger",
+      "files": [
+        "music/stg_relic_gain.ogg",
+        "music/stg_relic_gain.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 95,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "relic.gain"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_music_v2_5",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Triumphant magical treasure fanfare, ascending bell and synth brass motif, sparkling chimes, resolves on a bright major chord, 4 seconds, clear ending.",
+        "settings": {
+          "duration_seconds": 4,
+          "instrumental": true,
+          "lyrics_type": "instrumental"
+        },
+        "takes": [
+          {
+            "file": "stg_relic_gain",
+            "generation_id": "J45tturRzE2jFpmohJ96",
+            "node_id": "pJL5zi63aogjVDppRdKV",
+            "credits": 30
+          }
+        ],
+        "credits": 30
+      }
+    },
+    {
+      "id": "stg_hall_open",
+      "bus": "music",
+      "group": "stinger",
+      "files": [
+        "music/stg_hall_open.ogg",
+        "music/stg_hall_open.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 95,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0,
+      "scope": "plaza",
+      "spatial": false,
+      "triggers": [
+        "hall.open.stinger"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_music_v2_5",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Grand reveal fanfare, deep timpani roll building into full heroic brass and choir major chord, shimmering synth tail, awe-inspiring, 6 seconds, clear ending.",
+        "settings": {
+          "duration_seconds": 6,
+          "instrumental": true,
+          "lyrics_type": "instrumental"
+        },
+        "takes": [
+          {
+            "file": "stg_hall_open",
+            "generation_id": "bDNBsDdFfBQgU5v3Iyyx",
+            "node_id": "YFwVsKE17gi5vpt5cT9g",
+            "credits": 45
+          }
+        ],
+        "credits": 45
+      }
+    },
+    {
+      "id": "stg_new_record",
+      "bus": "music",
+      "group": "stinger",
+      "files": [
+        "music/stg_new_record.ogg",
+        "music/stg_new_record.m4a"
+      ],
+      "variants": 1,
+      "loop": false,
+      "priority": 95,
+      "maxInstances": 1,
+      "gainDb": 0,
+      "pitchJitter": 0,
+      "scope": "bar",
+      "spatial": false,
+      "triggers": [
+        "board.record"
+      ],
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_music_v2_5",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Celebratory retro arcade high-score jingle, quick bright chiptune fanfare with a final cymbal hit, 4 seconds, clear ending.",
+        "settings": {
+          "duration_seconds": 4,
+          "instrumental": true,
+          "lyrics_type": "instrumental"
+        },
+        "takes": [
+          {
+            "file": "stg_new_record",
+            "generation_id": "6jQvCSHUw3tqYrLPzHGo",
+            "node_id": "uAwMrIfT2ZBsqpHUL5lc",
+            "credits": 30
+          }
+        ],
+        "credits": 30
+      }
+    }
+  ]
+}

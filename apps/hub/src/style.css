@@ -1220,6 +1220,19 @@ button:disabled {
   background: #04123c;
 }
 
+/* Sound volumes on Items: a slider under each label, the value at the label's right. */
+.menu-sound-row {
+  margin-bottom: 14px;
+}
+
+.menu-range {
+  display: block;
+  width: calc(100% - 8px);
+  margin: 4px;
+  accent-color: var(--yellow);
+  cursor: pointer;
+}
+
 .menu-pair {
   display: grid;
   grid-template-columns: 1fr 1fr;

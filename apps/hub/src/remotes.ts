@@ -67,6 +67,8 @@ export interface Remotes {
   anchorOf(userId: string): Object3D | null;
   /** Last rendered position of a remote player (rig origin), or null. */
   positionOf(userId: string, out: Vector3): Vector3 | null;
+  /** Near-tier players drawn this frame (rig origin, on the ground or not): remote footsteps. */
+  forEachNear(fn: (key: number, position: Vector3, grounded: boolean) => void): void;
   /** Players drawn this frame by tier. */
   readonly counts: { near: number; far: number };
   setPetsHidden(hidden: boolean): void;
@@ -379,6 +381,14 @@ export function createRemotes(scene: Scene, world: RemoteWorld, opts: RemotesOpt
       const p = world.byUser(userId);
       if (!p) return null;
       return nearBySlot.get(p.slot)?.root ?? null;
+    },
+    forEachNear(fn) {
+      // Indexed: runs every frame for the audio layer, without an iterator.
+      for (let i = 0; i < near.length; i += 1) {
+        const n = near[i]!;
+        if (n.slot === null || !n.root.visible) continue;
+        fn(n.slot, n.root.position, !n.airborne);
+      }
     },
     positionOf(userId, out) {
       const p = world.byUser(userId);

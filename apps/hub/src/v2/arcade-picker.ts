@@ -1,4 +1,5 @@
 import type { GameId } from '@metaverse/hub-sdk';
+import { audio } from '../audio';
 
 /** One game on the Bar's arcade cabinet. */
 export interface ArcadeChoice {
@@ -80,6 +81,9 @@ export interface ArcadePicker {
   setPad(on: boolean): void;
 }
 
+/** Gap between the coin dropping and the cabinet's start jingle. */
+const CAB_START_DELAY_MS = 150;
+
 /** A two-line DOM overlay. `onChoose` receives the picked game. */
 export function createArcadePicker(
   choices: readonly ArcadeChoice[],
@@ -136,11 +140,17 @@ export function createArcadePicker(
 
   function choose(index: number): void {
     const choice = shown[index];
-    hide();
-    if (choice) onChoose(choice);
+    hide(null);
+    if (choice) {
+      // Played flat from the picker (no position): the cabinet is right in front of the player.
+      audio.play('sfx_cab_coin_in');
+      window.setTimeout(() => audio.play('sfx_cab_start'), CAB_START_DELAY_MS);
+      onChoose(choice);
+    }
   }
 
-  function hide(): void {
+  function hide(sound: 'ui_close' | 'ui_cancel' | null = 'ui_close'): void {
+    if (state.open && sound) audio.play(sound);
     state = { open: false, index: state.index };
     root.hidden = true;
   }
@@ -154,9 +164,10 @@ export function createArcadePicker(
       if (!shown.length) return;
       state = { open: true, index: Math.min(state.index, shown.length - 1) };
       paint();
+      audio.play('ui_open');
       root.hidden = false;
     },
-    hide,
+    hide: () => hide(),
     setPad(on) {
       if (on === pad) return;
       pad = on;
@@ -173,8 +184,9 @@ export function createArcadePicker(
         state = next.state;
         choose(next.action.index);
       } else if (next.action.type === 'close') {
-        hide();
+        hide('ui_cancel');
       } else {
+        if (next.state.index !== state.index) audio.play('ui_move');
         state = next.state;
         paint();
       }
