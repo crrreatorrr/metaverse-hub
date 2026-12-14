@@ -98,5 +98,105 @@
     "idleAnimation": "idle",
     "ticketsPrice": 0,
     "relic": "dragon_scale"
+  },
+  {
+    "id": "pet_four_lights_sproto",
+    "name": "Four Lights Sproto",
+    "model": "pet_four_lights_sproto.glb",
+    "size": 0.6,
+    "followSpeed": 8,
+    "idleAnimation": "idle",
+    "ticketsPrice": 0,
+    "relic": ""
+  },
+  {
+    "id": "pet_baby_sproto",
+    "name": "Baby Sproto",
+    "model": "pet_baby_sproto.glb",
+    "size": 0.48,
+    "followSpeed": 8,
+    "idleAnimation": "idle",
+    "ticketsPrice": 0,
+    "relic": ""
+  },
+  {
+    "id": "pet_honk_sproto",
+    "name": "Honk Sproto",
+    "model": "pet_honk_sproto.glb",
+    "size": 0.6,
+    "followSpeed": 8,
+    "idleAnimation": "idle",
+    "ticketsPrice": 0,
+    "relic": ""
+  },
+  {
+    "id": "pet_spiral_sproto",
+    "name": "Spiral Sproto",
+    "model": "pet_spiral_sproto.glb",
+    "size": 0.6,
+    "followSpeed": 8,
+    "idleAnimation": "idle",
+    "ticketsPrice": 0,
+    "relic": ""
+  },
+  {
+    "id": "pet_mecha_sproto",
+    "name": "Mecha Sproto",
+    "model": "pet_mecha_sproto.glb",
+    "size": 0.6,
+    "followSpeed": 8,
+    "idleAnimation": "idle",
+    "ticketsPrice": 0,
+    "relic": ""
+  },
+  {
+    "id": "pet_conehead_sproto",
+    "name": "Conehead Sproto",
+    "model": "pet_conehead_sproto.glb",
+    "size": 0.6,
+    "followSpeed": 8,
+    "idleAnimation": "idle",
+    "ticketsPrice": 0,
+    "relic": ""
+  },
+  {
+    "id": "pet_presidential_sproto",
+    "name": "Presidential Sproto",
+    "model": "pet_presidential_sproto.glb",
+    "size": 0.6,
+    "followSpeed": 8,
+    "idleAnimation": "idle",
+    "ticketsPrice": 0,
+    "relic": ""
+  },
+  {
+    "id": "pet_moon_sproto",
+    "name": "Moon Sproto",
+    "model": "pet_moon_sproto.glb",
+    "size": 0.6,
+    "followSpeed": 8,
+    "idleAnimation": "idle",
+    "ticketsPrice": 0,
+    "relic": ""
+  },
+  {
+    "id": "pet_hopium_sproto",
+    "name": "Hopium Sproto",
+    "model": "pet_hopium_sproto.glb",
+    "size": 0.6,
+    "followSpeed": 8,
+    "idleAnimation": "idle",
+    "ticketsPrice": 0,
+    "relic": ""
+  },
+  {
+    "id": "pet_coom_sproto",
+    "name": "Coom Sproto",
+    "model": "pet_coom_sproto.glb",
+    "size": 0.6,
+    "followSpeed": 8,
+    "idleAnimation": "idle",
+    "ticketsPrice": 0,
+    "relic": ""
   }
 ]

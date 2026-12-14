@@ -280,6 +280,116 @@
      "bark_rings"
     ]
    }
+  },
+  "pet_four_lights_sproto": {
+   "file": "glb/pet_four_lights_sproto.glb",
+   "lod1": "glb/pet_four_lights_sproto-lod1.glb",
+   "item_id": "pet_four_lights_sproto",
+   "rig": "sproto16 (costume fitted to pet_sproto_base: same joints, weights and clips, plus idle_trick)",
+   "vfx": {
+    "fx_anchor": "pet_fx_anchor",
+    "color": "#ffd84a"
+   },
+   "pulses": []
+  },
+  "pet_baby_sproto": {
+   "file": "glb/pet_baby_sproto.glb",
+   "lod1": "glb/pet_baby_sproto-lod1.glb",
+   "item_id": "pet_baby_sproto",
+   "rig": "sproto16 (costume fitted to pet_sproto_base: same joints, weights and clips, plus idle_trick)",
+   "vfx": {
+    "fx_anchor": "pet_fx_anchor",
+    "color": "#9fe3ff"
+   },
+   "pulses": []
+  },
+  "pet_honk_sproto": {
+   "file": "glb/pet_honk_sproto.glb",
+   "lod1": "glb/pet_honk_sproto-lod1.glb",
+   "item_id": "pet_honk_sproto",
+   "rig": "sproto16 (costume fitted to pet_sproto_base: same joints, weights and clips, plus idle_trick)",
+   "vfx": {
+    "fx_anchor": "pet_fx_anchor",
+    "color": "#ff4a4a"
+   },
+   "pulses": []
+  },
+  "pet_spiral_sproto": {
+   "file": "glb/pet_spiral_sproto.glb",
+   "lod1": "glb/pet_spiral_sproto-lod1.glb",
+   "item_id": "pet_spiral_sproto",
+   "rig": "sproto16 (costume fitted to pet_sproto_base: same joints, weights and clips, plus idle_trick)",
+   "vfx": {
+    "fx_anchor": "pet_fx_anchor",
+    "color": "#c78bff"
+   },
+   "pulses": []
+  },
+  "pet_mecha_sproto": {
+   "file": "glb/pet_mecha_sproto.glb",
+   "lod1": "glb/pet_mecha_sproto-lod1.glb",
+   "item_id": "pet_mecha_sproto",
+   "rig": "sproto16 (costume fitted to pet_sproto_base: same joints, weights and clips, plus idle_trick)",
+   "vfx": {
+    "fx_anchor": "pet_fx_anchor",
+    "color": "#7f6bff"
+   },
+   "pulses": []
+  },
+  "pet_conehead_sproto": {
+   "file": "glb/pet_conehead_sproto.glb",
+   "lod1": "glb/pet_conehead_sproto-lod1.glb",
+   "item_id": "pet_conehead_sproto",
+   "rig": "sproto16 (costume fitted to pet_sproto_base: same joints, weights and clips, plus idle_trick)",
+   "vfx": {
+    "fx_anchor": "pet_fx_anchor",
+    "color": "#d9b8ff"
+   },
+   "pulses": []
+  },
+  "pet_presidential_sproto": {
+   "file": "glb/pet_presidential_sproto.glb",
+   "lod1": "glb/pet_presidential_sproto-lod1.glb",
+   "item_id": "pet_presidential_sproto",
+   "rig": "sproto16 (costume fitted to pet_sproto_base: same joints, weights and clips, plus idle_trick)",
+   "vfx": {
+    "fx_anchor": "pet_fx_anchor",
+    "color": "#2a5bd7"
+   },
+   "pulses": []
+  },
+  "pet_moon_sproto": {
+   "file": "glb/pet_moon_sproto.glb",
+   "lod1": "glb/pet_moon_sproto-lod1.glb",
+   "item_id": "pet_moon_sproto",
+   "rig": "sproto16 (costume fitted to pet_sproto_base: same joints, weights and clips, plus idle_trick)",
+   "vfx": {
+    "fx_anchor": "pet_fx_anchor",
+    "color": "#ffe08a"
+   },
+   "pulses": []
+  },
+  "pet_hopium_sproto": {
+   "file": "glb/pet_hopium_sproto.glb",
+   "lod1": "glb/pet_hopium_sproto-lod1.glb",
+   "item_id": "pet_hopium_sproto",
+   "rig": "sproto16 (costume fitted to pet_sproto_base: same joints, weights and clips, plus idle_trick)",
+   "vfx": {
+    "fx_anchor": "pet_fx_anchor",
+    "color": "#6cff5a"
+   },
+   "pulses": []
+  },
+  "pet_coom_sproto": {
+   "file": "glb/pet_coom_sproto.glb",
+   "lod1": "glb/pet_coom_sproto-lod1.glb",
+   "item_id": "pet_coom_sproto",
+   "rig": "sproto16 (costume fitted to pet_sproto_base: same joints, weights and clips, plus idle_trick)",
+   "vfx": {
+    "fx_anchor": "pet_fx_anchor",
+    "color": "#46c8ff"
+   },
+   "pulses": []
   }
  }
 }

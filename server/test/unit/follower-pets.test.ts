@@ -69,7 +69,7 @@ for (const [hook, field] of [['registerBeforeWriteStorageObjects', 'objects'], [
 
 const catalog = mod.call<{ buyingEnabled: boolean; pets: { id: string; relic: string; ticketsPrice: number }[] }>('pets.catalog', ctx, {});
 assert.equal(catalog.buyingEnabled, false);
-assert.equal(catalog.pets.length, 10);
+assert.equal(catalog.pets.length, 20);
 assert.equal(catalog.pets.find(pet => pet.id === 'pet_nobu')!.relic, 'cones_tip');
 assert.deepEqual(catalog.pets.filter(pet => pet.ticketsPrice !== 0).map(pet => [pet.id, pet.ticketsPrice, pet.relic]), [['pet_pepe_bull', 10, '']], 'only the bull is priced');
 
