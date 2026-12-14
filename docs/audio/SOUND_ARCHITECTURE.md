@@ -256,8 +256,8 @@ They play on the music bus after the duck, and they duck the music as listed und
 - **No Web Audio, or creating the context fails:** silent. Every call is a no-op.
 - **Manifest fails to load:** silent. It is logged once in dev.
 - **A file 404s or fails to decode:** that variant is skipped, and other variants still play.
-- **`pending` entries** (25 ids whose generation is waiting for approval): silent by design. The hub has no
-  synth or legacy fallbacks.
+- **`pending` entries** (none at present; every id has its files): silent by design. The hub has no synth or
+  legacy fallbacks.
 - **Opus unsupported:** AAC.
 
 ## Integration points
@@ -374,7 +374,6 @@ All four run in `npm test`.
 | §7 `status: 'synth'` | Supported by the type, but no entries use it. |
 | Cross-game pattern: Opus decode probe (`OfflineAudioContext`) | Not built: the hub trusts `canPlayType`. A browser that claims Opus but can't decode it logs once per file in dev and plays nothing for that variant. |
 | Cross-game pattern: stream music on low-memory devices (`deviceMemory ≤ 4`) | Not built: one theme take decodes to about 30 MB of PCM. A candidate if low-end phones struggle. |
-| 25 `pending` ids (generation waiting for the user's approval) | Wired and silent. See the hand-over note for the 28 waiting nodes. |
 
 ## Deviations from AUDIO_SPEC §9
 
