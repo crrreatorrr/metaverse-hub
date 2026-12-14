@@ -52,7 +52,7 @@ This pass covers every row of [`docs/MISSING-MODELS.md`](MISSING-MODELS.md): 58 
      - Every new clip starts from the pet's own `idle`. Its lowest point is clamped to the idle's ground line (checked to ±7 mm).
 4. **Compression.**
    - Every new GLB uses meshopt (`gltf-transform meshopt --level high`).
-   - World pieces, patrons and gems have WebP textures, quality 82. **KTX2 was not possible** (see the owner list).
+   - World pieces, patrons and gems have WebP textures, quality 82. **KTX2 was not possible**: there is no encoder on this machine (see the owner list).
    - Pets keep JPEG, as the other pets do.
 
 ## QA gates
@@ -171,9 +171,12 @@ Every job is in `~/games/.asset-ledger.csv`. The balance never went below 1,500.
 
 ## For the owner to decide
 
-1. **KTX2.**
-   - There is no BasisU encoder (`toktx` or `basisu`) on this machine, so world pieces, patrons and gems ship WebP.
-   - If you want KTX2, install `toktx` and run `gltf-transform etc1s` (or `uastc`) over `world/v2/web/` for these 17 models (LOD0 and LOD1).
+1. **Re-encode the world pieces to KTX2.**
+   - They ship WebP (`EXT_texture_webp`, quality 82, the same as `I9-neon-sign`) with meshopt. There is no KTX2 encoder on this machine: no `toktx`, `basisu` or `gltfpack`, and downloading one needs your approval.
+   - Files, all in `apps/hub/public/world/v2/web/`, each with its `-lod1.glb` except `relic_gems.glb`:
+     - World pieces: `H1-hall-door.glb`, `I10-vcoin-slot.glb`, `I11-quantum-door.glb`, `I12-hatchery-shell.glb`, `I13-tidebreaker-belt.glb`, `I14-leaderboard-bezel.glb`, `R1-paddock.glb`, `V1-sproutvale.glb`.
+     - Also on WebP: `relic_gems.glb` and the eight `npc_patron_*.glb`.
+   - Once an encoder is approved, re-encode them as a follow-up with `gltfpack -tc`, or `gltf-transform etc1s` / `uastc`.
 2. **The Hall door is hidden by the statue.**
    - The door stands at (0, 3.9, 4.2), inside the Sproto statue's base. It shows only with the statue hidden (the in-game shot hides the statue).
    - The old box frame was in the same place, so this predates the batch. Move the door or the statue.
