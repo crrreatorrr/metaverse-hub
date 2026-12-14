@@ -1,6 +1,7 @@
 import FOLLOWERS from '../../../server/data/follower-pets.json';
 import { createPetMotion, PET_SCALE, type PetCollision } from './core/pet-motion';
 import { createPetFollower, EQUIPPABLE_PET_IDS, type PetFollower } from './v2/pets';
+import type { PetEmote } from './emotes';
 import type { RealmId } from './core/realm-id';
 // Remote plaza avatars for up to 100 players.
 //   near: the NEAR_MAX closest within NEAR_RADIUS get a full skinned rig (pooled),
@@ -72,6 +73,8 @@ export interface Remotes {
   /** Players drawn this frame by tier. */
   readonly counts: { near: number; far: number };
   setPetsHidden(hidden: boolean): void;
+  /** A remote player's pet plays along with their emote, when it is drawn in detail. */
+  petEmote(userId: string, name: PetEmote): void;
   dispose(): void;
 }
 
@@ -254,6 +257,11 @@ export function createRemotes(scene: Scene, world: RemoteWorld, opts: RemotesOpt
   return {
     counts,
     setPetsHidden(hidden) { petsHidden = hidden; },
+    petEmote(userId, name) {
+      const p = world.byUser(userId);
+      const n = p ? nearBySlot.get(p.slot) : undefined;
+      if (n?.detailedPet && !petsHidden) n.pet.emote(name);
+    },
     update(dt, nowMs, camera, localPos) {
       const localZone = zoneOf(localPos.y, opts.realm);
       for (const p of world.players.values()) {

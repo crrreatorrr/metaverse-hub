@@ -8,6 +8,7 @@ import { STAND_Y } from '../physics';
 import { animated, initLoaders, mountGlow } from '../v2/core';
 import type { PetCollision } from './pet-motion';
 import { createPetFollower } from '../v2/pets';
+import type { PetEmote } from '../emotes';
 import { addOrbitGems } from '../m3/orbitGems';
 import { loadGemModels } from '../m3/gemModels';
 import type { OrbitAvatar } from '../m3/types';
@@ -150,6 +151,8 @@ export async function createEngine(opts: EngineOptions, initialLook?: AvatarLook
     setLook: (look: AvatarLook) => actors().avatarRig.setLook(look),
     setPetCollision(collide: PetCollision) { petCollision = collide; },
     setPet: (id: string | null) => actors().pets.setPet(id),
+    /** Your pet plays along with your emote (no-op without a pet or that clip). */
+    petEmote: (name: PetEmote) => actors().pets.emote(name),
     loadAvatar: () => actors().avatarRig.load(),
     setRelics(ids: readonly string[]) { owned = [...ids]; syncGems(); },
     setHiddenRelics(ids: readonly string[]) { hidden = new Set(ids); syncGems(); },

@@ -238,6 +238,18 @@ import { escAction } from '../src/core/escape';
   assert.equal(canEmote(-Infinity, 0), true);
   assert.equal(canEmote(5000, 5999), false);
   assert.equal(canEmote(5000, 6000), true);
+
+  // The pet plays along: each emote names a follower clip from the pet contract, and the keys reach it.
+  const { petEmoteFor } = await import('../src/emotes');
+  assert.deepEqual(EMOTES.map((emote) => petEmoteFor(emote.id)), ['emote_happy', 'emote_dance', 'emote_happy']);
+  assert.equal(petEmoteFor('flex'), null, 'an unknown id from the wire moves no pet');
+  const petClips = JSON.parse(readFileSync(new URL('../src/v2/pets.json', import.meta.url), 'utf8')).contract.clips;
+  for (const emote of EMOTES) assert.ok(petClips[emote.pet], `${emote.pet} is a pet contract clip`);
+  const shell = readFileSync(new URL('../src/core/shell.ts', import.meta.url), 'utf8');
+  const sendEmote = /function sendEmote[\s\S]*?\n {2}\}/.exec(shell)?.[0] ?? '';
+  assert.match(sendEmote, /world\.petEmote\(/, 'keys 1-3 make your own pet emote');
+  const onEmote = /plaza\.onEmote\([\s\S]*?\n {6}\}\);/.exec(shell)?.[0] ?? '';
+  assert.match(onEmote, /remotes\.petEmote\(who\.userId/, "another player's emote moves their pet");
 }
 
 console.log('guide ok');
