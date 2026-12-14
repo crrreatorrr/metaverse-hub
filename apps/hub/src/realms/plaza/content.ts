@@ -1,4 +1,5 @@
 import { createRealmGate } from '../../core/gates';
+import { audio, type Voice } from '../../audio';
 import { SANDBOX_GATE } from './layout';
 import { createArcadePicker } from '../../v2/arcade-picker';
 import { createSprotelTalk } from '../../v2/sprotel-talk';
@@ -248,6 +249,13 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
   let focusLine = '';
   let focusAt = -99;
   let greeterWasNear: PatronId | null = null;
+  /** The cabinet's attract loop, running while the player is in the Bar. */
+  let attract: Voice | null = null;
+  /** The first Relic list is the page load: sockets and the Hall sound only on later changes. */
+  let relicsSeen = false;
+  let hallAnnounced = false;
+  /** The pet the plaza last showed. Undefined until the boot pet (or the first frame without one): no sound for that. */
+  let shownPet: string | null | undefined;
   outsidePatrons = buildOutsidePatrons();
   outdoor.add(outsidePatrons.group);
 
@@ -322,13 +330,22 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     return null;
   }
 
-  function rollBark(id: string, next: () => string): string {
+  function rollBark(id: PatronId, next: () => string): string {
     if (id !== focusId || elapsed - focusAt > 9) {
       focusId = id;
       focusAt = elapsed;
       focusLine = next();
+      const node = (inside ? clubPatrons : outsidePatrons)?.group.getObjectByName(`patron-${id}`);
+      audio.play('sfx_npc_blip', { position: soundAt(node, 1.3) });
     }
     return focusLine;
+  }
+
+  /** World position `lift` local units above `node`, for a positional sound (undefined: plays 2D). */
+  function soundAt(node: Object3D | null | undefined, lift = 0): Vector3 | undefined {
+    if (!node) return undefined;
+    node.updateWorldMatrix(true, false);
+    return node.localToWorld(new Vector3(0, lift, 0));
   }
 
   function placeGreeters(): void {
@@ -376,6 +393,7 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     provider: { boards: boardProvider.boards, load: (id) => innerBoards.load(id) },
     placeholder: devPreview,
     onNewNumberOne(event) {
+      if (inside) audio.stinger('stg_new_record');
       if (!devPreview || !event.gameId) return;
       living.pushFinisher({
         gameId: event.gameId,
@@ -518,6 +536,8 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     room.group.visible = true;
     setClubMood(true);
     warp = at;
+    audio.loadScope('arcade');
+    if (!attract || attract.done) attract = audio.play('mus_arcade_attract', { position: soundAt(room.markers.arcade_spot, 1.5) });
   }
 
   function horiz(obj: Object3D, x: number, y: number, z: number): number {
@@ -528,6 +548,7 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
 
   function update(dt: number, state: FrameState): void {
     elapsed += dt;
+    if (shownPet === undefined) shownPet = null;
     gate?.update(dt, state);
     const player = rig.position;
     for (const slot of slots) {
@@ -581,6 +602,7 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
           doorLatch = true;
           const s = interior.spawn;
           enterInterior(interior, { x: s.x, y: STAND_Y + s.y, z: s.z, yaw: s.yaw });
+          audio.play('sfx_bar_door_open', { position: soundAt(interior.entry, 1.2) });
         }
       } else {
         doorLatch = false;
@@ -606,6 +628,11 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
         setClubMood(false);
         storeOpen = false;
         warp = outsideClubDoor();
+        audio.play('sfx_bar_door_close');
+        attract?.stop(1);
+        attract = null;
+        // After the fade, so the loop's buffer is not in use.
+        window.setTimeout(() => { if (!inside) audio.unloadScope('arcade'); }, 1200);
       } else if (distance >= 1.8) {
         exitLatch = false;
         if (distance < 4) zone = 'exit';
@@ -695,7 +722,10 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     ? createSprotelStore({
         api: ctx.petStore,
         onClose: () => sprotelTalk.resume(STORE_DONE),
-        onBought: (id, ownedPets, present) => ctx.onPetBought?.(id, ownedPets, present),
+        onBought: (id, ownedPets, present) => {
+          audio.play('sfx_pet_buy');
+          ctx.onPetBought?.(id, ownedPets, present);
+        },
         announce: (text) => ctx.notice?.(text),
         icons: `${import.meta.env.BASE_URL}world/ui/`,
       })
@@ -749,6 +779,8 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
         doorLast = result.line;
         doorText = `${DOOR_SPEAKER[id]} · ${result.line}`;
         sagaDoors?.setOpen(id, result.open);
+        const sound = result.kind === 'unlock' ? 'sfx_door_unlock' : result.kind === 'closer' ? 'sfx_door_closer' : 'sfx_door_locked';
+        audio.play(sound, { position: soundAt(sagaDoors?.group.getObjectByName(`saga-anchor-${id}`), 1.1) });
       },
       prompt: () => doorText || 'Press E · Look closer',
     },
@@ -883,6 +915,12 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     setLook: engine.setLook,
     setPet(id) {
       follower = id;
+      if (shownPet !== undefined && shownPet !== id) {
+        // The local follower is the scene's own `hub-pet` (remote pets hang under their players).
+        const pet = scene.children.find((child) => child.name === 'hub-pet');
+        audio.play('sfx_pet_poof', { position: pet?.visible ? soundAt(pet) : rig.position.clone() });
+      }
+      shownPet = id;
       return engine.setPet(id);
     },
     onInventory(inventory) {
@@ -906,13 +944,23 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
         hallOpen = FOUR_LIGHTS_RELIC_IDS.every((id) => owned.has(id));
         hall.setOpen(hallOpen);
       }
+      if (hallOpen && !hallAnnounced) {
+        hallAnnounced = true;
+        if (relicsSeen) {
+          audio.play('sfx_hall_rumble', { position: soundAt(hall.door) });
+          audio.stinger('stg_hall_open');
+        }
+      }
       sockets.forEach((socket, index) => {
         const relic = SOCKETS[index];
         if (!relic) return;
+        const was = socket.on;
         socket.on = owned.has(relic.id);
+        if (relicsSeen && socket.on && !was) audio.play('sfx_relic_socket', { position: soundAt(socket.mesh) });
         const material = socket.mesh.material as MeshStandardMaterial;
         material.color.set(relic.color).multiplyScalar(socket.on ? 0.9 : 0.27);
       });
+      relicsSeen = true;
     },
     setHiddenRelics: engine.setHiddenRelics,
     setLeaderboardProvider(provider) {

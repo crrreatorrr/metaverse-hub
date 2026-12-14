@@ -17,6 +17,7 @@ import '@fontsource/vt323/latin-400.css';
 import './login.css';
 import { PAD, PAD_TUNING, createPadReader, loadMoveStick } from './core/gamepad';
 import { createPadFocus } from './core/pad-focus';
+import { audio } from './audio';
 
 /**
  * Sign-up / log-in gate. It is plain DOM and does not import Three.js, so it paints
@@ -214,6 +215,8 @@ function createGate(): Gate {
   function leave(): void {
     if (!open) return;
     open = false;
+    // Silent for a remembered account that entered before any click or key (audio still locked).
+    audio.play('ui_login_enter');
     root.dataset.view = 'leaving';
     document.body.classList.remove('gated');
     window.setTimeout(() => {
@@ -247,9 +250,11 @@ function createGate(): Gate {
     if (busy || entered) return;
     const invalid = validate();
     if (invalid) {
+      audio.play('ui_error');
       inputs[invalid].focus();
       return;
     }
+    audio.play('ui_confirm');
     setBusy(true);
     try {
       const account = mode === 'signup'
@@ -259,6 +264,7 @@ function createGate(): Gate {
       enter(account, mode === 'signup' ? `Welcome, ${account.username}` : `Welcome back, ${account.username}`);
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : 'Something went wrong. Try again.';
+      audio.play('ui_error');
       if (failure instanceof AuthError && failure.field !== 'form') {
         setFieldError(failure.field, message);
         inputs[failure.field].focus();
@@ -272,7 +278,10 @@ function createGate(): Gate {
 
   for (const tab of tabs) {
     tab.addEventListener('click', () => {
-      if (!busy) setMode(tab.dataset.mode === 'login' ? 'login' : 'signup');
+      if (busy) return;
+      const next = tab.dataset.mode === 'login' ? 'login' : 'signup';
+      if (next !== mode) audio.play('ui_tab');
+      setMode(next);
     });
     tab.addEventListener('keydown', (event) => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -280,6 +289,7 @@ function createGate(): Gate {
       const other = tabs.find((candidate) => candidate !== tab);
       if (!other || busy) return;
       other.focus();
+      audio.play('ui_tab');
       setMode(other.dataset.mode === 'login' ? 'login' : 'signup');
     });
   }
@@ -297,6 +307,7 @@ function createGate(): Gate {
     inputs.password.type = showing ? 'password' : 'text';
     reveal.textContent = showing ? 'Show' : 'Hide';
     reveal.setAttribute('aria-pressed', String(!showing));
+    audio.play('ui_toggle');
     inputs.password.focus();
   });
   form.addEventListener('submit', (event) => {
@@ -309,6 +320,7 @@ function createGate(): Gate {
     event.preventDefault();
   });
   guestButton.addEventListener('click', () => {
+    if (!busy && !entered) audio.play('ui_confirm');
     if (!busy) enter(chooseGuest(), 'Entering as a guest');
   });
   reload.addEventListener('click', () => {

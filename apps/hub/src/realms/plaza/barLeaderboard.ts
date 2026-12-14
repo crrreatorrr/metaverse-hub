@@ -1,4 +1,5 @@
-import { DoubleSide, Group, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, BoxGeometry } from 'three';
+import { DoubleSide, Group, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, BoxGeometry, Vector3 } from 'three';
+import { audio } from '../../audio';
 import { fitText, paintedCanvas } from '../../m3/canvas';
 import {
   BAR_BOARD_IDS,
@@ -210,7 +211,10 @@ export function addBarLeaderboardScreen(scene: Object3D, opts: BarLeaderboardOpt
     if (now - shownAt < cycleSeconds) return;
     shownAt = now;
     pollOptional(now);
-    index = nextBarPage(boards, index, hasRows, optional);
+    const next = nextBarPage(boards, index, hasRows, optional);
+    // The page flip clacks at the screen, only while the screen is shown (the player is in the Bar).
+    if (next !== index && group.visible) audio.play('sfx_board_flip', { position: group.getWorldPosition(new Vector3()) });
+    index = next;
     refresh(index, now);
   }
 

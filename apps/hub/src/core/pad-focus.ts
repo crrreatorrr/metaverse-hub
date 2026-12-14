@@ -4,6 +4,7 @@
  * take left / right. `pickInDirection` is pure so the tests can check the geometry.
  */
 import type { NavDir } from './gamepad';
+import { audio } from '../audio';
 
 export interface Box { left: number; top: number; width: number; height: number }
 
@@ -113,10 +114,12 @@ export function createPadFocus(): PadFocus {
       if (!list.length) return;
       const from = current(root, list);
       if (from < 0) {
+        audio.play('ui_move');
         ring(list[0]);
         return;
       }
       const node = list[from];
+      // A nudged slider sounds from its own change listener (the menu's Sound block).
       if (node instanceof HTMLInputElement && nudgeRange(node, dir)) {
         ring(node);
         return;
@@ -135,6 +138,7 @@ export function createPadFocus(): PadFocus {
       // Nothing that way geometrically: step through the tab order so long lists still scroll.
       if (next < 0 && (dir === 'down' || dir === 'right')) next = from + 1 < list.length ? from + 1 : -1;
       if (next < 0 && (dir === 'up' || dir === 'left')) next = from - 1;
+      if (next >= 0 && next !== from) audio.play('ui_move');
       if (next >= 0) ring(list[next]);
       else ring(node);
     },

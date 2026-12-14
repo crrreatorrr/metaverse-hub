@@ -1,4 +1,5 @@
 import { pickerKey, type PickerState } from './arcade-picker';
+import { audio } from '../audio';
 
 /**
  * Sprotel's shelf: the item selector behind "What are you selling?" in the Bar. Same card as his
@@ -344,14 +345,21 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
       return;
     }
     const disarmed = armed >= 0 && step.armed < 0 && step.action === 'none';
+    if (step.action === 'none' && step.state.index !== state.index) audio.play('ui_move');
     state = step.state;
     armed = step.armed;
     const item = step.index === undefined ? undefined : store.items[step.index];
     if (item && step.action === 'say') {
       const status = itemStatus(item, store);
+      audio.play(status === 'owned' ? 'ui_click' : 'ui_locked');
       say(status === 'owned' ? ownedLine(item) : status === 'short' ? shortLine(item, store) : STORE_CLOSED);
-    } else if (item && step.action === 'arm') say(confirmLine(item, pad, pointer));
-    else if (item && step.action === 'buy') void buy(item);
+    } else if (item && step.action === 'arm') {
+      audio.play('ui_click');
+      say(confirmLine(item, pad, pointer));
+    } else if (item && step.action === 'buy') {
+      audio.play('ui_confirm');
+      void buy(item);
+    }
     // Moving the highlight takes back the first press: the line stops asking for the second.
     else if (disarmed) say(browseLine(store));
     paint();
@@ -424,7 +432,11 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
    * shelf may have closed, or closed and reopened, since.
    */
   function land(item: StoreItem, at: number, result: BuyResult): void {
-    if (result.ok) settled.add(item.id);
+    if (result.ok) {
+      settled.add(item.id);
+      // The plaza's onBought layers sfx_pet_buy on this.
+      audio.play('ui_purchase');
+    }
     if (at !== visit) {
       // The shelf closed while the request was out. The purchase still counts, but the pet is not
       // put out to follow over whatever the player chose since.
@@ -458,6 +470,7 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
       options.onBought?.(item.id, result.owned, true);
       return;
     }
+    audio.play('ui_error');
     say(result.text);
     paint();
     // A refusal usually means the shelf or the wallet changed: show what the server has now.
@@ -501,6 +514,7 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
   function hide(): void {
     if (!state.open) return;
     visit += 1;
+    audio.play('ui_close');
     state = { open: false, index: 0 };
     armed = -1;
     root.hidden = true;
@@ -521,6 +535,7 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
       armed = -1;
       say(STORE_LOADING);
       paint();
+      audio.play('ui_open');
       root.hidden = false;
       void load();
     },

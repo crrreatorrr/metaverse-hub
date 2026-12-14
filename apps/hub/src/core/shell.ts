@@ -57,6 +57,8 @@ import { parseReturnGame } from '../travel';
 import { canEmote, emoteForKey, emoteLine, type EmoteId } from '../emotes';
 import { LAUNCH_TIMEOUT_MS, LaunchTimeoutError, OFFLINE_STATUS_TEXT, SERVER_SILENT_TEXT, SESSION_RETRY_MS, launchErrorText, restoreErrorText, withTimeout } from './launch-errors';
 import type { RealmDefinition, RealmContent } from './realm';
+import { audio } from '../audio';
+import { RemoteStepPool, createHubAudio, nextThemeVariant, type AudioFrame, type Emitter } from '../audio/hooks';
 
 /** loadout.set_hub reply (server/modules/src/pets.ts `ack`). */
 interface HubPetAck {
@@ -343,6 +345,35 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   try { otherPetsHidden = localStorage.getItem('hub:hide-other-pets') === '1'; } catch { /* Optional preference. */ }
   remotes.setPetsHidden(otherPetsHidden);
   const overheads = createOverheads(hudRoot instanceof HTMLElement ? hudRoot : document.body);
+
+  // Sound (src/audio, docs/audio/SOUND_ARCHITECTURE.md). The context waits for the first key or
+  // click; the manifest loads after the first frame. Audio never throws into the loop.
+  audio.init();
+  const hubAudio = createHubAudio(audio, audioSetup());
+  // Reused every frame by feedAudio(): the audio frame path allocates nothing.
+  const remoteSteps = new RemoteStepPool();
+  const listenerPos = new Vector3();
+  const listenerFwd = new Vector3();
+  const listenerUp = new Vector3();
+  const audioDwell = { id: '', elapsed: 0, held: false };
+  const audioFrame: AudioFrame = {
+    dt: 0,
+    listener: listenerPos,
+    forward: listenerFwd,
+    up: listenerUp,
+    player: player.position,
+    grounded: true,
+    vy: 0,
+    speed: 0,
+    traveling: false,
+    dwell: null,
+    present: 0,
+    remotes: remoteSteps.steps,
+    remoteCount: 0,
+  };
+  const PAD_BUTTONS = Object.values(PAD);
+  let listenerCharacter = '';
+  let listenerHeadY = 0;
 
   // Onboarding and discovery (plan D1, D2, D4, D5): first-visit card, gate markers, return card, 18+ confirm.
   const guide = createHudGuide(hudRoot instanceof HTMLElement ? hudRoot : document.body, () => {
@@ -654,6 +685,10 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       chat.show();
       return;
     }
+    if (event.code === 'KeyM' && !event.repeat) {
+      chat.system(hubAudio.toggleMute() ? 'Sound off. Press M to turn it back on.' : 'Sound on.');
+      return;
+    }
     const emote = event.repeat ? null : emoteForKey(event.code);
     if (emote && !traveling) {
       sendEmote(emote);
@@ -715,7 +750,9 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     preview = cameraPreview.step(dt, menu.open);
     if (!menu.open) orbitCamera(dt);
     const pads = navigator.getGamepads?.() ?? [];
-    const padMove = readPad(pad.poll(pads, timestamp), dt, pads);
+    const padFrame = pad.poll(pads, timestamp);
+    if (hubAudio.locked && anyPadPress(padFrame)) hubAudio.padPressed();
+    const padMove = readPad(padFrame, dt, pads);
     if (controlsBlocked()) cameraPitch.reset();
     else pitch += cameraPitch.step(dt, MOVEMENT.pitchMin - pitch, MOVEMENT.pitchMax - pitch);
     const input = readInput(padMove);
@@ -724,6 +761,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     const rescue = fallGuard.step(player.position, player.grounded);
     if (rescue) {
       player.spawn(rescue.x, rescue.y, rescue.z, player.facingYaw);
+      hubAudio.fallRescue();
       planarSpeed.reset(rescue.x, rescue.z);
       cameraTarget.reset();
       cameraArm.reset();
@@ -764,6 +802,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     );
     const warp = content.consumeWarp?.();
     if (warp) {
+      audio.play('sfx_warp', { gainDb: -6 });
       dwell = initialDwell();
       yaw = warp.yaw;
       cameraFollow.reset();
@@ -786,11 +825,13 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     fadeLabels();
     updateHint();
     considerPortal(dt);
+    feedAudio(dt, speed ?? 0);
     world.render();
     if (firstFrame) {
       firstFrame = false;
       DefaultLoadingManager.onProgress = () => undefined;
       gate.ready();
+      hubAudio.firstFrame();
     }
     if (!plazaShown && !gate.isOpen()) {
       plazaShown = true;
@@ -812,6 +853,88 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     }
   });
 
+  /** Where the sound comes from: portals, named scene objects, the Bar speakers. */
+  function audioSetup() {
+    const at = (name: string): Vector3 | null => {
+      const object = world.scene.getObjectByName(name);
+      return object ? object.getWorldPosition(new Vector3()) : null;
+    };
+    const emitters: Emitter[] = [];
+    const add = (id: string, name: string, radius: number) => {
+      const position = at(name);
+      if (position) emitters.push({ id, position, radius, bar: position.y < -150 });
+    };
+    add('amb_waterfall', 'waterfall', 65);
+    add('amb_flag', 'flag', 30);
+    add('amb_coin_shimmer', 'gold-coins', 40);
+    add('amb_billboard_buzz', 'bar-billboard', 35);
+    add('amb_holo_hum', 'sproto-statue', 55);
+    add('amb_zone_castle', 'castle', 95);
+    add('amb_zone_white_house', 'white-house', 95);
+    add('amb_zone_green_hill', 'green-hill', 95);
+    add('amb_zone_kennel', 'kennel', 95);
+    add('amb_neon_buzz', 'club-neon-sign', 14);
+    return {
+      portals: PORTALS.map((p) => {
+        const xz = portalPosition(p.angle, p.distance);
+        return { id: p.id, position: { x: xz.x, y: 2, z: xz.z } };
+      }),
+      emitters,
+      clubDoor: at('club-door'),
+      // The two speaker stacks in the club interior (SCALED_CLUB_COLLIDERS + INTERIOR_ORIGIN).
+      barSpeakers: [{ x: -13.4, y: -294.5, z: 18.0 }, { x: -16.9, y: -294.4, z: 18.0 }],
+      arrival: parseReturnGame(window.location.hash) !== null,
+      themeVariant: nextThemeVariant(sessionStorageOrNull()),
+      notice: (line: string) => chat.system(line),
+    };
+  }
+
+  /** A pad button went down this frame (gamepad-only players unlock sound with it). */
+  function anyPadPress(frame: PadFrame): boolean {
+    for (let i = 0; i < PAD_BUTTONS.length; i += 1) if (frame.pressed(PAD_BUTTONS[i]!)) return true;
+    return false;
+  }
+
+  function sessionStorageOrNull(): Storage | null {
+    try {
+      return sessionStorage;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Once per frame, after the portal check: the listener sits between the head and the camera and
+   * faces where the camera looks. Fills the same frame object every time.
+   */
+  function feedAudio(dt: number, speed: number): void {
+    if (look.character !== listenerCharacter) {
+      listenerCharacter = look.character;
+      listenerHeadY = bodyHeight() * 0.92 - STAND_Y;
+    }
+    const camera = world.camera;
+    listenerPos.set(player.position.x, player.position.y + listenerHeadY, player.position.z).lerp(camera.position, 0.35);
+    camera.getWorldDirection(listenerFwd);
+    // getWorldDirection refreshed matrixWorld: its second column is the camera's up in world space.
+    listenerUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+    remoteSteps.clear();
+    remotes.forEachNear(remoteSteps.add);
+    audioDwell.id = dwell.id ?? '';
+    audioDwell.elapsed = dwell.elapsed;
+    audioDwell.held = dwell.held;
+    const frame = audioFrame;
+    frame.dt = dt;
+    frame.player = player.position;
+    frame.grounded = player.grounded;
+    frame.vy = player.velocity.y;
+    frame.speed = speed;
+    frame.traveling = traveling;
+    frame.dwell = dwell.id ? audioDwell : null;
+    frame.present = remoteWorld.presentCount();
+    frame.remoteCount = remoteSteps.count;
+    hubAudio.frame(frame);
+  }
+
   /** Keys 1 / 2 / 3: show the emote over your own head at once and send it to the shard. */
   let lastEmoteAt = -Infinity;
   function sendEmote(id: EmoteId): void {
@@ -819,6 +942,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     const line = emoteLine(id);
     if (!line || !canEmote(lastEmoteAt, now)) return;
     lastEmoteAt = now;
+    hubAudio.emote(id);
     chat.floatOwn(line);
     plaza?.emote(id);
   }
@@ -1123,12 +1247,16 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     }
   }
 
+  let promptShown: object | null = null;
   function updateHint(): void {
     const look = usingPad || document.pointerLockElement === canvas ? '' : 'Click to look  ·  ';
     const enabled = content.portalsEnabled?.() ?? true;
     const near = enabled ? nearestPortal(player.position.x, player.position.z) : null;
     const inside = enabled ? portalContaining(PORTALS, player.position.x, player.position.z) : null;
     const interaction = content.interactions?.find(item => item.active());
+    // A new "Press E" prompt gets a soft tick (once per prompt, not per frame).
+    if (interaction && interaction !== promptShown) audio.play('ui_prompt');
+    promptShown = interaction ?? null;
     // An entrance error clears when you step out; an arcade error stays long enough to read.
     if (!inside && performance.now() - portalErrorAt > PORTAL_ERROR_MS) portalError = '';
     const closed = near && !pageFor(near.id) ? near : null;
@@ -1231,6 +1359,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
 
   async function travel(portal: { id: GameId; label: string; color: string }, page: string, matureConfirmed = false): Promise<void> {
     traveling = true;
+    hubAudio.travelStart();
     if (chat.open) chat.hide();
     releasePointer();
     wipe.style.background = portal.color;
@@ -1268,6 +1397,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       window.location.assign(portalUrl(page, entered.ticket));
     } catch (error) {
       traveling = false;
+      hubAudio.travelFailed();
       wipe.classList.remove('on');
       portalError = launchErrorText(error, portal.label);
       portalErrorAt = performance.now();
@@ -1342,7 +1472,11 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   function formatVerse(value: number): string { return value.toLocaleString('en-US'); }
 
   let shownVerse = 0;
+  let verseShown = false;
   function showVerse(balance: number): void {
+    // A rise after the first balance (a trip or a job paid out) gets the coin sound.
+    if (verseShown && balance > shownVerse) audio.play('sfx_verse_gain');
+    verseShown = true;
     shownVerse = balance;
     menu.setVerse(balance);
     const node = document.querySelector('#verse');
@@ -1435,6 +1569,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     }
     if (!from || !before || before.game !== from) return;
     const summary = tripSummary(before, { relics: profile.relics, verse: profile.verse ?? 0 }, relicOfGame);
+    if (summary.newRelics.length) hubAudio.relicsGained();
+    else if (summary.verseGained > 0) hubAudio.verseGained();
     const info = gameInfo(from);
     const relicName = (id: string) => RELICS.find((relic) => relic.id === id)?.name ?? 'a Relic';
     const show = (tickets: number | null) =>
@@ -1600,6 +1736,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
 
   function showPlazaStatus(state: PlazaStatus, detail: string): void {
     const changed = state !== plazaState;
+    if (changed && state === 'online') hubAudio.connection('online');
+    else if (changed && plazaState === 'online' && (state === 'elsewhere' || state === 'offline')) hubAudio.connection('lost');
     plazaState = state;
     plazaDetail = detail;
     const status = document.querySelector<HTMLElement>('#link-status');
@@ -1677,7 +1815,11 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         const line = emoteLine(event.e);
         const who = remoteWorld.players.get(event.s);
         // An ignored player's emotes stay hidden like their chat lines.
-        if (line && who && !chat.isIgnored(who.userId)) overheads.show(who.userId, line);
+        if (line && who && !chat.isIgnored(who.userId)) {
+          overheads.show(who.userId, line);
+          const at = remotes.positionOf(who.userId, new Vector3());
+          if (at) hubAudio.emote(event.e, at);
+        }
       });
       showPlazaStatus('online', '');
       const syncRoster = () => {
@@ -1686,7 +1828,10 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         // carries the list from before it), so it only ever adds Relics here. Taking its list
         // as it was un-lit the socket and the HUD pip for a Relic the trip had just earned.
         const fresh = (remoteWorld.selfRelics ?? []).filter((id) => !shownRelics.includes(id));
-        if (fresh.length) showRelics([...shownRelics, ...fresh]);
+        if (fresh.length) {
+          showRelics([...shownRelics, ...fresh]);
+          hubAudio.relicsGained();
+        }
         showPlazaStatus(plazaState, plazaDetail);
       };
       offRoster?.();

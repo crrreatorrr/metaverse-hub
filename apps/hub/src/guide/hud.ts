@@ -2,6 +2,7 @@ import { EXPLAINER, ONBOARDING_STEPS, type OnboardingView } from './onboarding';
 import { guideLede } from '../game-list';
 import { createCardTimer } from './trip-timer';
 import { markerOpacity, markerText, placeMarker, spreadMarkers, type MarkerMargins, type Waypoint } from './markers';
+import { audio } from '../audio';
 
 /**
  * HUD pieces for onboarding and discovery (plan items D1, D2, D4, D5): the first-visit card with
@@ -88,6 +89,7 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
   let helpOpen = false;
   let onboardingShown = false;
   const toggleHelp = (open = !helpOpen): void => {
+    if (open !== helpOpen) audio.play(open ? 'ui_open' : 'ui_close');
     helpOpen = open;
     help.hidden = !open;
     // Both cards use the same corner: the explainer covers the first-visit card while it is open.
@@ -110,6 +112,7 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
     trip.hidden = true;
   }, { set: (run, ms) => window.setTimeout(run, ms), clear: (handle) => window.clearTimeout(handle as number) });
   const hideTrip = (): void => {
+    if (!trip.hidden) audio.play('ui_close');
     trip.hidden = true;
     tripTimer.cancel();
   };
@@ -135,6 +138,7 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
   const answer = (yes: boolean): void => {
     const done = settle;
     settle = null;
+    if (done) audio.play(yes ? 'ui_confirm' : 'ui_cancel');
     confirmRoot.hidden = true;
     done?.(yes);
   };
@@ -155,6 +159,7 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
 
   return {
     paintOnboarding(view) {
+      if (view.show !== onboardingShown) audio.play(view.show ? 'ui_notify' : 'ui_close');
       onboardingShown = view.show;
       card.hidden = !view.show || helpOpen;
       if (!view.show) return;
@@ -171,6 +176,7 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
       tripTitle.textContent = title;
       trip.style.setProperty('--accent', accent);
       tripList.replaceChildren(...lines.map((line) => el('li', '', line)));
+      audio.play('ui_notify');
       trip.hidden = false;
       tripTimer.show();
     },
@@ -199,6 +205,7 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
       confirmDetail.textContent = detail;
       confirmYes.textContent = yes;
       confirmNo.textContent = no;
+      audio.play('ui_open');
       confirmRoot.hidden = false;
       confirmYes.focus({ preventScroll: true });
       return new Promise<boolean>((resolve) => {
