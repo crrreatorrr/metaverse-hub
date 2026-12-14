@@ -7,10 +7,12 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   PlaneGeometry,
+  type Object3D,
   SRGBColorSpace,
   TorusGeometry,
 } from 'three';
-import { animated, glow } from '../../v2/core';
+import { WORLD_ROOT, animated, glow, loadGLTF } from '../../v2/core';
+import { fitToBox } from '../../v2/fit';
 import { CLUB_MARKERS } from './club-interior-colliders';
 import { SIGN_FONT } from '../../v2/signs';
 import { BELT_PLINTH } from './arcade-layout';
@@ -120,14 +122,51 @@ export function buildArcade(): ArcadeBuild {
   group.add(trophy);
 
   let owned = false;
+  /** Textured belt art once I13-tidebreaker-belt.glb loads: dimmed until owned, then lit cyan. */
+  const art: MeshStandardMaterial[] = [];
   const apply = (): void => {
     gold.color.set(owned ? '#e3ad3c' : '#4a4652');
     gold.emissiveIntensity = owned ? 0.9 : 0;
     strap.color.set(owned ? '#1f5f6b' : '#2b2b33');
     strap.emissiveIntensity = owned ? 0.35 : 0;
+    for (const material of art) {
+      material.color.set(owned ? '#ffffff' : '#8f8a96');
+      material.emissiveIntensity = owned ? 0.35 : 0;
+    }
     trophy.visible = true;
   };
   apply();
+  void loadGLTF(`${WORLD_ROOT}v2/web/I13-tidebreaker-belt.glb`).then((gltf) => {
+    const beltArt = gltf.scene.getObjectByName('I13-tidebreaker-belt_belt');
+    const plinthArt = gltf.scene.getObjectByName('I13-tidebreaker-belt_plinth');
+    if (!beltArt || !plinthArt) return;
+    const take = (node: Object3D): Object3D => {
+      const copy = node.clone();
+      copy.position.set(0, 0, 0);
+      copy.traverse((obj) => {
+        const mesh = obj as Mesh;
+        if (!mesh.isMesh) return;
+        const material = (mesh.material as MeshStandardMaterial).clone();
+        material.emissive.set('#66d7e8');
+        material.emissiveMap = material.map;
+        mesh.material = material;
+        art.push(material);
+      });
+      return copy;
+    };
+    const stand = fitToBox(take(plinthArt), { sx: BELT_PLINTH.size, sy: BELT_PLINTH.height, sz: BELT_PLINTH.size });
+    stand.name = 'belt_plinth_art';
+    stand.position.set(BELT_PLINTH.x, 0, BELT_PLINTH.z);
+    stand.rotation.y = Math.PI;
+    const belt = fitToBox(take(beltArt), { sx: 0.5 });
+    belt.name = 'tidebreaker_belt_art';
+    belt.position.y = -0.14;
+    pedestal.visible = false;
+    for (const child of [...trophy.children]) child.visible = false;
+    trophy.add(belt);
+    group.add(stand);
+    apply();
+  }).catch((error: unknown) => console.warn('[arcade] belt art did not load; primitive stays', error));
   animated.push((time) => {
     if (owned) trophy.rotation.y = Math.PI + Math.sin(time * 0.8) * 0.35;
   });

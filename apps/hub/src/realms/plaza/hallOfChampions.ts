@@ -107,10 +107,12 @@ export function addHallOfChampions(scene: Object3D, opts: HallOfChampionsOptions
   const frameMat = new MeshBasicMaterial({ color: '#71635c', toneMapped: false });
   for (const x of [-1.39, 1.39]) {
     const post = new Mesh(postGeo, frameMat);
+    post.name = 'm3-hall-frame';
     post.position.set(x, 1.5, 0);
     door.add(post);
   }
   const lintel = new Mesh(lintelGeo, frameMat);
+  lintel.name = 'm3-hall-frame';
   lintel.position.y = 3.03;
   door.add(lintel);
 

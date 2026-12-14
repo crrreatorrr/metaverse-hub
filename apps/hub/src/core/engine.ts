@@ -9,6 +9,7 @@ import { animated, initLoaders, mountGlow } from '../v2/core';
 import type { PetCollision } from './pet-motion';
 import { createPetFollower } from '../v2/pets';
 import { addOrbitGems } from '../m3/orbitGems';
+import { loadGemModels } from '../m3/gemModels';
 import type { OrbitAvatar } from '../m3/types';
 
 export interface EngineOptions {
@@ -128,6 +129,7 @@ export async function createEngine(opts: EngineOptions, initialLook?: AvatarLook
 
 
   const gems = addOrbitGems(scene, { maxAvatars: 32 });
+  loadGemModels(gems).catch((error: unknown) => console.warn('[m3] relic gem models did not load; octahedrons stay', error));
   let owned: string[] = [];
   let hidden = new Set<string>();
   let remoteOrbit: readonly OrbitAvatar[] = [];

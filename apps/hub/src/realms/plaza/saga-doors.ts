@@ -118,13 +118,20 @@ export function nearSagaSpot(id: SagaDoorId, x: number, z: number): boolean {
 export interface SagaDoorBuild {
   group: Group;
   setOpen(id: SagaDoorId, open: boolean): void;
+  /** The primitive stand-in for a door, for art to replace (art.ts hides it and fits the model to it). */
+  primitive(id: SagaDoorId): Mesh | null;
+  /** Have setOpen drive this material's emissive intensity too: `closed` while locked, `open` once open. */
+  addGlow(id: SagaDoorId, material: MeshStandardMaterial, closed: number, open: number): void;
 }
 
-/** Primitive stand-ins. Art can replace the meshes; the anchors stay on these spots. */
+/** Primitive stand-ins, replaced by GLB art in art.ts. The anchors stay on these spots. */
 export function buildSagaDoors(): SagaDoorBuild {
   const group = new Group();
   group.name = 'saga-doors';
   const materials = new Map<SagaDoorId, MeshStandardMaterial>();
+  const meshes = new Map<SagaDoorId, Mesh>();
+  const glows: { id: SagaDoorId; material: MeshStandardMaterial; closed: number; open: number }[] = [];
+  const opened = new Set<SagaDoorId>();
 
   const slotMat = new MeshStandardMaterial({ color: '#1a1024', emissive: '#3a2458', emissiveIntensity: 0.25, metalness: 0.4, roughness: 0.45 });
   const slot = new Mesh(new BoxGeometry(0.28, 0.42, 0.08), slotMat);
@@ -133,6 +140,7 @@ export function buildSagaDoors(): SagaDoorBuild {
   slot.position.set(coin.x, 1.15, coin.z + 0.35);
   group.add(slot);
   materials.set('hub_arcade_vcoin_game', slotMat);
+  meshes.set('hub_arcade_vcoin_game', slot);
 
   const doorMat = new MeshStandardMaterial({ color: '#241820', emissive: '#6a2040', emissiveIntensity: 0.35, metalness: 0.2, roughness: 0.6 });
   const frame = new Mesh(new BoxGeometry(1.15, 2.15, 0.12), doorMat);
@@ -141,6 +149,7 @@ export function buildSagaDoors(): SagaDoorBuild {
   frame.position.set(heart.x, 1.08, heart.z + 0.45);
   group.add(frame);
   materials.set('hub_quantum_door', doorMat);
+  meshes.set('hub_quantum_door', frame);
 
   const shellMat = new MeshStandardMaterial({ color: '#d8c4a0', emissive: '#c47a3a', emissiveIntensity: 0.2, roughness: 0.72 });
   const shell = new Mesh(new SphereGeometry(0.72, 18, 14), shellMat);
@@ -150,6 +159,7 @@ export function buildSagaDoors(): SagaDoorBuild {
   shell.position.set(nest.x, 0.85, nest.z);
   group.add(shell);
   materials.set('hub_hatchery', shellMat);
+  meshes.set('hub_hatchery', shell);
 
   // Anchors sit on the stand points so a later art pass can reparent the prompt.
   for (const id of Object.keys(SAGA_SPOTS) as SagaDoorId[]) {
@@ -163,9 +173,18 @@ export function buildSagaDoors(): SagaDoorBuild {
   return {
     group,
     setOpen(id, open) {
+      if (open) opened.add(id);
+      else opened.delete(id);
       const material = materials.get(id);
-      if (!material) return;
-      material.emissiveIntensity = open ? 1.4 : id === 'hub_hatchery' ? 0.2 : 0.3;
+      if (material) material.emissiveIntensity = open ? 1.4 : id === 'hub_hatchery' ? 0.2 : 0.3;
+      for (const glow of glows) {
+        if (glow.id === id) glow.material.emissiveIntensity = open ? glow.open : glow.closed;
+      }
+    },
+    primitive: (id) => meshes.get(id) ?? null,
+    addGlow(id, material, closed, open) {
+      glows.push({ id, material, closed, open });
+      material.emissiveIntensity = opened.has(id) ? open : closed;
     },
   };
 }
