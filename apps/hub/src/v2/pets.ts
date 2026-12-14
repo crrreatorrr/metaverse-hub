@@ -3,7 +3,7 @@ import {
   type AnimationAction, type AnimationClip, type Material, type Object3D,
 } from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { createPetIdle } from '../core/pet-idle';
+import { createPetIdle, idleMoves } from '../core/pet-idle';
 import { petGestures } from './pet-gestures';
 import { bindCondorTrails } from './condor';
 import { WORLD_ROOT, loadGLTF } from './core';
@@ -42,9 +42,7 @@ export const EQUIPPABLE_PET_IDS: readonly string[] = FOLLOWERS.map(pet => pet.id
 const PET_DIR = `${WORLD_ROOT}v2/pets/`;
 const LOD1_DISTANCE: number = PETS_DATA.contract.lod.switch_m;
 const STOP_TO_IDLE = 0.18;
-const IDLE_TRICKS = ['idle_trick', 'idle_trick_2', 'emote_happy', 'emote_dance', 'sit_enter'];
 const FADE = 0.2;
-const ONCE = new Set(['spawn_poof', 'sit', ...IDLE_TRICKS]);
 /**
  * Follow clips scale with the pet's real speed and displayed stride length, so legs slow down as the
  * follower settles instead of paddling at full rate. Run starts above
@@ -71,6 +69,7 @@ export function isPetAssetId(id: string): id is PetAssetId {
 interface Level {
   root: Object3D;
   mixer: AnimationMixer;
+  moves: string[];
   gestures: Map<string, AnimationAction>;
   actions: Map<string, AnimationAction>;
   mats: { mat: MeshStandardMaterial; pulse: Pulse }[];
@@ -98,9 +97,11 @@ function makeLevel(scene: Object3D, clips: readonly AnimationClip[], id: string,
   });
   const mixer = new AnimationMixer(root);
   const actions = new Map<string, AnimationAction>();
-  for (const clip of clips) {
+  const idle = FOLLOWERS.find(pet => pet.id === id)?.idleAnimation ?? 'idle';
+  const moves = idleMoves(clips, idle);
+  for (const clip of new Set([...clips, ...moves])) {
     const action = mixer.clipAction(clip);
-    if (ONCE.has(clip.name)) {
+    if (clip.name !== idle && clip.name !== 'follow_walk' && clip.name !== 'follow_run' && !clip.name.endsWith('_parts')) {
       action.setLoop(LoopOnce, 1);
       action.clampWhenFinished = true;
     } else action.setLoop(LoopRepeat, Infinity);
@@ -110,10 +111,15 @@ function makeLevel(scene: Object3D, clips: readonly AnimationClip[], id: string,
   const updateTrails = id === CONDOR_PET_ID ? bindCondorTrails(root) : undefined;
   const gestures = new Map<string, AnimationAction>();
   const rig = isPetAssetId(id) ? PETS_DATA.pets[id].rig : 'orb';
-  for (const clip of petGestures(root, rig)) {
+  // Express overlay rotations relative to the actual idle pose, not the exported T-pose.
+  const rest = actions.get(idle);
+  rest?.play();
+  mixer.update(0);
+  for (const clip of petGestures(root, rig, id)) {
     gestures.set(clip.name, mixer.clipAction(clip).setLoop(LoopOnce, 1));
   }
-  return { root, mixer, gestures, actions, mats, updateTrails, beam: root.getObjectByName('Laser_Beam') };
+  rest?.stop();
+  return { root, mixer, moves: moves.map(c => c.name), gestures, actions, mats, updateTrails, beam: root.getObjectByName('Laser_Beam') };
 }
 
 export interface PetFollower {
@@ -239,7 +245,10 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
   }
 
   function clearance(clip: string) {
-    return active ? CLEARANCE_BOXES[active]?.[clip] : undefined;
+    if (!active) return;
+    const boxes = CLEARANCE_BOXES[active];
+    if (clip.startsWith('show_')) return boxes?.[clip.slice(5)] ?? boxes?.base;
+    return boxes?.[clip];
   }
 
   function fits(clip: string): boolean {
@@ -258,17 +267,18 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
 
   function updateIdle(dt: number, moving: boolean, placed: boolean): void {
     if (moving || placed) {
-      idle.reset();
+      idle.interrupt();
       stillFor = 0;
       stopGesture();
-      if (placed && !manualEmote && ONCE.has(current) && current !== 'spawn_poof') play(idleAnimation);
+      if (placed && !manualEmote && levels[0].actions.get(current)?.loop === LoopOnce && current !== 'spawn_poof') play(idleAnimation);
     }
     if (moving) return;
     stillFor += dt;
     if (stillFor > STOP_TO_IDLE && (current === 'follow_walk' || current === 'follow_run')) play(idleAnimation);
     if (gesture && !fits(gesture)) stopGesture();
-    const name = idle.advance(dt, tricks, fits);
-    if (!name || current !== idleAnimation || gesture) return;
+    const ready = current === idleAnimation && !gesture;
+    const name = idle.advance(dt, ready ? tricks : undefined, fits);
+    if (!name) return;
     if (levels[0].gestures.has(name)) {
       gesture = name;
       for (const level of levels) level.gestures.get(name)!.reset().play();
@@ -322,8 +332,7 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       idleAnimation = definition?.idleAnimation ?? 'idle';
       levels = [makeLevel(near.scene, near.animations, id, pulses)];
       if (far) levels.push(makeLevel(far.scene, far.animations, id, pulses));
-      tricks = IDLE_TRICKS.filter(name => levels.every(level => level.actions.has(name)
-        && (name !== 'sit_enter' || level.actions.has('sit'))));
+      tricks = levels[0].moves.filter(name => levels.every(level => level.moves.includes(name)));
       for (const name of levels[0].gestures.keys()) {
         if (levels.every(level => level.gestures.has(name))) tricks.push(name);
       }
@@ -441,10 +450,11 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       const timeScale = current === 'follow_run' || current === 'follow_walk' ? Math.min(RATE_MAX, Math.max(RATE_MIN, rate)) : 1;
       // Advance both LODs through a fade, then carry the visible loop phase across LOD switches.
       const blending = time - dt < poseFadeUntil;
-      const updateBoth = refreshBoth || !!gesture || ONCE.has(current) || blending;
+      const updateBoth = refreshBoth || !!gesture || levels[0].actions.get(current)?.loop === LoopOnce || blending;
       syncVisibleLevel();
-      const groundBoots = (blending && (current === 'follow_walk' || fadingPose === 'follow_walk'))
-        || (active === 'pet_speed_sproto' && current === 'follow_run');
+      const groundBoots = (blending && (current === 'follow_walk' || fadingPose === 'follow_walk'
+        || current === 'show_follow_walk' || fadingPose === 'show_follow_walk'))
+        || (active === 'pet_speed_sproto' && (current === 'follow_run' || current === 'show_follow_run'));
       for (const level of levels) {
         const action = level.actions.get(current);
         if (action) action.timeScale = timeScale;

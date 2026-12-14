@@ -357,7 +357,8 @@ async function main(): Promise<void> {
     const { scene, animations } = await loadGLB(`${PUBLIC}world/v2/pets/${file}.glb`);
     const mixer = new AnimationMixer(scene);
     const box = new Box3();
-    for (const name of ['idle', 'follow_walk', 'follow_run', 'idle_trick']) {
+    for (const name of ['idle', 'follow_walk', 'follow_run', 'idle_trick', 'walk', 'run', 'stance',
+      'attack_swipe_l', 'attack_swipe_r', 'attack_ground_slam', 'attack_charge']) {
       const motion = clip(animations, name);
       if (name === 'idle_trick') assert.ok(motion.tracks.some(t => t.name.endsWith('.morphTargetInfluences')));
       const action = mixer.clipAction(motion).play();
@@ -365,8 +366,11 @@ async function main(): Promise<void> {
         mixer.setTime(i * motion.duration / 24);
         scene.updateMatrixWorld(true);
         box.setFromObject(scene, true);
-        assert.ok(box.min.y >= -0.003 && box.min.y <= 0.015, `${file} stays grounded in ${name}`);
-        assert.ok(box.max.y < 0.73 && box.max.y > 0.5);
+        // The charge bounds forward with a brief airborne phase between footfalls.
+        const lift = name === 'attack_charge' && i > 0 ? 0.06 : 0.015;
+        assert.ok(box.min.y >= -0.003 && box.min.y <= lift, `${file} stays grounded in ${name}`);
+        assert.ok(box.max.y < (name === 'attack_ground_slam' ? 0.915 : 0.73) && box.max.y > 0.5);
+        assert.ok(box.max.z < 0.75 && box.min.z > -0.32, `${file} stays in place in ${name}`);
       }
       action.stop();
     }

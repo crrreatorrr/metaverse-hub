@@ -66,7 +66,7 @@
    }
   },
   "parts_clip": "pet_<name>_parts: 2 s loop, play it always (additively, on top of whichever body clip is playing). It only touches part nodes, never joints.",
-  "idle_rules": "0.18 s stopped -> idle; every 10 s stopped -> random available trick or gesture; movement resets the timer"
+  "idle_rules": "0.18 s stopped -> idle; every 10 s stopped -> shuffle all available moves, including attacks and in-place gaits; movement resets the timer"
  },
  "pets": {
   "pet_fighter": {
