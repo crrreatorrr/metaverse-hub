@@ -14,12 +14,17 @@ assert.equal(equip('pet_nobu', 1).reason, 'not_owned');
 assert.equal(equip('pet_nobu', 1).slots?.pet, 'pet_starter', 'fresh accounts start with Spark');
 assert.equal(equip('pet_pepe_bull', 1).reason, 'not_owned', 'the bull is no longer free: it is bought from the store');
 assert.equal(equip('pet_condor', 1).ok, true, 'Condor is available without a purchase or relic');
+const gorillaOwner = { ...ctx, userId: '00000000-0000-4000-8000-000000000003' };
+assert.equal(mod.call<{ ok: boolean }>('loadout.set_hub', gorillaOwner, { pet: 'pet_gorilla', seq: 1 }).ok, true);
+const plaza = mod.startMatch('hub', { realm: 'plaza', shard: '8' });
+plaza.join([presence(gorillaOwner.userId, 'gorilla', 'g1')], gorillaOwner);
+assert.equal(plaza.dispatcher.sent<{ roster: { pt: string }[] }>(2)[0]!.body.roster[0]!.pt, 'pet_gorilla');
 const arrival = mod.startMatch('hub', { realm: 'plaza', shard: '7' });
 arrival.join([presence(userId, 'owner', 'c1')], ctx);
 assert.equal(arrival.dispatcher.sent<{ roster: { pt: string }[] }>(2)[0]!.body.roster[0]!.pt, 'pet_condor');
 assert.equal(equip('pet_starter', 2).ok, true);
 const owned = mod.nk.storage.get(`pets/owned/${userId}`)!;
-assert.deepEqual(plain(owned.value.ids), ['pet_condor', 'pet_starter']);
+assert.deepEqual(plain(owned.value.ids), ['pet_condor', 'pet_gorilla', 'pet_starter']);
 assert.equal(owned.permissionRead, 1);
 assert.equal(owned.permissionWrite, 0);
 const loadout = mod.nk.storage.get(`loadout/hub/${userId}`)!;
@@ -36,7 +41,7 @@ assert.equal(mod.call<{ error: string }>('loadout.set_hub', { userId: other, var
 assert.equal(mod.call<{ error: string }>('loadout.set_hub', {}, { pet: null, seq: 1 }).error, 'unauthorized');
 conesTip = true;
 assert.equal(equip('pet_nobu', 4).ok, true);
-assert.deepEqual(plain(mod.nk.storage.get(`pets/owned/${userId}`)!.value.ids), ['pet_condor', 'pet_nobu', 'pet_starter']);
+assert.deepEqual(plain(mod.nk.storage.get(`pets/owned/${userId}`)!.value.ids), ['pet_condor', 'pet_gorilla', 'pet_nobu', 'pet_starter']);
 
 // Reload / realm join hydrates the equipped pet without waiting for a client profile message.
 // The match reads relics for the whole join in one batch (HubMatch.lookupRelics), answered here in that shape.
@@ -73,7 +78,7 @@ for (const [hook, field] of [['registerBeforeWriteStorageObjects', 'objects'], [
 
 const catalog = mod.call<{ buyingEnabled: boolean; pets: { id: string; relic: string; ticketsPrice: number }[] }>('pets.catalog', ctx, {});
 assert.equal(catalog.buyingEnabled, false);
-assert.equal(catalog.pets.length, 11);
+assert.equal(catalog.pets.length, 12);
 assert.equal(catalog.pets.find(pet => pet.id === 'pet_nobu')!.relic, 'cones_tip');
 assert.deepEqual(catalog.pets.filter(pet => pet.ticketsPrice !== 0).map(pet => [pet.id, pet.ticketsPrice, pet.relic]), [['pet_pepe_bull', 10, '']], 'only the bull is priced');
 
@@ -118,7 +123,7 @@ assert.deepEqual(catalog.pets.filter(pet => pet.ticketsPrice !== 0).map(pet => [
   held = 25;
   const done = buy({ pet: 'pet_pepe_bull', price: 10, key: 'k2' });
   assert.deepEqual([done.item, done.price, done.tickets], ['pet_pepe_bull', 10, 15]);
-  assert.deepEqual(plain(done.owned), ['pet_condor', 'pet_pepe_bull', 'pet_starter']);
+  assert.deepEqual(plain(done.owned), ['pet_condor', 'pet_gorilla', 'pet_pepe_bull', 'pet_starter']);
   const sent = buys().at(-1)!;
   assert.deepEqual(plain(sent.args.slice(0, 4)), [buyer, 'pet_pepe_bull', 10, 'k2'], 'the debit is the catalog price for this account');
   assert.match(String(sent.args[4]), /^[0-9a-f]{64}$/);

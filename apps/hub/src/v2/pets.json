@@ -119,6 +119,13 @@
    "rig": "condor",
    "pulses": []
   },
+  "pet_gorilla": {
+   "file": "glb/pet_gorilla.glb",
+   "lod1": "glb/pet_gorilla-lod1.glb",
+   "item_id": "pet_gorilla",
+   "rig": "gorilla",
+   "pulses": []
+  },
   "pet_pepe_bull": {
    "file": "glb/pet_pepe_bull.glb",
    "lod1": "glb/pet_pepe_bull-lod1.glb",
