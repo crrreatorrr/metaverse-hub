@@ -1,5 +1,5 @@
 import type { RelicId } from '@metaverse/hub-sdk';
-import { Color, DynamicDrawUsage, Group, InstancedMesh, Matrix4, MeshBasicMaterial, Object3D, OctahedronGeometry } from 'three';
+import { BufferGeometry, Color, DynamicDrawUsage, Group, InstancedMesh, type Material, Matrix4, MeshBasicMaterial, Object3D, OctahedronGeometry } from 'three';
 import { RELIC_GEMS, type OrbitAvatar } from './types';
 
 export interface OrbitGemsOptions {
@@ -8,9 +8,16 @@ export interface OrbitGemsOptions {
   maxAvatars?: number;
 }
 
+export type GemName = (typeof RELIC_GEMS)[number]['gem'];
+
 export interface OrbitGems {
   readonly root: Group;
   setAvatars(avatars: readonly OrbitAvatar[]): void;
+  /**
+   * Swap the stand-in octahedron for gem meshes (from `relic_gems.glb`, one node per gem name).
+   * Each named gem becomes its own instanced mesh; a gem without a model keeps the octahedron.
+   */
+  setGemModels(models: Partial<Record<GemName, { geometry: BufferGeometry; material: Material }>>): void;
   /** `now` is seconds from the same clock as `HubWorld.update`. */
   update(now: number): void;
   dispose(): void;
@@ -19,9 +26,8 @@ export interface OrbitGems {
 const HIDDEN = new Matrix4().makeScale(0, 0, 0);
 
 /**
- * One instanced octahedron for every owned Relic on every avatar.
- * Placeholder art: `OctahedronGeometry` and a white `MeshBasicMaterial`.
- * Instance color stands in for gem_hpos, gem_pb, gem_nobu, and gem_duel.
+ * Every owned Relic on every avatar, orbiting the avatar anchor. Until `setGemModels` runs, one
+ * instanced octahedron tinted per Relic stands in; after it, one instanced mesh per gem.
  */
 export function addOrbitGems(scene: Object3D, opts: OrbitGemsOptions = {}): OrbitGems {
   const capacity = Math.max(1, Math.floor(opts.maxAvatars ?? 10));
@@ -48,6 +54,8 @@ export function addOrbitGems(scene: Object3D, opts: OrbitGemsOptions = {}): Orbi
   group.add(mesh);
   scene.add(group);
 
+  /** Per gem index: its own instanced mesh once a model is set. */
+  const models: (InstancedMesh | null)[] = RELIC_GEMS.map(() => null);
   const tracked: { anchor: Object3D; owned: boolean[] }[] = [];
   let warned = false;
   let disposed = false;
@@ -76,20 +84,38 @@ export function addOrbitGems(scene: Object3D, opts: OrbitGemsOptions = {}): Orbi
     }
   }
 
+  function setGemModels(next: Partial<Record<GemName, { geometry: BufferGeometry; material: Material }>>): void {
+    if (disposed) return;
+    RELIC_GEMS.forEach((spec, relicIndex) => {
+      const model = next[spec.gem];
+      if (!model || models[relicIndex]) return;
+      const gem = new InstancedMesh(model.geometry, model.material, capacity);
+      gem.name = `m3-orbit-${spec.gem}`;
+      gem.frustumCulled = false;
+      gem.visible = false;
+      gem.instanceMatrix.setUsage(DynamicDrawUsage);
+      for (let slot = 0; slot < capacity; slot += 1) gem.setMatrixAt(slot, HIDDEN);
+      group.add(gem);
+      models[relicIndex] = gem;
+    });
+  }
+
   function update(now: number): void {
     if (disposed) return;
     let any = false;
+    const shown = models.map(() => false);
     for (let slot = 0; slot < capacity; slot += 1) {
       const avatar = tracked[slot];
       if (avatar) avatar.anchor.updateWorldMatrix(true, false);
       for (let relicIndex = 0; relicIndex < RELIC_GEMS.length; relicIndex += 1) {
         const spec = RELIC_GEMS[relicIndex];
         const index = slot * RELIC_GEMS.length + relicIndex;
+        const model = models[relicIndex];
         if (!avatar || !spec || !avatar.owned[relicIndex]) {
           mesh.setMatrixAt(index, HIDDEN);
+          model?.setMatrixAt(slot, HIDDEN);
           continue;
         }
-        any = true;
         const angle = now * spec.speed + spec.phase;
         avatar.anchor.getWorldPosition(dummy.position);
         dummy.position.x += Math.cos(angle) * spec.radius;
@@ -98,11 +124,23 @@ export function addOrbitGems(scene: Object3D, opts: OrbitGemsOptions = {}): Orbi
         dummy.scale.setScalar(1);
         dummy.rotation.set(now * 1.4 + spec.phase, angle, 0);
         dummy.updateMatrix();
-        mesh.setMatrixAt(index, dummy.matrix);
+        if (model) {
+          model.setMatrixAt(slot, dummy.matrix);
+          mesh.setMatrixAt(index, HIDDEN);
+          shown[relicIndex] = true;
+        } else {
+          mesh.setMatrixAt(index, dummy.matrix);
+          any = true;
+        }
       }
     }
     mesh.instanceMatrix.needsUpdate = true;
     mesh.visible = any;
+    models.forEach((model, relicIndex) => {
+      if (!model) return;
+      model.instanceMatrix.needsUpdate = true;
+      model.visible = shown[relicIndex] ?? false;
+    });
   }
 
   function dispose(): void {
@@ -114,5 +152,5 @@ export function addOrbitGems(scene: Object3D, opts: OrbitGemsOptions = {}): Orbi
   }
 
   setAvatars(opts.avatars ?? []);
-  return { root: group, setAvatars, update, dispose };
+  return { root: group, setAvatars, setGemModels, update, dispose };
 }

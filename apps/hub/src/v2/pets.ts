@@ -1,5 +1,5 @@
 import {
-  AnimationMixer, Box3, LOD, LoopOnce, LoopRepeat, Matrix4, Mesh, MeshStandardMaterial, SphereGeometry, Vector3,
+  AnimationMixer, Box3, LOD, LoopOnce, LoopRepeat, Matrix4, type Mesh, type MeshStandardMaterial, Vector3,
   type AnimationAction, type AnimationClip, type Material, type Object3D,
 } from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -79,7 +79,7 @@ interface Level {
   updateTrails?: (sprint: boolean, speed: number) => void;
 }
 
-function makeLevel(scene: Object3D, clips: readonly AnimationClip[], id: string, pulses: readonly Pulse[]): Level {
+function makeLevel(scene: Object3D, clips: readonly AnimationClip[], id: PetAssetId, pulses: readonly Pulse[]): Level {
   const root = SkeletonUtils.clone(scene);
   const mats: Level['mats'] = [];
   root.traverse((obj) => {
@@ -110,8 +110,8 @@ function makeLevel(scene: Object3D, clips: readonly AnimationClip[], id: string,
   actions.get(`${id}_parts`)?.play(); // always on, only touches part nodes
   const updateTrails = id === CONDOR_PET_ID ? bindCondorTrails(root) : undefined;
   const gestures = new Map<string, AnimationAction>();
-  const rig = isPetAssetId(id) ? PETS_DATA.pets[id].rig : 'orb';
-  // Express overlay rotations relative to the actual idle pose, not the exported T-pose.
+  const rig = PETS_DATA.pets[id].rig;
+  // Sample the idle pose so the overlay rotations use the resting joint axes.
   const rest = actions.get(idle);
   rest?.play();
   mixer.update(0);
@@ -167,10 +167,6 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
   const beamDirection = new Vector3();
   let time = 0;
   const motion = createPetMotion(collide);
-  const orbGeometry = new SphereGeometry((FOLLOWERS.find(pet => pet.id === DEFAULT_PET_ID)?.size ?? 0.45) / 2, 8, 6);
-  const orbMaterial = new MeshStandardMaterial({ color: '#94e9ff', emissive: '#225577' });
-  const orb = new Mesh(orbGeometry, orbMaterial);
-  orb.position.y = 0.28;
 
   function play(name: string, fade = FADE): void {
     if (name === current || !levels[0]?.actions.has(name)) return;
@@ -306,18 +302,6 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       if (id === active) return;
       const definition = FOLLOWERS.find(pet => pet.id === id);
       if (id === null) { clear(); active = null; return; }
-      if (id === DEFAULT_PET_ID) {
-        clear();
-        active = id;
-        idleAnimation = current = 'idle';
-        const level = makeLevel(orb, [], id, []);
-        levels = [level];
-        tricks = [...level.gestures.keys()];
-        level.mixer.addEventListener('finished', onFinished);
-        group.addLevel(level.root, 0);
-        motion.setFollowSpeed(definition?.followSpeed ?? 8);
-        return;
-      }
       if (!isPetAssetId(id)) { console.warn('[pets] unknown pet id', id); return; }
       const entry = PETS_DATA.pets[id] as PetEntry;
       const pulses = (entry.pulses ?? []) as Pulse[];
@@ -356,7 +340,7 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       play(levels[0].actions.has('spawn_poof') ? 'spawn_poof' : idleAnimation, 0);
       for (const level of levels) level.mixer.update(0);
     },
-    dispose() { ++token; clear(); active = null; parent.remove(group); orbGeometry.dispose(); orbMaterial.dispose(); },
+    dispose() { ++token; clear(); active = null; parent.remove(group); },
     emote(name) {
       const clip = active === GORILLA_PET_ID && name === 'emote_happy' ? 'idle_trick' : name;
       if (levels[0]?.actions.has(clip) && fits(clip)) {
@@ -409,14 +393,6 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       group.visible = true;
       const moving = speed > 0.6;
       updateIdle(dt, moving, placed);
-      if (active === DEFAULT_PET_ID) {
-        current = moving ? 'follow_walk' : 'idle';
-        const level = levels[0];
-        level.mixer.update(dt);
-        const bob = Math.sin(time * (moving ? 14 : 3)) * 0.04;
-        level.root.position.y = 0.28 + bob + Math.max(0, level.root.scale.y - 1) * orbGeometry.parameters.radius;
-        return;
-      }
       // Keep the flight phase continuous. Both models need the same flame state before a LOD swap.
       if (active === CONDOR_PET_ID) {
         for (const level of levels) level.updateTrails?.(sprint, speed);

@@ -1,24 +1,21 @@
 import {
-  AdditiveAnimationBlendMode, AnimationClip, NumberKeyframeTrack, Quaternion,
+  AdditiveAnimationBlendMode, AnimationClip, Quaternion,
   QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack, type Object3D,
 } from 'three';
 
 /** Small additive gestures keep the underlying breathing and wing beats running. */
 export function petGestures(root: Object3D, rig: string, id = ''): AnimationClip[] {
-  if (rig === 'orb') {
-    const pulse = (name: string, times: number[], glow: number[], stretch: number[]) =>
-      new AnimationClip(name, -1, [
-        new NumberKeyframeTrack('.material.emissiveIntensity', times, glow),
-        new VectorKeyframeTrack('.scale', times, stretch.flatMap(y => [-y / 2, y, -y / 2])),
-      ], AdditiveAnimationBlendMode);
-    return [
-      pulse('attack_burst', [0, 0.32, 0.45, 0.56, 0.82, 1.08], [0, 0.1, 7, 4, 1, 0], [0, 0.32, -0.34, -0.22, 0.1, 0]),
-      pulse('spark_flash', [0, 0.22, 0.48, 0.72, 1.25], [0, 4, 0.4, 3, 0], [0, 0.22, -0.08, 0.15, 0]),
-      pulse('spark_charge', [0, 0.7, 0.92, 1.3, 1.7], [0, 2, 5, 1, 0], [0, -0.2, 0.25, -0.1, 0]),
-    ];
+  if (id === 'pet_starter') {
+    const times = [0, 0.32, 0.45, 0.56, 0.82, 1.08];
+    return [new AnimationClip('attack_burst', -1, [
+      new VectorKeyframeTrack('pet_starter_body.scale', times,
+        [0, 0.28, -0.32, -0.2, 0.1, 0].flatMap(y => [-y / 2, y, -y / 2])),
+      new VectorKeyframeTrack('.position', times,
+        [0, 0, 0, 0, 0.06, -0.08, 0, 0.05, 0.26, 0, 0.04, 0.23, 0, 0.03, 0.04, 0, 0, 0]),
+    ], AdditiveAnimationBlendMode)];
   }
   const gestures: AnimationClip[] = [];
-  if (['pet_nobu', 'pet_speed_sproto', 'pet_president', 'pet_runner', 'pet_mecha'].includes(id)) {
+  if (rig.startsWith('sproto16') || ['pet_nobu', 'pet_president', 'pet_runner', 'pet_mecha'].includes(id)) {
     const strike = jab(root);
     if (strike) gestures.push(strike);
   }

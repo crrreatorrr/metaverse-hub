@@ -10,6 +10,10 @@ import { applyGaitProfile } from '../src/rig/gait-profile';
 import { buildLocomotion, groundSpeedOf, onWizardSkeleton, P4_CLIPS } from '../src/rig/locomotion';
 import { bindCondorTrails } from '../src/v2/condor';
 import { loadGLB } from './support/load-glb';
+import { idleMoves } from '../src/core/pet-idle';
+import { petGestures } from '../src/v2/pet-gestures';
+import PETS from '../src/v2/pets.json';
+import FOLLOWERS from '../../../server/data/follower-pets.json';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 
@@ -352,6 +356,26 @@ async function main(): Promise<void> {
       }
       action.stop();
     }
+  }
+  // A switch in camera distance must never silently remove a follower's attacks.
+  for (const pet of FOLLOWERS) {
+    const entry = PETS.pets[pet.id as keyof typeof PETS.pets];
+    const sets: Set<string>[] = [];
+    for (const file of [entry.file, entry.lod1]) {
+      const { scene, animations } = await loadGLB(PUBLIC + 'world/v2/pets/' + file.replace(/^glb\//, ''));
+      const mixer = new AnimationMixer(scene);
+      mixer.clipAction(clip(animations, pet.idleAnimation)).play();
+      mixer.update(0);
+      const moves = idleMoves(animations, pet.idleAnimation);
+      const overlays = petGestures(scene, entry.rig, pet.id);
+      const names = new Set([...moves, ...overlays].map(move => move.name));
+      // These three pets have their attacks authored as signature tricks.
+      const attack = pet.id === 'pet_soldier' ? 'idle_trick_2'
+        : ['pet_fighter', 'pet_wizard'].includes(pet.id) ? 'idle_trick' : undefined;
+      assert.ok(attack ? names.has(attack) : [...names].some(name => name.startsWith('attack_')), file);
+      sets.push(names);
+    }
+    assert.deepEqual(sets[0], sets[1], pet.id + ' has the same moves at both detail levels');
   }
   for (const file of ['pet_gorilla', 'pet_gorilla-lod1']) {
     const { scene, animations } = await loadGLB(`${PUBLIC}world/v2/pets/${file}.glb`);

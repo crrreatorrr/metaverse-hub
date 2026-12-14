@@ -144,9 +144,50 @@ const COLORS: Record<PatronId, string> = {
   rugger: '#6d7a52',
 };
 
+/** Patron art: `world/v2/web/<file>.glb` and `-lod1.glb`, Meshy rig, one `idle` clip, hub-npc-v1 markers. */
+export const PATRON_MODEL: Record<PatronId, string> = {
+  'little-blue': 'npc_patron_little_blue',
+  stool: 'npc_patron_stool_regular',
+  foosball: 'npc_patron_foosball_player',
+  darts: 'npc_patron_darts_regular',
+  awakened: 'npc_patron_awakened_sproto',
+  'plaza-wizard': 'npc_patron_plaza_wizard',
+  'grey-suit': 'npc_patron_grey_suit',
+  rugger: 'npc_patron_rugger',
+};
+
+/** Standing height as a share of the player's fitted body height. Little Blue is the short one. */
+export const PATRON_HEIGHT: Record<PatronId, number> = {
+  'little-blue': 0.8,
+  stool: 1,
+  foosball: 1,
+  darts: 1,
+  awakened: 1,
+  'plaza-wizard': 1,
+  'grey-suit': 1,
+  rugger: 1,
+};
+
+/**
+ * Club-local yaw for each Bar patron (0 faces +Z, the bar). The two at the bar face the room;
+ * Little Blue faces the room from the door corner; the foosball and darts players face the table
+ * (marker_foosball_spot, -X of them) and the board (the -X wall past marker_dart_throw_line).
+ */
+export const CLUB_PATRON_YAW: Record<keyof typeof CLUB_PATRON_SPOTS, number> = {
+  'little-blue': -Math.PI / 2,
+  stool: Math.PI,
+  foosball: -Math.PI / 2,
+  darts: -Math.PI / 2,
+  awakened: Math.PI,
+};
+
+/** The wizard faces the spawn point at (0, 42). */
+export const PLAZA_WIZARD_YAW = Math.atan2(0 - PLAZA_WIZARD_SPOT.x, 42 - PLAZA_WIZARD_SPOT.z);
+
+/** Stand-in when the model cannot load: a flat-coloured capsule-ish figure. */
 function figure(id: PatronId): Group {
   const group = new Group();
-  group.name = `patron-${id}`;
+  group.name = `patron-${id}-figure`;
   const mat = new MeshStandardMaterial({ color: COLORS[id], roughness: 0.6 });
   const body = new Mesh(new CylinderGeometry(0.22, 0.26, 0.85, 10), mat);
   body.position.y = 0.72;
@@ -159,27 +200,59 @@ function figure(id: PatronId): Group {
 export interface PatronBuild {
   group: Group;
   setVisible(id: PatronId, visible: boolean): void;
+  /** The patron's node: models go inside it, and the plaza moves it. */
+  node(id: PatronId): Group | null;
+  /** Tick this (an AnimationMixer) every frame while the patron is shown. */
+  addTicker(id: PatronId, ticker: { update(dt: number): void }): void;
+  /** Show the primitive stand-in (the model failed to load). */
+  fallback(id: PatronId): void;
+  update(dt: number): void;
 }
 
-/** Club patrons, parented to the interior so they scale with the room. */
-export function buildClubPatrons(): PatronBuild {
-  const group = new Group();
-  group.name = 'club-patrons';
-  const nodes = new Map<PatronId, Group>();
-  for (const id of Object.keys(CLUB_PATRON_SPOTS) as (keyof typeof CLUB_PATRON_SPOTS)[]) {
-    const node = figure(id);
-    const spot = CLUB_PATRON_SPOTS[id];
-    node.position.set(spot.x, 0, spot.z);
-    group.add(node);
-    nodes.set(id, node);
-  }
+function patronBuild(group: Group, nodes: Map<PatronId, Group>): PatronBuild {
+  const tickers: { id: PatronId; ticker: { update(dt: number): void } }[] = [];
   return {
     group,
     setVisible(id, visible) {
       const node = nodes.get(id);
       if (node) node.visible = visible;
     },
+    node: (id) => nodes.get(id) ?? null,
+    addTicker(id, ticker) {
+      tickers.push({ id, ticker });
+    },
+    fallback(id) {
+      const node = nodes.get(id);
+      if (node && !node.getObjectByName(`patron-${id}-figure`)) node.add(figure(id));
+    },
+    update(dt) {
+      for (const { id, ticker } of tickers) {
+        if (nodes.get(id)?.visible) ticker.update(dt);
+      }
+    },
   };
+}
+
+function patronNode(id: PatronId): Group {
+  const node = new Group();
+  node.name = `patron-${id}`;
+  return node;
+}
+
+/** Club patrons, parented to the interior so they scale with the room. Models are added by art.ts. */
+export function buildClubPatrons(): PatronBuild {
+  const group = new Group();
+  group.name = 'club-patrons';
+  const nodes = new Map<PatronId, Group>();
+  for (const id of Object.keys(CLUB_PATRON_SPOTS) as (keyof typeof CLUB_PATRON_SPOTS)[]) {
+    const node = patronNode(id);
+    const spot = CLUB_PATRON_SPOTS[id];
+    node.position.set(spot.x, 0, spot.z);
+    node.rotation.y = CLUB_PATRON_YAW[id];
+    group.add(node);
+    nodes.set(id, node);
+  }
+  return patronBuild(group, nodes);
 }
 
 /** Plaza wizard plus the two entrance visitors. Their positions are set by the plaza. */
@@ -188,22 +261,18 @@ export function buildOutsidePatrons(): PatronBuild {
   group.name = 'outside-patrons';
   const nodes = new Map<PatronId, Group>();
   for (const id of ['plaza-wizard', 'grey-suit', 'rugger'] as const) {
-    const node = figure(id);
-    if (id === 'plaza-wizard') node.position.set(PLAZA_WIZARD_SPOT.x, 0, PLAZA_WIZARD_SPOT.z);
+    const node = patronNode(id);
+    if (id === 'plaza-wizard') {
+      node.position.set(PLAZA_WIZARD_SPOT.x, 0, PLAZA_WIZARD_SPOT.z);
+      node.rotation.y = PLAZA_WIZARD_YAW;
+    }
     node.visible = id === 'plaza-wizard';
     group.add(node);
     nodes.set(id, node);
   }
-  return {
-    group,
-    setVisible(id, visible) {
-      const node = nodes.get(id);
-      if (node) node.visible = visible;
-    },
-  };
+  return patronBuild(group, nodes);
 }
 
 export function outsidePatronNode(build: PatronBuild, id: 'plaza-wizard' | 'grey-suit' | 'rugger'): Group | null {
-  const node = build.group.getObjectByName(`patron-${id}`);
-  return node instanceof Group ? node : null;
+  return build.node(id);
 }

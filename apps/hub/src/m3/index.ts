@@ -17,7 +17,7 @@ export {
   type LivingPortals,
   type LivingPortalsOptions,
 } from './livingPortals';
-export { addOrbitGems, type OrbitGems, type OrbitGemsOptions } from './orbitGems';
+export { addOrbitGems, type GemName, type OrbitGems, type OrbitGemsOptions } from './orbitGems';
 export {
   addBarLeaderboardScreen,
   BAR_SCREEN_POSE,
@@ -53,12 +53,13 @@ export {
 } from './types';
 
 /**
- * Draw calls added while that mesh is visible. Instancing keeps the gem,
- * ring, beam, firework, and hall-gem counts at one each for 10 avatars.
+ * Draw calls added while that mesh is visible. Instancing keeps the ring, beam, firework, and
+ * hall-gem counts at one each for 10 avatars; orbit gems are one instanced mesh per gem model
+ * (eight at most, only the gems someone in view owns).
  * Finisher banners, the sky beam, and the open hall add draws only while shown.
  */
 export const M3_DRAW_CALLS = {
-  orbitGems: 1,
+  orbitGems: 8,
   portalRings: 1,
   portalBeams: 1,
   portalLabels: 4,
