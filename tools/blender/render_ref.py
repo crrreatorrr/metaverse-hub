@@ -42,7 +42,21 @@ scene.collection.objects.link(sun)
 
 arm = next((o for o in scene.objects if o.type == 'ARMATURE'), None)
 action = None
-if a.action and arm:
+anim_target = arm or next((o for o in scene.objects if o.animation_data), None)
+if a.action and anim_target and not arm:
+    # Node-animated model (no skeleton): play the clip on the object that carries the animation.
+    action = bpy.data.actions.get(a.action) or next((x for x in bpy.data.actions if x.name.startswith(a.action)), None)
+    if action is None:
+        print('NO ACTION', a.action, [x.name for x in bpy.data.actions]); sys.exit(2)
+    for o in scene.objects:
+        if o.animation_data:
+            o.animation_data.action = None
+            for tr in list(o.animation_data.nla_tracks):
+                o.animation_data.nla_tracks.remove(tr)
+    anim_target.animation_data.action = action
+    if action.slots:
+        anim_target.animation_data.action_slot = action.slots[0]
+elif a.action and arm:
     action = bpy.data.actions.get(a.action)
     if action is None:
         cands = [x for x in bpy.data.actions if x.name.split('|')[-1] == a.action or x.name.startswith(a.action)]

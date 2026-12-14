@@ -390,6 +390,17 @@
     "color": "#46c8ff"
    },
    "pulses": []
+  },
+  "pet_starter": {
+   "file": "glb/pet_starter.glb",
+   "lod1": "glb/pet_starter-lod1.glb",
+   "item_id": "pet_starter",
+   "rig": "none: node-animated body (pet_starter_body), every m6 clip incl. idle_trick",
+   "vfx": {
+    "fx_anchor": "pet_fx_anchor",
+    "color": "#94e9ff"
+   },
+   "pulses": []
   }
  }
 }

@@ -1,5 +1,5 @@
 import {
-  AnimationMixer, Box3, LOD, LoopOnce, LoopRepeat, Matrix4, Mesh, MeshStandardMaterial, SphereGeometry, Vector3,
+  AnimationMixer, Box3, LOD, LoopOnce, LoopRepeat, Matrix4, type Mesh, type MeshStandardMaterial, Vector3,
   type AnimationAction, type AnimationClip, type Material, type Object3D,
 } from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -150,10 +150,6 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
   const beamDirection = new Vector3();
   let time = 0;
   const motion = createPetMotion(collide);
-  const orbGeometry = new SphereGeometry((FOLLOWERS.find(pet => pet.id === 'pet_starter')?.size ?? 0.45) / 2, 8, 6);
-  const orbMaterial = new MeshStandardMaterial({ color: '#94e9ff', emissive: '#225577' });
-  const orb = new Mesh(orbGeometry, orbMaterial);
-  orb.position.y = 0.28;
 
   function play(name: string, fade = FADE): void {
     if (name === current || !levels[0]?.actions.has(name)) return;
@@ -254,11 +250,6 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       if (id === active) return;
       const definition = FOLLOWERS.find(pet => pet.id === id);
       if (id === null) { clear(); active = null; return; }
-      if (id === 'pet_starter') {
-        clear(); active = id; group.addLevel(orb, 0); current = 'idle';
-        motion.setFollowSpeed(definition?.followSpeed ?? 8);
-        return;
-      }
       if (!isPetAssetId(id)) { console.warn('[pets] unknown pet id', id); return; }
       const entry = PETS_DATA.pets[id] as PetEntry;
       const pulses = (entry.pulses ?? []) as Pulse[];
@@ -292,7 +283,7 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       play(levels[0].actions.has('spawn_poof') ? 'spawn_poof' : idleAnimation, 0);
       for (const level of levels) level.mixer.update(0);
     },
-    dispose() { ++token; clear(); active = null; parent.remove(group); orbGeometry.dispose(); orbMaterial.dispose(); },
+    dispose() { ++token; clear(); active = null; parent.remove(group); },
     emote(name) { if (fits(name)) play(name, 0.1); },
     update(dt, player, standY, sprint, spawnYaw) {
       if (!active) return;
@@ -335,11 +326,6 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
         speed = 0;
       }
       group.visible = true;
-      if (active === 'pet_starter') {
-        orb.position.y = 0.28 + Math.sin(time * (speed > 0.6 ? 14 : 3)) * 0.04;
-        current = speed > 0.6 ? 'follow_walk' : 'idle';
-        return;
-      }
       let refreshBoth = false;
       if (!fits(current)) {
         refreshBoth = true;

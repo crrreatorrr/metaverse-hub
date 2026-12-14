@@ -15,7 +15,7 @@ height, follow speed, idle clip, reserved Tickets price, and unlock relic:
 
 | Pet | Unlock | Art |
 | --- | --- | --- |
-| Spark | Free starter for every account, and the default follower | Primitive orb |
+| Spark | Free starter for every account, and the default follower | `pet_starter.glb` (floating wisp, node-animated clips) |
 | Pepe Bull | Sprotel's shelf in the Bar: 10 Tickets (`pets.buy`) | Pepe Bull model |
 | Nobu | Cone's Tip (`cones_tip`) | Existing Nobu model |
 | Speed Sproto | HPOS10I Core (`hpos10i_core`) | Existing Speed Sproto model |
@@ -66,7 +66,7 @@ including attempts to create them before the first profile request.
 The shared realm shell installs a pet capsule against that realm's existing BVH,
 including the Bar's collision geometry. Bounded swept steps and exponential easing
 trail the owner's movement heading at 3 m. Pets render at twice their authored
-size, including both animated LODs, the starter orb, and remote impostors. Their
+size, including both animated LODs and remote impostors. Their
 collision capsule, animated clearance bounds, and owner spacing scale with them.
 A gap over 10 m or a large vertical
 warp resets at the owner's traversable position and resumes following. Reloads

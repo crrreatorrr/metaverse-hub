@@ -2,7 +2,7 @@
   {
     "id": "pet_starter",
     "name": "Spark",
-    "model": "primitive:orb",
+    "model": "pet_starter.glb",
     "size": 0.45,
     "followSpeed": 8,
     "idleAnimation": "idle",
