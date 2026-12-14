@@ -3,6 +3,7 @@ import {
   type AnimationAction, type AnimationClip, type Material, type Object3D,
 } from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { bindCondorTrails } from './condor';
 import { WORLD_ROOT, loadGLTF } from './core';
 import { createPetMotion, PET_SCALE, type PetCollision } from '../core/pet-motion';
 import { createBootSupport } from '../rig/boot-support';
@@ -75,6 +76,7 @@ interface Level {
   bootSupport?: ReturnType<typeof createBootSupport>;
   beam?: Object3D;
   beamScaleY?: number;
+  updateTrails?: (sprint: boolean, speed: number) => void;
 }
 
 function makeLevel(scene: Object3D, clips: readonly AnimationClip[], id: string, pulses: readonly Pulse[]): Level {
@@ -104,7 +106,8 @@ function makeLevel(scene: Object3D, clips: readonly AnimationClip[], id: string,
     actions.set(clip.name, action);
   }
   actions.get(`${id}_parts`)?.play(); // always on, only touches part nodes
-  return { root, mixer, clips, actions, mats, beam: root.getObjectByName('Laser_Beam') };
+  const updateTrails = id === CONDOR_PET_ID ? bindCondorTrails(root) : undefined;
+  return { root, mixer, clips, actions, mats, updateTrails, beam: root.getObjectByName('Laser_Beam') };
 }
 
 export interface PetFollower {
@@ -344,8 +347,9 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
         current = speed > 0.6 ? 'follow_walk' : 'idle';
         return;
       }
-      // Both LODs have one continuous flight cycle, including the four jet trails.
+      // Keep the flight phase continuous. Both models need the same flame state before a LOD swap.
       if (active === CONDOR_PET_ID) {
+        for (const level of levels) level.updateTrails?.(sprint, speed);
         syncVisibleLevel();
         visibleLevel?.mixer.update(dt * (0.85 + 0.35 * Math.min(speed / RUN_ENTER, 1)));
         return;
