@@ -1,4 +1,5 @@
 import { pickerKey, type PickerState } from './arcade-picker';
+import { audio } from '../audio';
 import {
   CABINET_ANSWER,
   SHIPPED_GREETINGS,
@@ -222,6 +223,7 @@ export function createSprotelTalk(
   function apply(step: TalkStep): void {
     const farewellAction = farewellStep(step.close, farewell);
     if (farewellAction === 'speak') {
+      audio.play('ui_confirm');
       farewell = true;
       const spoken = goodbyeFor(readCtx(), random(), lastGoodbye);
       lastGoodbye = spoken;
@@ -235,6 +237,9 @@ export function createSprotelTalk(
       return;
     }
     farewell = false;
+    // Asking a topic confirms (the shelf sounds its own opening); arrows only move the highlight.
+    if (step.line !== undefined && !suspended) audio.play('ui_confirm');
+    else if (step.line === undefined && step.state.index !== state.index) audio.play('ui_move');
     state = step.state;
     if (step.line !== undefined) line.textContent = step.line;
     paint();
@@ -243,6 +248,7 @@ export function createSprotelTalk(
   function hide(): void {
     if (!state.open && !farewell) return;
     const markVisited = visitedThisOpen;
+    audio.play('ui_close');
     state = { open: false, index: 0 };
     farewell = false;
     suspended = false;
@@ -268,6 +274,7 @@ export function createSprotelTalk(
       lastGreeting = spoken;
       line.textContent = spoken;
       paint();
+      audio.play('ui_open');
       root.hidden = false;
       if (ctx?.callbackFresh) options.onCallbackPlayed?.();
     },

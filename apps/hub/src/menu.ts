@@ -11,6 +11,7 @@ import type { GameId } from '@metaverse/hub-sdk';
 import { relicOfGame, type GameInfo } from './game-list';
 import { WALLET_CLOSED_LABEL, WALLET_CLOSED_TEXT, WALLET_OFFLINE_TEXT, WALLET_RATE_LINE, applyExchange, exchangeOffer, offerLabel, type ExchangeAnswer, type WalletGameId, type WalletState } from './wallet';
 import { HELD_NOTE, HELD_PET_NOTE, TICKET_PET_OWNED_LINE, grantBadge, isHeld, petSourceLine, storePriceLine, ticketPriceLine } from './v2/store-info';
+import { audio, type VolumeKey } from './audio';
 
 export type MenuTab = 'games' | 'items' | 'avatar' | 'edit' | 'relics' | 'sims' | 'pets' | 'wallet';
 
@@ -311,6 +312,48 @@ export function createMenu(options: MenuOptions): Menu {
     padNote.textContent = `The ${camera} stick turns the camera, with ${inverted ? 'inverted' : 'standard'} vertical control. A uses the arcade cabinet and Sprotel and jumps everywhere else; B runs.`;
   }
 
+  // ---------- Sound (the audio module keeps these per browser; M toggles mute from the plaza)
+  const soundSliders = new Map<VolumeKey, { input: HTMLInputElement; value: HTMLSpanElement }>();
+  const soundRows: HTMLElement[] = [];
+  for (const [key, label] of [['master', 'Master'], ['music', 'Music'], ['ambience', 'Ambience'], ['sfx', 'Effects'], ['ui', 'Interface']] as const) {
+    const input = el('input', 'menu-range');
+    input.type = 'range';
+    input.min = '0';
+    input.max = '100';
+    input.step = '5';
+    input.dataset.volume = key;
+    input.setAttribute('aria-label', `${label} volume`);
+    input.addEventListener('input', () => audio.setVolume(key, Number(input.value) / 100));
+    // One tick when the slider is let go (or nudged by the pad), not one per step dragged.
+    input.addEventListener('change', () => audio.play('ui_move'));
+    const value = el('span', 'menu-value');
+    const row = labelled(label, input);
+    row.classList.add('menu-sound-row');
+    row.querySelector('.menu-label')?.append(value);
+    soundSliders.set(key, { input, value });
+    soundRows.push(row);
+  }
+  const muteLabel = el('label', 'menu-note');
+  const mute = document.createElement('input');
+  mute.type = 'checkbox';
+  mute.addEventListener('change', () => {
+    audio.setMuted(mute.checked);
+    audio.play('ui_toggle');
+  });
+  muteLabel.append(mute, ' Mute');
+  itemsPage.append(el('h3', 'menu-h', 'Sound'), ...soundRows, muteLabel, el('p', 'menu-note small', 'M mutes. Saved in this browser.'));
+
+  function paintSound(): void {
+    for (const [key, { input, value }] of soundSliders) {
+      const percent = Math.round(audio.volume(key) * 100);
+      input.value = String(percent);
+      value.textContent = `${percent}%`;
+    }
+    mute.checked = audio.muted;
+  }
+  audio.onSettingsChange(paintSound);
+  paintSound();
+
   // ---------- Pets
   const petsPage = bodies.get('pets') as HTMLElement;
   const petNote = el('p', 'menu-note', 'Deploy a pet you own and it follows you through every realm. Relic pets are yours once the Relic is.');
@@ -318,7 +361,10 @@ export function createMenu(options: MenuOptions): Menu {
   const hidePets = document.createElement('input');
   hidePets.type = 'checkbox';
   hidePets.checked = options.otherPetsHidden();
-  hidePets.addEventListener('change', () => options.setOtherPetsHidden(hidePets.checked));
+  hidePets.addEventListener('change', () => {
+    options.setOtherPetsHidden(hidePets.checked);
+    audio.play('ui_toggle');
+  });
   hidePetsLabel.append(hidePets, ' Hide other players’ pets');
   const following = el('div', 'pet-following');
   const followingText = el('span', 'pet-following-text');
@@ -557,9 +603,11 @@ export function createMenu(options: MenuOptions): Menu {
             verse = result.answer.verse;
             paintItems();
             walletStatus.textContent = `Exchanged ${offer.tickets} Tickets for ${result.answer.gained ?? offer.verse} Verse.`;
+            audio.play('sfx_ticket_exchange');
             paintWallet();
           } else {
             walletStatus.textContent = result.text;
+            audio.play('ui_error');
             // The server may know something this page does not (another tab, a new day).
             refreshWallet(true);
           }
@@ -592,6 +640,18 @@ export function createMenu(options: MenuOptions): Menu {
     if (button?.dataset.tab) setTab(button.dataset.tab as MenuTab);
   });
   close.addEventListener('click', () => hide());
+  // UI sounds for every page's buttons. Tabs sound from setTab; Resume and the footer close the menu.
+  panel.addEventListener('click', (event) => {
+    const button = (event.target as Element | null)?.closest('button');
+    if (!button || tabBar.contains(button) || foot.contains(button)) return;
+    const confirm = button.classList.contains('game-play') || button.classList.contains('wallet-exchange');
+    const toggle = button.classList.contains('chip') || button.hasAttribute('aria-pressed');
+    audio.play(confirm ? 'ui_confirm' : toggle ? 'ui_toggle' : 'ui_click');
+  });
+  // A disabled control gets no click: a press on it (or on a pet not yet owned) says it is locked.
+  panel.addEventListener('pointerdown', (event) => {
+    if ((event.target as Element | null)?.closest('button:disabled, .pets .pet-card:not(.owned)')) audio.play('ui_locked');
+  });
   root.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') return;
     if (event.target instanceof HTMLInputElement && event.target.type === 'text') return;
@@ -717,6 +777,7 @@ export function createMenu(options: MenuOptions): Menu {
     // would then restart from the first tab instead of the page just opened.
     const active = document.activeElement;
     const leavingPage = next !== tab && Boolean(bodies.get(tab)?.contains(active));
+    if (open && next !== tab) audio.play('ui_tab');
     tab = next;
     for (const [id, button] of tabButtons) {
       const on = id === next;
@@ -741,6 +802,7 @@ export function createMenu(options: MenuOptions): Menu {
     paintGames();
     if (open) return;
     open = true;
+    audio.play('ui_open');
     if (tab === 'wallet' || tab === 'games') refreshWallet();
     root.hidden = false;
     options.onOpen();
@@ -753,6 +815,7 @@ export function createMenu(options: MenuOptions): Menu {
   function hide(): void {
     if (!open) return;
     open = false;
+    audio.play('ui_close');
     root.hidden = true;
     dragging = false;
     if (document.activeElement instanceof HTMLElement && root.contains(document.activeElement)) {

@@ -1,5 +1,6 @@
 import type { RealmContext } from '../../core/realm';
 import { RELIC_JOBS } from './relic-jobs';
+import { audio } from '../../audio';
 import './job-list.css';
 
 export function createJobList(ctx: RealmContext) {
@@ -9,7 +10,10 @@ export function createJobList(ctx: RealmContext) {
     <button type="button" class="job-close" aria-label="Close relic jobs">×</button></header><div class="job-postings"></div>`;
   dialog.setAttribute('aria-labelledby', 'bar-jobs-title');
   const close = dialog.querySelector<HTMLButtonElement>('.job-close')!;
-  close.onclick = () => dialog.close();
+  close.onclick = () => {
+    audio.play('ui_close');
+    dialog.close();
+  };
   const list = dialog.querySelector<HTMLElement>('.job-postings')!;
   const count = dialog.querySelector<HTMLElement>('.job-count')!;
   const cards = RELIC_JOBS.map(({ game, relic, cut, how }) => {
@@ -29,7 +33,11 @@ export function createJobList(ctx: RealmContext) {
     action.type = 'button';
     action.setAttribute('aria-label', `Play ${game.label}`);
     action.onclick = () => {
-      if (!ctx.pageFor(game.id)) return;
+      if (!ctx.pageFor(game.id)) {
+        audio.play('ui_locked');
+        return;
+      }
+      audio.play('ui_click');
       dialog.close();
       ctx.travel(game);
     };
@@ -61,6 +69,7 @@ export function createJobList(ctx: RealmContext) {
         action.textContent = available ? 'Play game' : 'Coming soon';
       }
       dialog.showModal();
+      audio.play('ui_open');
       (cards[0]?.action ?? close).focus();
     },
     handleKey(event: KeyboardEvent) {
@@ -73,11 +82,15 @@ export function createJobList(ctx: RealmContext) {
         event.preventDefault();
         const columns = getComputedStyle(list).gridTemplateColumns.split(' ').length;
         const step: Record<string, number> = { ArrowUp: -columns, ArrowDown: columns, ArrowLeft: -1, ArrowRight: 1 };
+        if (!event.repeat) audio.play('ui_move');
         cards[(index < 0 ? 0 : index + step[event.code] + cards.length) % cards.length]?.action.focus();
       } else if (['Escape', 'KeyQ', 'Enter', 'NumpadEnter', 'Space', 'KeyE'].includes(event.code)) {
         event.preventDefault();
         if (!event.repeat) {
-          if (event.code === 'Escape' || event.code === 'KeyQ') dialog.close();
+          if (event.code === 'Escape' || event.code === 'KeyQ') {
+            audio.play('ui_close');
+            dialog.close();
+          }
           else if (focused instanceof HTMLButtonElement) focused.click();
         }
       }

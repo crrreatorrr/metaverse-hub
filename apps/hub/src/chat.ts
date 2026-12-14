@@ -1,4 +1,5 @@
 import { CHAT_TEXT_MAX, HubSdkError, type ChatChannel, type ChatMessage } from '@metaverse/hub-sdk';
+import { audio } from './audio';
 
 /**
  * Public chat, RuneScape style: Enter opens the box, Enter sends, and the
@@ -18,6 +19,8 @@ export const CHAT_MAX_LENGTH = CHAT_TEXT_MAX;
 const LOG_LINES = 40;
 const IDLE_MS = 12_000;
 const HISTORY_LINES = 30;
+/** A burst of remote lines makes one receive sound, not one each. */
+const RECEIVE_SOUND_GAP_MS = 150;
 /** The browser-wide ignore list before HUB-027; per-account lists add `:<userId>`. */
 const LEGACY_IGNORE_KEY = 'hub:chat:ignore';
 
@@ -270,6 +273,7 @@ export function createChat(options: ChatOptions): Chat {
   function show(): void {
     if (open) return;
     open = true;
+    audio.play('ui_chat_open');
     who.textContent = `${options.name()}:`;
     box.classList.add('open');
     markActive();
@@ -295,6 +299,7 @@ export function createChat(options: ChatOptions): Chat {
   let ignored = new Set<string>();
   let ignoreOwner = '';
   const speakers = createSpeakerBook();
+  let lastReceiveSound = 0;
 
   /** A line starting with "/". Never sent: an unknown command or a missing name gets a system line. */
   function command(raw: string): boolean {
@@ -338,6 +343,7 @@ export function createChat(options: ChatOptions): Chat {
     if (line.trim().startsWith('/')) return command(line);
     const parsed = parseChat(line);
     if (!parsed.text) return false;
+    audio.play('ui_chat_send');
     if (!channel) {
       addLine(options.name(), parsed.text, 'public');
       float(parsed);
@@ -349,7 +355,10 @@ export function createChat(options: ChatOptions): Chat {
     void channel.send(content).catch((error: unknown) => {
       const code = error instanceof HubSdkError ? error.code : '';
       const text = ERROR_TEXT[code] ?? 'Message not sent.';
-      if (text) addLine(null, text, 'system');
+      if (text) {
+        addLine(null, text, 'system');
+        audio.play('ui_error');
+      }
     });
     return true;
   }
@@ -370,7 +379,14 @@ export function createChat(options: ChatOptions): Chat {
     addLine(shown, parsed.text, live ? 'public' : 'history');
     if (!live) return;
     if (mine) float(parsed);
-    else options.onRemoteLine?.(message.senderId, parsed);
+    else {
+      options.onRemoteLine?.(message.senderId, parsed);
+      const now = Date.now();
+      if (now - lastReceiveSound >= RECEIVE_SOUND_GAP_MS) {
+        lastReceiveSound = now;
+        audio.play('ui_chat_receive');
+      }
+    }
   }
 
   async function attach(next: ChatChannel, conn: ChatConnection): Promise<void> {
