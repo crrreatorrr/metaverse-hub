@@ -2201,7 +2201,27 @@
       "triggers": [
         "door.closer"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Heavy lock mechanism half turning, metallic click and a soft rising synth hum that stops short, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_door_closer",
+            "generation_id": "UcaWGXg6G10XQ3wWiJns",
+            "node_id": "v3LcD6JMtNVyY35TA8Tz",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
     },
     {
       "id": "sfx_door_unlock",
@@ -2227,7 +2247,27 @@
       "triggers": [
         "door.unlock"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Heavy door lock releasing, clunky metal bolt sliding open followed by a bright magical chime, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1.2,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_door_unlock",
+            "generation_id": "YCTSVdZIs5dv1Mk0KA2q",
+            "node_id": "06DZcfEtbxUYcd5n27ZW",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
     },
     {
       "id": "sfx_board_flip",
@@ -2253,7 +2293,27 @@
       "triggers": [
         "board.flip"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Quick electronic display page flip, soft digital split-flap flutter with a tiny beep, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 0.6,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_board_flip",
+            "generation_id": "uHWiB0FuwuyIU1GTATNK",
+            "node_id": "4LIcNwe8EqMuqTiJv1c7",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
     },
     {
       "id": "sfx_bar_door_open",
@@ -2279,7 +2339,27 @@
       "triggers": [
         "bar.enter"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Automatic glass doors sliding open, soft pneumatic hiss and a smooth rolling glide, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1.2,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_bar_door_open",
+            "generation_id": "19CaT8yqU7syr0byq7a5",
+            "node_id": "9mgoEtBTvUnuyJMdKgro",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
     },
     {
       "id": "sfx_bar_door_close",
@@ -2300,7 +2380,27 @@
       "triggers": [
         "bar.exit"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Automatic glass doors sliding shut, smooth glide ending in a soft rubber-sealed thud, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1.2,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_bar_door_close",
+            "generation_id": "VkKbJ92lKY70uDwU0wxx",
+            "node_id": "uirMU2JUhSOjFCF5cMTC",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
     },
     {
       "id": "sfx_npc_blip",
@@ -2332,7 +2432,48 @@
       "triggers": [
         "npc.talk"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Short cute gibberish talk blip, one quick bubbly synth voice-like syllable with rising pitch, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 0.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_npc_blip_01",
+            "generation_id": "YQfs6vjf5qsCGEOmB2Et",
+            "node_id": "ntUR7ZYGvR5lQGxqZso6",
+            "credits": 1
+          },
+          {
+            "file": "sfx_npc_blip_02",
+            "generation_id": "cra5pCv4XqHEwxfLedRv",
+            "node_id": "C9fzOqPD9qtZi4S66Z2p",
+            "credits": 1,
+            "prompt": "Short cartoon gibberish speech blip, two quick bubbly synth syllables with falling pitch, clean modern sci-fi game sound, polished"
+          },
+          {
+            "file": "sfx_npc_blip_03",
+            "generation_id": "i0kNJALMUuB6S2w2Qrpv",
+            "node_id": "tEBLVTBCWnEj80XuV84Q",
+            "credits": 1,
+            "prompt": "Tiny gibberish chatter blip, one quick wobbly synth vowel sound at mid pitch, clean modern sci-fi game sound, polished"
+          },
+          {
+            "file": "sfx_npc_blip_04",
+            "generation_id": "NDlJPOoQSop8JS60OSD0",
+            "node_id": "Fldp9Ok72DHQhBKwxddZ",
+            "credits": 1,
+            "prompt": "Short gibberish talk blip, one quick chirpy synth syllable with a little upward wiggle, high pitch, clean modern sci-fi game sound, polished"
+          }
+        ],
+        "credits": 4
+      }
     },
     {
       "id": "sfx_sprotel_greet",
@@ -2358,7 +2499,27 @@
       "triggers": [
         "sprotel.greet"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Friendly greeting chirp, three warm bouncy gibberish synth voice syllables rising in pitch, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_sprotel_greet",
+            "generation_id": "gs55Yj5pMM1Hy63fPe2v",
+            "node_id": "z7fRfbHgb6We5KVmFWqp",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
     },
     {
       "id": "sfx_emote_wave",
@@ -2385,7 +2546,27 @@
         "emote.wave",
         "remote.emote.wave"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Quick friendly hand wave whoosh with a light bright synth twinkle, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 0.8,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_emote_wave",
+            "generation_id": "mDk0moZSx47aQ1h4IgYn",
+            "node_id": "flm2xSp6Bobbf3cJPMA7",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
     },
     {
       "id": "sfx_emote_dance",
@@ -2412,7 +2593,27 @@
         "emote.dance",
         "remote.emote.dance"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Short funky dance flourish, a groovy synth bass lick with two finger snaps, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1.5,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_emote_dance",
+            "generation_id": "BgDbZoKaeYPu9lALwZly",
+            "node_id": "oUPK3kpJWkL30WrL63Dg",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
     },
     {
       "id": "sfx_emote_cheer",
@@ -2439,7 +2640,27 @@
         "emote.cheer",
         "remote.emote.cheer"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Short celebratory party popper burst with a rising sparkly synth flourish, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 1.2,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_emote_cheer",
+            "generation_id": "U5zf4KIGy5x06Hq2QeFo",
+            "node_id": "HesGaOVmltNrHOxiNqkJ",
+            "credits": 2
+          }
+        ],
+        "credits": 2
+      }
     },
     {
       "id": "sfx_player_join",
@@ -2460,7 +2681,27 @@
       "triggers": [
         "plaza.join"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Soft materialize sound, gentle rising synth shimmer ending in a light pop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 0.8,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_player_join",
+            "generation_id": "MEmjjp0pVHkSuXN0L9Xs",
+            "node_id": "hLBH3Ag7YQygq6hj7apv",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
     },
     {
       "id": "sfx_player_leave",
@@ -2481,7 +2722,27 @@
       "triggers": [
         "plaza.leave"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Soft dematerialize sound, gentle falling synth shimmer fading into a quiet puff, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 0.8,
+          "prompt_influence": 0.6,
+          "loop": false
+        },
+        "takes": [
+          {
+            "file": "sfx_player_leave",
+            "generation_id": "d853wUxaOtXIgsceClF2",
+            "node_id": "uh2pdNZXD8HvH3blKoSh",
+            "credits": 1
+          }
+        ],
+        "credits": 1
+      }
     },
     {
       "id": "amb_plaza_bed",
@@ -2502,7 +2763,27 @@
       "triggers": [
         "zone.plaza"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Open-air futuristic plaza ambience, distant crowd murmur, soft steady breeze and a faint low holographic city hum, wide and calm, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 30,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_plaza_bed",
+            "generation_id": "G9ifMWASYCKcEA5e6ltt",
+            "node_id": "12jAhMOg1tfRTUC3Ab5L",
+            "credits": 50
+          }
+        ],
+        "credits": 50
+      }
     },
     {
       "id": "amb_plaza_crowd",
@@ -2523,7 +2804,27 @@
       "triggers": [
         "crowd.level"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Lively crowd walla in an open plaza, many people chatting and laughing at mid distance, no clear words, steady, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 20,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_plaza_crowd",
+            "generation_id": "YQIXV6ZxeKrvrDn6sgGp",
+            "node_id": "1nVNlAtYyqf1mIzpP8oV",
+            "credits": 33
+          }
+        ],
+        "credits": 33
+      }
     },
     {
       "id": "amb_holo_hum",
@@ -2549,7 +2850,27 @@
       "triggers": [
         "emitter.monument"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Steady humming energy core, warm low electric drone with soft pulsing harmonics and a faint crystalline shimmer, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 20,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_holo_hum",
+            "generation_id": "LzBI2yLhLN73JxiTHJEl",
+            "node_id": "IpuwTbRv1lUnfB1oTy04",
+            "credits": 33
+          }
+        ],
+        "credits": 33
+      }
     },
     {
       "id": "amb_waterfall",
@@ -2575,7 +2896,27 @@
       "triggers": [
         "emitter.waterfall"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Waterfall pouring into a pool, steady rushing water and splashing, outdoor, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 20,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_waterfall",
+            "generation_id": "Bnbcxb0cmmTISeVyAg6n",
+            "node_id": "emmK2SAXlntM7wGKDigM",
+            "credits": 33
+          }
+        ],
+        "credits": 33
+      }
     },
     {
       "id": "amb_flag",
@@ -2601,7 +2942,27 @@
       "triggers": [
         "emitter.flag"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Large cloth flag flapping in steady wind, rhythmic fabric snaps and rope taps on a metal pole, outdoor, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 20,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_flag",
+            "generation_id": "pWtCrRC6h5j6UkVrUL1S",
+            "node_id": "zj8UZp5HaT4XTcuFQbRB",
+            "credits": 33
+          }
+        ],
+        "credits": 33
+      }
     },
     {
       "id": "amb_coin_shimmer",
@@ -2627,7 +2988,27 @@
       "triggers": [
         "emitter.coins"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Gentle continuous metallic tinkling of many small gold coins with faint sparkly chimes, airy, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 20,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_coin_shimmer",
+            "generation_id": "fITCpFXViDLbGI2WjO9U",
+            "node_id": "bBDaiOEhYoqhT9q96csr",
+            "credits": 33
+          }
+        ],
+        "credits": 33
+      }
     },
     {
       "id": "amb_billboard_buzz",
@@ -2653,7 +3034,27 @@
       "triggers": [
         "emitter.billboard"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Large electric billboard buzzing, steady electrical hum with a faint transformer buzz and occasional soft crackle, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 20,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_billboard_buzz",
+            "generation_id": "b0oYtohEWAQh60lWMI56",
+            "node_id": "CWD4LIhIboa89HjOqqWy",
+            "credits": 33
+          }
+        ],
+        "credits": 33
+      }
     },
     {
       "id": "amb_zone_castle",
@@ -2679,7 +3080,27 @@
       "triggers": [
         "zone.area.castle"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Castle courtyard ambience, wind whistling over stone battlements, cloth banners fluttering, distant crows and a faint low mystical drone, outdoor, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 25,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_zone_castle",
+            "generation_id": "J4XjbZQ1nenurWjaJWjU",
+            "node_id": "ZwsjWDs5hf8PdlZmeTlf",
+            "credits": 42
+          }
+        ],
+        "credits": 42
+      }
     },
     {
       "id": "amb_zone_white_house",
@@ -2705,7 +3126,27 @@
       "triggers": [
         "zone.area.white_house"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Formal garden lawn ambience, gentle breeze through trimmed hedges, a small fountain trickling and distant songbirds, calm outdoor, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 25,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_zone_white_house",
+            "generation_id": "tsVhrM7t0JPqJLKLQd4Q",
+            "node_id": "nBlzFQGsbBV62UMXTezM",
+            "credits": 42
+          }
+        ],
+        "credits": 42
+      }
     },
     {
       "id": "amb_zone_green_hill",
@@ -2731,7 +3172,27 @@
       "triggers": [
         "zone.area.green_hill"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Bright grassy hillside ambience, cheerful songbirds, buzzing insects and a soft breeze through tall grass, sunny outdoor, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 25,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_zone_green_hill",
+            "generation_id": "RWtTi9GYNDQB1zBYrJHM",
+            "node_id": "UKtnaoFUQBjZw04FYW9p",
+            "credits": 42
+          }
+        ],
+        "credits": 42
+      }
     },
     {
       "id": "amb_zone_kennel",
@@ -2757,7 +3218,27 @@
       "triggers": [
         "zone.area.kennel"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Cozy dog park ambience, distant playful dog barks and yips, a squeaky toy now and then, leaves rustling in a light breeze, outdoor, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 25,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_zone_kennel",
+            "generation_id": "nfPrWH8Iw4eNyrYDRyDA",
+            "node_id": "QV7jM1vaHM0AAB8Oqk5q",
+            "credits": 42
+          }
+        ],
+        "credits": 42
+      }
     },
     {
       "id": "amb_bar_room",
@@ -2778,7 +3259,27 @@
       "triggers": [
         "zone.bar"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Busy cozy nightclub bar room tone, relaxed murmur of conversation, occasional glasses clinking and ice in a glass, no music, indoor, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 30,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_bar_room",
+            "generation_id": "udkil9F4iy2j31HWYOoQ",
+            "node_id": "8b0VJtq4vEKpws4n2RCq",
+            "credits": 50
+          }
+        ],
+        "credits": 50
+      }
     },
     {
       "id": "amb_neon_buzz",
@@ -2804,7 +3305,27 @@
       "triggers": [
         "emitter.neon"
       ],
-      "status": "pending"
+      "status": "new",
+      "source": {
+        "generator": "elevenlabs",
+        "model": "eleven_text_to_sound_v3",
+        "flow_id": "czafQyLZzQjAisG9AGo9",
+        "prompt": "Neon sign buzzing, steady high electric hum with soft flickering crackles, close, seamless loop, clean modern sci-fi game sound, polished",
+        "settings": {
+          "duration_seconds": 20,
+          "prompt_influence": 0.3,
+          "loop": true
+        },
+        "takes": [
+          {
+            "file": "amb_neon_buzz",
+            "generation_id": "oZUuEkdPXH0qHkhQSxuo",
+            "node_id": "VnIibcdabupgYWHV2sW1",
+            "credits": 33
+          }
+        ],
+        "credits": 33
+      }
     },
     {
       "id": "mus_plaza_theme",
@@ -3047,7 +3568,7 @@
         "bpm": 112,
         "beatsPerBar": 4,
         "bars": 7,
-        "loopSeconds": 15.0
+        "loopSeconds": 15
       },
       "source": {
         "generator": "elevenlabs",
@@ -3099,7 +3620,7 @@
         "bpm": 120,
         "beatsPerBar": 4,
         "bars": 7,
-        "loopSeconds": 14.0
+        "loopSeconds": 14
       },
       "source": {
         "generator": "elevenlabs",
@@ -3203,7 +3724,7 @@
         "bpm": 140,
         "beatsPerBar": 4,
         "bars": 7,
-        "loopSeconds": 12.0
+        "loopSeconds": 12
       },
       "source": {
         "generator": "elevenlabs",
