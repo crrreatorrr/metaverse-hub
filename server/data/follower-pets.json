@@ -20,6 +20,16 @@
     "relic": ""
   },
   {
+    "id": "pet_gorilla",
+    "name": "Gorilla",
+    "model": "pet_gorilla.glb",
+    "size": 0.6,
+    "followSpeed": 10,
+    "idleAnimation": "idle",
+    "ticketsPrice": 0,
+    "relic": ""
+  },
+  {
     "id": "pet_pepe_bull",
     "name": "Pepe Bull",
     "model": "pet_pepe_bull.glb",

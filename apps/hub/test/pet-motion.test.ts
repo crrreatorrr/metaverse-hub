@@ -155,10 +155,10 @@ assert.equal(idle.advance(0, options, fits), undefined, 'no catch-up burst');
 assert.ok(idle.advance(5, options, fits), 'retain fractional intervals');
 
 // Exercise the real additive tracks, including pets with no authored tricks.
-for (const rig of ['orb', 'condor', 'mixamo', 'pepe_quadruped']) {
+for (const rig of ['orb', 'condor', 'mixamo', 'gorilla', 'pepe_quadruped']) {
   const root = new Mesh(new BoxGeometry(), new MeshStandardMaterial());
   const head = new Group();
-  head.name = rig === 'mixamo' ? 'mixamorigHead' : 'tripoHead_0';
+  head.name = rig === 'pepe_quadruped' ? 'tripoHead_0' : 'mixamorigHead';
   root.add(head);
   const clips = petGestures(root, rig);
   assert.ok(clips.length >= 2);

@@ -353,6 +353,24 @@ async function main(): Promise<void> {
       action.stop();
     }
   }
+  for (const file of ['pet_gorilla', 'pet_gorilla-lod1']) {
+    const { scene, animations } = await loadGLB(`${PUBLIC}world/v2/pets/${file}.glb`);
+    const mixer = new AnimationMixer(scene);
+    const box = new Box3();
+    for (const name of ['idle', 'follow_walk', 'follow_run', 'idle_trick']) {
+      const motion = clip(animations, name);
+      if (name === 'idle_trick') assert.ok(motion.tracks.some(t => t.name.endsWith('.morphTargetInfluences')));
+      const action = mixer.clipAction(motion).play();
+      for (let i = 0; i < 24; i++) {
+        mixer.setTime(i * motion.duration / 24);
+        scene.updateMatrixWorld(true);
+        box.setFromObject(scene, true);
+        assert.ok(box.min.y >= -0.003 && box.min.y <= 0.015, `${file} stays grounded in ${name}`);
+        assert.ok(box.max.y < 0.73 && box.max.y > 0.5);
+      }
+      action.stop();
+    }
+  }
   for (const file of ['pet_condor', 'pet_condor-lod1']) {
     const { scene, animations } = await loadGLB(`${PUBLIC}world/v2/pets/${file}.glb`);
     const updateTrails = bindCondorTrails(scene);

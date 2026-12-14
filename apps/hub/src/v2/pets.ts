@@ -29,7 +29,8 @@ interface Pulse { node: string; material: string; min: number; max: number; hz: 
 /** Spark, the free starter: what a new account and an offline visit follow. */
 export const DEFAULT_PET_ID = 'pet_starter';
 export const CONDOR_PET_ID = 'pet_condor';
-export const isFreePet = (id: string): boolean => id === DEFAULT_PET_ID || id === CONDOR_PET_ID;
+export const GORILLA_PET_ID = 'pet_gorilla';
+export const isFreePet = (id: string): boolean => id === DEFAULT_PET_ID || id === CONDOR_PET_ID || id === GORILLA_PET_ID;
 /** Pepe Bull, sold at Sprotel's shelf for Tickets. Its clips need their own ground clearance and cadence. */
 export const BULL_PET_ID = 'pet_pepe_bull';
 
@@ -348,10 +349,11 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
     },
     dispose() { ++token; clear(); active = null; parent.remove(group); orbGeometry.dispose(); orbMaterial.dispose(); },
     emote(name) {
-      if (levels[0]?.actions.has(name) && fits(name)) {
+      const clip = active === GORILLA_PET_ID && name === 'emote_happy' ? 'idle_trick' : name;
+      if (levels[0]?.actions.has(clip) && fits(clip)) {
         stopGesture();
         manualEmote = true;
-        play(name, 0.1);
+        play(clip, 0.1);
       }
     },
     update(dt, player, standY, sprint, spawnYaw) {
@@ -433,8 +435,8 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
         const running = current === 'follow_run' ? speed > RUN_EXIT : speed > RUN_ENTER || (sprint && speed > RUN_EXIT);
         play(running ? 'follow_run' : 'follow_walk');
       }
-      // The Bull and Mecha loops are authored to play at full cadence at normal plaza speeds.
-      const pace = speed * (active === BULL_PET_ID || active === 'pet_mecha' ? PET_SCALE : 1);
+      // The Bull, Gorilla and Mecha loops are authored to play at full cadence at normal plaza speeds.
+      const pace = speed * (active === BULL_PET_ID || active === GORILLA_PET_ID || active === 'pet_mecha' ? PET_SCALE : 1);
       const rate = current === 'follow_run' ? pace / RUN_REF : current === 'follow_walk' ? pace / WALK_REF : 1;
       const timeScale = current === 'follow_run' || current === 'follow_walk' ? Math.min(RATE_MAX, Math.max(RATE_MIN, rate)) : 1;
       // Advance both LODs through a fade, then carry the visible loop phase across LOD switches.
