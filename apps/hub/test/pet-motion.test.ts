@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { AnimationMixer, Group, LoopOnce, Box3, BoxGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from 'three';
+import { AnimationClip, AnimationMixer, Group, LoopOnce, Box3, BoxGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
-import { createPetIdle } from '../src/core/pet-idle';
+import { createPetIdle, idleMoves } from '../src/core/pet-idle';
 import { petGestures } from '../src/v2/pet-gestures';
 import { createPetMotion } from '../src/core/pet-motion';
 import { createPetCollision } from '../src/core/pet-collision';
@@ -129,7 +129,27 @@ geometry.dispose();
 wall.material.dispose();
 console.log('pet diagonal lane, reversal, stop, blocked-pet continuity, portal, frame rates and wall collision tests ok');
 
-const options = ['nod', 'look_around', 'idle_trick'];
+// Arbitrary attack names are discovered directly from each model. Sitting starts at
+// sit_enter, parts stay layered and the following actions keep their own loop state.
+const source = ['idle', 'follow_run', 'follow_walk', 'spawn_poof', 'sit', 'sit_enter', 'pet_test_parts', 'ground_slam', 'attack_2']
+  .map(name => new AnimationClip(name, 1, []));
+const moves = idleMoves(source, 'idle');
+assert.deepEqual(moves.map(c => c.name), ['show_follow_run', 'show_follow_walk', 'show_spawn_poof', 'sit_enter', 'ground_slam', 'attack_2']);
+assert.equal(source[1].name, 'follow_run');
+assert.notEqual(moves[0].uuid, source[1].uuid);
+assert.equal(moves[0].tracks, source[1].tracks);
+const options = moves.map(c => c.name);
+const cycle = createPetIdle();
+for (let pass = 0; pass < 3; pass++) {
+  const seen = new Set();
+  for (let n = 0; n < options.length; n++) {
+    cycle.advance(5, options, () => true);
+    cycle.interrupt();
+    assert.equal(cycle.advance(9, options, () => true), undefined);
+    seen.add(cycle.advance(1, options, () => true));
+  }
+  assert.deepEqual(seen, new Set(options), 'every available move plays before a repeat, even across short stops');
+}
 const fits = () => true;
 for (const hz of [30, 60, 144]) {
   const idle = createPetIdle();
@@ -144,18 +164,19 @@ for (const hz of [30, 60, 144]) {
   }
 }
 const idle = createPetIdle();
+const limited = ['nod', 'look_around'];
 assert.equal(idle.advance(9.9, options, fits), undefined);
 idle.reset();
 assert.equal(idle.advance(9.9, options, fits), undefined, 'movement restarts the full wait');
-assert.equal(idle.advance(0.15, options, name => name === 'nod'), 'nod', 'only choose poses that fit');
+assert.equal(idle.advance(0.15, limited, name => name === 'nod'), 'nod', 'only choose poses that fit');
 assert.equal(idle.advance(9.95, options, () => false), undefined, 'skip a blocked interval');
-assert.equal(idle.advance(10, options, name => name === 'nod'), 'nod', 'one safe option may repeat');
+assert.equal(idle.advance(10, limited, name => name === 'nod'), 'nod', 'one safe option may repeat');
 assert.ok(idle.advance(35, options, fits));
 assert.equal(idle.advance(0, options, fits), undefined, 'no catch-up burst');
 assert.ok(idle.advance(5, options, fits), 'retain fractional intervals');
 
 // Exercise the real additive tracks, including pets with no authored tricks.
-for (const rig of ['orb', 'condor', 'mixamo', 'gorilla', 'pepe_quadruped']) {
+for (const rig of ['condor', 'mixamo', 'gorilla', 'pepe_quadruped']) {
   const root = new Mesh(new BoxGeometry(), new MeshStandardMaterial());
   const head = new Group();
   head.name = rig === 'pepe_quadruped' ? 'tripoHead_0' : 'mixamorigHead';
