@@ -1,6 +1,6 @@
 import { RELICS, RELIC_INFO, ownsFourLights } from './core/relics';
 import type { RelicId } from '@metaverse/hub-sdk';
-import { CONDOR_PET_ID, DEFAULT_PET_ID, isFreePet } from './v2/pets';
+import { CONDOR_PET_ID, DEFAULT_PET_ID, GORILLA_PET_ID, isFreePet } from './v2/pets';
 import { CHARACTERS, DEFAULT_STAFF, STAFFS, STAFF_RELICS, holdsStaff, type CharacterId, type StaffId } from './config';
 import { cleanName, defaultLook, type AvatarLook } from './look';
 import { PERSONAS, QUIET } from './sims/director';
@@ -53,6 +53,7 @@ interface PetInfo {
 /** Hub pet catalog, mirrored from `server/modules/src/pets.ts` and docs/m6-server-prep.md. */
 const PETS: readonly PetInfo[] = [
   { id: DEFAULT_PET_ID, name: 'Spark', from: 'Free starter companion' },
+  { id: GORILLA_PET_ID, name: 'Gorilla', from: 'Free knuckle-walking companion' },
   { id: CONDOR_PET_ID, name: 'Condor', from: 'Free flying companion' },
   { id: 'pet_pepe_bull', name: 'Pepe Bull', from: ticketPriceLine('pet_pepe_bull'), ownedFrom: TICKET_PET_OWNED_LINE },
   { id: 'pet_fighter', name: 'Fighter Pet', from: 'Relic: Tidebreaker Belt', relic: 'tidebreaker_belt' },
