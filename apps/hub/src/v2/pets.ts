@@ -3,6 +3,8 @@ import {
   type AnimationAction, type AnimationClip, type Material, type Object3D,
 } from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { createPetIdle } from '../core/pet-idle';
+import { petGestures } from './pet-gestures';
 import { bindCondorTrails } from './condor';
 import { WORLD_ROOT, loadGLTF } from './core';
 import { createPetMotion, PET_SCALE, type PetCollision } from '../core/pet-motion';
@@ -39,11 +41,9 @@ export const EQUIPPABLE_PET_IDS: readonly string[] = FOLLOWERS.map(pet => pet.id
 const PET_DIR = `${WORLD_ROOT}v2/pets/`;
 const LOD1_DISTANCE: number = PETS_DATA.contract.lod.switch_m;
 const STOP_TO_IDLE = 0.18;
-const IDLE_TO_SIT = 10;
-const IDLE_TRICK_DELAY = PETS_DATA.contract.clips.idle_trick.delay_s;
-const IDLE_TRICKS = ['idle_trick', 'idle_trick_2'] as const;
+const IDLE_TRICKS = ['idle_trick', 'idle_trick_2', 'emote_happy', 'emote_dance', 'sit_enter'];
 const FADE = 0.2;
-const ONCE = new Set(['sit_enter', 'spawn_poof', 'emote_happy', ...IDLE_TRICKS]);
+const ONCE = new Set(['spawn_poof', 'sit', ...IDLE_TRICKS]);
 /**
  * Follow clips scale with the pet's real speed and displayed stride length, so legs slow down as the
  * follower settles instead of paddling at full rate. Run starts above
@@ -70,7 +70,7 @@ export function isPetAssetId(id: string): id is PetAssetId {
 interface Level {
   root: Object3D;
   mixer: AnimationMixer;
-  clips: readonly AnimationClip[];
+  gestures: Map<string, AnimationAction>;
   actions: Map<string, AnimationAction>;
   mats: { mat: MeshStandardMaterial; pulse: Pulse }[];
   bootSupport?: ReturnType<typeof createBootSupport>;
@@ -107,7 +107,12 @@ function makeLevel(scene: Object3D, clips: readonly AnimationClip[], id: string,
   }
   actions.get(`${id}_parts`)?.play(); // always on, only touches part nodes
   const updateTrails = id === CONDOR_PET_ID ? bindCondorTrails(root) : undefined;
-  return { root, mixer, clips, actions, mats, updateTrails, beam: root.getObjectByName('Laser_Beam') };
+  const gestures = new Map<string, AnimationAction>();
+  const rig = isPetAssetId(id) ? PETS_DATA.pets[id].rig : 'orb';
+  for (const clip of petGestures(root, rig)) {
+    gestures.set(clip.name, mixer.clipAction(clip).setLoop(LoopOnce, 1));
+  }
+  return { root, mixer, gestures, actions, mats, updateTrails, beam: root.getObjectByName('Laser_Beam') };
 }
 
 export interface PetFollower {
@@ -141,9 +146,9 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
   let token = 0;
 
   let stillFor = 0;
-  let idleFor = 0;
-  let trickPlayed = false;
-  let nextTrick = 0;
+  const idle = createPetIdle();
+  let gesture = '';
+  let manualEmote = false;
   let tricks: string[] = [];
   let poseFadeUntil = 0;
   let fadingPose = '';
@@ -155,7 +160,7 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
   const beamDirection = new Vector3();
   let time = 0;
   const motion = createPetMotion(collide);
-  const orbGeometry = new SphereGeometry((FOLLOWERS.find(pet => pet.id === 'pet_starter')?.size ?? 0.45) / 2, 8, 6);
+  const orbGeometry = new SphereGeometry((FOLLOWERS.find(pet => pet.id === DEFAULT_PET_ID)?.size ?? 0.45) / 2, 8, 6);
   const orbMaterial = new MeshStandardMaterial({ color: '#94e9ff', emissive: '#225577' });
   const orb = new Mesh(orbGeometry, orbMaterial);
   orb.position.y = 0.28;
@@ -199,9 +204,13 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
 
   function onFinished(event: { action: AnimationAction }): void {
     const name = event.action.getClip().name;
+    if (name === gesture) gesture = '';
     if (name !== current) return;
     if (name === 'sit_enter') play('sit', 0); // sit's first key = sit_enter's last key
-    else if (name === 'spawn_poof' || name === 'emote_happy' || tricks.includes(name)) play(idleAnimation);
+    else {
+      manualEmote = false;
+      play(idleAnimation);
+    }
   }
 
   function clear(): void {
@@ -209,7 +218,7 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       level.mixer.stopAllAction();
       level.mixer.uncacheRoot(level.root);
       for (const { mat } of level.mats) mat.dispose();
-      level.mixer.removeEventListener('finished', onFinished as never);
+      level.mixer.removeEventListener('finished', onFinished);
     }
     group.clear();
     group.levels.length = 0;
@@ -217,9 +226,9 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
     current = '';
     motion.reset();
     stillFor = 0;
-    idleFor = 0;
-    trickPlayed = false;
-    nextTrick = 0;
+    idle.reset();
+    gesture = '';
+    manualEmote = false;
     tricks = [];
     poseFadeUntil = 0;
     fadingPose = '';
@@ -240,6 +249,33 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
     return !collide?.blocked?.(bounds, transform);
   }
 
+  function stopGesture(): void {
+    if (!gesture) return;
+    for (const level of levels) level.gestures.get(gesture)?.stop();
+    gesture = '';
+  }
+
+  function updateIdle(dt: number, moving: boolean, placed: boolean): void {
+    if (moving || placed) {
+      idle.reset();
+      stillFor = 0;
+      stopGesture();
+      if (placed && !manualEmote && ONCE.has(current) && current !== 'spawn_poof') play(idleAnimation);
+    }
+    if (moving) return;
+    stillFor += dt;
+    if (stillFor > STOP_TO_IDLE && (current === 'follow_walk' || current === 'follow_run')) play(idleAnimation);
+    if (gesture && !fits(gesture)) stopGesture();
+    const name = idle.advance(dt, tricks, fits);
+    if (!name || current !== idleAnimation || gesture) return;
+    if (levels[0].gestures.has(name)) {
+      gesture = name;
+      for (const level of levels) level.gestures.get(name)!.reset().play();
+    } else {
+      play(name, 0.12);
+    }
+  }
+
   function clipBeam(beam: Object3D): void {
     if (!collide?.beamRange || beam.scale.y <= 0.001) return;
     beam.updateWorldMatrix(true, false);
@@ -253,14 +289,21 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
   return {
     group,
     get active() { return active; },
-    get current() { return current; },
+    get current() { return gesture || current; },
     async setPet(id) {
       const mine = ++token;
       if (id === active) return;
       const definition = FOLLOWERS.find(pet => pet.id === id);
       if (id === null) { clear(); active = null; return; }
-      if (id === 'pet_starter') {
-        clear(); active = id; group.addLevel(orb, 0); current = 'idle';
+      if (id === DEFAULT_PET_ID) {
+        clear();
+        active = id;
+        idleAnimation = current = 'idle';
+        const level = makeLevel(orb, [], id, []);
+        levels = [level];
+        tricks = [...level.gestures.keys()];
+        level.mixer.addEventListener('finished', onFinished);
+        group.addLevel(level.root, 0);
         motion.setFollowSpeed(definition?.followSpeed ?? 8);
         return;
       }
@@ -278,7 +321,11 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       idleAnimation = definition?.idleAnimation ?? 'idle';
       levels = [makeLevel(near.scene, near.animations, id, pulses)];
       if (far) levels.push(makeLevel(far.scene, far.animations, id, pulses));
-      tricks = IDLE_TRICKS.filter(name => levels.every(level => level.actions.has(name)));
+      tricks = IDLE_TRICKS.filter(name => levels.every(level => level.actions.has(name)
+        && (name !== 'sit_enter' || level.actions.has('sit'))));
+      for (const name of levels[0].gestures.keys()) {
+        if (levels.every(level => level.gestures.has(name))) tricks.push(name);
+      }
       const height = id === 'pet_sproto_pup' ? PETS_DATA.contract.height_m.sproto_pup : PETS_DATA.contract.height_m.sproto;
       for (const level of levels) {
         level.root.scale.setScalar((definition?.size ?? height) / height);
@@ -290,7 +337,7 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       group.addLevel(levels[0].root, 0);
       if (levels[1]) group.addLevel(levels[1].root, LOD1_DISTANCE);
       for (const level of levels) {
-        level.mixer.addEventListener('finished', onFinished as never);
+        level.mixer.addEventListener('finished', onFinished);
         if ((entry.rig === 'mixamo' && id !== 'pet_mecha') || id === 'pet_speed_sproto') {
           level.bootSupport = createBootSupport(level.root, level.root, group, true);
         }
@@ -300,11 +347,18 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       for (const level of levels) level.mixer.update(0);
     },
     dispose() { ++token; clear(); active = null; parent.remove(group); orbGeometry.dispose(); orbMaterial.dispose(); },
-    emote(name) { if (fits(name)) play(name, 0.1); },
+    emote(name) {
+      if (levels[0]?.actions.has(name) && fits(name)) {
+        stopGesture();
+        manualEmote = true;
+        play(name, 0.1);
+      }
+    },
     update(dt, player, standY, sprint, spawnYaw) {
       if (!active) return;
       time += dt;
-      if (motion.update(dt, player, standY, spawnYaw)) hasPose = false;
+      const placed = motion.update(dt, player, standY, spawnYaw);
+      if (placed) hasPose = false;
       let speed = motion.speed;
       const turn = Math.atan2(Math.sin(motion.facingYaw - group.rotation.y), Math.cos(motion.facingYaw - group.rotation.y));
       const maxTurn = 6 * Math.min(Math.max(dt, 0), 0.05);
@@ -342,22 +396,32 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
         speed = 0;
       }
       group.visible = true;
-      if (active === 'pet_starter') {
-        orb.position.y = 0.28 + Math.sin(time * (speed > 0.6 ? 14 : 3)) * 0.04;
-        current = speed > 0.6 ? 'follow_walk' : 'idle';
+      const moving = speed > 0.6;
+      updateIdle(dt, moving, placed);
+      if (active === DEFAULT_PET_ID) {
+        current = moving ? 'follow_walk' : 'idle';
+        const level = levels[0];
+        level.mixer.update(dt);
+        const bob = Math.sin(time * (moving ? 14 : 3)) * 0.04;
+        level.root.position.y = 0.28 + bob + Math.max(0, level.root.scale.y - 1) * orbGeometry.parameters.radius;
         return;
       }
       // Keep the flight phase continuous. Both models need the same flame state before a LOD swap.
       if (active === CONDOR_PET_ID) {
         for (const level of levels) level.updateTrails?.(sprint, speed);
         syncVisibleLevel();
-        visibleLevel?.mixer.update(dt * (0.85 + 0.35 * Math.min(speed / RUN_ENTER, 1)));
+        const rate = 0.85 + 0.35 * Math.min(speed / RUN_ENTER, 1);
+        const updateBoth = !!gesture;
+        for (const level of levels) {
+          if (level === visibleLevel || updateBoth) level.mixer.update(dt * rate);
+        }
         return;
       }
       let refreshBoth = false;
       if (!fits(current)) {
         refreshBoth = true;
         for (const level of levels) level.actions.get(current)?.stop();
+        manualEmote = false;
         play(idleAnimation, 0);
       }
       if (time <= poseFadeUntil && !fits(fadingPose)) {
@@ -365,26 +429,9 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
         for (const level of levels) level.actions.get(fadingPose)?.stop();
         poseFadeUntil = 0;
       }
-      const busy = current === 'spawn_poof' || current === 'emote_happy';
-      if (speed > 0.6) {
-        stillFor = 0;
-        idleFor = 0;
-        trickPlayed = false;
+      if (moving && current !== 'spawn_poof' && !manualEmote) {
         const running = current === 'follow_run' ? speed > RUN_EXIT : speed > RUN_ENTER || (sprint && speed > RUN_EXIT);
-        if (!busy) play(running ? 'follow_run' : 'follow_walk');
-      } else {
-        stillFor += dt;
-        if (!busy && stillFor > STOP_TO_IDLE && (current === 'follow_walk' || current === 'follow_run' || current === '')) play(idleAnimation);
-        if (current === idleAnimation) {
-          idleFor += dt;
-          if (!trickPlayed && stillFor >= IDLE_TRICK_DELAY && tricks.length > 0 && fits(tricks[nextTrick])) {
-            trickPlayed = true;
-            play(tricks[nextTrick], 0.12);
-            nextTrick = (nextTrick + 1) % tricks.length;
-          } else if (idleFor > IDLE_TO_SIT && levels[0].actions.has('sit_enter') && fits('sit_enter')) {
-            play('sit_enter', 0.1);
-          }
-        } else if (current !== 'sit' && current !== 'sit_enter') idleFor = 0;
+        play(running ? 'follow_run' : 'follow_walk');
       }
       // The Bull and Mecha loops are authored to play at full cadence at normal plaza speeds.
       const pace = speed * (active === BULL_PET_ID || active === 'pet_mecha' ? PET_SCALE : 1);
@@ -392,7 +439,7 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       const timeScale = current === 'follow_run' || current === 'follow_walk' ? Math.min(RATE_MAX, Math.max(RATE_MIN, rate)) : 1;
       // Advance both LODs through a fade, then carry the visible loop phase across LOD switches.
       const blending = time - dt < poseFadeUntil;
-      const updateBoth = refreshBoth || ONCE.has(current) || blending;
+      const updateBoth = refreshBoth || !!gesture || ONCE.has(current) || blending;
       syncVisibleLevel();
       const groundBoots = (blending && (current === 'follow_walk' || fadingPose === 'follow_walk'))
         || (active === 'pet_speed_sproto' && current === 'follow_run');
