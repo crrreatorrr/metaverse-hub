@@ -8,6 +8,7 @@ import { createBootSupport } from '../src/rig/boot-support';
 import { measureGroundSpeed, retargetClip } from '../src/rig/gait';
 import { applyGaitProfile } from '../src/rig/gait-profile';
 import { buildLocomotion, groundSpeedOf, onWizardSkeleton, P4_CLIPS } from '../src/rig/locomotion';
+import { bindCondorTrails } from '../src/v2/condor';
 import { loadGLB } from './support/load-glb';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
@@ -352,6 +353,41 @@ async function main(): Promise<void> {
       action.stop();
     }
   }
+  for (const file of ['pet_condor', 'pet_condor-lod1']) {
+    const { scene, animations } = await loadGLB(`${PUBLIC}world/v2/pets/${file}.glb`);
+    const updateTrails = bindCondorTrails(scene);
+    assert.ok(updateTrails);
+    const exhaust = scene.getObjectByName('Flight____Leg_and_wingtip_jets')!;
+    assert.equal(exhaust.visible, false);
+    for (const [sprint, speed, lit] of [
+      [false, WALK_SPEED, false], [true, 0, false], [true, WALK_SPEED, false],
+      [true, SPRINT_SPEED, true], [false, SPRINT_SPEED, false], [true, SPRINT_SPEED, true],
+    ] as const) {
+      updateTrails(sprint, speed);
+      assert.equal(exhaust.visible, lit);
+    }
+    const flight = clip(animations, 'flight');
+    assert.equal(flight.duration, 6);
+    const mixer = new AnimationMixer(scene);
+    mixer.clipAction(flight).play();
+    const jets: Object3D[] = [];
+    scene.traverse(o => { if (/^(Ankle|Wingtip)_jet_01/.test(o.name)) jets.push(o); });
+    assert.equal(jets.length, 4);
+    const span = new Box3();
+    for (let i = 0; i < 90; i++) {
+      mixer.setTime(i / 15);
+      for (const jet of jets) {
+        assert.ok(jet.scale.y > 0.4, 'all four plumes animate during superspeed');
+        if (jet.name.startsWith('Wingtip')) span.expandByPoint(jet.getWorldPosition(new Vector3()));
+      }
+    }
+    assert.ok(span.max.y - span.min.y > 0.45, 'wingtips flap');
+    updateTrails(true, 0);
+    mixer.update(0.1);
+    assert.equal(exhaust.visible, false, 'hovering turns off the trails without stopping flight');
+    mixer.stopAllAction();
+  }
+
   for (const file of ['pet_pepe_bull', 'pet_pepe_bull-lod1']) {
     const { scene, animations } = await loadGLB(`${PUBLIC}world/v2/pets/${file}.glb`);
     const names = ['tripo0_Left_Limb_3', 'tripo0_Right_Limb_3', 'tripo1_Left_Limb_3', 'tripo1_Right_Limb_3'];

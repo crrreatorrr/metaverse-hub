@@ -10,6 +10,16 @@
     "relic": ""
   },
   {
+    "id": "pet_condor",
+    "name": "Condor",
+    "model": "pet_condor.glb",
+    "size": 0.42,
+    "followSpeed": 10,
+    "idleAnimation": "flight",
+    "ticketsPrice": 0,
+    "relic": ""
+  },
+  {
     "id": "pet_pepe_bull",
     "name": "Pepe Bull",
     "model": "pet_pepe_bull.glb",

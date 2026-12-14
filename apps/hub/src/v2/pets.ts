@@ -3,6 +3,7 @@ import {
   type AnimationAction, type AnimationClip, type Material, type Object3D,
 } from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { bindCondorTrails } from './condor';
 import { WORLD_ROOT, loadGLTF } from './core';
 import { createPetMotion, PET_SCALE, type PetCollision } from '../core/pet-motion';
 import { createBootSupport } from '../rig/boot-support';
@@ -25,6 +26,8 @@ interface Pulse { node: string; material: string; min: number; max: number; hz: 
 
 /** Spark, the free starter: what a new account and an offline visit follow. */
 export const DEFAULT_PET_ID = 'pet_starter';
+export const CONDOR_PET_ID = 'pet_condor';
+export const isFreePet = (id: string): boolean => id === DEFAULT_PET_ID || id === CONDOR_PET_ID;
 /** Pepe Bull, sold at Sprotel's shelf for Tickets. Its clips need their own ground clearance and cadence. */
 export const BULL_PET_ID = 'pet_pepe_bull';
 
@@ -73,6 +76,7 @@ interface Level {
   bootSupport?: ReturnType<typeof createBootSupport>;
   beam?: Object3D;
   beamScaleY?: number;
+  updateTrails?: (sprint: boolean, speed: number) => void;
 }
 
 function makeLevel(scene: Object3D, clips: readonly AnimationClip[], id: string, pulses: readonly Pulse[]): Level {
@@ -102,7 +106,8 @@ function makeLevel(scene: Object3D, clips: readonly AnimationClip[], id: string,
     actions.set(clip.name, action);
   }
   actions.get(`${id}_parts`)?.play(); // always on, only touches part nodes
-  return { root, mixer, clips, actions, mats, beam: root.getObjectByName('Laser_Beam') };
+  const updateTrails = id === CONDOR_PET_ID ? bindCondorTrails(root) : undefined;
+  return { root, mixer, clips, actions, mats, updateTrails, beam: root.getObjectByName('Laser_Beam') };
 }
 
 export interface PetFollower {
@@ -277,7 +282,9 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       const height = id === 'pet_sproto_pup' ? PETS_DATA.contract.height_m.sproto_pup : PETS_DATA.contract.height_m.sproto;
       for (const level of levels) {
         level.root.scale.setScalar((definition?.size ?? height) / height);
-        if (id === BULL_PET_ID) level.root.position.y += BULL_GROUND_CLEARANCE;
+        // The Condor is centred on the keel. Hover above the follower's ground lane.
+        if (id === CONDOR_PET_ID) level.root.position.y = 0.60;
+        else if (id === BULL_PET_ID) level.root.position.y += BULL_GROUND_CLEARANCE;
         else if (CLEARANCE_BOXES[id] && id !== 'pet_mecha') level.root.position.y += GROUND_CLEARANCE;
       }
       group.addLevel(levels[0].root, 0);
@@ -338,6 +345,13 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       if (active === 'pet_starter') {
         orb.position.y = 0.28 + Math.sin(time * (speed > 0.6 ? 14 : 3)) * 0.04;
         current = speed > 0.6 ? 'follow_walk' : 'idle';
+        return;
+      }
+      // Keep the flight phase continuous. Both models need the same flame state before a LOD swap.
+      if (active === CONDOR_PET_ID) {
+        for (const level of levels) level.updateTrails?.(sprint, speed);
+        syncVisibleLevel();
+        visibleLevel?.mixer.update(dt * (0.85 + 0.35 * Math.min(speed / RUN_ENTER, 1)));
         return;
       }
       let refreshBoth = false;

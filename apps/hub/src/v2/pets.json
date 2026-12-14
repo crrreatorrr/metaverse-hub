@@ -112,6 +112,13 @@
    "rig": "mixamo",
    "pulses": []
   },
+  "pet_condor": {
+   "file": "glb/pet_condor.glb",
+   "lod1": "glb/pet_condor-lod1.glb",
+   "item_id": "pet_condor",
+   "rig": "condor",
+   "pulses": []
+  },
   "pet_pepe_bull": {
    "file": "glb/pet_pepe_bull.glb",
    "lod1": "glb/pet_pepe_bull-lod1.glb",
