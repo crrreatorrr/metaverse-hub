@@ -32,7 +32,7 @@ import { MENU_TAB_ORDER, createMenu } from '../menu';
 import { createPetCollision } from './pet-collision';
 import { createPlanarSpeed } from './planar-speed';
 import { createFallGuard } from './fall-guard';
-import { DEFAULT_PET_ID, EQUIPPABLE_PET_IDS } from '../v2/pets';
+import { DEFAULT_PET_ID, EQUIPPABLE_PET_IDS, isFreePet } from '../v2/pets';
 import { GAME_URLS, gameUrl, type GameUrlContext } from '../games';
 import { buyErrorText, storeFromAnswer, type Bought, type BuyAnswer, type BuyResult, type StoreAnswer, type StoreState } from '../v2/sprotel-store';
 import { createExchangeKeys, exchangeErrorText, serverAnswered, settleWhenAnswered, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletGameId, type WalletState } from '../wallet';
@@ -235,7 +235,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   let petSaves = Promise.resolve();
   async function savePet(id: string | null): Promise<void> {
     if (!sessionPromise) {
-      if (id === null || id === DEFAULT_PET_ID) { storePet(id); applyPet(id); }
+      if (id === null || isFreePet(id)) { storePet(id); applyPet(id); }
       return;
     }
     let session: HubSession;

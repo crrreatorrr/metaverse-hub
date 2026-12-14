@@ -41,7 +41,7 @@ const ledger = (user: string) =>
 // The bull is not free: a new account starts with Spark and cannot deploy the bull until it is bought.
 {
   const user = addUser(pg, 'no_free_bull');
-  assert.deepEqual(JSON.parse(JSON.stringify(pets(user))), { owned: ['pet_starter'], active: 'pet_starter' });
+  assert.deepEqual(JSON.parse(JSON.stringify(pets(user))), { owned: ['pet_condor', 'pet_gorilla', 'pet_starter'], active: 'pet_starter' });
   assert.equal(mod.call<{ ok?: boolean; reason?: string }>('loadout.set_hub', hubCtx(user), { pet: BULL, seq: 1 }).reason, 'not_owned');
 }
 
@@ -52,7 +52,7 @@ const ledger = (user: string) =>
   const done = buy(user, 'buy-1');
   assert.equal(done.error, undefined, String(done.error));
   assert.deepEqual([done.item, done.price, done.tickets], [BULL, 10, 15]);
-  assert.deepEqual(done.owned, [BULL, 'pet_starter']);
+  assert.deepEqual(done.owned, ['pet_condor', 'pet_gorilla', BULL, 'pet_starter']);
   assert.equal(tickets(pg, user, 'nobu'), 15);
   assert.equal(verse(pg, user), 0, 'no Verse moves');
   assert.deepEqual(ledger(user), [{ game_id: 'nobu', delta: '-10', balance_after: '15', reason: 'pet_store', kind: 'pet_store' }]);

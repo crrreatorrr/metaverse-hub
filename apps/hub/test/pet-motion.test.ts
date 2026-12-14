@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { Box3, BoxGeometry, Matrix4, Mesh, MeshBasicMaterial, Vector3 } from 'three';
+import { AnimationMixer, Group, LoopOnce, Box3, BoxGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
+import { createPetIdle } from '../src/core/pet-idle';
+import { petGestures } from '../src/v2/pet-gestures';
 import { createPetMotion } from '../src/core/pet-motion';
 import { createPetCollision } from '../src/core/pet-collision';
 
@@ -126,3 +128,51 @@ assert.equal(collision.beamRange?.(muzzle, new Vector3(0, 0, 1), 0.2), 0.2, 'sho
 geometry.dispose();
 wall.material.dispose();
 console.log('pet diagonal lane, reversal, stop, blocked-pet continuity, portal, frame rates and wall collision tests ok');
+
+const options = ['nod', 'look_around', 'idle_trick'];
+const fits = () => true;
+for (const hz of [30, 60, 144]) {
+  const idle = createPetIdle();
+  let last = '';
+  for (let frame = 1; frame <= 40 * hz; frame++) {
+    const name = idle.advance(1 / hz, options, fits);
+    if (frame % (10 * hz) === 0) {
+      assert.ok(name && options.includes(name), 'one gesture at each ten-second mark');
+      assert.notEqual(name, last, 'avoid consecutive repeats');
+      last = name;
+    } else assert.equal(name, undefined);
+  }
+}
+const idle = createPetIdle();
+assert.equal(idle.advance(9.9, options, fits), undefined);
+idle.reset();
+assert.equal(idle.advance(9.9, options, fits), undefined, 'movement restarts the full wait');
+assert.equal(idle.advance(0.15, options, name => name === 'nod'), 'nod', 'only choose poses that fit');
+assert.equal(idle.advance(9.95, options, () => false), undefined, 'skip a blocked interval');
+assert.equal(idle.advance(10, options, name => name === 'nod'), 'nod', 'one safe option may repeat');
+assert.ok(idle.advance(35, options, fits));
+assert.equal(idle.advance(0, options, fits), undefined, 'no catch-up burst');
+assert.ok(idle.advance(5, options, fits), 'retain fractional intervals');
+
+// Exercise the real additive tracks, including pets with no authored tricks.
+for (const rig of ['orb', 'condor', 'mixamo', 'gorilla', 'pepe_quadruped']) {
+  const root = new Mesh(new BoxGeometry(), new MeshStandardMaterial());
+  const head = new Group();
+  head.name = rig === 'pepe_quadruped' ? 'tripoHead_0' : 'mixamorigHead';
+  root.add(head);
+  const clips = petGestures(root, rig);
+  assert.ok(clips.length >= 2);
+  const mixer = new AnimationMixer(root);
+  for (const clip of clips) {
+    mixer.clipAction(clip).setLoop(LoopOnce, 1).play();
+    mixer.update(0.25);
+    assert.ok(root.scale.y !== 1 || root.quaternion.w !== 1 || head.quaternion.w !== 1, clip.name);
+    mixer.update(clip.duration);
+    assert.equal(root.scale.y, 1);
+    assert.equal(root.quaternion.w, 1);
+    assert.equal(head.quaternion.w, 1);
+  }
+  root.geometry.dispose();
+  root.material.dispose();
+}
+console.log('pet idle timing, variety, clearance, resets and gesture playback tests ok');
