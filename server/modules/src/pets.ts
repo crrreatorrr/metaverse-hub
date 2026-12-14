@@ -33,6 +33,7 @@ namespace HubPets {
   var DEFAULT_PET = "pet_starter";
 
   var PETS: PetDef[] = [
+    { id: "pet_condor", relic: "", free: true, live: false, backfill: false, store: false },
     { id: "pet_pepe_bull", relic: "", live: false, backfill: false, store: true },
     { id: "pet_fighter", relic: "tidebreaker_belt", live: false, backfill: false, store: false },
     { id: "pet_mecha", relic: "breakwater_coin", live: false, backfill: false, store: false },
@@ -90,7 +91,7 @@ namespace HubPets {
     }
     var store = 0;
     for (var s = 0; s < PETS.length; s++) if (PETS[s].store) store++;
-    if (PETS.length !== 21 || live !== 7 || backfill !== 2 || relics !== 9 || store !== 3) throw new Error("pet_count");
+    if (PETS.length !== 22 || live !== 7 || backfill !== 2 || relics !== 9 || store !== 3) throw new Error("pet_count");
     var pup = petById("pet_sproto_pup");
     if (!seen["pet_sproto_pup"] || pup.backfill || pup.store || pup.relic || !pup.live) throw new Error("pup_grant");
     var baby = petById("pet_baby_sproto");
@@ -202,7 +203,7 @@ namespace HubPets {
 
   /**
    * The only pet-ownership check. profilePets and setHub both call this.
-   * Spark is free, relic summons come from relic_claim, and earned or bought pets come from item_owned.
+   * Spark and Condor are free, relic summons come from relic_claim, and earned or bought pets come from item_owned.
    */
   function ownedSet(nk: nkruntime.Nakama, userId: string, materialize?: boolean): { [id: string]: boolean } {
     var have: { [id: string]: boolean } = { pet_starter: true };

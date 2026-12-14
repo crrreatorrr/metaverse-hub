@@ -352,6 +352,27 @@ async function main(): Promise<void> {
       action.stop();
     }
   }
+  for (const file of ['pet_condor', 'pet_condor-lod1']) {
+    const { scene, animations } = await loadGLB(`${PUBLIC}world/v2/pets/${file}.glb`);
+    const flight = clip(animations, 'flight');
+    assert.equal(flight.duration, 6);
+    const mixer = new AnimationMixer(scene);
+    mixer.clipAction(flight).play();
+    const jets: Object3D[] = [];
+    scene.traverse(o => { if (/^(Ankle|Wingtip)_jet_01/.test(o.name)) jets.push(o); });
+    assert.equal(jets.length, 4);
+    const span = new Box3();
+    for (let i = 0; i < 90; i++) {
+      mixer.setTime(i / 15);
+      for (const jet of jets) {
+        assert.ok(jet.scale.y > 0.4, 'all jets stay lit');
+        if (jet.name.startsWith('Wingtip')) span.expandByPoint(jet.getWorldPosition(new Vector3()));
+      }
+    }
+    assert.ok(span.max.y - span.min.y > 0.45, 'wingtips flap');
+    mixer.stopAllAction();
+  }
+
   for (const file of ['pet_pepe_bull', 'pet_pepe_bull-lod1']) {
     const { scene, animations } = await loadGLB(`${PUBLIC}world/v2/pets/${file}.glb`);
     const names = ['tripo0_Left_Limb_3', 'tripo0_Right_Limb_3', 'tripo1_Left_Limb_3', 'tripo1_Right_Limb_3'];
