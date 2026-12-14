@@ -54,7 +54,7 @@ import { escAction } from './escape';
 import { ONBOARDING_SEEN_KEY, onboardingFinished, onboardingStep, type OnboardingState } from '../guide/onboarding';
 import { TRIP_KEY, encodeTrip, parseTrip, tripLines, tripSummary } from '../guide/trip';
 import { parseReturnGame } from '../travel';
-import { canEmote, emoteForKey, emoteLine, type EmoteId } from '../emotes';
+import { canEmote, emoteForKey, emoteLine, petEmoteFor, type EmoteId } from '../emotes';
 import { LAUNCH_TIMEOUT_MS, LaunchTimeoutError, OFFLINE_STATUS_TEXT, SERVER_SILENT_TEXT, SESSION_RETRY_MS, launchErrorText, restoreErrorText, withTimeout } from './launch-errors';
 import type { RealmDefinition, RealmContent } from './realm';
 import { audio } from '../audio';
@@ -935,7 +935,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     hubAudio.frame(frame);
   }
 
-  /** Keys 1 / 2 / 3: show the emote over your own head at once and send it to the shard. */
+  /** Keys 1 / 2 / 3: show the emote over your own head at once, have your pet play along, and send it to the shard. */
   let lastEmoteAt = -Infinity;
   function sendEmote(id: EmoteId): void {
     const now = performance.now();
@@ -944,6 +944,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     lastEmoteAt = now;
     hubAudio.emote(id);
     chat.floatOwn(line);
+    const pet = petEmoteFor(id);
+    if (pet) world.petEmote(pet);
     plaza?.emote(id);
   }
 
@@ -1819,6 +1821,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           overheads.show(who.userId, line);
           const at = remotes.positionOf(who.userId, new Vector3());
           if (at) hubAudio.emote(event.e, at);
+          const pet = petEmoteFor(event.e);
+          if (pet) remotes.petEmote(who.userId, pet);
         }
       });
       showPlazaStatus('online', '');
