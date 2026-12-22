@@ -45,6 +45,7 @@ when merging; do not edit an applied migration's ID or statement body.
 | 0086 | `0086_coop_roster_fingerprint` (`games/coop_rewards.ts`) labels new cooperative clears with the expanded roster fingerprint `3699a753…`. |
 | 0087 | `0087_relic_rule_order` (`games/hub_relic_rule_order.ts`): replaces `game.relic_for_event` with 0002's body plus an `ORDER BY` (most match keys first, then `rule_key`, then `relic_id`), so the relic pick stays deterministic once an event has more than one matching relic rule. No rule or stored row changes. Takes the number after #224's `0085_shooter_wager_refund` reservation and main's `0086`. Branch `claude/server-hardening` (SRV-019) |
 | 0088 | `0088_coop_full_roster_fingerprint` (`games/coop_rewards.ts`): new banked Coop clears carry the content fingerprint `215e37df…` of Coop `8bbf425` (every single and paired Sproto). Rewrites `game.settle_coop_clear`'s label only; existing receipts keep theirs. PR #242, merged with #224 |
+| 0089 | `0089_coop_same_day_best_time` (`games/coop_rewards.ts`): `game.settle_coop_clear` also lowers the player's board time when a boss already paid today is cleared faster. No Ticket, receipt or stored answer changes. Branch `claude/qa-fixes-1221` |
 
 The two 0050 migrations merged independently. Their full IDs are ledger keys;
 renumbering either could orphan recorded history or replay an already applied

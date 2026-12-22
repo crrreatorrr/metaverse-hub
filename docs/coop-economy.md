@@ -57,6 +57,6 @@ Guests can play. Banking still requires a redeemed game session. An anonymous so
 
 Each receipt, board row and eligibility row stores the fingerprint of the Coop sim that settled it. The live function seals a request with a mismatched fingerprint as `bad_version` and pays no Tickets. The value is `CoopRewards.FINGERPRINT`, which must equal `CoopProto.FINGERPRINT` (the vendored `contentSha256`). The settlement migrations advance the live fingerprint from `f8705ec4…` in `0041` to `fb9f2679…` in `0063`, then to `d1ca2efc…` in `0071`, `1bdabcab…` in `0072`, `9c1841f6…` in `0073`, `3fddedd1…` in `0075`, `3699a753…` in `0086` and `215e37df…` in `0088`, the current one. Previous clears keep their receipt, Tickets and stored answer, and a retry still returns that answer. A re-vendor that changes `contentSha256` needs a new fingerprint constant and SQL migration. `server/test/games/coop_rewards.test.ts` checks both.
 
-The board is `coop_stage_clear_ms_v1`, lower time better, one row per account per boss. Metadata records whether the clear was `all_human` (four human seats) or `cpu_assisted`. It is not part of the meta score. Clients cannot post the board.
+The board is `coop_stage_clear_ms_v1`, lower time better, one row per account per boss. A faster clear of a boss already paid that day lowers the time too, and pays nothing (`0089`). Metadata records whether the clear was `all_human` (four human seats) or `cpu_assisted`. It is not part of the meta score. Clients cannot post the board.
 
 The opcode field `rewards` stays 0. The ledger is the payout.
