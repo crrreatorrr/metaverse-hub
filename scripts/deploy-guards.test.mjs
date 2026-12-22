@@ -3,8 +3,10 @@
 // field name "password". check-nakama-drain.sh refuses a restart when a hard
 // match is open unless --allow-open is passed.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -157,11 +159,60 @@ assert.notEqual(down.status, 0, 'a normal deploy still refuses');
 assert.match(down.stderr, /--allow-open/, 'and names the way out');
 const downRollback = drain('', ['--allow-unreachable'], '000', 7);
 assert.equal(downRollback.status, 0, downRollback.stderr);
-assert.match(downRollback.stderr, /does not answer/);
+assert.match(downRollback.stderr, /connection refused/);
+// Any other failure (28 timeout, 52 empty reply, 56 reset) can be a live server that hangs.
+for (const exit of [28, 52, 56]) {
+  const hung = drain('', ['--allow-unreachable'], '000', exit);
+  assert.notEqual(hung.status, 0, `curl exit ${exit} must refuse`);
+  assert.match(hung.stderr, /Nothing was restarted/);
+}
 // A server that answers still protects its matches during a rollback.
 assert.notEqual(drain(3, ['--allow-unreachable']).status, 0);
 assert.notEqual(drain(0, ['--allow-unreachable'], 500).status, 0);
 assert.equal(drain(0, ['--allow-unreachable']).status, 0);
+
+// The same with the real curl, sent to a local socket instead of Nakama's port: a server that accepts
+// and never replies stops the rollback, a closed port does not.
+async function drainPort(port, args) {
+  const box = deployTree(validEnv().text);
+  const bin = join(box.tmp, 'bin');
+  mkdirSync(bin);
+  const curl = spawnSync('bash', ['-c', 'command -v curl'], { encoding: 'utf8' }).stdout.trim();
+  writeFileSync(join(bin, 'curl'), `#!/usr/bin/env bash
+sed 's/127\\.0\\.0\\.1:7350/127.0.0.1:${port}/' | '${curl}' "$@" --max-time 1
+`);
+  chmodSync(join(bin, 'curl'), 0o755);
+  const child = spawn('bash', [join(box.scripts, 'check-nakama-drain.sh'), ...args], {
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => (stderr += chunk));
+  const [status] = await once(child, 'close');
+  rmSync(box.tmp, { recursive: true, force: true });
+  return { status, stderr };
+}
+{
+  let accepted = 0;
+  const sockets = [];
+  const server = createServer((socket) => {
+    accepted += 1;
+    sockets.push(socket);
+    socket.on('error', () => {});
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  const hung = await drainPort(port, ['--allow-unreachable']);
+  assert.equal(accepted, 1, 'the check reached the silent server');
+  assert.notEqual(hung.status, 0, 'a hung server is not a dead one');
+  assert.match(hung.stderr, /Nothing was restarted/);
+  for (const socket of sockets) socket.destroy();
+  server.close();
+  await once(server, 'close');
+  const closed = await drainPort(port, ['--allow-unreachable']);
+  assert.equal(closed.status, 0, closed.stderr);
+  assert.notEqual((await drainPort(port, [])).status, 0, 'a normal deploy still refuses');
+}
 
 // HUB-05: Cloudflare's lists have no newline after the last range. ufw, curl, install and id are
 // stubs in a temp tree; nothing here touches a firewall.

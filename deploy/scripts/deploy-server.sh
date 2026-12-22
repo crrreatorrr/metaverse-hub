@@ -340,7 +340,7 @@ drain_args=()
 if [ "$allow_open" = 1 ]; then
   drain_args+=(--allow-open)
 fi
-# A rollback is what fixes a server that is down, so it does not wait for one that never answers.
+# A rollback is what fixes a server that is down, so it may go on when the connection is refused (never when the server hangs).
 if [ "$drain" = 0 ] && [ "$build" = 0 ]; then
   drain_args+=(--allow-unreachable)
 fi

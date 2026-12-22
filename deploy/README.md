@@ -286,7 +286,7 @@ Unattended upgrades install Ubuntu security updates and do not reboot. Reboot fo
 
 `deploy/scripts/deploy-server.sh` is the runbook for a server change (the Nakama module, `compose.yml` or `nakama/`). It is run by you, by hand, on the VPS. A hub deploy must not end a live duel, arena, coop or Racer match, so the script drains the single Nakama node before it restarts it. Two Nakama nodes at once are not safe on OSS Nakama.
 
-Before the restart, `deploy/scripts/check-nakama-drain.sh` refuses to continue while `maint.live` reports a hard match. Run the check on its own first. `--allow-open` is the explicit override; `--no-drain` does not skip it. A rollback (below) is the one exception: it may go on when nothing answers on Nakama's port, because a server that is down has no match to protect.
+Before the restart, `deploy/scripts/check-nakama-drain.sh` refuses to continue while `maint.live` reports a hard match. Run the check on its own first. `--allow-open` is the explicit override; `--no-drain` does not skip it. A rollback (below) is the one exception: it may go on when the connection to Nakama's port is refused, because a server that is down has no match to protect.
 
 So a match that outlasts the drain stops the deploy. When the deadline passes with a hard match still live, the script waits the notice time, the check refuses, the script exits with an error before anything is restarted, and maintenance ends. The new image is built and the old server keeps running. Run it again later, or run it with `--allow-open` to restart anyway once the drain is over: the matches still live then get the notice wait and the 60 s shutdown grace below, and no more.
 
@@ -346,7 +346,7 @@ docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres 
 IMAGE_TAG=<previous sha> deploy/scripts/deploy-server.sh --no-drain
 ```
 
-This works when Nakama is down or crash-looping: with `IMAGE_TAG` and `--no-drain`, the match check passes when nothing answers. A server that does answer is still checked, and a live hard match stops the rollback unless you add `--allow-open`.
+This works when Nakama is down: with `IMAGE_TAG` and `--no-drain`, the match check passes when the connection is refused. Any other failure (a timeout, a reset, an empty reply) stops the rollback, because a server that hangs can still have matches on it. Docker can also hold the port open while Nakama crash-loops, which looks the same. Read `docker compose logs nakama`; if no match can be running, add `--allow-open`. A server that does answer is still checked, and a live hard match stops the rollback unless you add `--allow-open`.
 
 A rollback only swaps the image. It does not undo database migrations, which is why migrations must be additive: the previous image has to run on the new schema. At boot the module accepts recorded migrations numbered above its own (they came from the newer release) and leaves them alone. It still refuses to start when:
 
