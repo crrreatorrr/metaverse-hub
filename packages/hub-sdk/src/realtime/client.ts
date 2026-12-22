@@ -115,6 +115,8 @@ interface MatchmakerEntry {
 }
 
 const OPEN = 1;
+/** After an unanswered ping: a page that was frozen gets this long to deliver what already arrived. */
+const HEARTBEAT_GRACE_MS = 1000;
 
 function samePresence(a: RealtimePresence, b: RealtimePresence): boolean {
   return a.userId === b.userId && a.sessionId === b.sessionId;
@@ -177,6 +179,8 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
     giveUpAfterMs: options.reconnect?.giveUpAfterMs ?? Infinity,
   };
 
+  const heartbeatMs = options.heartbeat === false ? 0 : options.heartbeat?.intervalMs ?? 10_000;
+
   let state: RealtimeState = 'idle';
   let self: RealtimePresence | null = null;
   let socket: WebSocket | null = null;
@@ -187,6 +191,9 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
   let connecting: Promise<void> | null = null;
   /** True while a reconnect re-joins matches and channels: requests may go out, state is not 'open' yet. */
   let restoring = false;
+  let heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Something arrived on the socket since the last heartbeat check. */
+  let heard = false;
   /** When the current outage began (first 'reconnecting'), for `reconnect.giveUpAfterMs`. */
   let downSince = 0;
   /**
@@ -277,6 +284,49 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
         reject(error instanceof HubSdkError ? error : new HubSdkError('rt_closed', String(error)));
       }
     });
+  }
+
+  function stopHeartbeat(): void {
+    if (heartbeatTimer !== null) timers.clearTimeout(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+
+  /**
+   * Nakama pings the socket too, but a browser does not show those pings to the page, and the
+   * server's own close cannot reach a client that lost its network. One timer per check, and a ping
+   * only after a silent interval, so a busy match sends none.
+   */
+  function heartbeat(ws: WebSocket): void {
+    stopHeartbeat();
+    if (!heartbeatMs) return;
+    const after = (ms: number, run: () => void): void => {
+      heartbeatTimer = timers.setTimeout(() => {
+        heartbeatTimer = null;
+        if (socket === ws) run();
+      }, ms);
+      // Do not hold a Node test process open.
+      (heartbeatTimer as { unref?: () => void }).unref?.();
+    };
+    const orElse = (run: () => void) => (): void => (heard ? heartbeat(ws) : run());
+    heard = false;
+    after(heartbeatMs, orElse(() => {
+      try {
+        // Not a tracked request: the pong (or an error from a server without ping) only counts as heard.
+        rawSend({ cid: 'hb', ping: {} });
+      } catch {
+        // Closing already: its close event, or this check, ends it.
+      }
+      after(requestTimeoutMs, orElse(() => {
+        after(HEARTBEAT_GRACE_MS, orElse(() => {
+          handleClose(ws, 4000, 'heartbeat timeout');
+          try {
+            ws.close(4000, 'heartbeat timeout');
+          } catch {
+            // Already closed.
+          }
+        }));
+      }));
+    }));
   }
 
   function rejectPending(code: string): void {
@@ -475,6 +525,7 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
       };
       ws.onmessage = (event: MessageEvent) => {
         if (socket !== ws) return;
+        heard = true;
         let env: Envelope;
         try {
           env = JSON.parse(typeof event.data === 'string' ? event.data : String(event.data)) as Envelope;
@@ -568,6 +619,7 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
     }
     attempt = 0;
     downSince = 0;
+    if (socket) heartbeat(socket);
     setState('open');
   }
 
@@ -604,6 +656,7 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
   function handleClose(ws: WebSocket, code: number, reason: string): void {
     if (socket !== ws) return;
     socket = null;
+    stopHeartbeat();
     rejectPending('rt_disconnected');
     if (!wanted) {
       setState('closed', { code, reason });
@@ -816,6 +869,7 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
       }
       const ws = socket;
       socket = null;
+      stopHeartbeat();
       rejectPending('rt_closed');
       for (const entry of [...matches.values()]) closeMatch(entry, 'left');
       for (const entry of [...channels.values()]) {

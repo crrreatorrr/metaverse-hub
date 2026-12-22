@@ -3,7 +3,7 @@ import { HubSdkError } from './errors';
 import { sessionVarsFromToken, tokenExpiryMs, userIdFromToken, type CustomAuthResult, type NakamaClient } from './nakama';
 import { getOrCreateDeviceId } from './storage';
 import { EMPTY_SAVE, encodeSave, readSaveResult } from './save';
-import { readTicketParam, stripTicketParam } from './ticket';
+import { readTicketParam, stripTicketParam, withTicketParam } from './ticket';
 import {
   GAME_IDS,
   canonicalGameId,
@@ -64,8 +64,11 @@ interface LiveSession {
   /** Relic ids from the server that this SDK version does not know. Older caches have none. */
   otherRelics?: string[];
   ticketsCapLeft: number;
+  /** The spent ticket that opened this session (0.16.0), so a stale URL that still carries it resumes the session. */
+  ticket?: string;
 }
 
+/** Rows with no durable copy: there is no IndexedDB, or it refused this row (0.16.0). They last for the page. */
 const memoryWrites = new Map<string, OutboxRecord>();
 
 /** `earnTickets` answer when there is no live session: nothing was sent (0.12.0). */
@@ -120,7 +123,20 @@ function cloneBody(body: Record<string, unknown>): Record<string, unknown> {
 }
 
 function useIndexedDb(): boolean {
-  return typeof indexedDB !== 'undefined';
+  try {
+    return typeof indexedDB !== 'undefined';
+  } catch {
+    // Some browsers throw on the bare global when site data is blocked.
+    return false;
+  }
+}
+
+let warnedStorage = false;
+
+function warnStorage(error: unknown): void {
+  if (warnedStorage) return;
+  warnedStorage = true;
+  console.warn('hub-sdk: IndexedDB is not usable; unsent rewards are kept in memory until this page closes', error);
 }
 
 /**
@@ -222,31 +238,54 @@ function rowId(record: Pick<OutboxRecord, 'token' | 'gameId' | 'key'>): string {
 }
 
 async function readWrite(id: string): Promise<OutboxRecord | null> {
-  if (!useIndexedDb()) return memoryWrites.get(id) ?? null;
-  return withStore(HUB_OUTBOX_DB_SCOPED, 'readonly', (store) => requestDone<OutboxRecord | undefined>(store.get(id))).then((row) => row ?? null);
+  // Memory first: it only holds a row IndexedDB refused, and that copy is the newer one.
+  const held = memoryWrites.get(id);
+  if (held || !useIndexedDb()) return held ?? null;
+  try {
+    return (await withStore(HUB_OUTBOX_DB_SCOPED, 'readonly', (store) => requestDone<OutboxRecord | undefined>(store.get(id)))) ?? null;
+  } catch (error) {
+    warnStorage(error);
+    return null;
+  }
 }
 
+/** Rejects when IndexedDB cannot be read; the caller then still has the rows in memory. */
 async function listWrites(): Promise<OutboxRecord[]> {
   if (!useIndexedDb()) return [...memoryWrites.values()];
-  return withStore(HUB_OUTBOX_DB_SCOPED, 'readonly', (store) => requestDone<OutboxRecord[]>(store.getAll()));
+  const rows = await withStore(HUB_OUTBOX_DB_SCOPED, 'readonly', (store) => requestDone<OutboxRecord[]>(store.getAll()));
+  return [...rows.filter((row) => !memoryWrites.has(row.id ?? rowId(row))), ...memoryWrites.values()];
 }
 
+/**
+ * Store a row. When IndexedDB cannot open or refuses the write (blocked, full), the row is kept in
+ * memory instead (0.16.0) and is still sent, under the same key: at worst IndexedDB kept a copy too,
+ * and the server answers that one from its idempotency record.
+ */
 async function putWrite(record: OutboxRecord): Promise<void> {
   const row = record.id ? record : { ...record, id: rowId(record) };
-  if (!useIndexedDb()) {
-    memoryWrites.set(row.id!, row);
-    return;
+  if (useIndexedDb()) {
+    try {
+      await withStore(HUB_OUTBOX_DB_SCOPED, 'readwrite', (store) => {
+        store.put(row);
+      });
+      memoryWrites.delete(row.id!);
+      return;
+    } catch (error) {
+      warnStorage(error);
+    }
   }
-  await withStore(HUB_OUTBOX_DB_SCOPED, 'readwrite', (store) => {
-    store.put(row);
-  });
+  memoryWrites.set(row.id!, row);
 }
 
 /** Commit the record before any RPC. An existing row (same player, game and key) is left untouched. */
 async function remember(record: OutboxRecord): Promise<OutboxRecord> {
   const id = rowId(record);
   const existing = await readWrite(id);
-  if (existing) return existing;
+  if (existing) {
+    // Held in memory only: try again to make it durable.
+    if (memoryWrites.has(id)) await putWrite(existing);
+    return existing;
+  }
   const stored = { ...record, id, body: cloneBody(record.body) };
   await putWrite(stored);
   return stored;
@@ -268,7 +307,10 @@ async function adoptLegacyWrites(): Promise<void> {
   for (const row of rows) {
     if (!row || typeof row.key !== 'string' || typeof row.token !== 'string' || typeof row.rpc !== 'string') continue;
     try {
-      await remember({ rpc: row.rpc, body: row.body ?? {}, key: row.key, token: row.token, gameId: typeof row.gameId === 'string' ? row.gameId : '' });
+      const moved = { rpc: row.rpc, body: row.body ?? {}, key: row.key, token: row.token, gameId: typeof row.gameId === 'string' ? row.gameId : '' };
+      await remember(moved);
+      // Only a memory copy was made: the old row is still the durable one.
+      if (memoryWrites.has(rowId(moved))) continue;
       await withStore(HUB_OUTBOX_DB, 'readwrite', (store) => {
         store.delete(row.key);
       });
@@ -306,6 +348,11 @@ function refreshRefused(error: unknown): boolean {
   return error.code === 'auth_failed' || error.code === 'bad_token' || error.code === 'unauthorized';
 }
 
+/** No answer to a ticket redeem, or a temporary one: the ticket may still be good (0.16.0). */
+function redeemUnanswered(error: unknown): boolean {
+  return !(error instanceof HubSdkError) || error.retryable;
+}
+
 /**
  * Codes a later attempt of the same write can still pass: a 2xx `{error}` body such as
  * `rate_limited` or `too_soon` (the session is younger than the server's minimum, 0.12.0), and the
@@ -330,13 +377,17 @@ function finalRefusal(error: unknown): boolean {
 
 async function forget(row: OutboxRecord): Promise<void> {
   const id = row.id ?? rowId(row);
-  if (!useIndexedDb()) {
-    memoryWrites.delete(id);
-    return;
+  memoryWrites.delete(id);
+  if (!useIndexedDb()) return;
+  try {
+    await withStore(HUB_OUTBOX_DB_SCOPED, 'readwrite', (store) => {
+      store.delete(id);
+    });
+  } catch (error) {
+    // The server has answered. A copy left behind is sent again on the next init with the same key,
+    // which gets the stored answer, not a second credit.
+    warnStorage(error);
   }
-  await withStore(HUB_OUTBOX_DB_SCOPED, 'readwrite', (store) => {
-    store.delete(id);
-  });
 }
 
 /**
@@ -368,6 +419,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         refreshToken: typeof parsed.refreshToken === 'string' ? parsed.refreshToken : undefined,
         effects: flatEffects(parsed.effects),
         relics: asRelics(parsed.relics),
+        otherRelics: otherRelicIds(parsed.otherRelics),
+        ticket: typeof parsed.ticket === 'string' ? parsed.ticket : undefined,
         ticketsCapLeft: typeof parsed.ticketsCapLeft === 'number' ? parsed.ticketsCapLeft : 0,
       };
     } catch {
@@ -381,6 +434,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     resolved.session.setItem(sessionKey(session.game), JSON.stringify(session));
     active = session;
     ended = null;
+    endedGame = null;
     scheduleRenew(session);
   }
 
@@ -482,11 +536,12 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     try {
       response = await client.rpc(row.rpc, { ...row.body, key: row.key }, { token: row.token });
     } catch (error) {
-      if (finalRefusal(error)) await forget(row).catch(() => undefined);
+      if (finalRefusal(error)) await forget(row);
       throw error;
     }
     await forget(row);
-    if (active && row.gameId === active.game && row.rpc === 'session.event') noteGrant(active, response);
+    // Only this player's own row: a drain also delivers rows another player left in this browser.
+    if (active && row.gameId === active.game && row.rpc === 'session.event' && tokenUser(row.token) === tokenUser(active.token)) noteGrant(active, response);
     return response;
   }
 
@@ -551,6 +606,9 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
    * progress store does not report a write that never happened as synced.
    */
   let ended: HubSdkError | null = null;
+  /** The game whose session `ended`, until `exit()` has taken the player back to the hub (0.16.0). */
+  let endedGame: GameId | null = null;
+  const beforeExit = new Set<() => void>();
   /** Refresh this long before the access token expires, on any game RPC. */
   const REFRESH_AHEAD_MS = 300_000;
   /** The renewal timer fires this long before expiry, so a page-exit keepalive never carries a dead token. */
@@ -612,6 +670,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       if (active === session) {
         dropActive();
         ended = closed;
+        endedGame = session.game;
       }
       throw closed;
     }
@@ -683,7 +742,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       rows = await listWrites();
     } catch (error) {
       console.warn('hub-sdk: could not read the outbox; queued writes wait for the next init', error);
-      return;
+      rows = [...memoryWrites.values()];
     }
     let deadToken: string | null = null;
     let timedOut = false;
@@ -716,9 +775,10 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     }
   }
 
-  async function rememberAuth(game: GameId, auth: CustomAuthResult): Promise<number> {
+  async function rememberAuth(game: GameId, auth: CustomAuthResult, ticket: string): Promise<number> {
     const vars = sessionVarsFromToken(auth.token);
     let relics: RelicId[] = [];
+    let otherRelics: string[] = [];
     let effects: Record<string, number | boolean | string> = {};
     let ticketsCapLeft = 0;
     let playerId = auth.userId;
@@ -736,6 +796,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         gates?: unknown;
       }>('profile.get', {}, { token: auth.token });
       relics = asRelics(profile.relics);
+      otherRelics = otherRelicIds(profile.relics);
       effects = flatEffects(profile.effects);
       readInventory(profile);
       if (typeof profile.ticketsCapLeft === 'number') ticketsCapLeft = profile.ticketsCapLeft;
@@ -755,7 +816,9 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       refreshToken: auth.refreshToken || undefined,
       effects,
       relics,
+      otherRelics,
       ticketsCapLeft,
+      ticket,
     });
     return serverTime;
   }
@@ -763,9 +826,31 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
   async function redeemCustom(game: GameId, ticket: string): Promise<RedeemedSession & { serverTime: number }> {
     const authenticateCustom = client.authenticateCustom;
     if (!authenticateCustom) throw new HubSdkError('auth_failed', 'Custom authentication is unavailable');
-    const auth = await authenticateCustom(`t:${ticket}`, false, { game });
-    const serverTime = await rememberAuth(game, auth);
+    let auth: CustomAuthResult;
+    try {
+      auth = await authenticateCustom(`t:${ticket}`, false, { game });
+    } catch (error) {
+      // The fragment was emptied before the request. Put an unanswered ticket back, so a retry or a
+      // reload can redeem it, unless a newer one has arrived meanwhile.
+      if (redeemUnanswered(error) && !readTicketParam(resolved.readHash())) {
+        resolved.writeHash(withTicketParam(resolved.readHash(), ticket));
+      }
+      throw error;
+    }
+    const serverTime = await rememberAuth(game, auth, ticket);
     return { token: auth.token, refreshToken: auth.refreshToken, serverTime };
+  }
+
+  /**
+   * May a refused ticket resume the session this tab already holds (0.16.0)? `ticket_used` says so.
+   * Nakama answers every refused ticket (used, expired, unknown) with the same 401, and an expired
+   * ticket may be another player's, so that answer counts only for the ticket that opened the session.
+   */
+  function resumesSession(game: GameId, ticket: string, error: unknown): boolean {
+    if (redeemUnanswered(error)) return false;
+    const cached = readCached(game);
+    if (!cached) return false;
+    return (error as HubSdkError).code === 'ticket_used' || cached.ticket === ticket;
   }
 
   return {
@@ -786,12 +871,19 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       shownItems = undefined;
       shownGates = undefined;
       ended = null;
+      endedGame = null;
+      let refused: unknown = null;
       if (token) {
         resolved.writeHash(stripTicketParam(resolved.readHash()));
-        const redeemed = await redeemCustom(game, token);
-        serverTime = redeemed.serverTime;
-        if (!active) throw new HubSdkError('ticket_invalid', 'Redeem did not return a session');
-      } else {
+        try {
+          serverTime = (await redeemCustom(game, token)).serverTime;
+        } catch (error) {
+          if (!resumesSession(game, token, error)) throw error;
+          refused = error;
+        }
+        if (!refused && !active) throw new HubSdkError('ticket_invalid', 'Redeem did not return a session');
+      }
+      if (!token || refused) {
         const cached = readCached(game);
         if (!cached) {
           active = null;
@@ -862,6 +954,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
           }
         }
       }
+      // The session the refused ticket fell back on is gone too: answer as the refusal did.
+      if (refused && !active) throw refused;
       await drain(game);
       return withInventory(active ? profileOf(active, serverTime) : standalone(serverTime));
     },
@@ -1039,16 +1133,35 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       };
     },
 
+    onBeforeExit(callback) {
+      beforeExit.add(callback);
+      return () => {
+        beforeExit.delete(callback);
+      };
+    },
+
     exit(reason) {
-      if (!active) return;
-      const game = active.game;
-      const token = active.token;
+      // A session that ended mid-visit has nothing to close, but the player still wants the hub.
+      const game = active?.game ?? endedGame;
+      if (!game) return;
+      if (active) {
+        // The session is still open here, so a last save can go out on it.
+        for (const callback of [...beforeExit]) {
+          try {
+            callback();
+          } catch (error) {
+            console.warn('hub-sdk: a before-exit callback failed', error);
+          }
+        }
+      }
+      const token = active?.token;
       resolved.session.removeItem(sessionKey(game));
       active = null;
+      endedGame = null;
       clearRenew();
       resolved.clearBeforeUnload();
       resolved.releasePointer();
-      void client.rpc('session.close', { reason: reason ?? '' }, { token, keepalive: true }).catch(() => undefined);
+      if (token) void client.rpc('session.close', { reason: reason ?? '' }, { token, keepalive: true }).catch(() => undefined);
       const base = resolved.hubUrl.replace(/\/$/, '');
       resolved.assign(`${base}/#from=${game}`);
     },

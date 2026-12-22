@@ -239,7 +239,16 @@ export interface HubSdk {
   /** Sell `packs` back to `shopId` at the server sell price per pack. The caller mints `key` once. */
   sellItem(shopId: string, itemId: string, packs: number, key: string): Promise<SellResult>;
   getTicketBalance(): Promise<TicketBalanceResult>;
+  /**
+   * Close the session and go back to the hub (`#from=<game>`). Does nothing standalone. From 0.16.0
+   * it also goes back when the session ended mid-visit (its refresh was refused).
+   */
   exit(reason?: string): void;
+  /**
+   * Run `callback` at the start of `exit()`, while the session is still open (0.16.0). A progress
+   * store attached to this SDK uses it to send its last save. Returns an unsubscribe function.
+   */
+  onBeforeExit?(callback: () => void): () => void;
   /** The live game session, or null standalone. Optional so older doubles still typecheck. */
   getSession?(): HubSessionInfo | null;
   /** Refresh via /v2/account/session/refresh when within 5 min of expiry; null when standalone. */
