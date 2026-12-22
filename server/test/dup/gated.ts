@@ -50,6 +50,7 @@ import {
 } from '../../../packages/hub-sdk/src/index.ts';
 import { TICKET_DAILY_CAP } from './cases.ts';
 import {
+  BASE,
   arm,
   call,
   disarm,
@@ -245,7 +246,7 @@ async function makeKit(spec: OutboxGame = SPROTO_OUTBOX): Promise<LiveKit> {
   const calls: string[] = [];
   const dropOnce = new Set<string>();
   const client = createNakamaClient({
-    serverUrl: 'http://127.0.0.1:7350',
+    serverUrl: BASE,
     serverKey: SERVER_KEY,
     httpKey: HTTP_KEY,
     fetchImpl: async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
@@ -275,7 +276,7 @@ async function makeKit(spec: OutboxGame = SPROTO_OUTBOX): Promise<LiveKit> {
   let hash = `#t=${opened.body.ticket}`;
   const session = memoryKeyValue();
   const env: HubSdkEnv = {
-    serverUrl: 'http://127.0.0.1:7350',
+    serverUrl: BASE,
     client,
     local: memoryKeyValue(),
     session,
@@ -298,7 +299,7 @@ async function makeKit(spec: OutboxGame = SPROTO_OUTBOX): Promise<LiveKit> {
 async function freshSdk(kit: LiveKit, session: KeyValue): Promise<HubSdk> {
   let hash = '';
   const env: HubSdkEnv = {
-    serverUrl: 'http://127.0.0.1:7350',
+    serverUrl: BASE,
     client: kit.client,
     local: memoryKeyValue(),
     session,
@@ -623,8 +624,9 @@ async function runMockClock(runner: GateRunner): Promise<void> {
     let serverMs = Date.parse('2026-06-15T12:00:00Z');
     const local = memoryKeyValue();
     const session = memoryKeyValue();
+    // The mock pays only the server's earn rules (hub-sdk 0.16.0); Sproto's own "win" pays 0.
     const ticket = await mintMockTicket({
-      game: 'sproto',
+      game: 'sproto-arcade',
       playerId: 'clock-player',
       now: serverMs,
       ttlSeconds: 86400,
@@ -646,23 +648,23 @@ async function runMockClock(runner: GateRunner): Promise<void> {
       clearBeforeUnload: () => undefined,
     } as HubSdkEnv;
     const sdk = createHubSdk(env);
-    await sdk.init('sproto');
-    await sdk.earnTickets(10, 'win', 'clock-earn-1');
-    assert.equal(local.getItem('hub:earn:sproto:2026-06-15'), '10');
-    assert.equal(local.getItem('hub:earn:sproto:1999-01-01'), null);
+    await sdk.init('sproto-arcade');
+    await sdk.earnTickets(10, 'arcade_clear', 'clock-earn-1');
+    assert.equal(local.getItem('hub:earn:sproto-arcade:2026-06-15'), '10');
+    assert.equal(local.getItem('hub:earn:sproto-arcade:1999-01-01'), null);
     clientMs = Date.parse('2001-05-05T00:00:00Z');
-    await sdk.earnTickets(5, 'win', 'clock-earn-2');
-    assert.equal(local.getItem('hub:earn:sproto:2026-06-15'), '15');
-    assert.equal(local.getItem('hub:earn:sproto:2001-05-05'), null);
+    await sdk.earnTickets(5, 'arcade_clear', 'clock-earn-2');
+    assert.equal(local.getItem('hub:earn:sproto-arcade:2026-06-15'), '15');
+    assert.equal(local.getItem('hub:earn:sproto-arcade:2001-05-05'), null);
     await sdk.exchange(10, 'clock-ex-1');
-    assert.equal(local.getItem('hub:verseDay:sproto:2026-06-15'), '1');
-    assert.equal(local.getItem('hub:verseDay:sproto:2001-05-05'), null);
+    assert.equal(local.getItem('hub:verseDay:sproto-arcade:2026-06-15'), '1');
+    assert.equal(local.getItem('hub:verseDay:sproto-arcade:2001-05-05'), null);
     serverMs = Date.parse('2026-06-16T12:00:00Z');
-    await sdk.earnTickets(4, 'win', 'clock-earn-3');
-    assert.equal(local.getItem('hub:earn:sproto:2026-06-16'), '4');
-    assert.equal(local.getItem('hub:earn:sproto:2026-06-15'), '15');
-    assert.equal(local.getItem('hub:earn:sproto:1999-01-01'), null);
-    assert.equal(local.getItem('hub:earn:sproto:2001-05-05'), null);
+    await sdk.earnTickets(4, 'arcade_clear', 'clock-earn-3');
+    assert.equal(local.getItem('hub:earn:sproto-arcade:2026-06-16'), '4');
+    assert.equal(local.getItem('hub:earn:sproto-arcade:2026-06-15'), '15');
+    assert.equal(local.getItem('hub:earn:sproto-arcade:1999-01-01'), null);
+    assert.equal(local.getItem('hub:earn:sproto-arcade:2001-05-05'), null);
   });
 }
 

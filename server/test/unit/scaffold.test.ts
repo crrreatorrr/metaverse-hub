@@ -95,12 +95,12 @@ assert.ok(mod.registered.matches.has('sproto_duel'));
   const fresh = loadModule({ noInit: true });
   const S = fresh.global.HubSchema as typeof HubSchema;
   // Test ids outside every reserved range (hub 0011-0012, PB 0013-0019, sproto 0020-0024).
-  S.register({ id: '0090_test_late', statements: ['SELECT 1'] });
-  S.register({ id: '0089_test_early', statements: ['SELECT 2'] });
+  S.register({ id: '0992_test_late', statements: ['SELECT 1'] });
+  S.register({ id: '0991_test_early', statements: ['SELECT 2'] });
   const order = S.all().map((m) => m.id);
-  assert.ok(order.indexOf('0089_test_early') < order.indexOf('0090_test_late'));
-  assert.ok(order.indexOf('0012_chat_moderation') < order.indexOf('0089_test_early'));
-  S.register({ id: '0089_test_clash', statements: ['SELECT 3'] });
+  assert.ok(order.indexOf('0991_test_early') < order.indexOf('0992_test_late'));
+  assert.ok(order.indexOf('0012_chat_moderation') < order.indexOf('0991_test_early'));
+  S.register({ id: '0991_test_clash', statements: ['SELECT 3'] });
   assert.throws(() => S.all(), /duplicate schema migration number/);
   assert.throws(() => S.register({ id: 'nonumber', statements: ['SELECT 1'] }), /numeric|number/);
   // InitModule applies the sorted list as one locked statement.

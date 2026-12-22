@@ -123,6 +123,19 @@ const scoreOf = (user: string, board: string, variant = '') =>
   assert.equal(mod.call<Submit>('score.submit', gameCtx(fast, 'sproto-coop-battle', sid), { boardId: 'coop_stage_clear_ms_v1', value: 1 }).error, 'bad_board');
 }
 
+// The Verse board orders ties by userId, then game, like the other boards, whatever order the rows
+// were written in (HUB-55). The limit cuts the same ordered list.
+{
+  const ids = ['verse_a', 'verse_b', 'verse_c'].map((name) => addUser(pg, name)).sort();
+  const rows: [string, string, number][] = [[ids[2]!, 'nobu', 20], [ids[0]!, 'sproto', 20], [ids[1]!, 'nobu', 30], [ids[0]!, 'nobu', 20], [ids[1]!, 'sproto', 20]];
+  for (const row of rows) pg.run('INSERT INTO game.verse_earned (user_id, game_id, lifetime) VALUES ($1::uuid, $2, $3)', row);
+  const board = (limit: number) => mod.call<{ rows: { userId: string; gameId: string }[] }>('verse.board', hubCtx(ids[0]!), { limit }).rows.map((row) => [row.userId, row.gameId]);
+  const want = [[ids[1], 'nobu'], [ids[0], 'nobu'], [ids[0], 'sproto'], [ids[1], 'sproto'], [ids[2], 'nobu']];
+  assert.deepEqual(board(10), want);
+  assert.deepEqual(board(3), want.slice(0, 3));
+  pg.run('DELETE FROM game.verse_earned');
+}
+
 // Boards credit nothing.
 assert.equal(count(pg, 'SELECT 1 FROM game.tickets_ledger') + count(pg, 'SELECT 1 FROM game.verse_ledger'), 0);
 pg.audit();

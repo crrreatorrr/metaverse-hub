@@ -34,4 +34,24 @@ assert.deepEqual({ ...refusal('pb.worlds', {}, {}) }, { message: 'unauthenticate
 assert.deepEqual({ ...refusal('sproto.online_count', hub, {}) }, { message: 'wrong_scope', code: 7 });
 assert.deepEqual({ ...refusal('sproto.online_count', {}, {}) }, { message: 'wrong_scope', code: 7 });
 
+// tickets.exchange names the Verse left today on verse_cap, as verse.exchange does (HUB-52). The
+// SQL function does not, so the RPC reads it; a failed read still answers verse_cap.
+{
+  const cap = loadModule();
+  const nobu = { userId: USER, vars: { scope: 'game', game: 'nobu', sid: '33333333-3333-4333-8333-333333333333' } };
+  let answer: Record<string, unknown> = { error: 'verse_cap' };
+  let left = (): Record<string, unknown>[] => [{ result: '3' }];
+  cap.nk.onSql('game.exchange_tickets(', () => [{ result: JSON.stringify(answer) }]);
+  cap.nk.onSql(/^SELECT GREATEST\(0, \$3::int - COALESCE\(\(SELECT amount FROM game\.earn_window/, (args) => {
+    assert.deepEqual([...args], [USER, 'nobu', 50]);
+    return left();
+  });
+  const exchange = () => ({ ...cap.call('tickets.exchange', nobu, { key: 'k1', tickets: 100 }) });
+  assert.deepEqual(exchange(), { error: 'verse_cap', message: 'verse_cap', verseCapLeft: 3 });
+  left = () => { throw new Error('db down'); };
+  assert.deepEqual(exchange(), { error: 'verse_cap', message: 'verse_cap' });
+  answer = { error: 'insufficient_tickets' };
+  assert.deepEqual(exchange(), { error: 'insufficient_tickets', message: 'insufficient_tickets' }, 'other refusals run no extra read');
+}
+
 console.log('rpc error shape ok');

@@ -13,7 +13,7 @@ namespace HubShards {
     softMax: number;
     /** Extra matchCreate params (strings). `shard` is added. */
     params?: { [k: string]: string };
-    /** Keep a player in this match when it is still open and below softMax. */
+    /** Return a player (a reconnect, or a friend's world) to this match while it is below max, past softMax too. */
     preferMatchId?: string;
   }
 
@@ -81,10 +81,11 @@ namespace HubShards {
       listed[m.matchId] = true;
       var shard = labelShard(m.label || "");
       if (shard > highest) highest = shard;
-      if (!labelOpen(m.label || "") || m.size >= softMax) continue;
-      if (opts.preferMatchId && m.matchId === opts.preferMatchId) {
+      // The label closes at softMax, so it does not decide this one; the match refuses a join past max itself.
+      if (opts.preferMatchId && m.matchId === opts.preferMatchId && m.size < opts.max) {
         return { matchId: m.matchId, shard: shard, created: false };
       }
+      if (!labelOpen(m.label || "") || m.size >= softMax) continue;
       if (m.size < bestSize || (m.size === bestSize && shard < bestShard)) {
         bestId = m.matchId;
         bestShard = shard;

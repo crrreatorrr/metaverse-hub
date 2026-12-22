@@ -9,7 +9,9 @@ namespace HubChat {
   export var GUEST_REFILL_MS = 3000;
   export var DUPLICATE_MS = 30000;
   var MUTE_CACHE_S = 30;
-  var GUEST_CACHE_S = 600;
+  /** Accounts stay accounts; a guest can sign up at any time, perhaps on another node, so that answer is short. */
+  var ACCOUNT_CACHE_S = 600;
+  var GUEST_CACHE_S = 30;
 
   var COLORS: { [k: string]: boolean } = {
     yellow: true, red: true, green: true, cyan: true, purple: true, white: true,
@@ -85,15 +87,18 @@ namespace HubChat {
 
   var hardSet: { [w: string]: boolean } | null = null;
   var maskSet: { [w: string]: boolean } | null = null;
+  var everydaySet: { [w: string]: boolean } | null = null;
 
-  function sets(): { hard: { [w: string]: boolean }; mask: { [w: string]: boolean } } {
-    if (!hardSet || !maskSet) {
+  function sets(): { hard: { [w: string]: boolean }; mask: { [w: string]: boolean }; everyday: { [w: string]: boolean } } {
+    if (!hardSet || !maskSet || !everydaySet) {
       hardSet = {};
       maskSet = {};
+      everydaySet = {};
       for (var i = 0; i < HubChatWords.HARD_ROT13.length; i++) hardSet[rot13(HubChatWords.HARD_ROT13[i])] = true;
       for (var j = 0; j < HubChatWords.MASK.length; j++) maskSet[HubChatWords.MASK[j]] = true;
+      for (var k = 0; k < HubChatWords.EVERYDAY.length; k++) everydaySet[HubChatWords.EVERYDAY[k]] = true;
     }
-    return { hard: hardSet, mask: maskSet };
+    return { hard: hardSet, mask: maskSet, everyday: everydaySet };
   }
 
   function fold(token: string): string {
@@ -107,15 +112,21 @@ namespace HubChat {
     return out.replace(/([a-z])\1{2,}/g, "$1").replace(/[^a-z]/g, "");
   }
 
+  /** Own keys only: a plain lookup finds "constructor" on every object. */
+  function listed(set: { [w: string]: boolean }, word: string): boolean {
+    return Object.prototype.hasOwnProperty.call(set, word);
+  }
+
   function hits(word: string, set: { [w: string]: boolean }): boolean {
+    if (listed(sets().everyday, word)) return false;
     for (var i = 0; i < SUFFIXES.length; i++) {
       var sfx = SUFFIXES[i];
-      if (sfx && word.length > sfx.length && word.slice(word.length - sfx.length) === sfx && set[word.slice(0, word.length - sfx.length)]) return true;
-      if (!sfx && set[word]) return true;
+      if (sfx && word.length > sfx.length && word.slice(word.length - sfx.length) === sfx && listed(set, word.slice(0, word.length - sfx.length))) return true;
+      if (!sfx && listed(set, word)) return true;
     }
     // "fuuck" style doubles that survived the 3+ collapse.
     var single = word.replace(/([a-z])\1+/g, "$1");
-    return single !== word && !!set[single];
+    return single !== word && listed(set, single);
   }
 
   /** Masks profanity; `hard` is true when a slur from the hard list appears (the caller rejects the line). */
@@ -172,7 +183,7 @@ namespace HubChat {
     return ctx.vars && ctx.vars.game ? ctx.vars.game : "";
   }
 
-  /** Guests are device-only accounts (no email). Cached 10 min as "1"/"0". */
+  /** Guests are device-only accounts (no email). Cached as "1" (30 s) or "0" (10 min). */
   export function isGuest(nk: nkruntime.Nakama, logger: nkruntime.Logger, userId: string): boolean {
     var key = "guest:" + userId;
     var cached = nk.localcacheGet(key);
@@ -184,8 +195,16 @@ namespace HubChat {
     } catch (e) {
       logger.warn("chat guest lookup failed " + String(e));
     }
-    nk.localcachePut(key, guest ? "1" : "0", GUEST_CACHE_S);
+    nk.localcachePut(key, guest ? "1" : "0", guest ? GUEST_CACHE_S : ACCOUNT_CACHE_S);
     return guest;
+  }
+
+  /**
+   * The guest just became an account: replace the cached answer on this node at once. localcache is
+   * per node, so another node keeps its "guest" for up to GUEST_CACHE_S.
+   */
+  export function markAccount(nk: nkruntime.Nakama, userId: string): void {
+    nk.localcachePut("guest:" + userId, "0", ACCOUNT_CACHE_S);
   }
 
   /** Mute end in epoch ms (0 = not muted). game.chat_mute, cached 30 s. */

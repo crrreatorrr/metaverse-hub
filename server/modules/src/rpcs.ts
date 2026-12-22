@@ -483,7 +483,7 @@ namespace HubRpc {
     try {
       rows = queryList(
         nk,
-        "SELECT COALESCE((SELECT json_agg(json_build_object('userId', user_id, 'name', name, 'gameId', game_id, 'lifetime', lifetime) ORDER BY lifetime DESC) FROM (SELECT e.user_id, COALESCE(u.username, left(e.user_id::text, 8)) AS name, e.game_id, e.lifetime FROM game.verse_earned e LEFT JOIN users u ON u.id = e.user_id ORDER BY e.lifetime DESC LIMIT LEAST($1::int, 100)) s), '[]'::json)::text AS result",
+        "SELECT COALESCE((SELECT json_agg(json_build_object('userId', user_id, 'name', name, 'gameId', game_id, 'lifetime', lifetime) ORDER BY lifetime DESC, user_id, game_id) FROM (SELECT e.user_id, COALESCE(u.username, left(e.user_id::text, 8)) AS name, e.game_id, e.lifetime FROM game.verse_earned e LEFT JOIN users u ON u.id = e.user_id ORDER BY e.lifetime DESC, e.user_id, e.game_id LIMIT LEAST($1::int, 100)) s), '[]'::json)::text AS result",
         [limit],
       );
     } catch (e) {
@@ -732,7 +732,9 @@ namespace HubRpc {
     rejectAnonymousWrite(ctx, "save.put");
     var session = requireGame(ctx);
     // A save may be larger than other RPC bodies: room for SAVE_MAX_BYTES plus the `{"data":}` wrapper and ifVersion.
-    var body = parse(payload, SAVE_MAX_BYTES + 64 + SAVE_VERSION_MAX + 16);
+    var maxChars = SAVE_MAX_BYTES + 64 + SAVE_VERSION_MAX + 16;
+    if (payload && payload.length > maxChars) return fail("save_too_large", "A save is at most " + SAVE_MAX_BYTES + " bytes");
+    var body = parse(payload, maxChars);
     var data = body.data;
     if (!data || typeof data !== "object" || Object.prototype.toString.call(data) === "[object Array]") {
       return fail("bad_save", "A save must be a JSON object");
@@ -834,6 +836,16 @@ namespace HubRpc {
     return ok(result);
   }
 
+  /** Verse this game can still give the player today (the same window game.exchange_tickets checks). Read only. */
+  function verseCapLeft(nk: nkruntime.Nakama, userId: string, game: string): number {
+    var rows = nk.sqlQuery(
+      "SELECT GREATEST(0, $3::int - COALESCE((SELECT amount FROM game.earn_window WHERE user_id = $1::uuid AND bucket = 'verse:' || $2::text AND day = (now() AT TIME ZONE 'utc')::date), 0))::text AS result",
+      [userId, game, VERSE_DAILY_CAP],
+    );
+    if (!rows || !rows.length) throw new Error("empty_result");
+    return Number(rows[0].result);
+  }
+
   export function ticketsExchange(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     rejectAnonymousWrite(ctx, "tickets.exchange");
     var session = requireGame(ctx);
@@ -852,7 +864,17 @@ namespace HubRpc {
       [session.userId, session.sid, session.game, tickets, key, reqHash],
     );
     // failBody keeps verseCapLeft (and the cap fields) that fail() dropped.
-    if (result.error) return failBody(result);
+    if (result.error) {
+      // Unlike game.exchange_tickets_hub, game.exchange_tickets names no verseCapLeft on verse_cap.
+      if (result.error === "verse_cap" && result.verseCapLeft === undefined) {
+        try {
+          result.verseCapLeft = verseCapLeft(nk, session.userId, session.game);
+        } catch (e) {
+          _logger.warn("verse cap read failed " + errorText(e));
+        }
+      }
+      return failBody(result);
+    }
     HubFault.apply(ctx, nk, session.userId, "exchange.after_commit");
     return ok(result);
   }
@@ -1167,6 +1189,7 @@ namespace HubRpc {
       return fail("claim_failed", "Could not create the account");
     }
 
+    HubChat.markAccount(nk, userId);
     var devices = account.devices || [];
     for (var i = 0; i < devices.length; i++) {
       var deviceId = devices[i] && devices[i].id;

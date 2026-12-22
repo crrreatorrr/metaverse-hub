@@ -150,6 +150,84 @@ assert.deepEqual(JSON.parse(boot[0]!.label), { game: 'hub', kind: 'hub', shard: 
   assert.equal(m.dispatcher.kicks[0]![0]!.sessionId, 'sess-1b');
 }
 
+// A replaced session is told so before its kick, alone and reliably (HUB-27); its late messages and
+// leave do not touch the slot the new session holds.
+{
+  const m = mod.startMatch('hub', { shard: '15' });
+  m.join([P(1), P(2)], HUB);
+  m.dispatcher.clear();
+  const newer = { ...P(1), sessionId: 'sess-1-newer' };
+  const order: string[] = [];
+  const { broadcastMessage, matchKick } = m.dispatcher;
+  m.dispatcher.broadcastMessage = (op, ...rest) => { order.push(`op ${op}`); broadcastMessage(op, ...rest); };
+  m.dispatcher.matchKick = (list) => { order.push('kick'); matchKick(list); };
+  m.join([newer], HUB);
+  assert.deepEqual(order.slice(0, 2), ['op 8', 'kick']);
+  const told = m.dispatcher.broadcasts.filter((b) => b.opCode === 8);
+  assert.equal(told.length, 1);
+  assert.deepEqual(plain([told[0]!.data, told[0]!.reliable, told[0]!.presences!.map((p) => p.sessionId)]), ['{"v":1,"reason":"replaced"}', true, ['sess-1']]);
+  assert.deepEqual(plain(m.dispatcher.kicks.map((k) => k.map((p) => p.sessionId))), [['sess-1']]);
+  const slots = (m.state as { slots: ({ x: number; away: boolean; presence: Presence } | null)[] }).slots;
+  m.loop([{ sender: P(1), opCode: 1, data: [900, 178, 4200, 0, 1] }]);
+  assert.equal(slots[0]!.x, 0, 'the old session no longer moves the player');
+  m.leave([P(1)]);
+  m.ticks(250);
+  assert.deepEqual([slots[0]!.away, slots[0]!.presence.sessionId], [false, 'sess-1-newer']);
+  assert.equal(JSON.parse(m.match.label).players, 2);
+  // A return after a real leave, and the same session joining again, replace nobody.
+  m.dispatcher.clear();
+  m.join([newer], HUB);
+  m.leave([newer]);
+  m.join([{ ...P(1), sessionId: 'sess-1-back' }], HUB);
+  assert.equal(m.dispatcher.sent(8).length + m.dispatcher.kicks.length, 0);
+}
+
+// After a reload the player's first pose stands wherever it is, so others see the new spot at once
+// (HUB-49). Later jumps are held back as before.
+{
+  const m = mod.startMatch('hub', { shard: '16' });
+  m.join([P(1), P(2)], HUB);
+  m.loop([{ sender: P(1), opCode: 1, data: [-6000, 178, -3000, 0, 0] }, { sender: P(2), opCode: 1, data: [0, 178, 4000, 0, 0] }]);
+  const seen = () => m.dispatcher.sent<{ p: number[][] }>(3).filter((d) => d.to!.some((p) => p.userId === uid(2))).flatMap((d) => d.body.p).filter((r) => r[0] === 0).map((r) => [r[1], r[3]]);
+  for (const [i, leaves] of [true, false].entries()) {
+    const was = { ...P(1), sessionId: i ? `sess-1-${i - 1}` : 'sess-1' };
+    const now = { ...P(1), sessionId: `sess-1-${i}` };
+    if (leaves) m.leave([was]);
+    m.join([now], HUB);
+    m.dispatcher.clear();
+    m.loop([{ sender: now, opCode: 1, data: [0, 178, 4200, 0, 0] }]);
+    assert.deepEqual(plain(seen()), [[0, 4200]], leaves ? 'a return within grace' : 'a newer tab');
+    m.dispatcher.clear();
+    m.loop([{ sender: now, opCode: 1, data: [-6000, 178, -3000, 0, 0] }]);
+    assert.deepEqual(seen(), [], 'only the first pose may jump');
+    m.ticks(5);
+    for (let n = 0; n < 9; n += 1) m.loop([{ sender: now, opCode: 1, data: [-6000, 178, -3000, 0, 0] }]);
+    m.ticks(5);
+  }
+}
+
+// A failed Relic lookup in the staggered refresh changes nobody (HUB-50); a good one still does.
+{
+  const relics = loadModule();
+  let answer = (): Record<string, unknown>[] => [{ user_id: uid(9701), relics: JSON.stringify(['tinubu_crown']) }];
+  relics.nk.onSql(/FROM game\.relic_claim WHERE user_id = ANY/, () => answer());
+  relics.nk.onSql(/AT TIME ZONE/, () => [{ result: '2026-11-19T00:00:00Z' }]);
+  const m = relics.startMatch('hub', { shard: '17' });
+  m.join([P(9701)], HUB);
+  m.loop([{ sender: P(9701), opCode: 5, data: { character: 'wizard', staff: 'fighter' } }]);
+  const me = (m.state as { slots: { relics: string[]; staff: string }[] }).slots[0]!;
+  assert.deepEqual([plain(me.relics), me.staff], [['tinubu_crown'], 'fighter']);
+  answer = () => { throw new Error('db down'); };
+  m.dispatcher.clear();
+  m.ticks(500);
+  assert.ok(relics.logger.lines.some((l) => l.message.includes('hub relic read failed')), 'the refresh ran and failed');
+  assert.deepEqual([plain(me.relics), me.staff], [['tinubu_crown'], 'fighter']);
+  assert.equal(m.dispatcher.sent(4).length, 0);
+  answer = () => [];
+  m.ticks(500);
+  assert.deepEqual([plain(me.relics), me.staff], [[], 'sproto'], 'a good read that names no Relic still clears');
+}
+
 // Capacity: 100 joins, #101 rejected with "full"; label closes at the soft cap.
 {
   const m = mod.startMatch('hub', { shard: '8' });
@@ -187,9 +265,17 @@ assert.deepEqual(JSON.parse(boot[0]!.label), { game: 'hub', kind: 'hub', shard: 
   assert.equal(m2.call<{ error: string }>('hub.join', { userId: uid(2), vars: { scope: 'game', game: 'nobu', sid: uid(3) } }, {}).error, 'wrong_scope');
   const shard1 = m2.driver(first.matchId);
   for (let i = 0; i < 90; i += 1) shard1.join([P(3000 + i)], HUB);
-  const next = m2.call<{ matchId: string; shard: number; room: string }>('hub.join', { userId: uid(4), ...HUB }, { prefer: first.matchId });
-  assert.equal(next.shard, 2, 'a full shard 1 opens shard 2');
+  const next = m2.call<{ matchId: string; shard: number; room: string }>('hub.join', { userId: uid(4), ...HUB }, {});
+  assert.equal(next.shard, 2, 'a shard 1 at the soft cap opens shard 2');
   assert.equal(next.room, 'hub.2');
+  // The last ten places are for whoever names the world: a reconnect or a friend (HUB-54).
+  const prefer = (n: number) => m2.call<{ matchId: string; shard: number }>('hub.join', { userId: uid(n), ...HUB }, { prefer: first.matchId });
+  assert.equal(prefer(6).matchId, first.matchId, '90 players: the preferred world still takes one');
+  for (let i = 90; i < 99; i += 1) shard1.join([P(3000 + i)], HUB);
+  assert.equal(prefer(7).matchId, first.matchId, '99 players');
+  shard1.join([P(3099)], HUB);
+  assert.equal(prefer(8).shard, 2, 'at 100 the preferred world is full');
+  assert.deepEqual(shard1.joinAttempt(P(3100), HUB), { accept: false, rejectMessage: 'full' });
   for (let i = 0; i < 6; i += 1) m2.call('hub.join', { userId: uid(5), ...HUB }, {});
   assert.equal(m2.call<{ error: string }>('hub.join', { userId: uid(5), ...HUB }, {}).error, 'rate_limited');
 }

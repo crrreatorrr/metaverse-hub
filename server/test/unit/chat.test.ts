@@ -31,6 +31,37 @@ for (const row of CHAT_RULE_FIXTURES) {
   assert.equal(HubChat.filter('hello there friend').hard, false);
 }
 
+// Everyday words that are a listed root plus a suffix pass, in chat and as a display name (HUB-11);
+// every listed word and its other forms stay caught.
+{
+  const words = mod.global.HubChatWords as { MASK: string[]; HARD_ROT13: string[]; EVERYDAY: string[] };
+  const displayName = (mod.global.HubMatch as { displayName(raw: string): string }).displayName;
+  const line = 'those tacos were so spicy, the spices and the spiced rum too';
+  assert.deepEqual(JSON.parse(JSON.stringify(HubChat.filter(line))), { text: line, masked: false, hard: false });
+  for (const word of [...words.EVERYDAY, 'constructor', 'Spicy', 'spicyyyy', 'sp1cy', 's p i c y']) {
+    const got = HubChat.filter(word);
+    assert.deepEqual([got.text, got.masked, got.hard], [word, false, false], word);
+  }
+  for (const word of words.EVERYDAY) assert.equal(displayName(word), word);
+  assert.equal(displayName('Spicy Taco'), 'Spicy Taco');
+  const everyday = new Set(words.EVERYDAY);
+  const rot13 = (w: string) => w.replace(/[a-z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - 84) % 26) + 97));
+  const caught = (list: string[], kind: 'hard' | 'masked') => list.forEach((root, at) => {
+    assert.equal(everyday.has(root), false, `${kind} entry ${at} is not an everyday word`);
+    for (const suffix of ['', 's', 'es', 'er', 'ers', 'ing', 'ed', 'y', 'z']) {
+      // A tripled letter (a root in "ss" plus "s") folds to a single one, which was never listed.
+      if (!everyday.has(root + suffix) && !/(.)\1\1/.test(root + suffix)) assert.equal(HubChat.filter(root + suffix)[kind], true, `${kind} entry ${at} + "${suffix}"`);
+    }
+    // Upper case, a stretched letter, leetspeak and a listed word next to an allowed one.
+    assert.equal(HubChat.filter(root.toUpperCase())[kind], true, `${kind} entry ${at} upper case`);
+    assert.equal(HubChat.filter(root.replace(/([aeiou])/, '$1$1$1$1'))[kind], !/([aeiou])\1/.test(root), `${kind} entry ${at} stretched`);
+    assert.equal(HubChat.filter(root.replace(/i/g, '1').replace(/a/g, '4').replace(/o/g, '0'))[kind], true, `${kind} entry ${at} leetspeak`);
+    assert.equal(HubChat.filter(`spicy ${root}`)[kind], true, `${kind} entry ${at} beside an allowed word`);
+  });
+  caught(words.HARD_ROT13.map(rot13), 'hard');
+  caught(words.MASK, 'masked');
+}
+
 const join = (ctx: object, target: string, type = 1) => mod.rtBefore('ChannelJoin', ctx, { channelJoin: { target, type, persistence: true, hidden: false } });
 const send = (ctx: object, text: unknown) => mod.rtBefore('ChannelMessageSend', ctx, { channelMessageSend: { channelId: '2...hub.1', content: typeof text === 'string' ? text : JSON.stringify(text) } }) as { channelMessageSend: { content: string } };
 
@@ -66,6 +97,17 @@ const send = (ctx: object, text: unknown) => mod.rtBefore('ChannelMessageSend', 
   mod.nk.localcache.set(`chat:${B}`, `0:${twoSecondsAgo}`);
   assert.throws(() => send({ userId: B, vars: { scope: 'hub' } }, { text: 'guest waits' }), /chat_rate_limited/);
   assert.equal(mod.nk.localcache.get(`guest:${B}`), '1');
+  // localcache is per node, so "guest" is kept briefly: a sign-up on another node must not wait 10 minutes.
+  const puts: [string, number | undefined][] = [];
+  const nk = mod.nk as unknown as { localcachePut(key: string, value: string, ttl?: number): void };
+  const realPut = nk.localcachePut;
+  nk.localcachePut = (key, value, ttl) => { puts.push([`${key}=${value}`, ttl]); realPut.call(nk, key, value, ttl); };
+  mod.nk.localcache.delete(`guest:${A}`);
+  mod.nk.localcache.delete(`guest:${B}`);
+  const isGuest = (mod.global.HubChat as unknown as { isGuest(nk: unknown, logger: unknown, id: string): boolean }).isGuest;
+  assert.deepEqual([isGuest(mod.nk, mod.logger, A), isGuest(mod.nk, mod.logger, B)], [false, true]);
+  nk.localcachePut = realPut;
+  assert.deepEqual(puts, [[`guest:${A}=0`, 600], [`guest:${B}=1`, 30]]);
 }
 
 // Mute (cached 30 s) and the hard list (rejected + auto report).
