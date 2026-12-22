@@ -1,6 +1,7 @@
 // Phase D: onboarding reducer, gate marker maths, return summary, 18+ confirm rule, game list.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { GAME_IDS, RELIC_BY_GAME, TICKETS_PER_VERSE, VERSE_DAILY_CAP } from '@metaverse/hub-sdk';
 import { GAME_LIST, MATURE_QUESTION, gameInfo, guideLede, needsMatureConfirm, parseLastGame, relicOfGame } from '../src/game-list';
 import { EXPLAINER, ONBOARDING_STEPS, onboardingFinished, onboardingStep, type OnboardingState } from '../src/guide/onboarding';
@@ -41,6 +42,12 @@ import { confirmKey, isMetaKey, isShortcut, tabStep, type KeyLike } from '../src
     assert.ok(gameUrl(game.id, { dev: true, overrides: { [game.id]: `/play/${game.id}/` } }));
   }
   assert.equal(GAME_LIST.filter((game) => game.mature).map((game) => game.id).join(), 'peoples-bitcoin');
+  // The Racer row says how many circuits the vendored race code really has.
+  const racerCode = readFileSync(new URL('../../../server/modules/vendor/racer-sim.js', import.meta.url), 'utf8');
+  const circuits = runInNewContext(`${racerCode}\n;RacerSim.contentManifest().circuits.length`) as number;
+  const word = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'][circuits];
+  assert.ok(gameInfo('sproto-racer')?.blurb.includes(`${word} circuits`), `the menu says ${word} circuits`);
+  assert.ok(gameInfo('sproto-racer')?.goal.includes(`${word} circuits`), `the goal says ${word} circuits`);
   assert.equal(parseLastGame('nobu'), 'nobu');
   assert.equal(parseLastGame('vcoin'), null);
   assert.equal(parseLastGame(null), null);
