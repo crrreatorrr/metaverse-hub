@@ -120,6 +120,11 @@ namespace SprotoArena {
      */
     pendingJoin?: { [userId: string]: number };
     createdTick: number;
+    /**
+     * When a private room's second seat was last taken. The join timeout counts from here, not from
+     * the room's creation. Optional: states from before it, and queue pairs, count from createdTick.
+     */
+    pairedTick?: number;
     startedTick: number;
     lastInputTick: number;
     lastSnapTick: number;
@@ -545,6 +550,7 @@ namespace SprotoArena {
         if (!state.isPrivate || state.players.length >= 2 || state.phase !== "joining") return { state: state, accept: false, rejectMessage: "match_full" };
         pending[uid] = tick;
         state.players.push(uid);
+        state.pairedTick = tick;
         state.names[uid] = HubMatch.cleanName(presence.username, 32);
       }
       if (state.present[uid] && state.present[uid]!.sessionId !== presence.sessionId && state.phase === "joining") {
@@ -762,8 +768,10 @@ namespace SprotoArena {
         } else if (state.phase === "accept") {
           if (tick - state.createdTick > ACCEPT_S * T) endAccept(ctx, logger, nk, d, tick, state, "accept_timeout", null);
         } else {
-          var limit = state.isPrivate && state.players.length < 2 ? ROOM_TIMEOUT_S : JOIN_TIMEOUT_S;
-          if (tick - state.createdTick > limit * T) cancel(ctx, nk, d, tick, state, state.players.length < 2 ? "room_expired" : "join_timeout");
+          var alone = state.isPrivate && state.players.length < 2;
+          var limit = alone ? ROOM_TIMEOUT_S : JOIN_TIMEOUT_S;
+          var since = !alone && state.pairedTick !== undefined ? state.pairedTick : state.createdTick;
+          if (tick - since > limit * T) cancel(ctx, nk, d, tick, state, state.players.length < 2 ? "room_expired" : "join_timeout");
         }
         return { state: state };
       }

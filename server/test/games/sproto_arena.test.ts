@@ -578,6 +578,36 @@ function staleWin(a: Arena, rounds: { round: number; winnerSeat: number | null; 
     hm.join([presence(F)], { vars: vars(SID_A) });
     assert.equal(hm.joinAttempt(presence(E, 'eve'), { vars: vars(SID_B) }).rejectMessage, 'match_full', 'a joined seat is never freed this way');
   }
+  // The join timeout starts when the friend arrives, not when the room was made: network delay
+  // before the friend's HELLO must not close an older room (HUB-02).
+  for (const wait of [35, 290]) {
+    const host = presence(`${wait}`.padStart(8, '0') + '-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    const friend = presence(`${wait}`.padStart(8, '0') + '-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+    const late = mod.call<{ matchId: string }>('sproto.room_create', { userId: host.userId, vars: vars(SID_A) }, { v: V });
+    const rm = mod.driver(late.matchId);
+    rm.join([host], { vars: vars(SID_A) });
+    rm.loop([{ sender: host, opCode: OP.HELLO, data: { v: V } }]);
+    rm.ticks(wait * TICK);
+    assert.equal(rm.join([friend], { vars: vars(SID_B) })[0]!.accept, true);
+    rm.ticks(3);
+    assert.equal(rm.dispatcher.sent(OP.CANCEL).length, 0, `a friend after ${wait} s is not cancelled`);
+    rm.loop([{ sender: friend, opCode: OP.HELLO, data: { v: V } }]);
+    assert.equal(rm.dispatcher.sent(OP.START).length, 2, `a friend after ${wait} s starts the fight`);
+  }
+  // A friend who joins and never says HELLO still times out, 30 s after joining.
+  {
+    const host = presence('00000003-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    const friend = presence('00000003-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+    const quiet = mod.call<{ matchId: string }>('sproto.room_create', { userId: host.userId, vars: vars(SID_A) }, { v: V });
+    const qm = mod.driver(quiet.matchId);
+    qm.join([host], { vars: vars(SID_A) });
+    qm.ticks(60 * TICK);
+    qm.join([friend], { vars: vars(SID_B) });
+    qm.ticks(29 * TICK);
+    assert.equal(qm.dispatcher.sent(OP.CANCEL).length, 0);
+    qm.ticks(2 * TICK);
+    assert.equal(qm.dispatcher.sent<{ reason: string }>(OP.CANCEL)[0]?.body.reason, 'join_timeout');
+  }
   // A room nobody joins expires.
   const lonely = mod.call<{ matchId: string }>('sproto.room_create', { userId: C, vars: vars(SID_A) }, { v: V });
   const lm = mod.driver(lonely.matchId);
