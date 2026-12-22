@@ -1,8 +1,8 @@
 {
   "kind": "sproto-coop-battle-sim-pin",
   "repo": "crrreatorrr/Sproto-Coop-Battle.",
-  "commit": "8bbf42596d62e8a71554816b5cc840f9dffe60ee",
-  "sha256": "0015144994916abfdbb8926c007ca90a7e8825f094c45394e4535855e7e39b43",
+  "commit": "302179e0a1a16e166ccec46451ccd418673034a5",
+  "sha256": "9e67a9bdc3c46e94a79d00c9c1ed4b7b71a3e0e007419cfe4100a1b34b05d53b",
   "protocol": 1,
   "fingerprint": "215e37dfc3dde16f03aecea79e3180a340b057d10c1e8ac5dd5fa1e2bb7ea98f",
   "gameId": "sproto-coop-battle",
@@ -17,11 +17,11 @@
   "files": {
     "manifest.js": "1e3a280fe0ae8f6dc3bfce11d1d985cd7834ab68902758b50b759657424b7555",
     "combat.js": "2a28b6791593e90c95df2d030865f24bbd538ce7a9e2c36485de81a3a0fe9add",
-    "sim.js": "376eef18a19396c7dd3f1cb935d9f42cf90d5fbcbd94e0e75bd05d4ec7925cf0",
-    "ai.js": "57b71db6a1e1161fc7dc8e85e9d966c205c30e1929b294c7c394265dff057035",
-    "net-protocol.js": "008262448b68da62ce8e7ba3486746f26b8fa35b0a2a55813b5955928267b301"
+    "sim.js": "3435de00142432f68d0c5a31a692082ddfb4f826520af7d6ab21bdfc1f5b79fa",
+    "ai.js": "d95a7bb3400bb5748111469e320798e3eefa2bc067138a759cf5c0471117acba",
+    "net-protocol.js": "ac60c5f3b7621deb6eedda74c9d978e2395dc41c54dc1304a9e53496d68cd32b"
   },
-  "bundleSha256": "0015144994916abfdbb8926c007ca90a7e8825f094c45394e4535855e7e39b43",
+  "bundleSha256": "9e67a9bdc3c46e94a79d00c9c1ed4b7b71a3e0e007419cfe4100a1b34b05d53b",
   "contentSha256": "215e37dfc3dde16f03aecea79e3180a340b057d10c1e8ac5dd5fa1e2bb7ea98f",
   "goja": "github.com/dop251/goja v0.0.0-20261107161106-d6eaa50db8bc",
   "node": ">=22"

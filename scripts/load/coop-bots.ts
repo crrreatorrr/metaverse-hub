@@ -3,7 +3,7 @@
 //   NAKAMA_URL=http://127.0.0.1:7350 npx tsx scripts/load/coop-bots.ts
 // NAKAMA_URL (or --url) is required: name the stack you just started (see target.ts).
 // Confirms coop.version is enabled with zero rewards, the fault-inject seed-3
-// four-seat fight reaches the offline gameover (tick 10593, same stateHash),
+// four-seat fight reaches the offline gameover (tick 11232, same stateHash),
 // and ten concurrent matches stay under a 25 ms p95. Tickets stay at zero.
 // Prints COOP_REPORT as one JSON line.
 import { NAKAMA_URL } from './require-target.ts';
@@ -14,8 +14,8 @@ import { call, login, waitReady, type GameLogin } from '../../server/test/dup/ha
 
 const BASE = NAKAMA_URL;
 const GAME = 'sproto-coop-battle';
-const GOLDEN_TICK = 10593;
-const GOLDEN_HASH = 'fdff232f3aa412fa8aea5cccc83ded463fe8135756ff6bbb2ddfa9e5285e0707';
+const GOLDEN_TICK = 11232;
+const GOLDEN_HASH = 'a202dba8dffc173eef859ffc9b50d78f18d119a86f0163ddcb87880eda0f6865';
 const BENCH_MATCHES = 10;
 const BENCH_MS = 8000;
 

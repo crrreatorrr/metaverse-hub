@@ -169,6 +169,7 @@ const ENEMY_WEAPONS = [
     ranged: { kind: 'enemyTwin', range: 295, speed: 5.8, startup: 38, echo: 18, recovery: 22, cooldown: 108, dmg: 9 } },
 ];
 const ENEMY_SHOT_ORIGIN = 16, ENEMY_SHOT_HEIGHT = 18, ENEMY_SHOT_MIN_RANGE = 56, ENEMY_SHOT_MAX_DEPTH = 42;
+const ATTACK_DEPTH = 10; // a Shadow Sproto starts a swing only this close to its target's lane
 const KNIFE_THROWER = 3, SHADOW_ARCHER = 4, SHADOW_CASTER = 5, SHADOW_TWIN = 6;
 const SHADOW_SHOTS = new Set(['knife', 'enemyArrow', 'enemyBolt', 'enemyTwin']);
 const isShadowShot = pr => SHADOW_SHOTS.has(pr.kind);
@@ -432,7 +433,8 @@ function updatePlayer(state, p) {
   }
   p.prev.a = inp.a; p.prev.j = inp.j; p.prev.s = inp.s; p.prev.p = inp.p; p.prev.l = inp.l; p.prev.r = inp.r; p.prev.d = inp.d;
   // Ticks since this seat last pressed anything (CPU teammates stop waiting for an idle human).
-  p.idle = inp.l || inp.r || inp.u || inp.d || inp.a || inp.j || inp.s || inp.p ? 0 : (p.idle || 0) + 1;
+  // It stands still while the Sproto is down: there is nothing to press then.
+  p.idle = inp.l || inp.r || inp.u || inp.d || inp.a || inp.j || inp.s || inp.p ? 0 : (p.idle || 0) + (p.st === 'down' ? 0 : 1);
   p.t++;
   const god = isGod(state, p);
   if (god && (p.st === 'attack' || p.st === 'special' || p.st === 'jumpatk' || p.st === 'dashatk')) p.t++; // 2x attack speed
@@ -488,7 +490,8 @@ function updatePlayer(state, p) {
       else {
         // Bo Staff: hit 2 also strikes behind you.
         meleeHit(state, p, w.reach + (fin ? 8 : 0), w.dmg + (fin ? 4 : 0), fin, w.knock, w.id === 'bo' && p.combo === 2, { fin });
-        if (fin && p.t === w.startup + 1) weaponFinisher(state, p, w);
+        // God Mode moves two ticks at a time and can step over the first active one.
+        if (fin && (p.t === w.startup + 1 || (god && p.t === w.startup + 2))) weaponFinisher(state, p, w);
       }
     }
     if (dash && p.t > w.startup + w.active) startDash(state, p, dash); // cancel recovery into a dash
@@ -686,7 +689,7 @@ function updateClassProjectile(state, pr, x, y, z) {
   for (const { body, kind, id } of contacts) {
     pr.hit.push(id);
     if (kind === 'enemy' && guarding(body, { x: body.x - dir })) {
-      if (--body.guard <= 0) breakGuard(state, body);
+      if (--body.guard <= 0) crackGuard(state, body, dir);
       fx(state, 'shield', body.x, body.y, pr.z); ev(state, 'shield');
       pr.remove = true;
       break;
@@ -802,7 +805,7 @@ function meleeHit(state, p, reach, dmg, knockdown, knockF, around, opt) {
       if (opt.launch) breakGuard(state, e);
       else {
         e.guard--; p.hs = Math.max(p.hs, 3); e.hs = 3; fx(state, 'shield', e.x, e.y, 30); ev(state, 'shield');
-        if (e.guard <= 0) { breakGuard(state, e); e.st = 'hit'; e.t = 0; e.stun = 3; e.vx = dir * 1.2; fx(state, 'text', e.x, e.y, 80, { text: 'GUARD BREAK!' }); }
+        if (e.guard <= 0) crackGuard(state, e, dir);
         continue;
       }
     }
@@ -1054,6 +1057,11 @@ function spawnEnemy(state, side, plain) {
 // Elite Shadow Sprotos hold a guard while they stand facing the attacker.
 const guarding = (e, p) => !!e.elite && e.guard > 0 && (e.st === 'walk' || e.st === 'idle' || e.st === 'attack') && (p.x - e.x) * e.face >= 0;
 function breakGuard(state, e) { e.guard = 0; e.guardT = GUARD_REGEN; }
+// The last blocked hit, from a swing or a shot, leaves the elite dazed.
+function crackGuard(state, e, dir) {
+  breakGuard(state, e); e.st = 'hit'; e.t = 0; e.stun = 3; e.vx = dir * 1.2;
+  fx(state, 'text', e.x, e.y, 80, { text: 'GUARD BREAK!' });
+}
 function hurtEnemy(state, e, dmg, knockdown, dir, knockF, p, launch) {
   // Juggles: each extra hit on an airborne enemy does 15% less.
   const air = e.st === 'knock' && e.z > 4 && !e.dead;
@@ -1180,11 +1188,15 @@ function updateEnemy(state, e) {
   const approachSide = w.ranged ? (e.x < p.x ? -1 : 1) : side;
   // Stand-off points stay inside the player movement bounds so every Shadow Sproto is reachable.
   const margin = w.ranged ? 72 : 24;
-  const tx = clamp(p.x + approachSide * want, state.camX + margin, state.camX + W - margin), ty = clamp(p.y + e.offY, 0, DEPTH);
+  let tx = clamp(p.x + approachSide * want, state.camX + margin, state.camX + W - margin);
+  const ty = clamp(p.y + e.offY, 0, DEPTH);
+  // No room for a shot between the target and the screen edge: close in and fight hand to hand.
+  if (w.ranged && Math.abs(tx - p.x) < ENEMY_SHOT_MIN_RANGE + 4) tx = clamp(p.x + approachSide * w.reach * (0.66 + (e.offX || 0) * 0.007), state.camX + 24, state.camX + W - 24);
   const dx = tx - e.x, dy = ty - e.y;
   const sp = w.id === 'knife' ? 1.5 : 1.1;
   e.vx = Math.abs(dx) > 4 ? Math.sign(dx) * sp : 0;
-  e.vy = Math.abs(dy) > 3 ? Math.sign(dy) * sp * 0.6 : 0;
+  // Never settle further off the target's lane than an attack can start from.
+  e.vy = Math.abs(dy) > 3 || (dy && Math.abs(p.y - e.y) >= ATTACK_DEPTH) ? Math.sign(dy) * sp * 0.6 : 0;
   // Do not stand inside another Shadow Sproto: step apart across the lanes.
   for (const o of state.enemies) {
     if (o === e || o.dead || o.st === 'knock' || o.st === 'lying' || Math.abs(o.x - e.x) > 22 || Math.abs(o.y - e.y) > 8) continue;
@@ -1194,7 +1206,7 @@ function updateEnemy(state, e) {
   e.st = e.vx || e.vy ? 'walk' : 'idle';
   if (e.cd !== 0) return;
   const across = Math.abs(p.x - e.x), depth = Math.abs(p.y - e.y);
-  if (across < w.reach && depth < 10) {
+  if (across < w.reach && depth < ATTACK_DEPTH) {
     e.st = 'attack'; e.t = 0; e.hitDone = null; ev(state, 'eswing');
   } else if (w.ranged && across >= ENEMY_SHOT_MIN_RANGE && across <= w.ranged.range && depth <= ENEMY_SHOT_MAX_DEPTH &&
              e.x >= state.camX + 24 && e.x <= state.camX + W - 24) {
@@ -1361,7 +1373,7 @@ function updateBoss(state) {
   // The machine is solid: push grounded Sprotos out of its body.
   if (b.st !== 'charge') for (const p of ps) {
     const dx = p.x - b.x, half = b.w * 0.42;
-    if (p.st !== 'ufo' && p.z < 40 && Math.abs(dx) < half && Math.abs(p.y - b.y) < 22) p.x = b.x + (dx < 0 ? -half : half);
+    if (p.st !== 'ufo' && p.z < 40 && Math.abs(dx) < half && Math.abs(p.y - b.y) < 22) { p.x = b.x + (dx < 0 ? -half : half); clampPlayer(state, p); }
   }
   const target = ps[Math.floor((b.cycle * 7 + b.t) % ps.length)];
   // Faster in phase 2, and enraged below 25% HP.
@@ -1672,6 +1684,8 @@ function updateCamera(state) {
   let want = Math.max(state.camX, Math.min(avg - W * 0.42, lead - W * 0.6));
   if (state.lockX !== null) want = Math.min(want, state.lockX);
   want = Math.min(want, state.stage.len - W + 160);
+  // Nor does it leave a downed Sproto behind: it waits (10 seconds at most) until they are up or dead.
+  for (const p of state.players) if (p.st === 'down') want = Math.min(want, p.x - 40);
   state.camX += clamp(want - state.camX, 0, 3);
 }
 
@@ -1934,6 +1948,8 @@ function think(state, p) {
   // A block from the spin tap ends with Special and Down both up, or the tap becomes a one-tick block.
   if (p.st === 'block') p.in.d = 0;
 }
+// A human who has pressed something lately. Being down does not make them absent.
+const playing = o => (o.ctrl === 'local' || o.ctrl === 'remote') && (root.Sim.alive(o) || o.st === 'down') && (o.idle || 0) < root.Sim.IDLE_AFTER;
 function plan(state, p) {
   const S = root.Sim, inp = p.in;
   inp.l = inp.r = inp.u = inp.d = inp.a = inp.j = inp.s = inp.p = 0;
@@ -1979,10 +1995,8 @@ function plan(state, p) {
 
   if (state.cpuParty) {
     // A human who stopped playing can still be rescued. CPUs otherwise wait for
-    // a living human so they cannot clear waves while the party is unattended.
-    const nearbyHuman = state.players.some(o => (o.ctrl === 'local' || o.ctrl === 'remote') &&
-      S.alive(o) && (o.idle || 0) < S.IDLE_AFTER);
-    if (!nearbyHuman) return;
+    // a human who is playing so they cannot clear waves while the party is unattended.
+    if (!state.players.some(playing)) return;
   }
 
   if (role.id === 'healer' && p.abilityCd <= 1 && !p.prev.p && (p.st === 'idle' || p.st === 'walk')) {
@@ -2010,7 +2024,7 @@ function plan(state, p) {
     // playing: the screen follows the leader, and CPUs must not start the next wave under them.
     // Keep the old autonomous behavior for the all-CPU attract mode.
     let lead = -1e9;
-    for (const o of state.players) if (o !== p && o.ctrl !== 'cpu' && S.alive(o) && (o.idle || 0) < S.IDLE_AFTER && o.x > lead) lead = o.x;
+    for (const o of state.players) if (o !== p && playing(o) && o.x > lead) lead = o.x;
     const ahead = lead > -1e9 ? lead + 50 + p.slot * 18 : 1e9;
     // The crate is hit from its left, so that spot has to be on screen: the camera never goes back.
     const crate = state.items.find(i => i.kind === 'crate' && i.x > p.x - 20 && i.x - p.x < 160 && i.x < ahead + 40 && i.x - 30 > state.camX + 16);
@@ -2071,7 +2085,7 @@ function plan(state, p) {
   // Wait a little inside the screen edge, each seat at its own depth, rather than all on the rim.
   const rim = isBoss ? 16 : 34 + p.slot * 13;
   // Never line up inside a burning lane: stand just beside it instead.
-  let ty = foe.y + laneOff + (isBoss ? ai.jitter * 0.2 : 0);
+  let ty = S.clamp(foe.y + laneOff + (isBoss ? ai.jitter * 0.2 : 0), 0, S.DEPTH);
   for (const h of state.hazards || []) if (Math.abs(ty - h.y) < h.half + 4 && p.x > h.x0 - 30 && p.x < h.x1 + 30) ty = h.y + (p.y >= h.y && h.y < S.DEPTH - 24 || h.y < 24 ? 1 : -1) * (h.half + 7);
   const inPlace = go(S.clamp(foe.x + side * reach, state.camX + rim, state.camX + S.W - rim), ty, isBoss ? 14 : 6);
   if (inPlace || (Math.abs(foe.x - p.x) < reach + 6 && Math.abs(ty - p.y) < (isBoss ? 14 : 10))) {
@@ -2266,6 +2280,11 @@ function assignSeat(session, req, earnedTier) {
     const other = session.seats[i];
     if (i !== req.slot && other.human && other.accountId === req.accountId && other.device === req.device) return fail('device');
   }
+  // Only a newer connection takes over. A late claim from an older one must not take the account back.
+  for (let i = 0; i < session.seats.length; i++) {
+    const other = session.seats[i];
+    if (other.human && other.accountId === req.accountId && other.generation > req.generation) return fail('owner');
+  }
   const player = session.state.players[req.slot];
   const newOwner = !seat.human;
   const before = lifeFacts(session.state);
@@ -2377,8 +2396,20 @@ function releaseSeat(session, req) {
   return { ok: true, seat: seat, lives: player.lives, hp: player.hp, powers: player.powers.slice() };
 }
 
+// UTF-8 size of a message, counted by hand: goja has no TextEncoder.
 function payloadBytes(msg) {
-  try { return JSON.stringify(msg).length; } catch (err) { return LIMITS.maxPayloadBytes + 1; }
+  let bytes;
+  try {
+    const text = JSON.stringify(msg);
+    bytes = text.length;
+    if (bytes > LIMITS.maxPayloadBytes) return bytes; // over every limit already
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      // A surrogate pair is 4 bytes in 2 units, so each half adds 1.
+      if (c > 127) bytes += c > 2047 && (c < 0xd800 || c > 0xdfff) ? 2 : 1;
+    }
+  } catch (err) { return LIMITS.maxPayloadBytes + 1; }
+  return bytes;
 }
 function takeToken(session, accountId, now) {
   if (!Number.isFinite(now)) return fail('nan');

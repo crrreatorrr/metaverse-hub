@@ -4,7 +4,7 @@ Banked Coop clears pay **20 Tickets** once per account, per canonical boss, per 
 
 The inherited caps are unchanged: **200 Tickets per game session** and **1,000 Tickets per account per game per UTC day**. Those caps are not global across games. Duel and Fighter keep their own rules. V Coin gates are unchanged.
 
-The vendored sim (`server/modules/vendor/coop-sim.js`, Coop `8bbf4259`) has thirteen stages, but only the twelve canonical bosses in `CoopRewards.BOSSES` (`server/modules/src/games/coop_rewards.ts`) pay; the settle function and the receipt tables allow the same twelve. A full paid sweep is 12 bosses × 20 = **240 Tickets**. The session cap stops that sweep at **200** (ten awards). The 11th and 12th paid clears in that session pay 0. Opening another session does not reset a boss that was already credited today, and it is not a way around the cap. A boss the first session never credited can still pay later the same day, under that new session's 200 cap and the same 1,000 daily cap. The daily boss bucket resets at **00:00 UTC**, which is **7:00 PM in Lima (UTC−5)**.
+The vendored sim (`server/modules/vendor/coop-sim.js`, Coop `302179e0`) has thirteen stages, but only the twelve canonical bosses in `CoopRewards.BOSSES` (`server/modules/src/games/coop_rewards.ts`) pay; the settle function and the receipt tables allow the same twelve. A full paid sweep is 12 bosses × 20 = **240 Tickets**. The session cap stops that sweep at **200** (ten awards). The 11th and 12th paid clears in that session pay 0. Opening another session does not reset a boss that was already credited today, and it is not a way around the cap. A boss the first session never credited can still pay later the same day, under that new session's 200 cap and the same 1,000 daily cap. The daily boss bucket resets at **00:00 UTC**, which is **7:00 PM in Lima (UTC−5)**.
 
 ## One clear, one account
 
@@ -26,7 +26,7 @@ Each stage is one canonical boss. Phase 1 and phase 2 are that same clear. There
 | `12-codebreak-sproto3106` | Codebreak Ascent | sproto3106 | Warrant Mecha / Summit Lockdown |
 | `13-last-call-sprotelbitcoin` (pays nothing) | Last Call Bar | Sprotel Bitcoin | Sprotel Bitcoin / Blue Marlin Mecha |
 
-Names are the vendored manifest (Coop `8bbf4259`). Display names that are not in that manifest are not invented here. Stage 13 is not in `CoopRewards.BOSSES`, so the match never settles its clear (`armPay` in `games/coop_match.ts` returns for a boss outside that list): no Tickets, no receipt and no board row. Reading the board with its id as the variant fails with `bad_variant`.
+Names are the vendored manifest (Coop `302179e0`). Display names that are not in that manifest are not invented here. Stage 13 is not in `CoopRewards.BOSSES`, so the match never settles its clear (`armPay` in `games/coop_match.ts` returns for a boss outside that list): no Tickets, no receipt and no board row. Reading the board with its id as the variant fails with `bad_variant`.
 
 ## Who is paid
 

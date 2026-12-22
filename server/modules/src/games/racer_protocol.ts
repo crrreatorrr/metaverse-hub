@@ -21,10 +21,10 @@ namespace RacerProto {
   export var KIND = "sproto_racer";
   export var MODE = "race";
   export var REPO = "crrreatorrr/Sproto-Racer";
-  export var COMMIT = "02540ba2f4739349918a10a030ea5860a528c735";
-  export var BUNDLE_SHA256 = "d9cbac00be7301460bb8aa594af20871dadd94118b1dcbf411488dd272d78a29";
-  export var SIM_VERSION = "be79c170e26628ce";
-  export var NET_VERSION = "3";
+  export var COMMIT = "0780c69b83b907cf4eb9a836eb3d8ab83e8b9388";
+  export var BUNDLE_SHA256 = "2b2d0177e71880bf46539d81187673d0b784a2337e2c9223c6b97cbeea6bcfe8";
+  export var SIM_VERSION = "a944a40f8a13d073";
+  export var NET_VERSION = "4";
   export var FLAG = "racer_online";
 
   // The JSON messages the hub reads or sends itself. Every other opcode goes to the host untouched.

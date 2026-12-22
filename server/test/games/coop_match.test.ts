@@ -538,8 +538,8 @@ function assertNoLedger(room: Room, label: string): void {
   const externalHash = (stateOf(m) as { stateHash?: string }).stateHash || '';
   console.log(`four-seat stage mode=${finalMode} tick=${externalTick} hash=${externalHash} ms=${Date.now() - started}`);
   assert.equal(finalMode, 'gameover');
-  assert.equal(externalTick, 10593);
-  assert.equal(externalHash, 'fdff232f3aa412fa8aea5cccc83ded463fe8135756ff6bbb2ddfa9e5285e0707');
+  assert.equal(externalTick, 11232);
+  assert.equal(externalHash, 'a202dba8dffc173eef859ffc9b50d78f18d119a86f0163ddcb87880eda0f6865');
   assert.equal(facts?.tickets ?? 0, 0);
   assert.equal(facts?.scoreSubmitted ?? 0, 0);
   assert.equal(facts?.accounts?.length, 1);
@@ -562,7 +562,7 @@ function assertNoLedger(room: Room, label: string): void {
   const packedTick = stateOf(packedMatch).session?.state.t;
   const packedHash = (stateOf(packedMatch) as { stateHash?: string }).stateHash || '';
   console.log(`golden driver mode=${stateOf(packedMatch).endReason} tick=${packedTick} hash=${packedHash} ms=${Date.now() - packedStarted}`);
-  assert.equal(packedTick, 10593);
+  assert.equal(packedTick, 11232);
   assert.equal(stateOf(packedMatch).endReason, 'gameover');
   assert.equal(packedHash, externalHash);
   assert.equal(ledgerCount(packed), packedLedger);

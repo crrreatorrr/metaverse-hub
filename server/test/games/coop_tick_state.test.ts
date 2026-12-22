@@ -226,8 +226,8 @@ function goldenScenario(t: Trace): void {
   }
   const end = m.state as { endReason: string; stateHash: string; session: { state: { t: number } } };
   assert.equal(end.endReason, 'gameover');
-  assert.equal(end.session.state.t, 10593);
-  assert.equal(end.stateHash, 'fdff232f3aa412fa8aea5cccc83ded463fe8135756ff6bbb2ddfa9e5285e0707');
+  assert.equal(end.session.state.t, 11232);
+  assert.equal(end.stateHash, 'a202dba8dffc173eef859ffc9b50d78f18d119a86f0163ddcb87880eda0f6865');
 }
 
 function compare(name: string, scenario: (t: Trace) => void): { fixed: Trace; ref: Trace } {
