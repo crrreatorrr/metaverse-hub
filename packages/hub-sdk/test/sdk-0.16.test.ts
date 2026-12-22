@@ -2,6 +2,7 @@
 // (HUB-39) and lets a store send its last save (HUB-42), a ticket survives a lost answer (HUB-40),
 // newer Relics show on a ticket launch (HUB-44), another player's queued event never shows as this
 // player's Relic (HUB-47), and the mock refuses what the hub refuses (HUB-45).
+// 0.16.1: an IndexedDB that never answers, an empty 200, and an unsynced mark storage cannot hold (HPOS10I HUB-2).
 import assert from 'node:assert/strict';
 import { IDBFactory } from 'fake-indexeddb';
 import {
@@ -14,6 +15,7 @@ import {
   type GameId,
   type KeyValue,
   type NakamaClient,
+  createNakamaClient,
 } from '../src/index';
 import type { NakamaRpcOptions } from '../src/nakama';
 import { HUB_OUTBOX_DB, resetOutboxHandle } from '../src/live';
@@ -88,7 +90,7 @@ function page(options: {
     },
     assign: (url) => assigned.push(url),
   });
-  return { sdk, calls, redeemed, assigned, state, session, of: (id: string) => calls.filter((c) => c.id === id) };
+  return { sdk, client, calls, redeemed, assigned, state, session, of: (id: string) => calls.filter((c) => c.id === id) };
 }
 
 async function withIndexedDb(value: unknown, run: () => Promise<void>): Promise<void> {
@@ -371,7 +373,111 @@ async function mockRefusals(): Promise<void> {
   assert.equal(assigned.length, 1);
 }
 
+/** 0.16.1: IndexedDB that neither opens nor fails holds nothing back, and is used again once it answers. */
+async function rewardsWithSilentIndexedDb(): Promise<void> {
+  const factory = new IDBFactory();
+  const waiting: (() => void)[] = [];
+  let silent = true;
+  const slow = {
+    open(name: string, version?: number) {
+      if (!silent) return factory.open(name, version);
+      const request: { result?: IDBDatabase; onsuccess?: () => void; onupgradeneeded?: () => void } = {};
+      waiting.push(() => {
+        const real = factory.open(name, version);
+        real.onupgradeneeded = () => {
+          request.result = real.result;
+          request.onupgradeneeded?.();
+        };
+        real.onsuccess = () => {
+          request.result = real.result;
+          request.onsuccess?.();
+        };
+      });
+      return request;
+    },
+  };
+  await withIndexedDb(slow, async () => {
+    const p = page({});
+    const started = Date.now();
+    await p.sdk.init('nobu');
+    await p.sdk.reportEvent(HubEvent.NobuBossDefeated, { boss: 'cone' }, 'silent-event');
+    assert.deepEqual(await p.sdk.earnTickets(5, 'level_end', 'silent-earn'), { balance: 5, capped: false });
+    assert.ok(Date.now() - started < 3500, `one wait, not one per write (${Date.now() - started} ms)`);
+    assert.deepEqual([p.of('session.event').length, p.of('tickets.earn').length], [1, 1]);
+
+    // The database answers late: the next unsent write is durable again.
+    silent = false;
+    for (const answer of waiting) answer();
+    for (let i = 0; i < 20; i += 1) await tick();
+    const down = page({ answer: (call) => (call.id === 'tickets.earn' ? offline() : undefined) });
+    await down.sdk.init('nobu');
+    await assert.rejects(down.sdk.earnTickets(6, 'level_end', 'silent-later'), TypeError);
+    const rows = await new Promise<{ key: string }[]>((resolve, reject) => {
+      const open = factory.open('hub-outbox-scoped', 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const all = open.result.transaction('writes').objectStore('writes').getAll();
+        all.onsuccess = () => resolve(all.result as { key: string }[]);
+      };
+    });
+    assert.deepEqual(rows.map((row) => row.key), ['silent-later']);
+  });
+}
+
+/** 0.16.1: a 200 with no body is not a delivery: the event stays queued and goes out again. */
+async function emptyAnswerStaysQueued(): Promise<void> {
+  let empty = true;
+  const sent: string[] = [];
+  const http = createNakamaClient({
+    serverUrl: 'http://hub.test',
+    fetchImpl: async (_url, init) => {
+      sent.push((JSON.parse(String(init?.body)) as { key: string }).key);
+      return new Response(empty ? '' : JSON.stringify({ granted: 'cones_tip' }), { status: 200 });
+    },
+  });
+  const p = page({});
+  const { client } = p;
+  const rpc = client.rpc.bind(client);
+  client.rpc = ((id: string, body: object, opts?: NakamaRpcOptions) => (id === 'session.event' ? http.rpc(id, body, opts) : rpc(id, body, opts))) as NakamaClient['rpc'];
+  await p.sdk.init('nobu');
+  await assert.rejects(p.sdk.reportEvent(HubEvent.NobuBossDefeated, { boss: 'cone' }, 'empty-1'), (e: unknown) => isCode('rpc_failed')(e) && (e as HubSdkError).retryable);
+  empty = false;
+  assert.deepEqual((await p.sdk.init('nobu')).relics, ['cones_tip'], 'delivered by the next init');
+  assert.deepEqual(sent, ['empty-1', 'empty-1']);
+}
+
+/** 0.16.1: with storage full or absent, the last save still goes out on exit. */
+async function lastSaveWithoutStorage(): Promise<void> {
+  const full: KeyValue = {
+    getItem: () => null,
+    setItem: () => {
+      throw new Error('QuotaExceededError');
+    },
+    removeItem: () => undefined,
+  };
+  for (const storage of [full, null]) {
+    const p = page({});
+    await p.sdk.init('nobu');
+    const store = createProgressStore<{ n: number }>({
+      key: 'full',
+      storage,
+      pushDelayMs: 60_000,
+      model: { empty: () => ({ n: 0 }), normalize: (v) => ({ n: Number((v as { n?: unknown } | null)?.n) || 0 }), merge: (a, b) => ({ n: Math.max(a.n, b.n) }) },
+    });
+    await store.attach(p.sdk, 'user-1');
+    p.calls.length = 0;
+    store.update(() => ({ n: 3 }));
+    p.sdk.exit('return');
+    await tick();
+    assert.deepEqual(p.of('save.put').map((c) => c.body.data), [{ n: 3 }], storage ? 'full storage' : 'no storage');
+    store.release();
+  }
+}
+
 await rewardsWithoutIndexedDb();
+await rewardsWithSilentIndexedDb();
+await emptyAnswerStaysQueued();
+await lastSaveWithoutStorage();
 await indexedDbComesBack();
 await legacyRowStaysDurable();
 await foreignGrant();
@@ -381,4 +487,4 @@ await ticketSurvivesLostAnswer();
 await usedTicketResumes();
 await newerRelicOnLaunch();
 await mockRefusals();
-console.log('hub-sdk 0.16.0 tests ok');
+console.log('hub-sdk 0.16 tests ok');

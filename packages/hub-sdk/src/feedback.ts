@@ -340,6 +340,9 @@ textarea::placeholder { color: ${theme.muted}; }
 ${theme.css}`;
 }
 
+/** Keys the window takes outside its note. */
+const HINT_KEYS = '1–7 pick · Enter send · Esc close';
+
 interface Stroke {
   points: number[];
 }
@@ -678,6 +681,12 @@ export function installFeedback(options: FeedbackOptions): FeedbackHandle {
     head.append(el('div', 'title', source === 'crash' ? 'Report a problem' : 'Feedback'), el('div', 'sub', running ? `${options.title} · game keeps running` : `${options.title} · paused`));
     panel.append(head);
 
+    // Above the options, so the reason Send is off shows in a small window too.
+    const message = el('div', 'msg');
+    message.setAttribute('aria-live', 'polite');
+    panel.append(message);
+
+    let allowed = access?.ok === true;
     const selected = new Set<FeedbackCategory>();
     if (source === 'crash') selected.add('broke');
     const chips = el('div', 'chips');
@@ -699,7 +708,8 @@ export function installFeedback(options: FeedbackOptions): FeedbackHandle {
       if (selected.has(category.id)) selected.delete(category.id);
       else selected.add(category.id);
       chip.setAttribute('aria-pressed', String(selected.has(category.id)));
-      message.textContent = '';
+      // Before sending is allowed, the message says why it is not.
+      if (allowed) message.textContent = '';
     }
 
     const note = el('textarea');
@@ -781,10 +791,6 @@ export function installFeedback(options: FeedbackOptions): FeedbackHandle {
       repaint();
     }
 
-    const message = el('div', 'msg');
-    message.setAttribute('aria-live', 'polite');
-    panel.append(message);
-
     const foot = el('div', 'foot');
     const actions = el('div', 'actions');
     const cancel = el('button', 'btn', 'Close');
@@ -792,13 +798,21 @@ export function installFeedback(options: FeedbackOptions): FeedbackHandle {
     const submit = el('button', 'btn primary', 'Send');
     submit.type = 'button';
     actions.append(cancel, submit);
-    foot.append(el('div', 'hint', '1–7 pick · Enter send · Esc close'), actions);
+    // In the note, Enter starts a new line and the digits are text.
+    const hint = el('div', 'hint', HINT_KEYS);
+    const sendInNote = /Mac/i.test(navigator.userAgent) ? '⌘ Enter' : 'Ctrl+Enter';
+    note.addEventListener('focus', () => {
+      hint.textContent = `${sendInNote} send · Esc close`;
+    });
+    note.addEventListener('blur', () => {
+      hint.textContent = HINT_KEYS;
+    });
+    foot.append(hint, actions);
     panel.append(foot);
     backdrop.append(panel);
     parent.append(backdrop);
     panel.focus({ preventScroll: true });
 
-    let allowed = access?.ok === true;
     if (!allowed) {
       submit.disabled = true;
       message.textContent = 'Checking your hub sign-in…';
@@ -837,6 +851,7 @@ export function installFeedback(options: FeedbackOptions): FeedbackHandle {
       if (!selected.size && !text) {
         message.textContent = 'Pick an option or write a note.';
         message.classList.add('bad');
+        message.scrollIntoView({ block: 'nearest' });
         return;
       }
       const image = preview ? encode(preview, FEEDBACK_IMAGE_MAX) : '';
