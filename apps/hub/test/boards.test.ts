@@ -120,4 +120,30 @@ for (const id of BAR_DEAD_BOARD_IDS) assert.equal(BAR_BOARD_IDS.includes(id), fa
   assert.match(content, /'hub\.champions'/);
 }
 
+// HUB-68: hub.presence sends counts only, so a gate sign shows neither a names line nor a TOP 10 block.
+{
+  const { gateNameLine, gateSignHeight } = await import('../src/m3/livingPortals');
+  assert.equal(gateNameLine(3, []), null, 'no "empty" beside "About 3 playing"');
+  assert.equal(gateNameLine(1, ['kai']), 'kai');
+  assert.equal(gateNameLine(5, ['a', 'b', 'c', 'd']), 'a, b, c +2');
+  assert.ok(gateSignHeight([], []) < gateSignHeight(['kai'], []));
+  assert.ok(gateSignHeight(['kai'], []) < gateSignHeight([], [{}]));
+  assert.doesNotMatch(read('../src/m3/livingPortals.ts'), /'No scores yet'|'empty'/);
+}
+
+// HUB-69: a plaza left open longer than the token lives asks for a fresh token on every request.
+{
+  const { createLiveLeaderboardProvider } = await import('../src/leaderboards');
+  let issued = 0;
+  const used: unknown[] = [];
+  const client = { rpc: async (_id: string, _body: unknown, auth: { token: string }) => { used.push(auth.token); return { rows: [] }; } };
+  const live = createLiveLeaderboardProvider(client as never, async () => `token-${++issued}`);
+  const gameBoards = BAR_BOARD_IDS.filter((id) => serverBoard(id)).slice(0, 2);
+  for (const id of gameBoards) await live.load(id);
+  assert.deepEqual(used, ['token-1', 'token-2']);
+  const content = read('../src/realms/plaza/content.ts');
+  assert.doesNotMatch(content, /session\.token\b/, 'the plaza never keeps the sign-in token');
+  assert.ok((content.match(/freshToken\(\)/g) ?? []).length >= 4);
+}
+
 console.log(`boards ok (${barLoopLength(BAR_BOARD_IDS, () => false)} pages, ${BAR_OPTIONAL_BOARD_IDS.length} optional)`);

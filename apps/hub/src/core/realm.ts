@@ -49,7 +49,8 @@ export interface RealmContent {
   overlayOpen?(): boolean;
   /** A controller (true) or the keyboard / mouse (false) was the last device used: overlays switch prompts. */
   setPadPrompts?(on: boolean): void;
-  onSession?(session: { client: NakamaClient; token: string }): Promise<void>;
+  /** `token` is the one the session opened with; `freshToken` renews it near expiry, so use that for later calls. */
+  onSession?(session: { client: NakamaClient; token: string; freshToken(): Promise<string> }): Promise<void>;
   /**
    * Owned items and hub gates from `profile.get`. `missing` is never included.
    * `pet` is the server's active follower, or null.

@@ -50,12 +50,12 @@ export function verseTotals(rows: readonly VerseRow[], game?: string): { playerI
   return [...sums.values()];
 }
 
-export function createLiveLeaderboardProvider(client: NakamaClient, token: () => string): LeaderboardProvider {
+export function createLiveLeaderboardProvider(client: NakamaClient, token: () => string | Promise<string>): LeaderboardProvider {
   let verse: { at: number; rows: VerseRow[] } | null = null;
 
   async function verseRows(): Promise<VerseRow[]> {
     if (verse && Date.now() - verse.at < 30_000) return verse.rows;
-    const body = await client.rpc<{ rows?: VerseRow[] }>('verse.board', {}, { token: token() });
+    const body = await client.rpc<{ rows?: VerseRow[] }>('verse.board', {}, { token: await token() });
     verse = { at: Date.now(), rows: body.rows ?? [] };
     return verse.rows;
   }
@@ -69,7 +69,7 @@ export function createLiveLeaderboardProvider(client: NakamaClient, token: () =>
       if (server) {
         const body: Record<string, unknown> = { boardId: server.board, limit: 10 };
         if (server.variant) body.variant = server.variant;
-        const top = await client.rpc<{ rows?: TopRow[] }>('leaderboard.top', body, { token: token() });
+        const top = await client.rpc<{ rows?: TopRow[] }>('leaderboard.top', body, { token: await token() });
         return {
           ...base,
           rows: (top.rows ?? []).map((r, i) => ({

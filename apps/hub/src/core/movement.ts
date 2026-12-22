@@ -9,5 +9,21 @@ export const MOVEMENT = Object.freeze({
   initialPitch: 0.28, lookDrop: 0.15,
 });
 
+/** The longest single physics step (s). */
+const MAX_STEP = 0.05;
+/** A longer frame than this is a pause (a stall, a sleeping computer), not slow rendering. */
+const MAX_SLOW_FRAME = 0.25;
+
+/**
+ * Splits a slow frame into physics steps, so walking covers the same ground at 5 to 20 fps without a
+ * step long enough to pass through a wall. After a pause the player moves one step only.
+ */
+export function frameSteps(delta: number): { count: number; dt: number } {
+  if (!(delta > MAX_STEP)) return { count: 1, dt: Math.max(0, delta || 0) };
+  if (delta > MAX_SLOW_FRAME) return { count: 1, dt: MAX_STEP };
+  const count = Math.ceil(delta / MAX_STEP);
+  return { count, dt: delta / count };
+}
+
 /** Ignore small capsule corrections when choosing the grounded creature gait. */
 export const CREATURE_STOP_SPEED = 0.02;

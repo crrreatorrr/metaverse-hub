@@ -820,18 +820,18 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
    */
   const PRESENCE_POLL_MS = 30_000;
   let lifeTimer: number | null = null;
-  function startPlazaLife(session: { client: NakamaClient; token: string }): void {
+  function startPlazaLife(session: { client: NakamaClient; freshToken(): Promise<string> }): void {
     if (lifeTimer !== null) window.clearInterval(lifeTimer);
     const pollPresence = (): void => {
       if (document.visibilityState === 'hidden') return;
-      void session.client.rpc<{ counts?: Record<string, number> }>('hub.presence', {}, { token: session.token }).then(
+      void session.freshToken().then((token) => session.client.rpc<{ counts?: Record<string, number> }>('hub.presence', {}, { token })).then(
         (answer) => living.setPresence(presenceRows(answer.counts ?? {}, PORTALS.map((portal) => portal.id))),
         () => undefined,
       );
     };
     pollPresence();
     lifeTimer = window.setInterval(pollPresence, PRESENCE_POLL_MS);
-    void session.client.rpc<{ champions?: { order?: number; userId?: string; name?: string }[] }>('hub.champions', {}, { token: session.token }).then(
+    void session.freshToken().then((token) => session.client.rpc<{ champions?: { order?: number; userId?: string; name?: string }[] }>('hub.champions', {}, { token })).then(
       (answer) => hall.setChampions(championRows(answer.champions ?? [])),
       () => undefined,
     );
@@ -1038,7 +1038,8 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     async onSession(session) {
       // The Verse board fills in when it arrives; the plaza socket does not wait for it.
       const loadBoard = (retry: boolean): void => {
-        session.client.rpc<{ rows?: EarnedRow[] }>('verse.board', {}, { token: session.token })
+        session.freshToken()
+          .then((token) => session.client.rpc<{ rows?: EarnedRow[] }>('verse.board', {}, { token }))
           .then((board) => {
             boardRows = board.rows ?? [];
             paintBar(boardTab);
@@ -1050,7 +1051,7 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
       };
       loadBoard(true);
       if (!devPreview) {
-        innerBoards = createLiveLeaderboardProvider(session.client, () => session.token);
+        innerBoards = createLiveLeaderboardProvider(session.client, () => session.freshToken());
         liveBoards = true;
         hideWallScreen();
         startPlazaLife(session);

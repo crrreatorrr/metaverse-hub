@@ -78,6 +78,8 @@ export async function connectPlaza(opts: PlazaOptions): Promise<Plaza> {
   let shard = 0;
   let room = '';
   let closed = false;
+  /** A newer tab of this account took the slot. This page stays out until it is reloaded. */
+  let replaced = false;
   let lastSent: number[] | null = null;
   let lastSentAt = -Infinity;
   let lastProfile = '';
@@ -103,13 +105,13 @@ export async function connectPlaza(opts: PlazaOptions): Promise<Plaza> {
    * a match ended used to leave the player alone in the plaza for good.
    */
   function placeLater(): void {
-    if (closed || match || retrying || !started) return;
+    if (closed || replaced || match || retrying || !started) return;
     retrying = true;
     const delay = plazaRetryDelay(retries);
     retries += 1;
     void wait(delay).then(() => {
       retrying = false;
-      if (closed || match) return;
+      if (closed || replaced || match) return;
       void replace();
     });
   }
@@ -123,8 +125,18 @@ export async function connectPlaza(opts: PlazaOptions): Promise<Plaza> {
     );
   }
 
+  /** Do not fight the newer tab: leave the match here too, or the client re-joins it on a reconnect. */
+  function standDown(handle: MatchHandle): void {
+    if (match !== handle || closed) return;
+    replaced = true;
+    match = null;
+    void handle.leave();
+    world.clear();
+    status('elsewhere', 'The plaza is open in another tab');
+  }
+
   rt.onState((state) => {
-    if (closed) return;
+    if (closed || replaced) return;
     if (state === 'reconnecting') status('reconnecting', 'Reconnecting to the plaza…');
     else if (state === 'open' && match) status('online', '');
     // Back online with no match (a placement failed while the socket was down): place again.
@@ -134,6 +146,11 @@ export async function connectPlaza(opts: PlazaOptions): Promise<Plaza> {
 
   function wire(handle: MatchHandle): void {
     handle.onMessage((msg) => {
+      if (msg.opCode === OP.REPLACED) {
+        standDown(handle);
+        return;
+      }
+      if (match !== handle) return;
       let body: unknown;
       try {
         body = msg.json();
@@ -161,13 +178,12 @@ export async function connectPlaza(opts: PlazaOptions): Promise<Plaza> {
     handle.onRejoin(() => status('online', ''));
     handle.onClose((reason) => {
       if (match !== handle || closed) return;
-      match = null;
-      world.clear();
       if (reason === 'kicked') {
-        // A newer tab of this account took the slot. Do not fight it.
-        status('elsewhere', 'The plaza is open in another tab');
+        standDown(handle);
         return;
       }
+      match = null;
+      world.clear();
       if (reason === 'left') return;
       void replace();
     });
@@ -185,6 +201,8 @@ export async function connectPlaza(opts: PlazaOptions): Promise<Plaza> {
         room = placed.room;
         writeLast(opts.realm, placed.matchId);
         wire(handle);
+        // The first messages arrive inside wire(): the slot may be gone already.
+        if (match !== handle) return;
         status('online', '');
         opts.onShard?.({ matchId: placed.matchId, shard, room });
         return;

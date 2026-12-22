@@ -23,7 +23,7 @@ Object.defineProperty(globalThis, 'sessionStorage', {
     },
   },
 });
-const { AuthError, refreshRefused, resume, signOut, signUp } = await import('../src/auth');
+const { AUTH_TIMEOUT_MS, AuthError, logIn, refreshRefused, resume, signOut, signUp } = await import('../src/auth');
 
 const jwt = (expSec: number, uid = 'u1') => `e30.${Buffer.from(JSON.stringify({ exp: expSec, uid })).toString('base64url')}.sig`;
 const now = Math.floor(Date.now() / 1000);
@@ -71,7 +71,16 @@ for (const [k, v] of [
   ['hub:trip', '{"game":"nobu"}'],
   ['other:session', 'keep'],
 ]) tab.set(k, v);
+// HUB-28: the next guest used to chat under the old player's display name.
+const PLAYER = ['hub.look.v1', 'hub:relics:hidden', 'hub:pet', 'hub:last-game'];
+const DEVICE_SETTINGS = ['hub:audio:muted', 'hub:pad-move-stick', 'hub:look:invert'];
+for (const k of [...PLAYER, ...DEVICE_SETTINGS]) store.set(k, 'x');
+signOut(true);
+assert.ok(PLAYER.every((k) => store.has(k)), 'a guest on the way to signing up keeps their look');
+remember();
 signOut();
+assert.ok(PLAYER.every((k) => !store.has(k)), 'nothing of the old player is left');
+assert.ok(DEVICE_SETTINGS.every((k) => store.has(k)), 'device settings stay');
 assert.equal(store.has('hub:account'), false);
 assert.deepEqual([...tab.keys()], ['other:session'], 'game sessions, the plaza match, the trip and the guest flag are cleared');
 
@@ -134,5 +143,83 @@ for (const status of [401, 404]) {
   // A taken name on that path is still "taken".
   server({ [DEVICE]: [guest('g7')], [CLAIM]: [claimError('account_claimed')], [LOGIN]: [wrong(401)], [CREATE]: [{ status: 409, body: { message: 'Username is already in use.' } }] });
   await assert.rejects(signUp('bob', 'password1', 'me@example.test'), isAuth('username', /^That username is taken\.$/));
+}
+// HUB-20: a proxy's HTML page with status 200 is the server being away, not a parser error.
+globalThis.fetch = (async () => new Response('<!doctype html><p>gateway</p>', { status: 200 })) as typeof fetch;
+await assert.rejects(logIn('ada', 'password1'), isAuth('form', /reach the hub server/));
+remember();
+await assert.rejects(resume(), isAuth('form', /reach the hub server/));
+assert.ok(store.has('hub:account'));
+
+/** An answer the test sends when it wants to. */
+function heldReply(): { promise: Promise<Response>; resolve: (response: Response) => void } {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+// HUB-18: every tab shares the remembered account. A page signed in as u1 must not refresh, or take, u2's.
+{
+  const keep = (uid: string, exp: number) => store.set('hub:account', JSON.stringify({ token: jwt(exp, uid), refreshToken: jwt(now + 86400, uid), username: uid }));
+  const calls = server({});
+  keep('u2', now + 60);
+  assert.equal((await resume('u1'))?.userId, 'u2', 'the caller sees whose account it is now');
+  assert.deepEqual(calls, [], 'no request carries the other account');
+  const REFRESH = '/v2/account/session/refresh';
+  const renewed: Reply = { status: 200, body: { token: jwt(now + 7200, 'u1'), refresh_token: jwt(now + 90000, 'u1') } };
+  keep('u1', now + 60);
+  server({ [REFRESH]: [renewed] });
+  assert.equal((await resume('u1'))?.userId, 'u1');
+  // Another tab switches or signs out while this refresh is out: its choice stands.
+  for (const next of ['u2', null]) {
+    keep('u1', now + 60);
+    const reply = heldReply();
+    globalThis.fetch = (() => reply.promise) as typeof fetch;
+    const pending = resume('u1');
+    if (next) keep(next, now + 7200);
+    else store.delete('hub:account');
+    reply.resolve(new Response(JSON.stringify(renewed.body)));
+    assert.equal((await pending)?.userId ?? null, next);
+    assert.equal(store.get('hub:account')?.includes(jwt(now + 7200, 'u1')) ?? false, false, 'the late answer is not stored');
+  }
+}
+
+// HUB-15: a server that accepts and never answers. 12 s, then the offline message; the answer that
+// arrives after that neither signs the player in nor drops the remembered account.
+{
+  const realTimeout = globalThis.setTimeout;
+  const timers: { run: () => void; ms: number }[] = [];
+  const settled = () => new Promise<void>((resolve) => void realTimeout(resolve, 5));
+  globalThis.setTimeout = ((run: () => void, ms: number) => timers.push({ run, ms })) as unknown as typeof setTimeout;
+  try {
+    const silent = async (start: () => Promise<unknown>, late: Response) => {
+      timers.length = 0;
+      const reply = heldReply();
+      globalThis.fetch = (() => reply.promise) as typeof fetch;
+      const pending = start();
+      const failed = assert.rejects(pending, isAuth('form', /reach the hub server/));
+      await settled();
+      assert.deepEqual(timers.map((t) => t.ms), [AUTH_TIMEOUT_MS]);
+      timers[0]!.run();
+      await failed;
+      const before = store.get('hub:account');
+      reply.resolve(late);
+      await settled();
+      assert.equal(store.get('hub:account'), before, 'a late answer changes nothing');
+    };
+    const good = () => new Response(JSON.stringify(session.body));
+    store.clear();
+    await silent(() => logIn('ada', 'password1'), good());
+    assert.equal(store.has('hub:account'), false);
+    await silent(() => signUp('ada', 'password1', 'ada@example.test'), good());
+    assert.equal(store.has('hub:account'), false);
+    remember();
+    await silent(() => resume(), good());
+    await silent(() => resume(), new Response('{"message":"refresh token invalid"}', { status: 401 }));
+    assert.ok(store.has('hub:account'), 'the remembered account is kept');
+  } finally {
+    globalThis.setTimeout = realTimeout;
+  }
+  assert.equal(AUTH_TIMEOUT_MS, 12_000);
 }
 console.log('auth resume ok');

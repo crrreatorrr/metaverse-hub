@@ -1,4 +1,5 @@
 import { HubSdkError, createNakamaClient, getOrCreateDeviceId, userIdFromToken } from '@metaverse/hub-sdk';
+import { withTimeout } from './core/launch-errors';
 
 /**
  * Username and password accounts on Nakama's email auth. The username logs in; the
@@ -27,6 +28,8 @@ export const PASSWORD_MIN = 8;
 const STORE_KEY = 'hub:account';
 const GUEST_KEY = 'hub:guest';
 const REFRESH_MARGIN_S = 300;
+/** A sign-in, sign-up or refresh request with no answer by then counts as offline. */
+export const AUTH_TIMEOUT_MS = 12_000;
 
 interface Stored {
   token: string;
@@ -62,6 +65,15 @@ export function refreshRefused(error: unknown): boolean {
 export const RETRY_LATER = 'The hub server is busy. Try again in a moment.';
 
 const OFFLINE = "Can't reach the hub server. Try again, or continue as a guest.";
+
+/** The account a token belongs to; '' when it cannot be read. */
+function ownerOf(token: string): string {
+  try {
+    return userIdFromToken(token);
+  } catch {
+    return '';
+  }
+}
 
 function basicAuth(): string {
   return `Basic ${btoa(`${__NAKAMA_SERVER_KEY__}:`)}`;
@@ -99,17 +111,31 @@ function tokenExp(token: string): number {
 
 async function nakamaPost(path: string, body: object, authorization: string): Promise<NakamaSession> {
   let response: Response;
+  let text: string;
+  const abort = new AbortController();
   try {
-    response = await fetch(path, {
-      method: 'POST',
-      headers: { Authorization: authorization, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    ({ response, text } = await withTimeout((async () => {
+      const answer = await fetch(path, {
+        method: 'POST',
+        headers: { Authorization: authorization, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: abort.signal,
+      });
+      return { response: answer, text: await answer.text() };
+    })(), AUTH_TIMEOUT_MS));
   } catch {
+    // Offline or silent. The caller never sees an answer that arrives after this.
+    abort.abort();
     throw new AuthError('form', OFFLINE);
   }
-  const text = await response.text();
-  if (response.ok) return (text ? JSON.parse(text) : {}) as NakamaSession;
+  if (response.ok) {
+    try {
+      return (text ? JSON.parse(text) : {}) as NakamaSession;
+    } catch {
+      // A proxy answered with a page of its own.
+      throw new AuthError('form', OFFLINE);
+    }
+  }
   let message = '';
   try {
     message = String((JSON.parse(text) as { message?: string }).message ?? '');
@@ -166,7 +192,7 @@ async function logInIfOwned(username: string, password: string): Promise<SignedI
 export async function signUp(rawUsername: string, password: string, rawEmail: string): Promise<SignedIn> {
   const username = normalizeUsername(rawUsername);
   const email = rawEmail.trim().toLowerCase();
-  const client = createNakamaClient({ serverUrl: '', serverKey: __NAKAMA_SERVER_KEY__ });
+  const client = createNakamaClient({ serverUrl: '', serverKey: __NAKAMA_SERVER_KEY__, requestTimeoutMs: AUTH_TIMEOUT_MS });
 
   let guestToken: string;
   try {
@@ -193,6 +219,7 @@ export async function signUp(rawUsername: string, password: string, rawEmail: st
     if (code === 'bad_username') throw new AuthError('username', message);
     if (code === 'bad_email') throw new AuthError('email', message);
     if (code === 'bad_password') throw new AuthError('password', message);
+    if (code === 'timeout') throw new AuthError('form', OFFLINE);
     if (code === 'rpc_failed' && (error.status ?? 500) >= 500) throw new AuthError('form', OFFLINE);
     if (code !== 'account_claimed') throw new AuthError('form', 'Could not create the account. Try again.');
   }
@@ -209,12 +236,19 @@ export async function signUp(rawUsername: string, password: string, rawEmail: st
   return logIn(username, password);
 }
 
-/** A remembered account, refreshed if its token is close to expiry. Null means show the form. */
-export async function resume(): Promise<SignedIn | null> {
+/**
+ * A remembered account, refreshed if its token is close to expiry. Null means show the form.
+ *
+ * Every tab shares the remembered account, so another tab may have switched it. A page that is already
+ * signed in passes its `userId`: another player's account is returned as it is, without a request,
+ * and the caller must compare `userId` before using the token.
+ */
+export async function resume(userId?: string): Promise<SignedIn | null> {
   const stored = readStored();
   if (!stored) return null;
   const now = Date.now() / 1000;
-  if (tokenExp(stored.token) - now > REFRESH_MARGIN_S) {
+  const other = userId !== undefined && ownerOf(stored.token) !== userId;
+  if (other || tokenExp(stored.token) - now > REFRESH_MARGIN_S) {
     return { kind: 'account', token: stored.token, userId: userIdFromToken(stored.token), username: stored.username };
   }
   if (tokenExp(stored.refreshToken) <= now) {
@@ -223,6 +257,10 @@ export async function resume(): Promise<SignedIn | null> {
   }
   try {
     const session = await nakamaPost('/v2/account/session/refresh', { token: stored.refreshToken }, basicAuth());
+    // Signed out, or signed in as someone else, in another tab meanwhile: that choice stands.
+    const latest = readStored();
+    if (!latest) return null;
+    if (ownerOf(latest.token) !== ownerOf(stored.token)) return await resume(userId);
     return signedIn(session, stored.username);
   } catch (error) {
     // Only a refused refresh token ends the remembered account. A 429, a 408 or a 5xx used to log
@@ -230,6 +268,9 @@ export async function resume(): Promise<SignedIn | null> {
     if (!refreshRefused(error)) {
       throw error instanceof AuthError ? error : new AuthError('form', OFFLINE);
     }
+    // Another tab renewed or switched the account while this was refused: use that one.
+    const latest = readStored();
+    if (latest && latest.refreshToken !== stored.refreshToken) return resume(userId);
     forgetAccount();
     return null;
   }
@@ -293,7 +334,24 @@ function forgetTabSessions(): void {
   }
 }
 
-export function signOut(): void {
+/**
+ * What this browser keeps about the player rather than the device: the look (`look.ts`, with the
+ * display name), the Relics switched off, the deployed pet and the last game. Device settings (sound,
+ * controller, camera) stay.
+ */
+const PLAYER_KEYS = ['hub.look.v1', 'hub:relics:hidden', 'hub:pet', 'hub:last-game'];
+
+function forgetPlayer(): void {
+  try {
+    for (const key of PLAYER_KEYS) localStorage.removeItem(key);
+  } catch {
+    // Nothing stored.
+  }
+}
+
+/** `keepPlayer`: a guest on the way to signing up is the same player, and keeps their name and look. */
+export function signOut(keepPlayer = false): void {
+  if (!keepPlayer) forgetPlayer();
   forgetAccount();
   forgetGuest();
   forgetTabSessions();

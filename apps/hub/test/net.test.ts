@@ -42,6 +42,7 @@ import type { NakamaClient } from '@metaverse/hub-sdk';
   assert.equal(HubMatch.OP_PROFILE, OP.PROFILE);
   assert.equal(HubMatch.OP_EMOTE, OP.EMOTE);
   assert.equal(HubMatch.OP_TRAVEL, OP.TRAVEL);
+  assert.equal(HubMatch.OP_REPLACED, OP.REPLACED);
   assert.equal(HubMatch.TICK_RATE, TICK_RATE);
   assert.deepEqual(JSON.parse(JSON.stringify(HubMatch.ANIMS)), [...ANIMS]);
   assert.equal((HubMatch.zoneOf as (y: number) => string)(-29800), zoneOf(-298));
@@ -326,6 +327,48 @@ console.log('hub net tests ok');
   assert.equal(plaza.room, 'hub.4');
   assert.ok(statuses.includes('offline') && statuses.at(-1) === 'online');
   assert.equal(plazaRetryDelay(99), 60000);
+  plaza.close();
+}
+
+// HUB-27: a newer tab of the account takes the slot. Nakama does not tell a kicked session, so the
+// server says REPLACED first. The old tab says so, empties its world, and stays out after a reconnect.
+for (const how of ['message', 'kick'] as const) {
+  const server = createMockRealtimeServer();
+  let replace = false;
+  let joinedMatch = 0;
+  const members: RealtimePresence[] = [];
+  server.registerMatch('hub', {
+    init: () => ({ state: {} }),
+    join: (_s, presences, d) => {
+      joinedMatch += 1;
+      members.push(...presences);
+      d.broadcast(OP.SNAPSHOT, { t: 0, you: 0, shard: 1, roster: [{ s: 0, u: 'two', n: 'two' }, { s: 1, u: 'zed', n: 'zed' }], p: [[1, 0, 178, 0, 0, 0]] }, presences);
+    },
+    loop: (_s, _m, d) => {
+      if (!replace) return;
+      replace = false;
+      if (how === 'message') d.broadcast(OP.REPLACED, { v: 1, reason: 'replaced' }, members);
+      else d.kick(members);
+    },
+  });
+  const matchId = server.createMatch('hub');
+  let asked = 0;
+  server.registerRpc('hub.join', () => { asked += 1; return { matchId, shard: 1, room: 'hub.1' }; });
+  const seen: [string, string][] = [];
+  const plaza = await connectPlaza({ realm: 'plaza', getToken: () => '', realtime: server.connect({ userId: 'two' }), onStatus: (s, detail) => seen.push([s, detail]), wait: async () => undefined });
+  await server.flush();
+  assert.equal(plaza.world.players.size, 1);
+  replace = true; server.tick(); await server.flush();
+  assert.deepEqual(seen.at(-1), ['elsewhere', 'The plaza is open in another tab'], how);
+  assert.equal(plaza.world.players.size, 0, 'the old tab clears its world');
+  assert.equal(plaza.matchId, null);
+  const joins = joinedMatch;
+  server.drop('two');
+  for (let i = 0; i < 20; i++) { await server.flush(); await new Promise(resolve => setTimeout(resolve, 1)); }
+  assert.equal(plaza.realtime.state, 'open', 'the socket itself comes back');
+  assert.equal(asked, 1, 'no new placement');
+  assert.equal(joinedMatch, joins, 'no re-join of the old match');
+  assert.equal(seen.at(-1)?.[0], 'elsewhere', 'the notice stays up');
   plaza.close();
 }
 

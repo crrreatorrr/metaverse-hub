@@ -12,6 +12,7 @@ import { heldDwell, initialDwell, stepPortalDwell } from '../src/travel';
 import { gameUrl } from '../src/games';
 import { createCardTimer } from '../src/guide/trip-timer';
 import { escAction } from '../src/core/escape';
+import { confirmKey, isMetaKey, isShortcut, tabStep, type KeyLike } from '../src/core/plaza-keys';
 
 // ---------- D3: the Games tab lists all nine, with the plaza's own labels and colours.
 // Sproto Open World and Sproto Racer grant no Relic.
@@ -299,12 +300,47 @@ console.log('guide ok');
   assert.equal(hidden, 2);
 }
 
+// ---------- Keys of the 18+ question, shortcuts, and Tab inside a modal.
+{
+  const key = (code: string, more: Partial<KeyLike> = {}): KeyLike =>
+    ({ code, key: code, repeat: false, ctrlKey: false, metaKey: false, altKey: false, ...more });
+  // HUB-16: Enter on "Stay here" used to answer yes. The focused button takes its own Enter.
+  assert.equal(confirmKey(key('Enter'), true), 'native');
+  assert.equal(confirmKey(key('Enter'), false), 'yes');
+  assert.equal(confirmKey(key('NumpadEnter'), false), 'yes');
+  assert.equal(confirmKey(key('Space'), true), 'native');
+  for (const code of ['Enter', 'Space', 'KeyY', 'KeyN', 'Escape']) {
+    for (const onButton of [true, false]) assert.equal(confirmKey(key(code, { repeat: true }), onButton), 'ignore', `a held ${code} never answers`);
+  }
+  assert.equal(confirmKey(key('KeyY'), true), 'yes');
+  assert.equal(confirmKey(key('KeyN'), true), 'no');
+  assert.equal(confirmKey(key('Escape'), true), 'no');
+  assert.equal(confirmKey(key('KeyY', { metaKey: true }), true), 'native');
+  assert.equal(confirmKey(key('Tab', { repeat: true }), true), 'native');
+  // HUB-22: Cmd+C and Cmd+S are not movement.
+  assert.equal(isShortcut(key('KeyC', { metaKey: true })), true);
+  assert.equal(isShortcut(key('ArrowUp', { metaKey: true })), true);
+  assert.equal(isShortcut(key('KeyS', { ctrlKey: true })), true);
+  assert.equal(isShortcut(key('Digit1', { altKey: true })), true);
+  assert.equal(isShortcut(key('ArrowUp', { ctrlKey: true })), false);
+  assert.equal(isShortcut(key('KeyW')), false);
+  assert.equal(isMetaKey({ code: 'MetaLeft', key: 'Meta' }), true);
+  assert.equal(isMetaKey({ code: 'KeyW', key: 'w' }), false);
+  // HUB-24: Tab wraps at both ends and comes back in from the page.
+  assert.deepEqual([tabStep(2, 3, false), tabStep(1, 3, false), tabStep(0, 3, true), tabStep(1, 3, true)], [0, null, 2, null]);
+  assert.deepEqual([tabStep(-1, 3, false), tabStep(-1, 3, true), tabStep(-1, 0, false)], [0, 2, null]);
+}
+
 // ---------- Esc closes the "?" card before it opens the menu.
 {
-  assert.equal(escAction({ menuOpen: false, helpOpen: true, typing: false }), 'close-help');
-  assert.equal(escAction({ menuOpen: false, helpOpen: false, typing: false }), 'open-menu');
-  assert.equal(escAction({ menuOpen: true, helpOpen: true, typing: false }), 'close-menu');
-  assert.equal(escAction({ menuOpen: true, helpOpen: false, typing: true }), 'close-menu');
-  assert.equal(escAction({ menuOpen: false, helpOpen: false, typing: true }), 'none');
-  assert.equal(escAction({ menuOpen: false, helpOpen: true, typing: true }), 'close-help');
+  assert.equal(escAction({ menuOpen: false, accountOpen: false, helpOpen: true, typing: false }), 'close-help');
+  assert.equal(escAction({ menuOpen: false, accountOpen: false, helpOpen: false, typing: false }), 'open-menu');
+  assert.equal(escAction({ menuOpen: true, accountOpen: false, helpOpen: true, typing: false }), 'close-menu');
+  assert.equal(escAction({ menuOpen: true, accountOpen: false, helpOpen: false, typing: true }), 'close-menu');
+  assert.equal(escAction({ menuOpen: false, accountOpen: false, helpOpen: false, typing: true }), 'none');
+  assert.equal(escAction({ menuOpen: false, accountOpen: false, helpOpen: true, typing: true }), 'close-help');
+  // HUB-26: the Account panel closes before the menu opens, also from its recovery-code field.
+  assert.equal(escAction({ menuOpen: false, accountOpen: true, helpOpen: false, typing: false }), 'close-account');
+  assert.equal(escAction({ menuOpen: false, accountOpen: true, helpOpen: true, typing: true }), 'close-account');
+  assert.equal(escAction({ menuOpen: true, accountOpen: true, helpOpen: false, typing: false }), 'close-menu');
 }

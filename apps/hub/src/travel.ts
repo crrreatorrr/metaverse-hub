@@ -84,3 +84,12 @@ export function parseRealmArrival(hash: string): RealmId | null {
 export function loginReturnPath(location: { pathname: string; search: string; hash: string }): string {
   return `${location.pathname}${location.search}${location.hash}`;
 }
+
+/**
+ * Loads this page again so the login gate can ask who is playing. Assigning an address that has a hash
+ * and is otherwise the same only jumps within the page (HUB-17), so that case reloads. Both keep the hash.
+ */
+export function reopenPage(location: Pick<Location, 'pathname' | 'search' | 'hash' | 'assign' | 'reload'>): void {
+  if (location.hash) location.reload();
+  else location.assign(loginReturnPath(location));
+}
