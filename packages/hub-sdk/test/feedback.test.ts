@@ -79,10 +79,12 @@ function env(hash: string, local = memory()): HubSdkEnv {
 }
 
 // HUB-29: an unsent note goes out only as the player who wrote it. Notes from 0.15.0 and older name
-// nobody, so they are deleted, not sent.
+// nobody, so they are not sent. They are not deleted either: a game on an older SDK, on the same
+// origin, still keeps its unsent notes there.
 {
   const storage = memory();
-  storage.setItem('hub:feedback:queue', JSON.stringify([note]));
+  const old = JSON.stringify([note]);
+  storage.setItem('hub:feedback:queue', old);
   let me: string | null = 'ana';
   let online = false;
   const sent: [string | null, string][] = [];
@@ -95,7 +97,7 @@ function env(hash: string, local = memory()): HubSdkEnv {
       return { id: 'X-1' };
     },
   });
-  assert.equal(storage.getItem('hub:feedback:queue'), null);
+  assert.equal(storage.getItem('hub:feedback:queue'), old, 'left for the older game');
   assert.equal(queue.add({ ...note, note: 'from ana' }, queue.author({ ok: true, username: 'ana' })), true);
   assert.equal(queue.add({ ...note, note: 'from nobody' }, queue.author(null)), false, 'an unknown author is not queued');
   await queue.flush();

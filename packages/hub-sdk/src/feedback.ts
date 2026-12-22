@@ -139,11 +139,11 @@ export interface FeedbackHandle {
 
 /**
  * Unsent notes, each with its author (0.16.0). Not the key older SDKs use: a game on one of those,
- * on the same origin, would send these as whoever is signed in there.
+ * on the same origin, would send these as whoever is signed in there. Older SDKs keep theirs under
+ * 'hub:feedback:queue' without an author. This SDK never sends those, and never deletes them: the
+ * older game still has to.
  */
 const QUEUE_KEY = 'hub:feedback:notes';
-/** Unsent notes of SDK 0.15.0 and older. They do not say who wrote them, so they are deleted, not sent. */
-const OLD_QUEUE_KEY = 'hub:feedback:queue';
 const QUEUE_MAX = 4;
 const BREADCRUMB_MAX = 24;
 const ERROR_MAX = 10;
@@ -229,12 +229,6 @@ interface QueuedNote {
 
 /** Notes waiting for the hub, kept per player. Exported for tests; `installFeedback` owns the only one. */
 export function createFeedbackQueue(storage: NonNullable<FeedbackOptions['storage']> | null, transport: FeedbackTransport) {
-  try {
-    storage?.removeItem(OLD_QUEUE_KEY);
-  } catch {
-    // Blocked storage has no old notes either.
-  }
-
   function read(): QueuedNote[] {
     if (!storage) return [];
     try {
