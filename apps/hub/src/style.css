@@ -2626,8 +2626,9 @@ button:disabled {
   box-shadow: var(--px-edge), inset 4px 4px 0 0 var(--blue), inset 0 -4px 0 0 var(--accent, var(--yellow));
 }
 
-/* In a small window the centred return card would cover the right-hand card: end it to that card's left. */
-@media (max-width: 1099px) {
+/* In a small window the centred return card would cover the right-hand card: end it to that card's left.
+   Below 720px there is no room for that, so the card stays centred. */
+@media (min-width: 720px) and (max-width: 1099px) {
   .guide-trip {
     left: var(--hud-gap);
     right: calc(340px + 2 * var(--hud-gap));
