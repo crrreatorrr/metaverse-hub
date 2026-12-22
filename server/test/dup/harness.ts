@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const COMPOSE_FILE = path.join(ROOT, 'server/docker-compose.yml');
 const ENV_FILE = path.join(ROOT, 'server/.env');
-const BASE = process.env.NAKAMA_URL ?? 'http://127.0.0.1:7350';
+/** The Nakama under test, for every suite and SDK client: NAKAMA_URL, or the compose stack's port. */
+export const BASE = process.env.NAKAMA_URL ?? 'http://127.0.0.1:7350';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Compose reads server/.env from the compose-file directory and lets the
@@ -492,14 +493,31 @@ export async function login(game: string, ranked = false): Promise<GameLogin> {
   return openGame(who.token, game, ranked);
 }
 
+/**
+ * '' once Nakama answers RPCs and logins, else what it said. The health RPC can answer before the
+ * login path behind the HTTP gateway is up, so this also logs in with a device nobody has: "not
+ * found" is the login path's own answer, and it creates no account.
+ */
+async function notReady(timeoutMs: number): Promise<string> {
+  const health = await call('healthcheck', {}, undefined, { timeoutMs });
+  if (health.status >= 400 || health.body.error) return `${health.status} ${JSON.stringify(health.body)}`;
+  const response = await fetch(`${BASE}/v2/account/authenticate/device?create=false`, {
+    method: 'POST',
+    headers: { Authorization: authHeader(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'wait-ready-no-such-device' }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const text = await response.text();
+  return response.status === 404 && text.includes('"code":5') ? '' : `login ${response.status} ${text}`;
+}
+
 export async function waitReady(): Promise<void> {
   const deadline = Date.now() + 120_000;
   let last = '';
   while (Date.now() < deadline) {
     try {
-      const result = await call('healthcheck', {}, undefined, { timeoutMs: 3_000 });
-      if (result.status < 400 && !result.body.error) return;
-      last = `${result.status} ${JSON.stringify(result.body)}`;
+      last = await notReady(3_000);
+      if (!last) return;
     } catch (error) {
       last = error instanceof Error ? error.message : String(error);
     }
@@ -510,8 +528,7 @@ export async function waitReady(): Promise<void> {
 
 export async function ensureNakama(): Promise<void> {
   try {
-    const result = await call('healthcheck', {}, undefined, { timeoutMs: 2_000 });
-    if (result.status < 400 && !result.body.error) return;
+    if (!(await notReady(2_000))) return;
   } catch {
     // The process was killed. Start it again below.
   }

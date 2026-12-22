@@ -5,6 +5,8 @@ type Listener = (event: FakeEvent) => void;
 
 export interface FakeEvent {
   key?: string;
+  isComposing?: boolean;
+  keyCode?: number;
   preventDefault(): void;
   stopPropagation(): void;
 }

@@ -98,4 +98,13 @@ assert.deepEqual(get(), { data: null, updatedAt: 0 });
   assert.equal(put({ data: { a: 1 }, ifVersion: '' }, game(A, 'sproto-arcade')).error, undefined);
 }
 
+// Over the limit is `save_too_large` however far over it is (HUB-51), and nothing is written.
+{
+  const before = get();
+  const sized = (bytes: number) => ({ data: { s: 'x'.repeat(bytes - '{"s":""}'.length) } });
+  for (const bytes of [16_385, 17_000, 60_000]) assert.equal(put(sized(bytes)).error, 'save_too_large', String(bytes));
+  assert.deepEqual(get(), before);
+  assert.equal(put(sized(16_384)).error, undefined, 'exactly the limit is accepted');
+}
+
 console.log('save_cas tests ok');

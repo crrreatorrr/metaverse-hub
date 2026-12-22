@@ -1658,7 +1658,8 @@ button:disabled {
   animation: px-blink 0.7s steps(1) infinite;
 }
 
-.menu-close::after {
+/* Esc only closes the menu, so only Resume names the key. */
+.menu-close:not(.menu-foot-extra)::after {
   content: "ESC";
   padding: 3px 4px 2px;
   background: var(--ink);
@@ -1666,7 +1667,12 @@ button:disabled {
   font: 7px var(--pixel-head);
 }
 
-.menu-close:hover {
+/* `.menu button` outranks a single class (see .pet-deploy): without this the label is cream on yellow. */
+.menu .menu-close {
+  color: var(--ink);
+}
+
+.menu .menu-close:hover {
   color: var(--cream);
 }
 
@@ -1720,7 +1726,9 @@ button:disabled {
   .menu-panel,
   .menu-page,
   .account,
-  .menu * {
+  .menu *,
+  .menu *::before,
+  .menu *::after {
     animation: none !important;
     transition: none !important;
   }
@@ -1905,6 +1913,82 @@ button:disabled {
   opacity: 1;
 }
 
+/* ----- Narrower windows: the top bar shares one row down to 800px.
+   `--bar-actions` is the widest the right-hand buttons get (a 20-letter name is cut short); the
+   Verse counter sits beside them and the brand takes what is left. 250px holds "Verse 12,345,678". */
+
+#hud .hud-btn {
+  white-space: nowrap;
+}
+
+#hud .brand {
+  max-width: calc(50% - 125px - var(--hud-gap) - 16px);
+}
+
+#hud .brand-text {
+  min-width: 0;
+}
+
+#hud .brand-status {
+  display: block;
+  padding-bottom: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#hud .brand-status::before {
+  display: inline-block;
+  margin-right: 8px;
+}
+
+@media (max-width: 1439px) {
+  #hud {
+    --bar-actions: 461px;
+  }
+
+  #hud .verse {
+    left: auto;
+    right: calc(var(--hud-gap) + var(--bar-actions) + 24px);
+    transform: none;
+  }
+
+  #hud .brand {
+    max-width: calc(100% - 2 * var(--hud-gap) - var(--bar-actions) - 24px - 250px - 16px);
+  }
+
+  #hud .account-toggle span:last-child {
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-width: 1199px) {
+  #hud {
+    --bar-actions: 352px;
+  }
+
+  #hud .relic-pips {
+    display: none;
+  }
+}
+
+/* The helmet alone: the name stays in the button for screen readers and in the Account panel. */
+@media (max-width: 959px) {
+  #hud {
+    --bar-actions: 232px;
+  }
+
+  #hud .account-toggle {
+    gap: 0;
+  }
+
+  #hud .account-toggle span:last-child {
+    max-width: 0;
+  }
+}
+
 /* ----- Account popover */
 
 #hud .account {
@@ -2065,8 +2149,31 @@ button:disabled {
   padding: 10px 12px 8px;
   background: var(--red);
   box-shadow: var(--px-red);
-  font: 400 8px/1.5 var(--pixel-head);
-  color: var(--yellow);
+  font: 400 20px/1.05 var(--pixel-body);
+  color: var(--cream);
+  text-shadow: 2px 2px 0 var(--ink);
+}
+
+/* The "Desktop only" notice (touch devices): over everything in the HUD, with the cards moved below it. */
+#hud .banner {
+  top: 78px;
+  z-index: 2;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--hud-gap));
+  box-sizing: border-box;
+}
+
+#hud:has(> .banner:not([hidden])) > .guide-card {
+  top: 156px;
+  max-height: calc(100% - 156px - var(--hud-gap));
+  overflow-y: auto;
+}
+
+@media (max-width: 799px), (max-height: 499px) {
+  /* Keyboard help is no use on a phone, and there is no room for it beside the notice. */
+  #hud:has(> .banner:not([hidden])) > .hint {
+    display: none;
+  }
 }
 
 /* ----- Chat box */
@@ -2180,7 +2287,9 @@ button:disabled {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #hud * {
+  #hud *,
+  #hud *::before,
+  #hud *::after {
     animation: none !important;
   }
 }

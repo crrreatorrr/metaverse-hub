@@ -38,7 +38,7 @@ export type ProgressOwner = { kind: 'device' } | { kind: 'pending' } | { kind: '
 /** Cloud state for an account: `local` (device or pending), `syncing`, `synced`, `offline` (will retry), `error` (will not). */
 export type ProgressSync = 'local' | 'syncing' | 'synced' | 'offline' | 'error';
 
-export type ProgressCloud = Pick<HubSdk, 'loadSave' | 'writeSave'>;
+export type ProgressCloud = Pick<HubSdk, 'loadSave' | 'writeSave' | 'onBeforeExit'>;
 
 export interface ProgressStoreOptions<T> {
   /** Storage key of the device copy. An account's copy is `${key}@${playerId}`. */
@@ -97,6 +97,8 @@ export interface ProgressStore<T> {
    * From 0.13.0 it sends the version of the cloud save this copy last synced with, so the server
    * refuses it (`save_conflict`, reported to `onError`) instead of overwriting a newer save from
    * another device; the next visit then merges both.
+   * From 0.16.0 a store attached to the SDK itself also does this at the start of `sdk.exit()`,
+   * and a page that lives on (back/forward cache) records the new version, or merges after a refusal.
    */
   flushKeepalive(): boolean;
 }
@@ -155,6 +157,9 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
    * when unknown (never synced, or a server without versions). Sent as `ifVersion`.
    */
   let cloudVersion: string | undefined;
+  /** Body of the keepalive save still in flight, so exit() and `pagehide` do not send it twice. */
+  let keepaliveBody: string | null = null;
+  let offBeforeExit: (() => void) | null = null;
   const listeners = new Set<() => void>();
 
   const slotKey = (o: ProgressOwner): string | null =>
@@ -305,18 +310,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
         retryMs = retryBase;
       } catch (error) {
         if (at !== epoch) return;
-        options.onError?.(error);
-        if (isFinal(error)) {
-          status = 'error';
-        } else {
-          status = 'offline';
-          if (retryTimer) clearTimeout(retryTimer);
-          retryTimer = setTimeout(() => {
-            retryTimer = null;
-            void push();
-          }, retryMs);
-          retryMs = Math.min(MAX_RETRY_MS, retryMs * 2);
-        }
+        failed(error);
       } finally {
         pushing = null;
         if (at === epoch) emit();
@@ -325,12 +319,73 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
     return pushing;
   }
 
+  /** A cloud write failed: report it, and retry later unless a retry cannot fix it. */
+  function failed(error: unknown): void {
+    options.onError?.(error);
+    if (isFinal(error)) {
+      status = 'error';
+      return;
+    }
+    status = 'offline';
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      void push();
+    }, retryMs);
+    retryMs = Math.min(MAX_RETRY_MS, retryMs * 2);
+  }
+
   function moveTo(next: ProgressOwner): void {
     epoch += 1;
     cloudVersion = undefined;
+    keepaliveBody = null;
+    offBeforeExit?.();
+    offBeforeExit = null;
     clearTimers();
     retryMs = retryBase;
     owner = next;
+  }
+
+  function flushKeepalive(): boolean {
+    if (owner.kind !== 'account' || !cloud?.writeSave || !isDirty(owner)) return false;
+    if (pushTimer) {
+      clearTimeout(pushTimer);
+      pushTimer = null;
+    }
+    value = model.merge(value, readSlot(owner));
+    const body = toCloud(value);
+    let text: string;
+    try {
+      text = encodeSave(body);
+    } catch (error) {
+      options.onError?.(error);
+      return false;
+    }
+    if (keepaliveBody === text) return true;
+    keepaliveBody = text;
+    const at = epoch;
+    const base = cloudVersion;
+    // The version this copy last synced with ('' when it saw no cloud save, also when it never
+    // synced): a newer save from another device is refused, not overwritten (HUB-010).
+    void cloud.writeSave(body, { keepalive: true, ifVersion: base ?? '' }).then(
+      (saved) => {
+        if (at !== epoch) return;
+        if (keepaliveBody === text) keepaliveBody = null;
+        // The page lives on (back/forward cache): the next save is based on this one. A push that
+        // finished meanwhile knows a newer version.
+        if (saved?.version && cloudVersion === base) cloudVersion = saved.version;
+      },
+      (error: unknown) => {
+        if (at !== epoch) {
+          options.onError?.(error);
+          return;
+        }
+        if (keepaliveBody === text) keepaliveBody = null;
+        failed(error);
+        emit();
+      },
+    );
+    return true;
   }
 
   return {
@@ -384,6 +439,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
       const next: ProgressOwner = { kind: 'account', playerId };
       moveTo(next);
       cloud = api;
+      offBeforeExit = api.onBeforeExit?.(() => void flushKeepalive()) ?? null;
       value = readSlot(next);
       if (earned) {
         value = model.merge(value, earned);
@@ -410,25 +466,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
       emit();
     },
 
-    flushKeepalive() {
-      if (owner.kind !== 'account' || !cloud?.writeSave || !isDirty(owner)) return false;
-      if (pushTimer) {
-        clearTimeout(pushTimer);
-        pushTimer = null;
-      }
-      value = model.merge(value, readSlot(owner));
-      const body = toCloud(value);
-      try {
-        encodeSave(body);
-      } catch (error) {
-        options.onError?.(error);
-        return false;
-      }
-      // The version this copy last synced with ('' when it saw no cloud save, also when it never
-      // synced): a newer save from another device is refused, not overwritten (HUB-010).
-      void cloud.writeSave(body, { keepalive: true, ifVersion: cloudVersion ?? '' }).catch((error: unknown) => options.onError?.(error));
-      return true;
-    },
+    flushKeepalive,
 
     flush() {
       if (owner.kind !== 'account' || !cloud) return Promise.resolve();

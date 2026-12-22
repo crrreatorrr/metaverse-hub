@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { defineConfig, type Plugin, type UserConfig } from 'vite';
 import { feedbackWorkerDev } from './feedback-worker-dev.ts';
 import { nakamaServerKeyFromEnv } from './server-key.ts';
+import { gamePageSlug, sendUnfetchedGame } from './unfetched-game.ts';
 
 const nakama = 'http://127.0.0.1:7350';
 const proxy = {
@@ -105,6 +106,20 @@ function realmPages(): Plugin {
   };
 }
 
+/** Dev only: a portal to a game with no fetched build says so. Sproto Duel falls back to the mock instead. */
+function unfetchedGames(): Plugin {
+  return {
+    name: 'unfetched-games',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const slug = gamePageSlug(req.url ?? '', PLAY_GAMES.map((game) => game.slug));
+        if (slug && slug !== 'sproto-duel' && !fetchedBuild(slug)) sendUnfetchedGame(res, slug);
+        else next();
+      });
+    },
+  };
+}
+
   function redirectRoot(): Plugin {
     const redirect = (req: { url?: string }, res: { writeHead: (code: number, headers: Record<string, string>) => void; end: () => void }, next: () => void) => {
       if (req.url === '/' || req.url === '') {
@@ -135,7 +150,7 @@ function realmPages(): Plugin {
     if (command === 'serve') preferFetchedBuilds();
     return {
     base: '/',
-    plugins: [redirectRoot(), dropFetchedBuilds(), realmPages(), feedbackWorkerDev(nakama)],
+    plugins: [unfetchedGames(), redirectRoot(), dropFetchedBuilds(), realmPages(), feedbackWorkerDev(nakama)],
     resolve: {
       alias: {
         '@metaverse/hub-sdk': resolve(__dirname, '../../packages/hub-sdk/src/index.ts'),

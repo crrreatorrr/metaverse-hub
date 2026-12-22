@@ -27,6 +27,7 @@ import {
 } from '../../../packages/hub-sdk/src/index.ts';
 import { TICKET_DAILY_CAP, VERSE_DAILY_CAP } from './cases.ts';
 import {
+  BASE,
   call,
   ensureNakama,
   exchangeCount,
@@ -315,7 +316,7 @@ interface Page {
 
 function browserClient(dropOnce: Set<string>, closes: Promise<unknown>[]): NakamaClient {
   return createNakamaClient({
-    serverUrl: 'http://127.0.0.1:7350',
+    serverUrl: BASE,
     serverKey: SERVER_KEY,
     httpKey: HTTP_KEY,
     fetchImpl: async (input, init) => {
@@ -346,7 +347,7 @@ function openPage(hash: string, session: KeyValue, client: NakamaClient, closes:
   const holder = { value: hash };
   const assigned: string[] = [];
   const env: HubSdkEnv = {
-    serverUrl: 'http://127.0.0.1:7350',
+    serverUrl: BASE,
     client,
     local: memoryKeyValue(),
     session,

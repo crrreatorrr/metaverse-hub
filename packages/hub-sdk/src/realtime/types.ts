@@ -30,6 +30,13 @@ export interface RealtimeOptions {
    * that runs out counts as a failed attempt.
    */
   openTimeoutMs?: number;
+  /**
+   * Notice a connection that died without closing, for example a dropped Wi-Fi (0.16.0). When no
+   * message has arrived for `intervalMs` (default 10000) the client sends Nakama's `ping`; with
+   * nothing back after `requestTimeoutMs` it drops the socket (close code 4000) and reconnects as
+   * after any other loss. `false` turns it off, for a test server that never answers `ping`.
+   */
+  heartbeat?: false | { intervalMs?: number };
   /** Clock for `reconnect.giveUpAfterMs`. Default Date.now. */
   now?: () => number;
   WebSocketImpl?: new (url: string) => WebSocket;

@@ -16,16 +16,19 @@ export function ownsFourLights(relics: ReadonlySet<string>): boolean {
   return FOUR_LIGHTS_RELIC_IDS.every(id => relics.has(id));
 }
 
-/** Where each Relic comes from. Matches the `reportEvent` table in the README. */
-/** `fighter`: the Sproto Fighter character this Relic unlocks (see Sproto Fighter's src/hub/roster.ts). */
+/**
+ * Where each Relic comes from (the `reportEvent` table in the README) and what the games give for it.
+ * `unlock` lists only what a game has built; `server/modules/src/effects.ts` also holds planned items.
+ * `fighter`: the Sproto Fighter character this Relic unlocks (see Sproto Fighter's src/hub/roster.ts).
+ */
 export const RELIC_INFO: Record<RelicId, { game: string; how: string; fighter: string; unlock?: string }> = {
   hpos10i_core: { game: 'HPOS10I', how: 'Clear Retro Rush Hills, act 1.', fighter: 'Sun God' },
   genesis_shard: { game: "The People's Bitcoin", how: 'Finish the tutorial quest.', fighter: 'Captain Green', unlock: 'Genesis Block Shard aura · Moonward Staff (Sproto Duel)' },
   cones_tip: { game: 'NOBU: Saviour Dog', how: 'Defeat Cone.', fighter: 'Pissing Sproto' },
-  tinubu_crown: { game: 'Sproto Duel', how: 'Defeat Tinubu.', fighter: 'Captain Sproto', unlock: "Tinubu's Crown aura · Fighter Staff (Sproto Duel)" },
+  tinubu_crown: { game: 'Sproto Duel', how: 'Defeat Tinubu.', fighter: 'Yelnacio Globulous', unlock: "Tinubu's Crown aura · Fighter Staff (Sproto Duel)" },
   tidebreaker_belt: {
     game: 'Sproto Fighter (Bar arcade)',
-    how: 'Win Story World 1, Tidebreaker Marina.',
+    how: 'Win the first Story fight (chapter 1, Yannix).',
     fighter: '',
     unlock: "Tidebreaker Belt aura · Fighter's Might (Sproto Duel) · Champion's Crown (NOBU) · Champion Sproto (People's Bitcoin) · Tidebreaker skin (HPOS10I)",
   },
@@ -33,7 +36,7 @@ export const RELIC_INFO: Record<RelicId, { game: string; how: string; fighter: s
     game: 'Sproto Arcade (Bar arcade)',
     how: 'Beat Fat Head Dave at Tidebreak Marina, the first story boss. God mode counts.',
     fighter: 'Pissing Sproto',
-    unlock: "Alien Ray Staff (Sproto Duel) · Nobu skin (HPOS10I) · Nobu summon (People's Bitcoin) · Pissing Sproto (Sproto Fighter) · plus Wizard Hat II (NOBU)",
+    unlock: 'Breakwater Coin aura · Alien Ray Staff (Sproto Duel) · Nobu skin (HPOS10I) · Wizard Hat II (NOBU)',
   },
   marina_anchor: {
     game: 'Sproto Coop Battle (Bar arcade)',

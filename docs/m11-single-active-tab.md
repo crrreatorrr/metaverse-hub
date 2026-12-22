@@ -1,22 +1,22 @@
 # M11 single active tab
 
-Server pieces for one active tab per profile. Steps 1-4 below are done (migration `0074_play_lease`, `play_lease.ts` compiled, `session.claim` and `session.heartbeat` registered, `session_superseded` mapped). Step 5 onward (write RPCs requiring a lease, the SDK claim and heartbeat) is not: nothing is fenced yet.
+Server pieces for one active tab per profile. Steps 1-4 below are done (migration `0074_play_lease`, `play_lease.ts` compiled, `session.claim` and `session.heartbeat` registered, `session_superseded` mapped). Step 5 onward (write RPCs requiring a lease, the SDK claim and heartbeat) is not: nothing is fenced yet, and neither the SDK nor the hub client calls the two RPCs.
 
-The runtime is the TypeScript Nakama module (`InitModule` in `server/modules/src/main.ts`). Postgres time is `now()` inside the migration. There is no Go plugin. The SQL file is unnumbered: wiring gives it the next free id in the migration ledger (`MIGRATIONS` in `server/modules/src/schema.ts`).
+The runtime is the TypeScript Nakama module (`InitModule` in `server/modules/src/main.ts`). Postgres time is `now()` inside the migration. There is no Go plugin.
 
 ## Files
 
 | File | Role |
 | --- | --- |
-| `server/modules/migrations/play_lease.sql` | `game.play_lease` plus `game.claim_play_lease`, `game.heartbeat_play_lease`, and `game.require_lease` |
+| `server/modules/migrations/play_lease.sql` | The SQL behind migration `0074_play_lease`: `game.play_lease` plus `game.claim_play_lease`, `game.heartbeat_play_lease`, and `game.require_lease` |
 | `server/modules/src/play_lease.ts` | `HubLease.claim`, `HubLease.heartbeat`, and `HubLease.RequireLease` |
-| `docs/m11-single-active-tab.md` | This wiring list |
+| `docs/m11-single-active-tab.md` | This page |
 
-`play_lease.ts` is not in the `files` array of `server/modules/tsconfig.json`, so `tsc` does not concatenate it into `server/modules/build/index.js`. `InitModule` does not register the RPCs. `HubSchema.apply` does not run the migration. `nakama migrate up` does not read `server/modules/migrations/`.
+`play_lease.ts` is compiled before `main.ts` (`server/modules/tsconfig.json`), and `HubSchema.apply` runs the migration at boot.
 
 ## Behavior already implemented
 
-`game.play_lease` is one row per profile: `user_id` primary key, `lease_id uuid`, `surface text`, `claimed_at timestamptz`, `heartbeat_at timestamptz`. `surface` is `hub`, `hpos10i`, `nobu`, `peoples-bitcoin`, or `sproto`.
+`game.play_lease` is one row per profile: `user_id` primary key, `lease_id uuid`, `surface text`, `claimed_at timestamptz`, `heartbeat_at timestamptz`. `surface` is `hub` or any game id (0074, widened by `0077_sproto_open_world` and `0081_sproto_racer`).
 
 `session.claim` (`HubLease.claim`) runs after the ticket swap. A game token claims that game. Any other session claims `hub`. An omitted `surface` uses that session surface. A different `surface` returns `bad_surface` and writes nothing. A valid call takes the play-lease advisory lock, mints a new `lease_id` with `gen_random_uuid()`, and upserts `claimed_at` and `heartbeat_at` to the same `now()`. The response is `{ leaseId, surface, claimedAt, heartbeatAt, previousLeaseId, superseded, heartbeatSeconds: 15, ttlSeconds: 45 }`.
 
@@ -36,50 +36,14 @@ The winning tab ignores a notification whose `leaseId` is the lease it just stor
 
 `nk.sqlQuery` is one auto-committed statement. `RequireLease` cannot hold its row lock across a later write. The stale path writes no row only when `PERFORM game.require_lease(...)` runs inside the same plpgsql function as the ledger insert, or when the inline statement calls `game.require_lease` in the same query. Do that in the follow-up below.
 
-## Wiring after #12 and #13 merge
+## Done: steps 1 to 4
 
-Do this on a branch from main after those PRs are in. Hub #16 also edits `schema.ts`. Base the wiring on the main that contains the schema you are actually shipping. Leave #12, #13, #14, and #15 rebase-free.
+1. The migration ledger has `0074_play_lease`. Never edit it; a change to the functions is a new migration.
+2. `src/play_lease.ts` is in the module's `files`.
+3. `session.claim` and `session.heartbeat` are registered in `InitModule`.
+4. `HubRpc.mapError` maps `session_superseded`, so a `game.require_lease` raise becomes the JSON error instead of a 500.
 
-### 1. Add the play_lease ledger entry
-
-Add one new entry at the end of `MIGRATIONS` in `server/modules/src/schema.ts`, with the next free id (`0009_play_lease` while `0008_drop_open_game_beaten_rules` is the last entry; `0004` stays unused). Put each statement from `server/modules/migrations/play_lease.sql` in its `statements` array as its own string. Never edit an entry that has already shipped. Keep `CREATE TABLE IF NOT EXISTS` and `CREATE OR REPLACE FUNCTION` so every Nakama boot can run them again.
-
-Statements, in order:
-
-1. `CREATE SCHEMA IF NOT EXISTS game`
-2. `CREATE TABLE IF NOT EXISTS game.play_lease (...)`
-3. `game.claim_play_lease`
-4. `game.heartbeat_play_lease`
-5. `game.require_lease`
-
-### 2. Compile the module
-
-In `server/modules/tsconfig.json`, insert `"src/play_lease.ts"` immediately before `"src/main.ts"`. The namespace has to exist before `InitModule` calls it.
-
-### 3. Register the RPCs
-
-In `server/modules/src/main.ts`, add wrappers next to the other `guard` calls and register them from `InitModule`:
-
-```ts
-function rpcSessionClaim(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
-  return guard(HubLease.claim, ctx, logger, nk, payload);
-}
-
-function rpcSessionHeartbeat(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
-  return guard(HubLease.heartbeat, ctx, logger, nk, payload);
-}
-```
-
-```ts
-initializer.registerRpc("session.claim", rpcSessionClaim);
-initializer.registerRpc("session.heartbeat", rpcSessionHeartbeat);
-```
-
-`HubRpc.mapError` already maps `unauthorized`. Step 4 adds `session_superseded` so a raised lease failure takes the same path. `claim` and `heartbeat` return that JSON themselves for lease failures.
-
-### 4. Map `session_superseded`
-
-Add `"session_superseded"` to the `codes` array in `HubRpc.mapError` (`server/modules/src/rpcs.ts`). A `game.require_lease` raise then becomes the JSON error instead of a 500.
+## Still to do
 
 ### 5. Add `leaseId` to each write RPC
 

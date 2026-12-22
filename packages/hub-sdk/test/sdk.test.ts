@@ -99,8 +99,8 @@ async function arcadeAndSaves(): Promise<void> {
     h.setHash(`#t=${await ticket('sproto-arcade')}`);
     await h.sdk.init('sproto-arcade');
     const data = { v: 1, cleared: [0], unlocked: ['rivet'] };
-    assert.deepEqual(await h.sdk.writeSave?.(data), { data, updatedAt: NOW });
-    assert.deepEqual(await h.sdk.loadSave?.(), { data, updatedAt: NOW });
+    assert.deepEqual(await h.sdk.writeSave?.(data), { data, updatedAt: NOW, version: 'mock-1' });
+    assert.deepEqual(await h.sdk.loadSave?.(), { data, updatedAt: NOW, version: 'mock-1' });
     const first = await h.sdk.reportEvent(HubEvent.ArcadeBossDefeated, { boss: 'bront' }, 'arcade:bront:1');
     assert.equal(first.granted, 'breakwater_coin');
     const again = await h.sdk.reportEvent(HubEvent.ArcadeBossDefeated, { boss: 'bront' }, 'arcade:bront:2');
@@ -250,6 +250,10 @@ async function main(): Promise<void> {
     assert.equal(h.getHash(), '');
     const again = await h.sdk.init('sproto');
     assert.equal(again.playerId, 'player-1');
+    // 0.16.0: the used ticket resumes the session this tab holds; with none it is refused as before.
+    h.setHash(`#t=${tok}`);
+    assert.equal((await h.sdk.init('sproto')).playerId, 'player-1');
+    h.session.removeItem('hub:sproto:session');
     h.setHash(`#t=${tok}`);
     await assert.rejects(() => h.sdk.init('sproto'), (error: unknown) => {
       assert.ok(error instanceof HubSdkError);
@@ -384,21 +388,27 @@ async function main(): Promise<void> {
   }
 
   {
-    const h = harness('sproto');
-    h.setHash(`#t=${await ticket('sproto')}`);
-    await h.sdk.init('sproto');
-    const first = await h.sdk.earnTickets(40, 'win', 'earn-1');
+    // People's Bitcoin: from 0.16.0 the mock applies the hub's earn rules, and `sproto` `win` pays nothing.
+    const h = harness('peoples-bitcoin');
+    h.setHash(`#t=${await ticket('peoples-bitcoin')}`);
+    await h.sdk.init('peoples-bitcoin');
+    const first = await h.sdk.earnTickets(40, 'pb_bank', 'earn-1');
     assert.equal(first.balance, 40);
     assert.equal(first.capped, false);
-    const replay = await h.sdk.earnTickets(40, 'win', 'earn-1');
+    const replay = await h.sdk.earnTickets(40, 'pb_bank', 'earn-1');
     assert.deepEqual(replay, first);
     const exchanged = await h.sdk.exchange(25, 'ex-1');
     assert.equal(exchanged.verse, 2);
     assert.equal(exchanged.ticketsLeft, 20);
     const same = await h.sdk.exchange(25, 'ex-1');
     assert.equal(same.receiptId, exchanged.receiptId);
-    assert.equal(h.local.getItem('hub:tickets:sproto'), '20');
-    await h.sdk.earnTickets(TICKETS_FOR_CAP(), 'grind', 'earn-cap');
+    assert.equal(h.local.getItem('hub:tickets:peoples-bitcoin'), '20');
+    // At most 200 Tickets per session, so filling the Verse cap takes several visits.
+    for (let visit = 0; visit < TICKETS_FOR_CAP() / 200; visit++) {
+      h.setHash(`#t=${await ticket('peoples-bitcoin')}`);
+      await h.sdk.init('peoples-bitcoin');
+      await h.sdk.earnTickets(200, 'pb_bank', `earn-cap-${visit}`);
+    }
     const filled = await h.sdk.exchange(500, 'ex-fill');
     assert.equal(filled.verse, 2 + (VERSE_DAILY_CAP - 2));
     await assert.rejects(() => h.sdk.exchange(10, 'ex-over'), (error: unknown) => {
@@ -517,19 +527,20 @@ async function liveSdk(): Promise<void> {
       assigned.push(url);
     },
   });
+  const warned: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warned.push(String(args[0]));
+  };
   const init = await sdk.init('sproto');
   assert.equal(init.playerId, 'user-1');
+  assert.deepEqual(init.otherRelics, ['future_relic'], 'listed on the ticket launch too (0.16.0)');
   assert.equal(init.ranked, true);
   assert.equal(init.effects.staff, 'momentum');
   assert.equal(hash, '');
   assert.equal(custom[0]?.id, 't:ticket-1');
   assert.equal(custom[0]?.create, false);
   assert.deepEqual(custom[0]?.vars, { game: 'sproto' });
-  const warned: string[] = [];
-  const originalWarn = console.warn;
-  console.warn = (...args: unknown[]) => {
-    warned.push(String(args[0]));
-  };
   let refreshed;
   try {
     refreshed = await sdk.init('sproto');

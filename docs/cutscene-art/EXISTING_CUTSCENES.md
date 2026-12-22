@@ -82,7 +82,7 @@ Paths are from `main` at `70e6c89`. The dialogue, patrons, and saga doors arrive
 
 ## 9. In-world signs, marquee, and belt plaque — KEEP
 
-**What it is.** Exterior signs in `buildings.ts`: "THE BAR" (`#ffd21f`), "CLUB HPOS10I", "NASSAU" (`#2bd4ff`), "BAHAMAS" (`#ffd21f`), and a "10" on `sign-10`. Interior marquee and belt plaque in `arcade.ts`: "SPROTO ARCADE", "SPROTO FIGHTER", "PRESS E · PICK A GAME", "TIDEBREAKER BELT", "SPROTO FIGHTER · STORY WORLD 1". The job board (`job-board.ts`, `bar-job-board`) is a relic chore board on the entrance wall, art in `job-art/`.
+**What it is.** Exterior signs in `buildings.ts`: "THE BAR" (`#ffd21f`), "CLUB HPOS10I", "NASSAU" (`#2bd4ff`), "BAHAMAS" (`#ffd21f`), and a "10" on `sign-10`. Interior marquee and belt plaque in `arcade.ts`: "SPROTO ARCADE", "SPROTO FIGHTER", "PRESS E · PICK A GAME", "TIDEBREAKER BELT", "SPROTO FIGHTER · FIRST STORY FIGHT". The job board (`job-board.ts`, `bar-job-board`) is a relic chore board on the entrance wall, art in `job-art/`.
 
 **Verdict.** KEEP as wayfinding and as the live labels of the room. They are not cutscenes. Every still in this set redraws neon and screens without those glyphs, because the pictures cannot carry type. CS-05 plays when the belt lights, and CS-07 plays on the tubes, and neither replaces the plaque or the sign.
 

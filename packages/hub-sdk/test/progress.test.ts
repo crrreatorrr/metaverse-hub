@@ -448,6 +448,37 @@ async function saveIntegrity(): Promise<void> {
     a.release();
   }
 
+  // HUB-43: the page lives on after a page-exit save (back/forward cache). The next one is based on it,
+  // and the same body is not sent twice while the first is in flight.
+  {
+    const server = new CasServer();
+    const errors: unknown[] = [];
+    const s = createProgressStore({ key: 'game-progress', model, storage: memoryKeyValue(), pushDelayMs: 60_000, retryDelayMs: 60_000, onError: (e) => errors.push(e) });
+    await s.attach(server.cloud(), 'p');
+    s.update(clear('k1'));
+    assert.equal(s.flushKeepalive(), true);
+    assert.equal(s.flushKeepalive(), true);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(server.writes.length, 1);
+    s.update(clear('k2'));
+    assert.equal(s.flushKeepalive(), true);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(server.writes.at(-1)!.ifVersion, 'v1');
+    assert.equal(server.cleared(), 'k1,k2');
+    assert.deepEqual(errors, []);
+
+    // Refused after all (another device wrote): not reported as synced, and merged by the retry.
+    server.put({ cleared: ['other'], best: 0 });
+    s.update(clear('k3'));
+    s.flushKeepalive();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(s.sync(), 'offline');
+    await s.flush();
+    assert.equal(server.cleared(), 'k1,k2,k3,other');
+    assert.equal(s.sync(), 'synced');
+    s.release();
+  }
+
   // SRV-006 / OW-024: another device writes between this push's read and its write. The server
   // refuses the stale put; the store merges the copy that won, writes again and tells the game.
   {

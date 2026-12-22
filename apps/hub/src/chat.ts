@@ -79,6 +79,29 @@ function loadIgnored(userId: string): Set<string> {
   return own;
 }
 
+/** The names typed into /ignore, so /unignore works when that player is not here (after a reload). */
+function namesKey(userId: string): string {
+  return `hub:chat:ignore-names:${userId}`;
+}
+
+function loadIgnoredNames(userId: string): Map<string, string> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(namesKey(userId)) ?? 'null');
+    if (!Array.isArray(parsed)) return new Map();
+    return new Map(parsed.filter((row): row is [string, string] => Array.isArray(row) && typeof row[0] === 'string' && typeof row[1] === 'string'));
+  } catch {
+    return new Map();
+  }
+}
+
+function saveIgnoredNames(userId: string, names: Map<string, string>): void {
+  try {
+    localStorage.setItem(namesKey(userId), JSON.stringify([...names]));
+  } catch {
+    // Private mode: ignore lasts for this visit.
+  }
+}
+
 function saveIgnored(userId: string, ids: Set<string>): void {
   try {
     localStorage.setItem(ignoreKey(userId), JSON.stringify([...ids]));
@@ -249,6 +272,9 @@ export function createChat(options: ChatOptions): Chat {
   field.addEventListener('keydown', (event) => {
     // The window handler skips typing targets; keep keys out of the plaza.
     event.stopPropagation();
+    // Enter that accepts a Japanese or Chinese suggestion belongs to the input method. Safari ends the
+    // composition first and marks that key only with code 229.
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       const sent = send(field.value);
@@ -298,8 +324,20 @@ export function createChat(options: ChatOptions): Chat {
   /** The attached account's ignore list. Empty until the first attach says whose it is. */
   let ignored = new Set<string>();
   let ignoreOwner = '';
+  /** Lower-case name → userId for the players in `ignored`. */
+  let ignoredNames = new Map<string, string>();
   const speakers = createSpeakerBook();
+  /** Ignored players who spoke: only /unignore looks here. */
+  const hushed = createSpeakerBook();
+  /** Message ids already in the log. Attaching to the same room again loads the same history. */
+  const logged = new Set<string>();
   let lastReceiveSound = 0;
+
+  function storeIgnored(): void {
+    if (!ignoreOwner) return;
+    saveIgnored(ignoreOwner, ignored);
+    saveIgnoredNames(ignoreOwner, ignoredNames);
+  }
 
   /** A line starting with "/". Never sent: an unknown command or a missing name gets a system line. */
   function command(raw: string): boolean {
@@ -316,18 +354,24 @@ export function createChat(options: ChatOptions): Chat {
       return true;
     }
     const spoke = speakers.find(name, (n) => connection?.resolveName(n) ?? null);
-    const userId = spoke?.userId ?? null;
+    let userId = spoke?.userId ?? null;
+    if (verb === 'unignore' && !(userId && ignored.has(userId))) {
+      const known = ignoredNames.get(name.toLowerCase()) ?? hushed.find(name)?.userId;
+      if (known && ignored.has(known)) userId = known;
+    }
     if (!userId) {
       addLine(null, `No player called ${name} here.`, 'system');
       return true;
     }
     if (verb === 'ignore') {
       ignored.add(userId);
-      if (ignoreOwner) saveIgnored(ignoreOwner, ignored);
+      ignoredNames.set(name.toLowerCase(), userId);
+      storeIgnored();
       addLine(null, `Ignoring ${name}. /unignore ${name} to undo.`, 'system');
     } else if (verb === 'unignore') {
       ignored.delete(userId);
-      if (ignoreOwner) saveIgnored(ignoreOwner, ignored);
+      for (const [known, id] of ignoredNames) if (id === userId) ignoredNames.delete(known);
+      storeIgnored();
       addLine(null, `No longer ignoring ${name}.`, 'system');
     } else if (connection) {
       void connection.report(userId, spoke?.messageId ?? '', spoke?.text ?? '').then(
@@ -364,7 +408,11 @@ export function createChat(options: ChatOptions): Chat {
   }
 
   function receive(message: ChatMessage, live: boolean): void {
-    if (ignored.has(message.senderId)) return;
+    if (ignored.has(message.senderId)) {
+      hushed.note(message, connection?.nameOf?.(message.senderId) || message.username, '');
+      return;
+    }
+    if (logged.has(message.messageId)) return;
     const parsed: ParsedChat = {
       color: asColor(message.content.color),
       effect: asEffect(message.content.effect),
@@ -376,6 +424,11 @@ export function createChat(options: ChatOptions): Chat {
     // player chose), and let /ignore and /report find the speaker by either.
     const shown = mine ? options.name() : connection?.nameOf?.(message.senderId) || message.username;
     if (!mine) speakers.note(message, shown, parsed.text);
+    if (message.messageId) {
+      logged.add(message.messageId);
+      // Only as many as a history page and the log can hold matter.
+      if (logged.size > LOG_LINES + HISTORY_LINES) logged.delete(logged.values().next().value!);
+    }
     addLine(shown, parsed.text, live ? 'public' : 'history');
     if (!live) return;
     if (mine) float(parsed);
@@ -396,6 +449,7 @@ export function createChat(options: ChatOptions): Chat {
     if (conn.selfId !== ignoreOwner) {
       ignoreOwner = conn.selfId;
       ignored = loadIgnored(conn.selfId);
+      ignoredNames = loadIgnoredNames(conn.selfId);
     }
     unsubscribe = next.onMessage((m) => receive(m, true));
     try {

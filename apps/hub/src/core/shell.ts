@@ -1,6 +1,6 @@
 import { isRelicId } from '@metaverse/hub-sdk';
 import { RELICS } from './relics';
-import { MOVEMENT } from '../core/movement';
+import { MOVEMENT, frameSteps } from '../core/movement';
 import {
   HubSdkError,
   createNakamaClient,
@@ -40,7 +40,7 @@ import { portalPosition } from '../layout';
 import { STAND_Y, createPlayerController, type MoveInput } from '../physics';
 import { gate } from '../login';
 import '../style.css';
-import { heldDwell, initialDwell, loginReturnPath, portalContaining, portalUrl, stepPortalDwell, type PortalDwell } from '../travel';
+import { heldDwell, initialDwell, portalContaining, portalUrl, reopenPage, stepPortalDwell, type PortalDwell } from '../travel';
 
 import { createEngine } from './engine';
 import { createCameraFollow } from './camera-follow';
@@ -51,6 +51,7 @@ import { loadInvertLook, lookVertical, saveInvertLook } from './look-settings';
 import { GAME_LIST, LAST_GAME_KEY, MATURE_OK_KEY, MATURE_QUESTION, gameInfo, needsMatureConfirm, parseLastGame, relicOfGame } from '../game-list';
 import { createHudGuide } from '../guide/hud';
 import { escAction } from './escape';
+import { isMetaKey, isShortcut } from './plaza-keys';
 import { ONBOARDING_SEEN_KEY, onboardingFinished, onboardingStep, type OnboardingState } from '../guide/onboarding';
 import { TRIP_KEY, encodeTrip, parseTrip, tripLines, tripSummary } from '../guide/trip';
 import { parseReturnGame } from '../travel';
@@ -474,6 +475,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     },
     onOpen() {
       keys.clear();
+      closeOverlays();
       releasePointer();
       if (chat.open) chat.hide();
       savedView.yaw = yaw;
@@ -636,6 +638,27 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     document.exitPointerLock();
   }
 
+  /**
+   * The menu and the Account panel take the keyboard and the pad, so a realm overlay under them
+   * (Sprotel's shelf, the cabinet picker) closes first, stepping out as Esc would: a key meant for the
+   * menu must not buy a pet.
+   */
+  function closeOverlays(): void {
+    // The shelf steps back to the talk panel, which closes next.
+    for (let i = 0; i < 6 && content.overlayOpen?.(); i += 1) {
+      content.handleKey?.(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape' }));
+    }
+  }
+
+  /** Esc: close what is on top, or open the menu. */
+  function escape(typing: boolean): void {
+    const action = escAction({ menuOpen: menu.open, accountOpen: accountPanel()?.hidden === false, helpOpen: guide.helpOpen, typing });
+    if (action === 'close-menu') menu.hide();
+    else if (action === 'close-account') setAccountOpen(false);
+    else if (action === 'close-help') guide.toggleHelp(false);
+    else if (action === 'open-menu') menu.show();
+  }
+
   document.addEventListener('pointerlockchange', () => {
     if (document.pointerLockElement) return;
     const ours = releasingLock;
@@ -644,41 +667,35 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     // mouse and the page may never see it, so the lock loss opens the menu.
     if (ours || menu.open || chat.open || traveling || !document.hasFocus()) return;
     menuOpenedByLockAt = performance.now();
-    // The same Esc closes the "?" card first, like the key handler below.
-    if (guide.helpOpen) guide.toggleHelp(false);
-    else menu.show();
+    // The same Esc closes an open card first, like the key handler below.
+    escape(false);
   });
 
   window.addEventListener('keydown', (event) => {
     // The login gate owns the keyboard until it closes.
     if (gate.isOpen()) return;
-    // A confirm dialog (the 18+ question) owns it: Enter or Y says yes, anything that means "no" cancels.
+    // macOS sends no keyup for a key released while Cmd is down.
+    if (isMetaKey(event)) keys.clear();
+    // A confirm dialog (the 18+ question) owns it.
     if (guide.confirmOpen) {
-      if (event.code === 'Enter' || event.code === 'NumpadEnter' || event.code === 'KeyY') {
-        event.preventDefault();
-        guide.answer(true);
-      } else if (event.code === 'Escape' || event.key === 'Escape' || event.code === 'KeyN') {
-        event.preventDefault();
-        guide.answer(false);
-      }
+      guide.confirmKey(event);
       return;
     }
-    // The cabinet picker owns it while it is open.
-    if (content.handleKey?.(event)) return;
+    // A realm overlay (the cabinet picker, Sprotel) owns it while it is open, but never a key meant
+    // for the menu or typed into a field.
+    if (!menu.open && !isTypingTarget(event.target) && content.handleKey?.(event)) return;
     if (event.code === 'Escape' || event.key === 'Escape') {
       if (traveling || chat.open) return;
       // Some browsers deliver the Esc that released the lock as well.
       if (document.pointerLockElement === canvas) return;
       if (performance.now() - menuOpenedByLockAt < 400) return;
       event.preventDefault();
-      const action = escAction({ menuOpen: menu.open, helpOpen: guide.helpOpen, typing: isTypingTarget(event.target) });
-      if (action === 'close-menu') menu.hide();
-      else if (action === 'close-help') guide.toggleHelp(false);
-      else if (action === 'open-menu') menu.show();
+      escape(isTypingTarget(event.target));
       return;
     }
     if (isTypingTarget(event.target)) return;
     if (menu.open) return;
+    if (isShortcut(event)) return;
     if ((event.key === 'Enter' || event.code === 'NumpadEnter') && !event.repeat && !traveling) {
       if (event.target instanceof HTMLButtonElement) return;
       event.preventDefault();
@@ -694,6 +711,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       sendEmote(emote);
       return;
     }
+    // Space presses a top-bar button reached by keyboard. A clicked one keeps the focus, but there Space still jumps.
+    if (event.code === 'Space' && event.target instanceof HTMLButtonElement && !focusFromPointer) return;
     if (event.code.startsWith('Arrow') || event.code === 'Space') event.preventDefault();
     if (event.repeat && event.code === 'Space') return;
     keys.add(event.code);
@@ -702,8 +721,15 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     if (interaction && !event.repeat) interaction.interact?.();
   });
   window.addEventListener('keyup', (event) => {
-    keys.delete(event.code);
+    if (isMetaKey(event)) keys.clear();
+    else keys.delete(event.code);
   });
+  let lastInputPointer = false;
+  /** The focused control got its focus from a click, not from the keyboard. */
+  let focusFromPointer = false;
+  window.addEventListener('pointerdown', () => { lastInputPointer = true; }, { capture: true });
+  window.addEventListener('keydown', () => { lastInputPointer = false; }, { capture: true });
+  window.addEventListener('focusin', () => { focusFromPointer = lastInputPointer; });
   // The last device used decides the prompts: any key or click hands them back to the keyboard.
   const dropPadPrompts = () => {
     if (!usingPad) return;
@@ -746,7 +772,11 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
 
   world.renderer.setAnimationLoop((timestamp) => {
     timer.update(timestamp);
-    const dt = Math.min(timer.getDelta(), 0.05);
+    const delta = timer.getDelta();
+    const dt = Math.min(delta, 0.05);
+    // The player, and what follows them, covers the whole of a slow frame.
+    const walk = frameSteps(delta);
+    const walkDt = walk.count * walk.dt;
     preview = cameraPreview.step(dt, menu.open);
     if (!menu.open) orbitCamera(dt);
     const pads = navigator.getGamepads?.() ?? [];
@@ -756,7 +786,9 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     if (controlsBlocked()) cameraPitch.reset();
     else pitch += cameraPitch.step(dt, MOVEMENT.pitchMin - pitch, MOVEMENT.pitchMax - pitch);
     const input = readInput(padMove);
-    player.step(dt, input, { walk: WALK_SPEED, sprint: SPRINT_SPEED });
+    for (let i = 0; i < walk.count; i += 1) {
+      player.step(walk.dt, i === 0 ? input : { ...input, jump: false }, { walk: WALK_SPEED, sprint: SPRINT_SPEED });
+    }
     // Fell out of the walkable world (see fall-guard.ts): back to the last place they stood.
     const rescue = fallGuard.step(player.position, player.grounded);
     if (rescue) {
@@ -769,9 +801,9 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     const inputAmount = Math.hypot(input.forward, input.strafe);
     const moving = inputAmount > 0;
     const requestedSpeed = Math.min(1, inputAmount) * (input.sprint ? SPRINT_SPEED : WALK_SPEED);
-    const speed = planarSpeed.sample(dt, player.position.x, player.position.z, moving ? player.facingYaw : undefined, requestedSpeed);
+    const speed = planarSpeed.sample(walkDt, player.position.x, player.position.z, moving ? player.facingYaw : undefined, requestedSpeed);
     yaw = cameraFollow.step(dt, yaw, player.facingYaw, moving && (speed ?? 0) > 0.02);
-    airTime = player.grounded ? 0 : airTime + dt;
+    airTime = player.grounded ? 0 : airTime + walkDt;
     const air = {
       airborne: player.velocity.y > AIR_RISE || airTime > AIR_GRACE,
       vy: player.velocity.y,
@@ -819,7 +851,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       airTime = 0;
       world.avatar.rotation.y = -bodyYaw;
     }
-    if (!shotMode) placeCamera(dt);
+    if (!shotMode) placeCamera(walkDt);
     placeMarkers();
     placeOverhead(dt);
     fadeLabels();
@@ -1044,8 +1076,10 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       return NO_PAD_MOVE;
     }
 
+    // The Account panel and the menu come before a realm overlay: they are drawn over it.
+    const account = accountPanel();
     const pickerKey = frame.pressed(PAD.A) ? 'Enter' : frame.pressed(PAD.B) ? 'Escape' : frame.nav ? NAV_KEYS[frame.nav] : '';
-    if (content.overlayOpen?.()) {
+    if (content.overlayOpen?.() && !menu.open && account?.hidden !== false) {
       if (pickerKey) {
         content.handleKey?.(new KeyboardEvent('keydown', { code: pickerKey, key: pickerKey }));
         if (pickerKey === 'Enter') rumble(pads, pad.activeIndex);
@@ -1055,7 +1089,6 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
 
     // The Account panel (opened from the menu's Account button): the focus ring moves inside it,
     // A presses, B or Menu closes it.
-    const account = accountPanel();
     if (account && !account.hidden && !menu.open && !chat.open) {
       if (frame.pressed(PAD.B) || frame.pressed(PAD.MENU)) {
         setAccountOpen(false);
@@ -1512,6 +1545,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     deviceId: string;
     /** Set for a username account; null for a device guest. */
     username: string | null;
+    /** The hub token, renewed when it is close to expiry. */
+    freshToken(): Promise<string>;
   }
 
   let sessionPromise: Promise<HubSession> | null = null;
@@ -1538,7 +1573,14 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         gates: profile.gates ?? [],
         pet: profile.pets?.active ?? null,
       });
-      const session = { client, token: auth.token, userId: auth.userId, deviceId, username };
+      const session: HubSession = {
+        client,
+        token: auth.token,
+        userId: auth.userId,
+        deviceId,
+        username,
+        freshToken: () => plazaToken(session),
+      };
       showTripCard(session, profile);
       await content.onSession?.(session);
       bindAccount(session);
@@ -1606,7 +1648,10 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     if (!toggle || !panel || (open && toggle.disabled)) return false;
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
-    if (open) releasePointer();
+    if (open) {
+      closeOverlays();
+      releasePointer();
+    }
     return true;
   }
 
@@ -1642,7 +1687,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       signOutButton.hidden = false;
       signOutButton.textContent = session.username ? 'Sign out' : 'Sign up or log in';
       signOutButton.addEventListener('click', () => {
-        signOut();
+        // A guest goes on to sign up, which turns this guest into the account: same player, same look.
+        signOut(!session.username);
         window.location.reload();
       });
     }
@@ -1716,20 +1762,31 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     }
   }
 
-  /** Socket token: refreshed (account) or re-issued (guest device) within 5 minutes of expiry. */
+  /**
+   * The session's token: refreshed (account) or re-issued (guest device) within 5 minutes of expiry.
+   * The remembered account and the device belong to every tab. When another tab has switched them, this
+   * page loads again as that player instead of acting as them under this one's name.
+   */
   async function plazaToken(session: HubSession): Promise<string> {
     const exp = tokenExpiry(session.token);
     if (!exp || exp - Date.now() > REFRESH_MARGIN_MS) return session.token;
-    if (session.username) {
-      const fresh = await resume();
-      if (fresh) session.token = fresh.token;
-      else {
-        window.location.assign(loginReturnPath(window.location));
-        throw new HubSdkError('no_session', 'Sign in again to continue');
-      }
-    } else {
-      session.token = (await session.client.authenticateDevice(session.deviceId)).token;
+    // The socket, the boards and a purchase can all ask at once: one request answers them.
+    renewal ??= renewToken(session).finally(() => { renewal = null; });
+    return renewal;
+  }
+
+  let renewal: Promise<string> | null = null;
+
+  async function renewToken(session: HubSession): Promise<string> {
+    const { userId } = session;
+    const fresh = session.username ? await resume(userId) : await session.client.authenticateDevice(session.deviceId);
+    // A recovery code moved this page to another guest meanwhile: its token is the new one.
+    if (session.userId !== userId) return session.token;
+    if (fresh?.userId !== userId) {
+      reopenPage(window.location);
+      throw new HubSdkError('no_session', 'Sign in again to continue');
     }
+    session.token = fresh.token;
     return session.token;
   }
 
@@ -1825,7 +1882,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           if (pet) remotes.petEmote(who.userId, pet);
         }
       });
-      showPlazaStatus('online', '');
+      // The slot may have gone to a newer tab already: keep that status.
+      if (plaza.matchId) showPlazaStatus('online', '');
       const syncRoster = () => {
         if (!plaza) return;
         // The roster can lag behind profile.get (a slot kept through a short portal trip still

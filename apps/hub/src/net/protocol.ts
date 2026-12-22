@@ -10,6 +10,8 @@ export const OP = {
   PROFILE: 5,
   EMOTE: 6,
   TRAVEL: 7,
+  /** Server → client, just before the kick: a newer tab of this account has the slot. */
+  REPLACED: 8,
 } as const;
 
 export const TICK_RATE = 10;

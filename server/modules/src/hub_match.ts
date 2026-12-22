@@ -13,6 +13,7 @@
 //   5 PROFILE  c→s  {character, staff, pet, name?}         1 per 2 s → roster upd
 //   6 EMOTE    c→s→zone {e} / {s, e}                       1 per s
 //   7 TRAVEL   c→s  {game}                                  others see "→ NOBU" before the player leaves
+//   8 REPLACED s→c  {v:1, reason:"replaced"}               only to a session a newer one replaced, just before its kick
 // Entry = {s, u, n, c, st, pt, r, g, away}
 namespace HubMatch {
   export var MODULE = "hub";
@@ -44,6 +45,7 @@ namespace HubMatch {
   export var OP_PROFILE = 5;
   export var OP_EMOTE = 6;
   export var OP_TRAVEL = 7;
+  export var OP_REPLACED = 8;
 
   export var ANIMS = ["idle", "walk", "run", "jump", "wave", "dance", "cheer"];
   export var EMOTES: { [e: string]: boolean } = { wave: true, dance: true, cheer: true };
@@ -235,8 +237,8 @@ namespace HubMatch {
     return ctx.vars && ctx.vars.scope ? ctx.vars.scope : "";
   }
 
-  /** One batched relic read for many players. */
-  export function lookupRelics(nk: nkruntime.Nakama, logger: nkruntime.Logger, userIds: string[]): { [userId: string]: string[] } {
+  /** One batched relic read for many players; null when the read failed, so callers keep what they have. */
+  export function lookupRelics(nk: nkruntime.Nakama, logger: nkruntime.Logger, userIds: string[]): { [userId: string]: string[] } | null {
     var out: { [userId: string]: string[] } = {};
     if (!userIds.length) return out;
     try {
@@ -255,6 +257,7 @@ namespace HubMatch {
       }
     } catch (e) {
       logger.warn("hub relic read failed " + errorText(e));
+      return null;
     }
     return out;
   }
@@ -266,6 +269,8 @@ namespace HubMatch {
       out[list[i].userId] = sanitizeName(list[i].username || "");
       ids.push(list[i].userId);
     }
+    // Everyone here only came back: Nakama turns an empty id list into an SQL error.
+    if (!ids.length) return out;
     try {
       var users = nk.usersGetId(ids);
       for (var j = 0; j < (users || []).length; j++) if (users[j].username) out[users[j].userId] = sanitizeName(users[j].username);
@@ -385,12 +390,18 @@ namespace HubMatch {
       var existing = state.byUser[pr.userId];
       if (existing !== undefined && state.slots[existing]) {
         var p = state.slots[existing] as Player;
-        if (!p.away && p.presence.sessionId !== pr.sessionId) dispatcher.matchKick([p.presence]);
+        if (!p.away && p.presence.sessionId !== pr.sessionId) {
+          // broadcastMessage writes to the session at once, so the notice is ahead of the kick.
+          send(dispatcher, OP_REPLACED, { v: 1, reason: "replaced" }, [p.presence]);
+          dispatcher.matchKick([p.presence]);
+        }
         // Back from a portal trip within grace: in the plaza again, not "in game". (A newer tab
         // taking over a slot that was never away keeps its game.)
         if (p.away) p.game = "";
         p.presence = pr;
         p.away = false;
+        // A reloaded page may stand somewhere else: take its first pose as it is, not as a jump to reject.
+        p.placed = false;
         returning.push(p);
       } else {
         fresh.push(pr);
@@ -399,14 +410,14 @@ namespace HubMatch {
     var names = lookupNames(nk, logger, fresh);
     var relicIds: string[] = [];
     for (var r = 0; r < fresh.length; r++) relicIds.push(fresh[r].userId);
-    var relics = lookupRelics(nk, logger, relicIds);
+    var relics = lookupRelics(nk, logger, relicIds) || {};
     // A portal trip shorter than the rejoin grace comes back to the same slot. Read that player's
     // Relics again: the trip may have earned one, and the staggered refresh in the loop would
     // leave the old list in the roster for up to 40 s. A failed read keeps what the slot has.
     if (returning.length) {
       var backIds: string[] = [];
       for (var rb = 0; rb < returning.length; rb++) backIds.push(returning[rb].userId);
-      var backRelics = lookupRelics(nk, logger, backIds);
+      var backRelics = lookupRelics(nk, logger, backIds) || {};
       for (var rc = 0; rc < returning.length; rc++) {
         var now = backRelics[returning[rc].userId];
         if (now && !sameList(returning[rc].relics, now)) returning[rc].relics = now;
@@ -573,7 +584,8 @@ namespace HubMatch {
       }
       if (ids.length) {
         var fresh = lookupRelics(nk, logger, ids);
-        for (var f = 0; f < ids.length; f++) {
+        // A failed read says nothing about who owns what: keep every list until the next refresh.
+        for (var f = 0; fresh && f < ids.length; f++) {
           var fp = state.slots[state.byUser[ids[f]]];
           var next = fresh[ids[f]] || [];
           if (fp && !sameList(fp.relics, next)) {

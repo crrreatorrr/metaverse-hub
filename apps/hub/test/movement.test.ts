@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { AnimationMixer, BoxGeometry, PlaneGeometry, Quaternion, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBVH } from 'three-mesh-bvh';
-import { MOVEMENT } from '../src/core/movement';
+import { MOVEMENT, frameSteps } from '../src/core/movement';
 import { createPlanarSpeed } from '../src/core/planar-speed';
 import { FALL_RESCUE_DEPTH, createFallGuard } from '../src/core/fall-guard';
 import { buildPlazaCollider } from '../src/realms/plaza/plaza-collider';
@@ -55,6 +55,30 @@ player.step(0, { ...idle, jump: true }, speeds);
 assert.ok(Math.abs(player.position.y - restY) < 0.02, 'zero delta does not integrate motion');
 player.step(1 / 60, idle, speeds);
 assert.ok(player.position.y > restY + 0.08, 'zero-delta jump still launches on the next frame');
+
+// HUB-31: below 20 fps the 50 ms clamp made walking slower. A slow frame runs several short steps.
+{
+  const walked = (fps: number, seconds = 1): number => {
+    player.spawn(0, STAND_Y, 42, 0);
+    for (let i = 0; i < fps * seconds; i++) {
+      const walk = frameSteps(1 / fps);
+      assert.ok(walk.dt <= 0.05 + 1e-12, 'no step is longer than the clamp');
+      for (let s = 0; s < walk.count; s++) player.step(walk.dt, { ...idle, forward: 1, yaw: Math.PI }, speeds);
+    }
+    return Math.hypot(player.position.x, player.position.z - 42);
+  };
+  const usual = walked(60);
+  assert.ok(Math.abs(usual - MOVEMENT.walk) < 0.1, `one second of walking: ${usual}`);
+  for (const fps of [5, 10, 15, 20, 30, 144]) assert.ok(Math.abs(walked(fps) - usual) < 0.1, `same distance at ${fps} fps: ${walked(fps)}`);
+  // The edge wall holds at 5 fps too.
+  player.spawn(0, STAND_Y, -290, 0);
+  const slow = frameSteps(0.2);
+  for (let i = 0; i < 50 * slow.count; i++) player.step(slow.dt, { ...idle, forward: 1, sprint: true }, speeds);
+  assert.ok(Math.hypot(player.position.x, player.position.z) < 320, 'no tunnelling on slow frames');
+  assert.deepEqual(frameSteps(0), { count: 1, dt: 0 });
+  assert.deepEqual(frameSteps(1 / 60), { count: 1, dt: 1 / 60 });
+  assert.deepEqual(frameSteps(8), { count: 1, dt: 0.05 }, 'a pause moves the player one step');
+}
 
 // The club wall has triangulated seams where a side contact can point
 // upward. A sprint-jump into the back wall must settle on the club floor.

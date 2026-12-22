@@ -68,3 +68,22 @@ console.log('vite config server key guard ok');
   }
   console.log('vite config play routes ok');
 }
+
+// HUB-37: a portal to a game with no fetched build answers with the command to run, not a blank 404.
+{
+  const { gamePageSlug, unfetchedGamePage } = await import('../unfetched-game');
+  const slugs = ['nobu', 'sproto-racer'];
+  assert.equal(gamePageSlug('/play/nobu/', slugs), 'nobu');
+  assert.equal(gamePageSlug('/play/nobu?x=1', slugs), 'nobu');
+  assert.equal(gamePageSlug('/play/sproto-racer/index.html', slugs), 'sproto-racer');
+  assert.equal(gamePageSlug('/play/nobu/assets/app.js', slugs), null, 'only the page itself');
+  assert.equal(gamePageSlug('/play/unknown/', slugs), null);
+  assert.match(unfetchedGamePage('nobu'), /npm run fetch:nobu/);
+  const scripts = (JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as { scripts: Record<string, string> }).scripts;
+  const { GAME_URLS } = await import('../src/games');
+  for (const { slug } of GAME_URLS) if (slug !== 'sproto-duel') assert.ok(scripts[`fetch:${slug}`], `fetch:${slug} exists`);
+  const plugin = config.slice(config.indexOf('function unfetchedGames'), config.indexOf('function redirectRoot'));
+  assert.match(plugin, /configureServer/);
+  assert.doesNotMatch(plugin, /configurePreviewServer/, 'dev server only');
+  console.log('vite config unfetched games ok');
+}

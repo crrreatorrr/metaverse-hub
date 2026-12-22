@@ -256,6 +256,11 @@ function beforeLinkCustom(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: 
   return HubRpc.beforeLinkCustom(ctx, logger, nk, data);
 }
 
+/** POST /v2/account/link/email makes a guest an account without account.claim. */
+function afterLinkEmail(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama): void {
+  if (ctx.userId) HubChat.markAccount(nk, ctx.userId);
+}
+
 function beforeLinkDevice(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, data: { [key: string]: unknown }): { [key: string]: unknown } {
   return HubRpc.beforeLinkDevice(ctx, logger, nk, data);
 }
@@ -424,6 +429,7 @@ function InitModule(
   initializer.registerBeforeUnlinkCustom(beforeLinkCustom);
   initializer.registerBeforeLinkDevice(beforeLinkDevice);
   initializer.registerBeforeUnlinkDevice(beforeLinkDevice);
+  initializer.registerAfterLinkEmail(afterLinkEmail);
   // Provider-agnostic link and unlink are closed: this runtime registers no providers.
   initializer.registerBeforeLink(beforeClosed);
   initializer.registerBeforeUnlink(beforeClosed);

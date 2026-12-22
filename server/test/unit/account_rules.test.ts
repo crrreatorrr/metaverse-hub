@@ -73,4 +73,31 @@ const code = (fn: () => unknown): string => {
   assert.equal(code(() => update({ displayName: 'Pat' }, { userId: USER, vars: { scope: 'game', game: 'nobu', sid: SID } })), 'not_hub_session');
 }
 
+// ---- a guest who becomes an account stops being a guest at once (HUB-12)
+{
+  const isGuest = (id: string) => (mod.global.HubChat as { isGuest(nk: unknown, logger: unknown, id: string): boolean }).isGuest(mod.nk, mod.logger, id);
+  const nk = mod.nk as unknown as Record<string, (...args: string[]) => void>;
+  const saved = { linkEmail: nk.linkEmail, unlinkDevice: nk.unlinkDevice, accountUpdateId: nk.accountUpdateId };
+  const claimer = '55555555-5555-4555-8555-555555555555';
+  mod.nk.accounts.set(claimer, { user: { userId: claimer, username: 'guest_5' }, devices: [{ id: 'device-5' }] });
+  nk.accountUpdateId = () => undefined;
+  nk.unlinkDevice = () => undefined;
+  nk.linkEmail = () => { throw new Error('Email is already in use.'); };
+  const claim = () => mod.call<{ claimed?: boolean; error?: string }>('account.claim', { userId: claimer, vars: { scope: 'hub' } }, { username: 'pat_05', email: 'pat5@example.com', password: 'correct horse' });
+  assert.equal(isGuest(claimer), true);
+  assert.equal(claim().error, 'email_taken');
+  assert.equal(isGuest(claimer), true, 'a refused claim leaves the guest a guest');
+  nk.linkEmail = (id, email) => { mod.nk.accounts.set(id!, { ...mod.nk.accounts.get(id!), email }); };
+  assert.equal(claim().claimed, true);
+  assert.equal(isGuest(claimer), false, 'account.claim replaces the cached guest answer');
+  Object.assign(nk, saved);
+
+  // Nakama's own link-email endpoint is the other way in.
+  const linker = '66666666-6666-4666-8666-666666666666';
+  assert.equal(isGuest(linker), true);
+  mod.nk.accounts.set(linker, { user: { userId: linker, username: 'guest_6' }, email: 'pat6@example.com' });
+  mod.before('registerAfterLinkEmail', { userId: linker, vars: { scope: 'hub' } }, {});
+  assert.equal(isGuest(linker), false);
+}
+
 console.log('account naming rules ok');

@@ -295,7 +295,11 @@ function createGate(): Gate {
   }
   inputs.username.addEventListener('input', () => {
     const lower = inputs.username.value.toLowerCase();
-    if (lower !== inputs.username.value) inputs.username.value = lower;
+    if (lower === inputs.username.value) return;
+    // Setting the value moves the caret to the end.
+    const { selectionStart, selectionEnd } = inputs.username;
+    inputs.username.value = lower;
+    inputs.username.setSelectionRange(selectionStart, selectionEnd);
   });
   for (const field of Object.keys(inputs) as Field[]) {
     inputs[field].addEventListener('input', () => {

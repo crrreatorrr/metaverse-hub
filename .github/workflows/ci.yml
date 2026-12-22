@@ -36,6 +36,30 @@ jobs:
       - name: Hub dist has no secrets
         run: deploy/scripts/check-dist-secrets.sh --defaults-only apps/hub/dist
 
+  economy-pg:
+    # The SQL and migration suite: Postgres only, no Nakama.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16.8-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:pg
+        env:
+          HUB_PG_REQUIRED: '1'
+
   duplication:
     runs-on: ubuntu-latest
     timeout-minutes: 180

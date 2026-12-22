@@ -3,6 +3,8 @@ import { guideLede } from '../game-list';
 import { createCardTimer } from './trip-timer';
 import { markerOpacity, markerText, placeMarker, spreadMarkers, type MarkerMargins, type Waypoint } from './markers';
 import { audio } from '../audio';
+import { confirmKey } from '../core/plaza-keys';
+import { trapTab } from '../core/focus-trap';
 
 /**
  * HUD pieces for onboarding and discovery (plan items D1, D2, D4, D5): the first-visit card with
@@ -27,7 +29,9 @@ export interface HudGuide {
   confirm(question: string, detail: string, yes: string, no: string): Promise<boolean>;
   /** A confirm dialog is up: it owns the keyboard and the pad. */
   readonly confirmOpen: boolean;
-  /** Answer the open confirm (keyboard Enter / Esc, pad A / B). */
+  /** A key while the confirm is open: Enter or Y says yes, Esc or N says no, and Tab stays inside. */
+  confirmKey(event: KeyboardEvent): void;
+  /** Answer the open confirm (pad A / B). */
   answer(yes: boolean): void;
   /** Place the gate markers for this frame. `toCamera` maps a waypoint into camera space. */
   updateMarkers(
@@ -213,6 +217,13 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
       });
     },
     get confirmOpen() { return settle !== null; },
+    confirmKey(event) {
+      const active = document.activeElement;
+      const action = confirmKey(event, active === confirmYes || active === confirmNo);
+      if (action !== 'native') event.preventDefault();
+      if (action === 'yes' || action === 'no') answer(action === 'yes');
+      else if (event.key === 'Tab') trapTab(confirmBox, event);
+    },
     answer,
     updateMarkers(waypoints, player, toCamera, fovYRadians, viewport, visible) {
       layer.hidden = !visible;

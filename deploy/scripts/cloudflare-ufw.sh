@@ -73,9 +73,10 @@ elif ! has_comment cf-edge; then
   old_comment=
 fi
 
+# Cloudflare's lists end without a newline, so `read` fails on the last range but still fills cidr.
 add_list() {
   local file="$1" cidr
-  while read -r cidr; do
+  while read -r cidr || [ -n "$cidr" ]; do
     [ -n "$cidr" ] || continue
     ufw allow from "$cidr" to any port 80 proto tcp comment "$new_comment"
     ufw allow from "$cidr" to any port 443 proto tcp comment "$new_comment"
@@ -91,11 +92,11 @@ fi
 proxies="$(mktemp)"
 {
   printf 'servers {\n\ttrusted_proxies static'
-  while read -r cidr; do
+  while read -r cidr || [ -n "$cidr" ]; do
     [ -n "$cidr" ] || continue
     printf ' %s' "$cidr"
   done < "${workdir}/v4"
-  while read -r cidr; do
+  while read -r cidr || [ -n "$cidr" ]; do
     [ -n "$cidr" ] || continue
     printf ' %s' "$cidr"
   done < "${workdir}/v6"

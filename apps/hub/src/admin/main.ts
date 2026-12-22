@@ -4,6 +4,7 @@
 // Notes that are not worth keeping (tests, spam, duplicates) can be ticked and deleted.
 import { HubSdkError, createNakamaClient, getOrCreateDeviceId } from '@metaverse/hub-sdk';
 import './admin.css';
+import { fetchAllNotes, newestOnly, readSession, writeSession } from './notes';
 
 interface Note {
   id: string;
@@ -166,7 +167,7 @@ function adminRpc<T>(id: string, body: Record<string, unknown> = {}): Promise<T>
   return rpc<T>(id, { ...body, token: adminToken }).catch((error: unknown) => {
     if (error instanceof HubSdkError && error.code === 'unauthorized') {
       adminToken = '';
-      sessionStorage.removeItem(TOKEN_KEY);
+      writeSession(TOKEN_KEY, '');
       showLogin('Your login expired. Sign in again.');
     }
     throw error;
@@ -212,7 +213,7 @@ function showLogin(message = ''): void {
     rpc<{ token: string }>('feedback.admin.login', { user: user.value.trim(), pass: pass.value })
       .then((result) => {
         adminToken = result.token;
-        sessionStorage.setItem(TOKEN_KEY, adminToken);
+        writeSession(TOKEN_KEY, adminToken);
         return showPanel();
       })
       .catch((e: unknown) => {
@@ -236,6 +237,7 @@ let mapBox: HTMLElement;
 let totalLabel: HTMLElement;
 let bulkBox: HTMLElement;
 let bulkMessage = '';
+let exportStatus: HTMLElement;
 
 async function showPanel(): Promise<void> {
   app.replaceChildren();
@@ -243,18 +245,20 @@ async function showPanel(): Promise<void> {
   const top = el('div', 'top');
   const who = el('div', 'who');
   const exportJson = el('button', 'btn', 'Export JSON');
-  exportJson.addEventListener('click', () => download('json'));
+  exportJson.addEventListener('click', () => void download('json', exportJson));
   const exportCsv = el('button', 'btn', 'Export CSV');
-  exportCsv.addEventListener('click', () => download('csv'));
+  exportCsv.addEventListener('click', () => void download('csv', exportCsv));
+  exportStatus = el('span', 'msg');
+  exportStatus.setAttribute('role', 'status');
   const out = el('button', 'btn', 'Sign out');
   out.addEventListener('click', () => {
     adminToken = '';
-    sessionStorage.removeItem(TOKEN_KEY);
+    writeSession(TOKEN_KEY, '');
     showLogin();
   });
   workerBox = el('div', 'worker');
   workerBox.hidden = true;
-  who.append(workerBox, exportJson, exportCsv, out);
+  who.append(workerBox, exportStatus, exportJson, exportCsv, out);
   top.append(el('h1', '', 'Feedback'), who);
   const checkBar = buildCheckBar();
   runBox = el('div', 'runbar');
@@ -315,20 +319,29 @@ async function showPanel(): Promise<void> {
 /** Reloads the notes. `keepDetail` leaves the open note's panel alone (the run bar's refresh). */
 let lastListAt = 0;
 
-async function load(keepDetail = false): Promise<void> {
-  lastListAt = Date.now();
-  const body: Record<string, unknown> = { limit: 300 };
+const startList = newestOnly();
+
+/** The filters the server applies. */
+function listFilter(): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
   if (filter.game) body.game = filter.game;
   if (filter.status) body.status = filter.status;
   if (filter.category) body.category = filter.category;
   if (filter.q) body.q = filter.q;
+  return body;
+}
+
+async function load(keepDetail = false): Promise<void> {
+  lastListAt = Date.now();
+  const newest = startList();
   let result: { items: Note[]; total: number; counts: Counts; games: string[] };
   try {
-    result = await adminRpc('feedback.admin.list', body);
+    result = await adminRpc('feedback.admin.list', { ...listFilter(), limit: 300 });
   } catch {
-    if (adminToken) listBox.replaceChildren(el('div', 'empty', 'Could not load notes. Check the hub server and press Refresh.'));
+    if (adminToken && newest()) listBox.replaceChildren(el('div', 'empty', 'Could not load notes. Check the hub server and press Refresh.'));
     return;
   }
+  if (!newest()) return;
   items = result.items;
   total = result.total;
   counts = result.counts;
@@ -1369,11 +1382,25 @@ async function select(id: string): Promise<void> {
 
 // ------------------------------------------------------------------ export
 
-function download(kind: 'json' | 'csv'): void {
+/** Saves every note behind the current filters, not only the ones the list has loaded. */
+async function download(kind: 'json' | 'csv', button: HTMLButtonElement): Promise<void> {
   const name = `feedback-${filter.game || 'all'}-${new Date().toISOString().slice(0, 10)}.${kind}`;
+  const filters = listFilter();
+  button.disabled = true;
+  exportStatus.textContent = 'Exporting…';
+  let notes: Note[];
+  try {
+    notes = await fetchAllNotes<Note>((limit, offset) => adminRpc('feedback.admin.list', { ...filters, limit, offset }));
+  } catch {
+    exportStatus.textContent = 'Could not export. Try again.';
+    return;
+  } finally {
+    button.disabled = false;
+  }
+  exportStatus.textContent = `Exported ${notes.length} note${notes.length === 1 ? '' : 's'}.`;
   let text: string;
   if (kind === 'json') {
-    text = JSON.stringify(items, null, 2);
+    text = JSON.stringify(notes, null, 2);
   } else {
     const columns: (keyof Note)[] = ['id', 'game', 'status', 'username', 'createdAt', 'categories', 'note', 'level', 'mode', 'version', 'resolution', 'verification', 'fixedCommit'];
     const cell = (value: unknown) => {
@@ -1382,7 +1409,7 @@ function download(kind: 'json' | 'csv'): void {
       if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
       return `"${s.replaceAll('"', '""')}"`;
     };
-    text = [columns.join(','), ...items.map((n) => columns.map((c) => cell(n[c])).join(','))].join('\r\n');
+    text = [columns.join(','), ...notes.map((n) => columns.map((c) => cell(n[c])).join(','))].join('\r\n');
   }
   const url = URL.createObjectURL(new Blob([text], { type: kind === 'json' ? 'application/json' : 'text/csv' }));
   const link = el('a');
@@ -1392,6 +1419,6 @@ function download(kind: 'json' | 'csv'): void {
   URL.revokeObjectURL(url);
 }
 
-adminToken = sessionStorage.getItem(TOKEN_KEY) ?? '';
+adminToken = readSession(TOKEN_KEY);
 if (adminToken) void showPanel();
 else showLogin();

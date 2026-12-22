@@ -429,9 +429,37 @@ function assertNoLedger(room: Room, label: string): void {
 
 // Lobby idle cancels. Snapshots are render-only. Shutdown checkpoints and resume keeps lives.
 {
+  // The create answer announces the code for ttlS (600 s), so a friend may arrive late (HUB-09).
+  const waiting = room();
+  hello(waiting.m, waiting.p, ['k1']);
+  waiting.m.ticks(290 * 20);
+  assert.equal(stateOf(waiting.m).phase, 'lobby');
+  const friend = presence(USERS[1]!, 'bo', 's-late');
+  assert.equal(waiting.m.join([friend], game(USERS[1]!, 's-late'))[0]?.accept, true, 'a friend joins after 290 s');
+  hello(waiting.m, friend, ['k1']);
+  ready(waiting.m, waiting.p);
+  ready(waiting.m, friend);
+  assert.equal(stateOf(waiting.m).phase, 'playing');
+
+  // A player who leaves the lobby can make another room at once, and the empty lobby closes (HUB-10).
+  const gone = room();
+  hello(gone.m, gone.p, ['k1']);
+  gone.m.ticks(40 * 20);
+  gone.m.leave([gone.p]);
+  const fresh = gone.mod.call<{ matchId: string; error?: string }>('coop.room_create', game(USERS[0]!), {});
+  assert.equal(fresh.error, undefined, JSON.stringify(fresh));
+  assert.notEqual(fresh.matchId, gone.matchId);
+  gone.m.ticks(29 * 20);
+  assert.equal(stateOf(gone.m).phase, 'lobby');
+  gone.m.ticks(2 * 20);
+  assert.equal(stateOf(gone.m).phase, 'done');
+  assert.equal(gone.mod.call<{ error?: string }>('coop.room_create', game(USERS[0]!), {}).error, 'already_in_match', 'closing the old lobby keeps the new room');
+
   const idle = room();
   hello(idle.m, idle.p, ['k1']);
-  idle.m.ticks(30 * 20);
+  idle.m.ticks(599 * 20);
+  assert.equal(stateOf(idle.m).phase, 'lobby');
+  idle.m.ticks(20);
   const ended = idle.m.dispatcher.sent<{ reason: string; rewards: number; hostTakeover: number }>(OP.END);
   assert.equal(ended.at(-1)?.body.reason, 'room_expired');
   assert.equal(ended.at(-1)?.body.rewards, 0);
@@ -510,8 +538,8 @@ function assertNoLedger(room: Room, label: string): void {
   const externalHash = (stateOf(m) as { stateHash?: string }).stateHash || '';
   console.log(`four-seat stage mode=${finalMode} tick=${externalTick} hash=${externalHash} ms=${Date.now() - started}`);
   assert.equal(finalMode, 'gameover');
-  assert.equal(externalTick, 10593);
-  assert.equal(externalHash, 'fdff232f3aa412fa8aea5cccc83ded463fe8135756ff6bbb2ddfa9e5285e0707');
+  assert.equal(externalTick, 11232);
+  assert.equal(externalHash, 'a202dba8dffc173eef859ffc9b50d78f18d119a86f0163ddcb87880eda0f6865');
   assert.equal(facts?.tickets ?? 0, 0);
   assert.equal(facts?.scoreSubmitted ?? 0, 0);
   assert.equal(facts?.accounts?.length, 1);
@@ -534,7 +562,7 @@ function assertNoLedger(room: Room, label: string): void {
   const packedTick = stateOf(packedMatch).session?.state.t;
   const packedHash = (stateOf(packedMatch) as { stateHash?: string }).stateHash || '';
   console.log(`golden driver mode=${stateOf(packedMatch).endReason} tick=${packedTick} hash=${packedHash} ms=${Date.now() - packedStarted}`);
-  assert.equal(packedTick, 10593);
+  assert.equal(packedTick, 11232);
   assert.equal(stateOf(packedMatch).endReason, 'gameover');
   assert.equal(packedHash, externalHash);
   assert.equal(ledgerCount(packed), packedLedger);

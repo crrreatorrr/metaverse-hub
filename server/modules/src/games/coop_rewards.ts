@@ -621,3 +621,49 @@ HubSchema.register({
     $fp$`,
   ],
 });
+
+// A second clear of a paid boss on the same UTC day pays nothing, but its time still counts: the
+// function answered already_paid before it reached the board, so a faster run was dropped until the
+// next day. This adds the board update to that branch, under the same checks as a paid clear
+// (version, bounds, eligibility, open session). The answer, Tickets, receipt and keys do not change.
+HubSchema.register({
+  id: "0089_coop_same_day_best_time",
+  statements: [
+    `DO $best$
+    DECLARE
+      src text;
+      anchor constant text := $a$        RETURN v_response;
+      END IF;
+      v_reason := COALESCE(p_reason, '');$a$;
+      board constant text := $b$        -- Same-day best time (0089).
+        IF p_protocol = 1 AND p_fingerprint = '215e37dfc3dde16f03aecea79e3180a340b057d10c1e8ac5dd5fa1e2bb7ea98f'
+          AND p_clear_ms BETWEEN 0 AND 2700000 AND p_terminal_tick >= 0 AND p_slots BETWEEN 1 AND 6
+          AND p_eligible = 1 AND p_reason = 'clear' AND EXISTS (
+            SELECT 1 FROM game.game_session
+            WHERE session_id = p_session_id AND user_id = p_user_id AND game_id = 'sproto-coop-battle'
+              AND state = 'open' AND lease_until > now() AND ticket_redeemed_at IS NOT NULL
+          ) THEN
+          UPDATE game.ranked_score
+          SET value = p_clear_ms,
+              meta = jsonb_build_object(
+                'protocol', 1, 'fingerprint', p_fingerprint, 'matchId', p_match_id, 'encounterId', p_encounter_id,
+                'assistance', CASE WHEN p_assistance = 'all_human' THEN 'all_human' ELSE 'cpu_assisted' END,
+                'slots', p_slots, 'phasesAreOneClear', 1, 'version', 1
+              ),
+              session_id = p_session_id,
+              updated_at = now()
+          WHERE user_id = p_user_id AND board_id = 'coop_stage_clear_ms_v1' AND variant = p_boss AND value > p_clear_ms;
+        END IF;
+$b$;
+    BEGIN
+      src := pg_get_functiondef('game.settle_coop_clear(uuid,uuid,text,text,text,date,bigint,bigint,smallint,text,integer,integer,text,text,text)'::regprocedure);
+      IF position('Same-day best time (0089)' in src) = 0 THEN
+        IF position(anchor in src) = 0 THEN
+          RAISE EXCEPTION 'coop_same_day_best_time_anchor_missing';
+        END IF;
+        EXECUTE replace(src, anchor, board || anchor);
+      END IF;
+    END;
+    $best$`,
+  ],
+});

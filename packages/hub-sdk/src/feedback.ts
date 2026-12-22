@@ -46,6 +46,12 @@ export interface FeedbackAccess {
 export interface FeedbackTransport {
   access(): Promise<FeedbackAccess>;
   submit(input: FeedbackSubmission): Promise<{ id: string }>;
+  /**
+   * A stable id of the player `submit` sends as, or null when unknown (0.16.0). A note that could
+   * not be sent is kept with it and goes out only while the same player is signed in. Without this
+   * method the `username` from `access` is used.
+   */
+  author?(): string | null;
 }
 
 /** What the game knows about "right now". Every field is optional. */
@@ -131,7 +137,13 @@ export interface FeedbackHandle {
   dispose(): void;
 }
 
-const QUEUE_KEY = 'hub:feedback:queue';
+/**
+ * Unsent notes, each with its author (0.16.0). Not the key older SDKs use: a game on one of those,
+ * on the same origin, would send these as whoever is signed in there. Older SDKs keep theirs under
+ * 'hub:feedback:queue' without an author. This SDK never sends those, and never deletes them: the
+ * older game still has to.
+ */
+const QUEUE_KEY = 'hub:feedback:notes';
 const QUEUE_MAX = 4;
 const BREADCRUMB_MAX = 24;
 const ERROR_MAX = 10;
@@ -161,6 +173,7 @@ export function feedbackTransportFromSdk(sdk: HubSdk): FeedbackTransport {
       if (!sdk.submitFeedback) throw new HubSdkError('standalone', 'Feedback needs a hub session');
       return sdk.submitFeedback(input);
     },
+    author: () => sdk.getSession?.()?.playerId ?? null,
   };
 }
 
@@ -206,6 +219,85 @@ export function fitFeedbackMeta(meta: Record<string, unknown>, max = FEEDBACK_ME
 function retryable(error: unknown): boolean {
   if (error instanceof HubSdkError) return error.code === 'rpc_failed' && (error.status === undefined || error.status >= 500);
   return error instanceof TypeError;
+}
+
+interface QueuedNote {
+  id: string;
+  author: string;
+  note: FeedbackSubmission;
+}
+
+/** Notes waiting for the hub, kept per player. Exported for tests; `installFeedback` owns the only one. */
+export function createFeedbackQueue(storage: NonNullable<FeedbackOptions['storage']> | null, transport: FeedbackTransport) {
+  function read(): QueuedNote[] {
+    if (!storage) return [];
+    try {
+      const raw = storage.getItem(QUEUE_KEY);
+      const list = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(list) ? (list as QueuedNote[]).filter((item) => item && typeof item.author === 'string' && item.author && item.note) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function write(list: QueuedNote[]): boolean {
+    if (!storage) return false;
+    const kept = list.slice(-QUEUE_MAX);
+    try {
+      if (kept.length) storage.setItem(QUEUE_KEY, JSON.stringify(kept));
+      else storage.removeItem(QUEUE_KEY);
+      return true;
+    } catch {
+      // Quota: retry without the screenshots.
+      try {
+        storage.setItem(QUEUE_KEY, JSON.stringify(kept.map((item) => ({ ...item, note: { ...item.note, image: '' } }))));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  }
+
+  /** Who `submit` sends as right now. */
+  function author(access: FeedbackAccess | null): string | null {
+    return (transport.author ? transport.author() : access?.ok ? access.username : null) || null;
+  }
+
+  let flushing = false;
+  return {
+    author,
+    /** False when the note could not be kept: no storage, or nobody to keep it for. */
+    add(note: FeedbackSubmission, by: string | null): boolean {
+      if (!by) return false;
+      return write([...read(), { id: `${Date.now()}-${Math.random()}`, author: by, note }]);
+    },
+    /**
+     * Send the signed-in player's notes, oldest first; other players' notes stay. The player is
+     * asked for again before each note, unless `access` was answered just now.
+     */
+    async flush(access?: FeedbackAccess): Promise<void> {
+      if (flushing) return;
+      flushing = true;
+      try {
+        let known = access;
+        while (read().length) {
+          const current = known ?? (await transport.access().catch(() => null));
+          known = undefined;
+          const me = current?.ok ? author(current) : null;
+          const next = me ? read().find((item) => item.author === me) : undefined;
+          if (!next) return;
+          try {
+            await transport.submit(next.note);
+          } catch (error) {
+            if (retryable(error)) return;
+          }
+          if (!write(read().filter((item) => item.id !== next.id))) return;
+        }
+      } finally {
+        flushing = false;
+      }
+    },
+  };
 }
 
 function css(theme: FeedbackTheme): string {
@@ -370,6 +462,7 @@ export function installFeedback(options: FeedbackOptions): FeedbackHandle {
     storage = null;
   }
 
+  const queue = createFeedbackQueue(storage ?? null, options.transport);
   const breadcrumbs: { t: number; type: string; data?: Record<string, unknown> }[] = [];
   const errors: Record<string, unknown>[] = [];
   let access: FeedbackAccess | null = null;
@@ -427,59 +520,10 @@ export function installFeedback(options: FeedbackOptions): FeedbackHandle {
         accessPending = null;
         // "offline" is not remembered: the next press asks again.
         access = result.ok || result.reason !== 'offline' ? result : null;
-        if (result.ok) void flushQueue();
+        if (result.ok) void queue.flush(result);
         return result;
       });
     return accessPending;
-  }
-
-  // ---------------------------------------------------------------- queue
-
-  function readQueue(): FeedbackSubmission[] {
-    if (!storage) return [];
-    try {
-      const raw = storage.getItem(QUEUE_KEY);
-      const list = raw ? (JSON.parse(raw) as unknown) : [];
-      return Array.isArray(list) ? (list as FeedbackSubmission[]) : [];
-    } catch {
-      return [];
-    }
-  }
-
-  function writeQueue(list: FeedbackSubmission[]): void {
-    if (!storage) return;
-    try {
-      if (list.length) storage.setItem(QUEUE_KEY, JSON.stringify(list.slice(-QUEUE_MAX)));
-      else storage.removeItem(QUEUE_KEY);
-    } catch {
-      // Quota: retry without the screenshots.
-      try {
-        storage.setItem(QUEUE_KEY, JSON.stringify(list.slice(-QUEUE_MAX).map((item) => ({ ...item, image: '' }))));
-      } catch {
-        // Give up on the queue.
-      }
-    }
-  }
-
-  let flushing = false;
-  async function flushQueue(): Promise<void> {
-    if (flushing) return;
-    flushing = true;
-    try {
-      let list = readQueue();
-      while (list.length) {
-        const next = list[0]!;
-        try {
-          await options.transport.submit(next);
-        } catch (error) {
-          if (retryable(error)) return;
-        }
-        list = readQueue().slice(1);
-        writeQueue(list);
-      }
-    } finally {
-      flushing = false;
-    }
   }
 
   // ---------------------------------------------------------------- DOM
@@ -592,12 +636,12 @@ export function installFeedback(options: FeedbackOptions): FeedbackHandle {
   }
 
   function send(submission: FeedbackSubmission): void {
+    const author = queue.author(access);
     options.transport.submit(submission).then(
       (result) => toast(`Feedback sent · ${result.id}`),
       (error: unknown) => {
         if (retryable(error)) {
-          writeQueue([...readQueue(), submission]);
-          toast('Feedback saved. It will send when the hub is reachable.');
+          toast(queue.add(submission, author) ? 'Feedback saved. It will send when the hub is reachable.' : refusal('offline'));
         } else {
           const code = error instanceof HubSdkError ? error.code : '';
           if (code === 'sign_in_required' || code === 'standalone') access = { ok: false, reason: code };
@@ -962,7 +1006,7 @@ export function installFeedback(options: FeedbackOptions): FeedbackHandle {
     });
   };
 
-  const onOnline = () => void flushQueue();
+  const onOnline = () => void queue.flush();
 
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('keyup', onKey, true);

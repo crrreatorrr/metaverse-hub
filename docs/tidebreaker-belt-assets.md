@@ -1,6 +1,6 @@
 # Tidebreaker Belt item assets
 
-The Tidebreaker Belt (Sproto Fighter, Story World 1) unlocks one item in each of the four other
+The Tidebreaker Belt (Sproto Fighter, Story encounter 1, Yannix) unlocks one item in each of the four other
 games. Gameplay and placeholder visuals are already in each game's `claude/sweet-newton-l4tjnh`
 branch. The approved art below was generated on Higgsfield and still needs to be downloaded into
 each repo. The cloud session that made it could not reach Higgsfield's CDN

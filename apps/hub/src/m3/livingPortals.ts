@@ -84,6 +84,20 @@ export function gateCountText(count: number, placeholder: boolean): string {
   return n === 0 ? 'Nobody inside right now' : `About ${n} playing`;
 }
 
+/** The "who is inside" line of a gate sign. Null when no names are known: the count line stands alone. */
+export function gateNameLine(count: number, names: readonly string[]): string | null {
+  const shown = names.slice(0, 3);
+  if (shown.length === 0) return null;
+  const extra = Math.max(0, count - shown.length);
+  return extra > 0 ? `${shown.join(', ')} +${extra}` : shown.join(', ');
+}
+
+/** Sign height in canvas pixels: only as tall as what it has to show (hub.presence sends counts alone). */
+export function gateSignHeight(names: readonly string[], top: readonly unknown[]): number {
+  if (top.length > 0) return 512;
+  return names.length > 0 ? 164 : 124;
+}
+
 /**
  * Living portal placeholders. One instanced torus and one instanced cylinder
  * cover every gate. Each gate also has a canvas label and a canvas banner.
@@ -147,8 +161,8 @@ export function addLivingPortals(scene: Object3D, opts: LivingPortalsOptions): L
   function paintLabel(state: PortalState): void {
     const { ctx, canvas } = state.labelPaint;
     const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
+    const h = gateSignHeight(state.names, state.top);
+    ctx.clearRect(0, 0, w, canvas.height);
     ctx.fillStyle = 'rgba(10, 8, 24, 0.92)';
     ctx.fillRect(0, 0, w, h);
     ctx.strokeStyle = opts.effects === false ? '#bba990' : state.placement.color;
@@ -165,20 +179,16 @@ export function addLivingPortals(scene: Object3D, opts: LivingPortalsOptions): L
     ctx.fillText(inside, w / 2, 92);
     ctx.font = '600 22px sans-serif';
     ctx.fillStyle = '#d7e1ff';
-    const shown = state.names.slice(0, 3);
-    const extra = Math.max(0, state.count - shown.length);
-    const nameLine = shown.length === 0 ? 'empty' : extra > 0 ? `${shown.join(', ')} +${extra}` : shown.join(', ');
-    ctx.fillText(fitText(ctx, nameLine, w - 48), w / 2, 132);
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#ffd21f';
-    ctx.font = '700 20px sans-serif';
-    ctx.fillText('TOP 10', 28, 176);
-    ctx.font = '600 18px sans-serif';
+    const nameLine = gateNameLine(state.count, state.names);
+    if (nameLine) ctx.fillText(fitText(ctx, nameLine, w - 48), w / 2, 132);
     const rows = state.top.slice(0, 10);
-    if (rows.length === 0) {
-      ctx.fillStyle = '#9aa3c7';
-      ctx.fillText('No scores yet', 28, 214);
+    if (rows.length > 0) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffd21f';
+      ctx.font = '700 20px sans-serif';
+      ctx.fillText('TOP 10', 28, 176);
     }
+    ctx.font = '600 18px sans-serif';
     rows.forEach((row, index) => {
       const y = 214 + index * 28;
       ctx.fillStyle = index % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,229,255,0.06)';
@@ -191,7 +201,7 @@ export function addLivingPortals(scene: Object3D, opts: LivingPortalsOptions): L
       ctx.fillStyle = opts.effects === false ? '#c9d8af' : '#39ff6a';
       ctx.fillText(fitText(ctx, row.score, 140), w - 32, y);
     });
-    if (opts.placeholder) {
+    if (opts.placeholder && rows.length > 0) {
       ctx.textAlign = 'center';
       ctx.fillStyle = '#ff5ab4';
       ctx.font = '700 16px sans-serif';

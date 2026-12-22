@@ -155,6 +155,34 @@ const sprotoSim = (() => {
     step(state: object, inputs: [number, number]): void;
   };
 })();
+/**
+ * Send one seat's whole input stream the way the game does (Sproto-Fighter src/net/rollback.ts):
+ * the hub's ACK (op 9, {have}) says how many frames it holds, and the next batches go from there, so
+ * a batch the server dropped is sent again. At most a few batches wait for an ACK: Nakama drops what
+ * its match queue cannot hold, and a slow server steps the simulation for every frame it is given.
+ */
+async function streamInputs(match: { send(op: number, body: unknown): void }, mail: MatchData[], masks: number[], over: () => boolean): Promise<void> {
+  const BATCH = 120; // the most one INPUTS message may carry
+  const IN_FLIGHT = 4 * BATCH;
+  let held = 0; // frames the hub has ACKed
+  let sent = 0; // the next frame to send
+  let read = 0;
+  let progress = Date.now();
+  while (held < masks.length && !over()) {
+    for (; read < mail.length; read += 1) {
+      if (mail[read]!.opCode !== 9) continue;
+      const { have } = mail[read]!.json<{ have: number }>();
+      assert.ok(Number.isInteger(have) && have >= held && have <= masks.length, `ACK ${have} after ${held}`);
+      if (have > held) progress = Date.now();
+      held = have;
+      sent = have;
+    }
+    for (; sent < masks.length && sent < held + IN_FLIGHT; sent += BATCH) match.send(8, { start: sent, masks: masks.slice(sent, sent + BATCH) });
+    if (Date.now() - progress > 15_000) throw new Error(`the hub stopped at frame ${held} of ${masks.length}`);
+    await sleep(10);
+  }
+}
+
 await test('sproto duel: the pinned sim starts, every button streams, the KO settles', async () => {
   const [a, b] = await Promise.all([guest(), guest()]);
   const ra = socket(a.token);
@@ -194,12 +222,12 @@ await test('sproto duel: the pinned sim starts, every button streams, the KO set
     }
     assert.ok(local.winner === 0 || local.winner === 1, `the script reaches a KO (${local.winner})`);
     assert.ok(script.some((p) => p[1] & BTN.block), 'the script presses Block');
-    for (let f = 0; f < script.length; f += 120) {
-      const chunk = script.slice(f, f + 120);
-      seat0.send(8, { start: f, masks: chunk.map((p) => p[0]) });
-      seat1.send(8, { start: f, masks: chunk.map((p) => p[1]) });
-      await sleep(10);
-    }
+    const over = () => mailA.some((m) => m.opCode === 6 || m.opCode === 7);
+    const [mail0, mail1] = start.seat === 0 ? [mailA, mailB] : [mailB, mailA];
+    await Promise.all([
+      streamInputs(seat0, mail0, script.map((p) => p[0]), over),
+      streamInputs(seat1, mail1, script.map((p) => p[1]), over),
+    ]);
     const outcome = (await until('OUTCOME', () => mailA.find((m) => m.opCode === 6 || m.opCode === 7), 15_000)).json<{ reason: string; winnerSeat: number }>();
     assert.equal(outcome.reason, 'verified', JSON.stringify(outcome));
     assert.equal(outcome.winnerSeat, local.winner, 'the server and the simulation agree on the winner');

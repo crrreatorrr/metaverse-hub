@@ -50,7 +50,7 @@ const [B1, B2, B3] = CoopRewards.BOSSES as [string, string, string];
 // A fresh database has one function with the new active label.
 assert.equal(count(pg, "SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'game' AND p.proname = 'settle_coop_clear'"), 1);
 assert.equal(functionBody().includes(OLD), false);
-assert.equal(functionBody().split(NEW).length - 1, 5, 'the check and the four labels');
+assert.equal(functionBody().split(NEW).length - 1, 6, "the check, the four labels and 0089's same-day best-time check");
 
 // Put the function back to its 0041 body, as a database is before this deploy, and settle there.
 pg.run(`DO $old$ DECLARE src text; BEGIN
@@ -77,7 +77,7 @@ assert.equal(count(pg, "SELECT 1 FROM game.schema_migrations WHERE id = '0072_co
 assert.equal(count(pg, "SELECT 1 FROM game.schema_migrations WHERE id = '0073_coop_transform_fingerprint'"), 1);
 assert.equal(count(pg, "SELECT 1 FROM game.schema_migrations WHERE id = '0075_coop_wire_fingerprint'"), 1);
 assert.equal(functionBody().includes(OLD), false);
-assert.equal(functionBody().split(NEW).length - 1, 5);
+assert.equal(functionBody().split(NEW).length - 1, 6, 'as on a fresh database, 0089 included');
 
 // Nothing already settled moved: balance, ledger, receipt (old label kept) and eligibility rows.
 assert.equal(tickets(pg, veteran, GAME), 20);
@@ -187,7 +187,8 @@ const wireUser = addUser(pg, 'coop_wire_veteran');
 const wireSession = openGameSession(pg, wireUser, GAME);
 const wireReceipt = settle(wireUser, wireSession, B1, 'wire1', 'enc1', WIRE);
 assert.equal(wireReceipt.paid, true);
-pg.run("DELETE FROM game.schema_migrations WHERE id = '0086_coop_roster_fingerprint'");
+// As above: every later id replays too, whichever is the newest.
+pg.run("DELETE FROM game.schema_migrations WHERE id >= '0086_coop_roster_fingerprint'");
 assert.deepEqual(pg.reload().logger.lines.filter(line => line.level === 'error'), []);
 assert.equal(functionBody(), bodyBefore);
 assert.deepEqual(settle(wireUser, wireSession, B1, 'wire1', 'enc1', NEW), wireReceipt);

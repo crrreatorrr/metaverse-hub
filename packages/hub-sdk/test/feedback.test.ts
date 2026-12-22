@@ -2,6 +2,7 @@
 // exercised from apps/hub; here: the mock SDK round trip, standalone refusal, and meta trimming.
 import assert from 'node:assert/strict';
 import { FEEDBACK_META_MAX, HubSdkError, createHubSdk, feedbackTransportFromSdk, fitFeedbackMeta, installFeedback, mintMockTicket, type FeedbackSubmission, type HubSdk, type HubSdkEnv } from '../src/index';
+import { createFeedbackQueue } from '../src/feedback';
 
 function memory(): Storage {
   const map = new Map<string, string>();
@@ -75,6 +76,52 @@ function env(hash: string, local = memory()): HubSdkEnv {
   handle.open();
   assert.equal(handle.isOpen(), false);
   handle.dispose();
+}
+
+// HUB-29: an unsent note goes out only as the player who wrote it. Notes from 0.15.0 and older name
+// nobody, so they are not sent. They are not deleted either: a game on an older SDK, on the same
+// origin, still keeps its unsent notes there.
+{
+  const storage = memory();
+  const old = JSON.stringify([note]);
+  storage.setItem('hub:feedback:queue', old);
+  let me: string | null = 'ana';
+  let online = false;
+  const sent: [string | null, string][] = [];
+  const queue = createFeedbackQueue(storage, {
+    access: async () => (online ? { ok: true, username: me ?? undefined } : { ok: false, reason: 'offline' }),
+    submit: async (input) => {
+      if (!online) throw new TypeError('Failed to fetch');
+      sent.push([me, input.note]);
+      assert.equal('author' in input, false);
+      return { id: 'X-1' };
+    },
+  });
+  assert.equal(storage.getItem('hub:feedback:queue'), old, 'left for the older game');
+  assert.equal(queue.add({ ...note, note: 'from ana' }, queue.author({ ok: true, username: 'ana' })), true);
+  assert.equal(queue.add({ ...note, note: 'from nobody' }, queue.author(null)), false, 'an unknown author is not queued');
+  await queue.flush();
+  assert.deepEqual(sent, []);
+
+  me = 'ben';
+  online = true;
+  queue.add({ ...note, note: 'from ben' }, 'ben');
+  await queue.flush();
+  assert.deepEqual(sent, [['ben', 'from ben']], "ana's note waits");
+  me = 'ana';
+  await queue.flush();
+  await queue.flush();
+  assert.deepEqual(sent, [['ben', 'from ben'], ['ana', 'from ana']]);
+}
+
+// Over an SDK the author is the session's player id, known even before the hub has answered.
+{
+  const ticket = await mintMockTicket({ game: 'nobu', playerId: 'player-9', now: NOW, ttlSeconds: 60 });
+  const sdk = createHubSdk(env(`#t=${ticket}`));
+  const queue = createFeedbackQueue(memory(), feedbackTransportFromSdk(sdk));
+  assert.equal(queue.author(null), null);
+  await sdk.init('nobu');
+  assert.equal(queue.author(null), 'player-9');
 }
 
 console.log('feedback sdk ok');

@@ -25,7 +25,8 @@ usage() {
   cat <<'EOF'
 usage: deploy-server.sh [--no-drain] [--allow-open] [--game <id>=<build-dir>]...
 
-  --no-drain          skip maintenance and restart at once (rollback, or an empty server)
+  --no-drain          skip maintenance and restart at once (rollback, or an empty server).
+                      With IMAGE_TAG it is a rollback, which also runs when Nakama is down
   --allow-open        restart even if a hard match is live
   --game id=dir       after the server is healthy, publish this game build with deploy-game.sh
 
@@ -103,6 +104,7 @@ for g in ${games[@]+"${games[@]}"}; do
       exit 2
       ;;
   esac
+  assert_game_id "${g%%=*}" || exit 2
   if [ ! -f "${g#*=}/index.html" ]; then
     echo "--game ${g%%=*}: no index.html in ${g#*=}" >&2
     exit 2
@@ -325,7 +327,7 @@ if [ "$drain" = 1 ]; then
         pause "$fallback_sec"
         ;;
       *)
-        die "maint.begin failed with HTTP ${rpc_status}: ${rpc_body}. Nothing was restarted. Fix it, or deploy with --no-drain."
+        die "maint.begin failed with HTTP ${rpc_status}: ${rpc_body}. Nothing was restarted. Fix it. If Nakama is down, roll back with IMAGE_TAG=<previous sha> and --no-drain, or deploy with --no-drain --allow-open."
         ;;
     esac
   fi
@@ -337,6 +339,10 @@ log "checking live matches before restart"
 drain_args=()
 if [ "$allow_open" = 1 ]; then
   drain_args+=(--allow-open)
+fi
+# A rollback is what fixes a server that is down, so it may go on when the connection is refused (never when the server hangs).
+if [ "$drain" = 0 ] && [ "$build" = 0 ]; then
+  drain_args+=(--allow-unreachable)
 fi
 "${scripts}/check-nakama-drain.sh" ${drain_args[@]+"${drain_args[@]}"}
 

@@ -22,7 +22,7 @@ import { gameInfo, relicOfGame } from '../src/game-list';
 import { buildingBoxColliders, buildingCylinderColliders } from '../src/realms/plaza/blockouts';
 import { pillarBoxes, spawnFor, spawnForArrival } from '../src/realms/plaza/layout';
 import { portalPosition } from '../src/layout';
-import { parseReturnGame, portalContaining } from '../src/travel';
+import { parseReturnGame, portalContaining, reopenPage } from '../src/travel';
 import { GATE_LOCKED_TEXT, LAUNCH_TIMEOUT_MS, LaunchTimeoutError, SERVER_SILENT_TEXT, launchErrorText, restoreErrorText, serverSilent, withTimeout } from '../src/core/launch-errors';
 
 const relics = RELIC_BY_GAME as Partial<Record<string, string>>;
@@ -291,3 +291,15 @@ const relics = RELIC_BY_GAME as Partial<Record<string, string>>;
 }
 
 console.log('game entry ok');
+
+// HUB-17: after a return from a game the address has `#from=`. Assigning the same address again is a
+// jump within the page, so an expired session left the player stuck. That case is a real reload.
+{
+  const visit = (hash: string): string[] => {
+    const calls: string[] = [];
+    reopenPage({ pathname: '/hub/', search: '?a=1', hash, assign: (url: string | URL) => { calls.push(`assign ${String(url)}`); }, reload: () => { calls.push('reload'); } });
+    return calls;
+  };
+  assert.deepEqual(visit('#from=nobu'), ['reload']);
+  assert.deepEqual(visit(''), ['assign /hub/?a=1']);
+}

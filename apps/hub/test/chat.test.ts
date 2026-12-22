@@ -74,10 +74,10 @@ function chatPage() {
     sent,
     channel,
     deliver: (m: ChatMessage) => deliver(m),
-    say(text: string) {
+    say(text: string, event: { isComposing?: boolean; keyCode?: number } = {}) {
       chat.show();
       field.value = text;
-      field.dispatch('keydown', { key: 'Enter' });
+      field.dispatch('keydown', { key: 'Enter', ...event });
     },
     lines: () => doc.hud.findAll('chat-line').map((li) => li.textContent),
     last: () => doc.hud.findAll('chat-line').at(-1)?.textContent ?? '',
@@ -156,5 +156,42 @@ function connection(selfId: string, roster: Record<string, string> = {}): ChatCo
   await third.chat.attach(third.channel, connection('U1'));
   assert.deepEqual(ids('hub:chat:ignore:U1'), ['X', 'B', 'Y']);
   assert.equal(storage.has('hub:chat:ignore'), false);
+}
+{
+  // HUB-23: Enter that accepts an input-method suggestion must not send the half-written line.
+  const page = chatPage();
+  await page.chat.attach(page.channel, connection('ime'));
+  page.say('にほ', { isComposing: true });
+  page.say('にほ', { keyCode: 229 });
+  assert.deepEqual(page.sent, []);
+  assert.equal(page.chat.open, true, 'the box stays open');
+  page.say('日本');
+  assert.deepEqual(page.sent, [{ text: '日本' }]);
+}
+{
+  // HUB-64: after a reload, /unignore works for a player who is not here; and attaching to the same
+  // room again (a guest restore, a world change and back) does not print the history twice.
+  storage.clear();
+  const line = (senderId: string, username: string, text: string) =>
+    ({ senderId, messageId: `${senderId}-${text}`, username, content: { text } }) as unknown as ChatMessage;
+  const before = chatPage();
+  await before.chat.attach(before.channel, connection('U1', { bob: 'B' }));
+  before.say('/ignore Bob');
+  const after = chatPage();
+  await after.chat.attach(after.channel, connection('U1'));
+  assert.equal(after.chat.isIgnored('B'), true);
+  after.say('/unignore bob');
+  assert.equal(after.last(), 'No longer ignoring bob.');
+  assert.equal(after.chat.isIgnored('B'), false);
+  // An ignore from before names were kept: the player's hidden lines say who they are.
+  storage.set('hub:chat:ignore:U3', JSON.stringify(['C']));
+  const old = chatPage();
+  const history = [line('D', 'dan', 'second'), line('C', 'carol', 'hidden'), line('D', 'dan', 'first')];
+  const room = { ...old.channel, history: async () => ({ messages: history }) } as unknown as ChatChannel;
+  await old.chat.attach(room, connection('U3'));
+  await old.chat.attach(room, connection('U3'));
+  assert.deepEqual(old.lines(), ['dan: first', 'dan: second'], 'each line once');
+  old.say('/unignore carol');
+  assert.equal(old.chat.isIgnored('C'), false);
 }
 console.log('chat ok');

@@ -57,6 +57,7 @@ namespace HubEffects {
       ],
     },
     {
+      // Planned: People's Bitcoin has not built this summon.
       id: "pb_summon_speed_sproto",
       game: "peoples-bitcoin",
       slot: "summon",
@@ -135,6 +136,7 @@ namespace HubEffects {
       ],
     },
     {
+      // Planned: People's Bitcoin has not built this summon.
       id: "pb_summon_nobu",
       game: "peoples-bitcoin",
       slot: "summon",
@@ -160,6 +162,7 @@ namespace HubEffects {
       ],
     },
     {
+      // Planned: People's Bitcoin has not built this summon.
       id: "pb_summon_duelist_sproto",
       game: "peoples-bitcoin",
       slot: "summon",

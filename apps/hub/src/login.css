@@ -416,6 +416,11 @@ body.gated #hud {
   color: var(--ink);
 }
 
+/* `.login button` sets `color: inherit` and outranks a single class: without this the label is cream on yellow. */
+.login .login-submit {
+  color: var(--ink);
+}
+
 .login-submit::before {
   content: "";
   border-top: 5px solid transparent;

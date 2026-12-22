@@ -12,6 +12,8 @@ import { relicOfGame, type GameInfo } from './game-list';
 import { WALLET_CLOSED_LABEL, WALLET_CLOSED_TEXT, WALLET_OFFLINE_TEXT, WALLET_RATE_LINE, applyExchange, exchangeOffer, offerLabel, type ExchangeAnswer, type WalletGameId, type WalletState } from './wallet';
 import { HELD_NOTE, HELD_PET_NOTE, TICKET_PET_OWNED_LINE, grantBadge, isHeld, petSourceLine, storePriceLine, ticketPriceLine } from './v2/store-info';
 import { audio, type VolumeKey } from './audio';
+import { trapTab } from './core/focus-trap';
+import { isShortcut } from './core/plaza-keys';
 
 export type MenuTab = 'games' | 'items' | 'avatar' | 'edit' | 'relics' | 'sims' | 'pets' | 'wallet';
 
@@ -576,7 +578,12 @@ export function createMenu(options: MenuOptions): Menu {
 
   function paintWallet(): void {
     walletVerse.textContent = `Verse ${(walletState?.verse ?? verse).toLocaleString('en-US')}`;
+    // A repaint removes the focused button. Focus goes back to that row's button, or to the tab while
+    // the button is off, so the keyboard keeps its place.
+    const focused = document.activeElement;
+    const focusedGame = focused && walletList.contains(focused) ? focused.closest<HTMLElement>('.wallet-row')?.dataset.game : undefined;
     walletList.replaceChildren();
+    if (focusedGame) tabButtons.get('wallet')?.focus({ preventScroll: true });
     if (!walletState) return;
     for (const row of walletState.rows) {
       const offer = exchangeOffer(row.balance, row.verseCapLeft);
@@ -617,6 +624,7 @@ export function createMenu(options: MenuOptions): Menu {
       });
       card.append(icon, text, button);
       walletList.append(card);
+      if (row.game === focusedGame && !button.disabled) button.focus({ preventScroll: true });
     }
   }
 
@@ -654,8 +662,15 @@ export function createMenu(options: MenuOptions): Menu {
   panel.addEventListener('pointerdown', (event) => {
     if ((event.target as Element | null)?.closest('button:disabled, .pets .pet-card:not(.owned)')) audio.play('ui_locked');
   });
-  root.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') return;
+  // On the window, not the menu: repainting a page or clicking beside a button drops the focus to the
+  // page, and the menu still owns the keyboard then (HUB-14).
+  window.addEventListener('keydown', (event) => {
+    if (!open || event.key === 'Escape') return;
+    if (event.key === 'Tab') {
+      trapTab(panel, event);
+      return;
+    }
+    if (isShortcut(event)) return;
     if (event.target instanceof HTMLInputElement && event.target.type === 'text') return;
     const match = TABS.find((entry) => entry.key === event.key);
     if (match) {

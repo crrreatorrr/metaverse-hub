@@ -551,6 +551,51 @@ async function reentrantConnectFromListener(): Promise<void> {
   rt.disconnect();
 }
 
+// HUB-46: a connection that dies without a close is noticed by an unanswered ping, then reconnected.
+async function heartbeat(): Promise<void> {
+  FakeSocket.all = [];
+  const t = fakeTimers();
+  const rt = createRealtime({
+    serverUrl: 'https://hub.test',
+    getToken: () => jwt('u1', 'a'),
+    WebSocketImpl: FakeSocket as unknown as new (url: string) => WebSocket,
+    timers: t.timers,
+    requestTimeoutMs: 500,
+    reconnect: { baseDelayMs: 100, maxDelayMs: 100 },
+    heartbeat: { intervalMs: 2000 },
+  });
+  const connecting = rt.connect();
+  await tick();
+  const ws = FakeSocket.all[0]!;
+  ws.open();
+  await connecting;
+  const pings = () => ws.sent.filter((e) => 'ping' in e).length;
+
+  ws.serverSend({ notifications: { notifications: [] } });
+  assert.equal(t.runNext(), 2000);
+  assert.equal(pings(), 0, 'a busy socket is not pinged');
+  assert.equal(t.runNext(), 2000);
+  assert.deepEqual(ws.last('ping'), { cid: 'hb', ping: {} });
+  ws.serverSend({ cid: 'hb', pong: {} });
+  assert.equal(t.runNext(), 500);
+  assert.equal(rt.state, 'open', 'answered');
+
+  assert.equal(t.runNext(), 2000);
+  assert.equal(pings(), 2);
+  assert.equal(t.runNext(), 500);
+  assert.equal(rt.state, 'open', 'one last moment for messages that already arrived');
+  assert.equal(t.runNext(), 1000);
+  assert.equal(rt.state, 'reconnecting');
+  assert.equal(ws.readyState, 3, 'the dead socket was closed');
+  t.runNext();
+  await tick();
+  FakeSocket.all[1]!.open();
+  await tick();
+  assert.equal(rt.state, 'open');
+  rt.disconnect();
+  assert.equal(t.queue.length, 0, 'no timer is left');
+}
+
 async function fromSdk(): Promise<void> {
   const sdk = createHubSdk({ local: memoryKeyValue(), session: memoryKeyValue(), readHash: () => '' });
   await sdk.init('nobu');
@@ -568,5 +613,6 @@ await disconnectDuringReconnectGetToken();
 await disconnectWhileSocketOpening();
 await disconnectWhileGetTokenHangs();
 await reentrantConnectFromListener();
+await heartbeat();
 await fromSdk();
 console.log('hub-sdk realtime tests ok');

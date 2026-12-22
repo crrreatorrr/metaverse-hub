@@ -61,6 +61,7 @@ function pbSimHash(root) {
   for (const r of ['src/sim', 'src/server', 'src/config', 'src/data', 'src/net/protocol.ts']) {
     for (const f of files(join(root, r))) {
       if (!/\.(ts|json)$/.test(f)) continue;
+      if (relative(root, f).split('\\').join('/') === 'src/config/assets.manifest.json') continue; // client-only since PB #71
       hash.update(relative(root, f).split('\\').join('/'));
       hash.update('\0');
       hash.update(readFileSync(f));
@@ -78,7 +79,7 @@ try {
   // Names that sort differently in git (a.ts before a/) and in PB's walk (a/ before a.ts), and files the hash skips.
   const pbFiles = {
     'src/sim/a.ts': 'a', 'src/sim/a/b.ts': 'ab', 'src/sim/B.ts': 'B', 'src/sim/notes.md': 'skip', 'src/server/index.ts': 's',
-    'src/config/balance.json': '{}', 'src/data/x.json': '[]', 'src/net/protocol.ts': 'p', 'src/net/other.ts': 'skip', 'src/ui/view.ts': 'skip',
+    'src/config/balance.json': '{}', 'src/config/assets.manifest.json': '{"skip":1}', 'src/data/x.json': '[]', 'src/net/protocol.ts': 'p', 'src/net/other.ts': 'skip', 'src/ui/view.ts': 'skip',
   };
   const pb = gitRepo('pb', pbFiles);
   const pbVersion = pbSimHash(pb.dir);

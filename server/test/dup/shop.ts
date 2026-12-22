@@ -20,6 +20,7 @@ import {
 import { M2_SHOP, TICKET_DAILY_CAP, repeatCount } from './cases.ts';
 import type { GateRunner } from './gated.ts';
 import {
+  BASE,
   arm,
   assertConflict,
   audit,
@@ -1515,7 +1516,7 @@ async function spendOutbox(): Promise<void> {
   const calls: string[] = [];
   const dropOnce = new Set<string>();
   const client = createNakamaClient({
-    serverUrl: 'http://127.0.0.1:7350',
+    serverUrl: BASE,
     // harness.ts loads both from server/.env; CI writes random keys.
     serverKey: process.env.NAKAMA_SERVER_KEY ?? 'defaultkey',
     httpKey: process.env.NAKAMA_HTTP_KEY,
@@ -1549,7 +1550,7 @@ async function spendOutbox(): Promise<void> {
   let hash = `#t=${opened.body.ticket}`;
   const session = memoryKeyValue();
   const env: HubSdkEnv = {
-    serverUrl: 'http://127.0.0.1:7350',
+    serverUrl: BASE,
     client,
     local: memoryKeyValue(),
     session,

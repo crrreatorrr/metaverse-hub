@@ -1,7 +1,7 @@
 // The dev server's worker control (apps/hub/feedback-worker-dev.ts): status from the worker's
 // lock file, one worker at most, stop by signal, and POSTs only from the panel itself.
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { tail, trustedPost, workerControl } from '../feedback-worker-dev';
@@ -71,3 +71,39 @@ assert.equal(trustedPost(req('POST', { 'x-feedback-worker': '1', origin: 'https:
 assert.equal(trustedPost(req('GET', { 'x-feedback-worker': '1' })), false);
 
 console.log('feedback worker dev ok');
+
+// The feedback admin panel's helpers (HUB-30, 62, 67).
+{
+  const { EXPORT_PAGE, fetchAllNotes, newestOnly, readSession, writeSession } = await import('../src/admin/notes');
+
+  // HUB-30: blocked storage throws on access, and must not stop the panel from starting.
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, get() { throw new Error('blocked'); } });
+  assert.equal(readSession('t'), '');
+  assert.doesNotThrow(() => writeSession('t', 'x'));
+  if (saved) Object.defineProperty(globalThis, 'sessionStorage', saved);
+  else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  assert.doesNotMatch(readFileSync(new URL('../src/admin/main.ts', import.meta.url), 'utf8'), /sessionStorage\./);
+
+  // HUB-62: only the newest request paints.
+  const start = newestOnly();
+  const slow = start();
+  assert.equal(slow(), true);
+  const fast = start();
+  assert.deepEqual([slow(), fast()], [false, true]);
+
+  // HUB-67: the export reads every page, and a note that arrives meanwhile is not listed twice.
+  const all = Array.from({ length: 1201 }, (_, i) => ({ id: `n${i}` }));
+  const offsets: number[] = [];
+  const notes = await fetchAllNotes(async (limit, offset) => {
+    offsets.push(offset);
+    if (offsets.length === 2) all.unshift({ id: 'new' });
+    return { items: all.slice(offset, offset + limit), total: all.length };
+  });
+  assert.deepEqual(offsets, [0, EXPORT_PAGE, 2 * EXPORT_PAGE]);
+  assert.equal(notes.length, 1201);
+  assert.equal(new Set(notes.map((note) => note.id)).size, 1201);
+  assert.deepEqual(await fetchAllNotes(async () => ({ items: [], total: 0 })), []);
+  await assert.rejects(fetchAllNotes(async () => { throw new Error('offline'); }), /offline/);
+}
+console.log('feedback admin helpers ok');
