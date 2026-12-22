@@ -4,7 +4,7 @@
 // match is open unless --allow-open is passed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -104,7 +104,7 @@ const leaked = distCase({ 'bundle.js': `key=${plain.keys.NAKAMA_HTTP_KEY}` }, pl
 assert.notEqual(leaked.status, 0);
 assert.match(leaked.stderr, /NAKAMA_HTTP_KEY/);
 
-function drain(hard, args = [], http = 200) {
+function drain(hard, args = [], http = 200, curlExit = 0) {
   const { keys, text } = validEnv();
   const box = deployTree(text);
   const bin = join(box.tmp, 'bin');
@@ -120,7 +120,7 @@ cfg="$(cat)"
 printf '%s' "$cfg" | grep -q '${keys.NAKAMA_HTTP_KEY}' || { echo missing key >&2; exit 2; }
 printf '%s' '{"hard":${hard}}' > "$out"
 printf '%s' '${http}'
-exit 0
+exit ${curlExit}
 `);
   chmodSync(join(bin, 'curl'), 0o755);
   const res = spawnSync('bash', [join(box.scripts, 'check-nakama-drain.sh'), ...args], {
@@ -150,5 +150,49 @@ assert.match(unread.stderr, /could not read live matches/);
 const unreadOverride = drain(0, ['--allow-open'], 404);
 assert.equal(unreadOverride.status, 0, unreadOverride.stderr);
 assert.match(unreadOverride.stderr, /override/);
+
+// HUB-03: nothing listens on the port (curl exits 7 and prints 000). Only a rollback may go on.
+const down = drain('', [], '000', 7);
+assert.notEqual(down.status, 0, 'a normal deploy still refuses');
+assert.match(down.stderr, /--allow-open/, 'and names the way out');
+const downRollback = drain('', ['--allow-unreachable'], '000', 7);
+assert.equal(downRollback.status, 0, downRollback.stderr);
+assert.match(downRollback.stderr, /does not answer/);
+// A server that answers still protects its matches during a rollback.
+assert.notEqual(drain(3, ['--allow-unreachable']).status, 0);
+assert.notEqual(drain(0, ['--allow-unreachable'], 500).status, 0);
+assert.equal(drain(0, ['--allow-unreachable']).status, 0);
+
+// HUB-05: Cloudflare's lists have no newline after the last range. ufw, curl, install and id are
+// stubs in a temp tree; nothing here touches a firewall.
+{
+  const box = deployTree(plain.text);
+  cpSync(join(root, 'deploy/scripts/cloudflare-ufw.sh'), join(box.scripts, 'cloudflare-ufw.sh'));
+  const bin = join(box.tmp, 'bin');
+  const log = join(box.tmp, 'calls.log');
+  mkdirSync(bin);
+  writeFileSync(log, '');
+  const stub = (name, body) => {
+    writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`);
+    chmodSync(join(bin, name), 0o755);
+  };
+  stub('id', 'echo 0');
+  stub('ufw', `case "$1" in status) echo 'Status: active' ;; *) printf 'ufw %s\\n' "$*" >> "$STUB_LOG" ;; esac`);
+  stub('curl', `for a in "$@"; do out="$a"; done
+case "$*" in *ips-v4*) printf '173.245.48.0/20\\n131.0.72.0/22' > "$out" ;; *) printf '2400:cb00::/32\\n2c0f:f248::/32' > "$out" ;; esac`);
+  stub('install', `case "$1" in -m) cat "$3" >> "$STUB_LOG" ;; esac`);
+  stub('systemctl', 'exit 1');
+  const res = spawnSync('bash', [join(box.scripts, 'cloudflare-ufw.sh')], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUB_LOG: log },
+  });
+  const calls = readFileSync(log, 'utf8');
+  rmSync(box.tmp, { recursive: true, force: true });
+  assert.equal(res.status, 0, res.stderr);
+  for (const range of ['173.245.48.0/20', '131.0.72.0/22', '2400:cb00::/32', '2c0f:f248::/32']) {
+    for (const port of [80, 443]) assert.ok(calls.includes(`ufw allow from ${range} to any port ${port} `), `${range} port ${port}\n${calls}`);
+  }
+  assert.match(calls, /trusted_proxies static 173\.245\.48\.0\/20 131\.0\.72\.0\/22 2400:cb00::\/32 2c0f:f248::\/32\n/);
+}
 
 console.log('deploy-guards ok');

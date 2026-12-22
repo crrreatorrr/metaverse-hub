@@ -224,7 +224,7 @@ function keyNeverInArgv(calls) {
     r.steps,
     /^docker IMAGE_TAG=\S* image inspect metaverse-nakama:aaaaaaaaaaaa$/,
     /^backup$/,
-    /^drain-check$/,
+    /^drain-check --allow-unreachable$/,
     /^docker IMAGE_TAG=\S* tag metaverse-nakama:aaaaaaaaaaaa metaverse-nakama:prod$/,
     /^docker IMAGE_TAG=prod compose .* up -d --no-build/,
     /^healthcheck$/,
@@ -340,4 +340,22 @@ function keyNeverInArgv(calls) {
   assert.ok(idx(r.steps, / up -d --no-build/) > idx(r.steps, /^drain-check --allow-open$/));
 }
 
-console.log('deploy-server ok (15 cases against stubbed docker/curl)');
+// 16. Only a rollback (IMAGE_TAG and --no-drain) may go on without a server that answers (HUB-03).
+for (const [args, env] of [[[], {}], [['--no-drain'], {}], [[], { IMAGE_TAG: 'aaaaaaaaaaaa' }]]) {
+  const r = run(args, env, ['0']);
+  assert.equal(r.code, 0, r.out);
+  assert.ok(idx(r.steps, /^drain-check$/) >= 0, `${args} ${JSON.stringify(env)} keeps the full check`);
+}
+
+// 17. An unknown game id is refused up front, before the backup or the restart (HUB-56).
+{
+  const box = mkdtempSync(join(tmpdir(), 'deploy-server-game-'));
+  writeFileSync(join(box, 'index.html'), '<!doctype html>');
+  const r = run(['--game', `sproto-dual=${box}`]);
+  rmSync(box, { recursive: true, force: true });
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /unknown game id: sproto-dual/);
+  assert.deepEqual(r.steps, []);
+}
+
+console.log('deploy-server ok (17 cases against stubbed docker/curl)');
