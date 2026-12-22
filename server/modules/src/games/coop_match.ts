@@ -43,6 +43,8 @@ namespace CoopMatch {
     seed: number;
     clockMs: number;
     createdTick: number;
+    /** When the lobby last lost a player. An empty private lobby closes LOBBY_S after this. */
+    lobbyLeftTick: number;
     playTick: number;
     doneTick: number;
     lastCheckpointTick: number;
@@ -190,6 +192,7 @@ namespace CoopMatch {
       seed: 1,
       clockMs: Date.now(),
       createdTick: 0,
+      lobbyLeftTick: 0,
       playTick: 0,
       doneTick: 0,
       lastCheckpointTick: 0,
@@ -1142,7 +1145,12 @@ namespace CoopMatch {
 
   function tryStart(d: nkruntime.MatchDispatcher, logger: nkruntime.Logger, state: State, tick: number): void {
     if (state.phase !== "lobby" || !state.session) return;
-    if (tick - state.createdTick >= CoopProto.LOBBY_S * CoopProto.TICK_RATE) {
+    // A private room waits for friends as long as its code is announced to work (ttlS). A queue
+    // lobby, and a private one with nobody in it, closes after LOBBY_S.
+    var occupied = Object.keys(state.present).some(id => !!state.present[id]);
+    var limitS = state.privateRoom && occupied ? CoopProto.CODE_TTL_S : CoopProto.LOBBY_S;
+    var since = state.privateRoom && !occupied ? state.lobbyLeftTick : state.createdTick;
+    if (tick - since >= limitS * CoopProto.TICK_RATE || tick - state.createdTick >= CoopProto.CODE_TTL_S * CoopProto.TICK_RATE) {
       state.endReason = "room_expired";
       state.phase = "ending";
       return;
@@ -1756,7 +1764,7 @@ namespace CoopMatch {
       return ret(state);
     },
 
-    matchLeave: function (_ctx, _logger, _nk, d, tick, state, presences) {
+    matchLeave: function (ctx, _logger, nk, d, tick, state, presences) {
       thaw(state);
       maps(state);
       for (var i = 0; i < presences.length; i++) {
@@ -1771,6 +1779,11 @@ namespace CoopMatch {
         var current = state.present[presence.userId];
         if (!current || current.sessionId !== presence.sessionId) continue;
         state.present[presence.userId] = null;
+        if (state.phase === "lobby") {
+          // Nothing is at stake before START, so a player who leaves may make or join another room.
+          CoopMm.clearLive(nk, presence.userId, ctx.matchId || "");
+          state.lobbyLeftTick = tick;
+        }
         if (!account || !account.devices.length) continue;
         if (state.phase === "lobby") {
           releaseAccount(state, account);
