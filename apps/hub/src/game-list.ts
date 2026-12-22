@@ -27,7 +27,7 @@ export const GAME_LIST: readonly GameInfo[] = [
   { id: 'sproto-open-world', label: 'Sproto Open World', blurb: 'Action RPG & shooter · 6 regions, 9 guns, 10 dungeons and 1v1 PvP', where: 'Plaza ring in front of the Bar', color: '#a6ff4d', goal: 'Explore all 6 regions, master all 4 classes, clear L01–L10 and duel in 1v1 PvP' },
   { id: 'sproto-racer', label: 'Sproto Racer', blurb: 'Kart racer · nine circuits, Quick Race and Time Trial', where: 'Plaza ring by Sproutvale', color: '#19d3c5', goal: 'Set a Time Trial on all nine circuits' },
   { id: 'sproto-arcade', label: 'Sproto Arcade', blurb: 'The Long Way Home · twelve giant bosses', where: 'Bar cabinet', color: '#ffcc59', goal: 'Beat Fat Head Dave for the Breakwater Coin' },
-  { id: 'sproto-fighter', label: 'Sproto Fighter', blurb: 'Story mode and online 1v1 duels', where: 'Bar cabinet', color: '#ff3d6e', goal: 'Beat Halloween 2008 in Story mode for the Tidebreaker Belt' },
+  { id: 'sproto-fighter', label: 'Sproto Fighter', blurb: 'Story mode and online 1v1 duels', where: 'Bar cabinet', color: '#ff3d6e', goal: 'Win the first Story fight (Yannix) for the Tidebreaker Belt' },
   { id: 'sproto-coop-battle', label: 'Sproto Coop Battle', blurb: 'Up to four players across thirteen stages', where: 'Bar cabinet', color: '#5ee0ff', goal: 'Clear stage 1 for the Marina Anchor' },
 ];
 

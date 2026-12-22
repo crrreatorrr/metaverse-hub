@@ -73,8 +73,8 @@ function plaque(): Mesh {
     x.font = `30px ${SIGN_FONT}, Arial Black`;
     x.fillText('TIDEBREAKER BELT', 128, 44);
     x.fillStyle = '#c9b48a';
-    x.font = `18px ${SIGN_FONT}, Arial Black`;
-    x.fillText('SPROTO FIGHTER · STORY WORLD 1', 128, 76);
+    x.font = `14px ${SIGN_FONT}, Arial Black`;
+    x.fillText('SPROTO FIGHTER · FIRST STORY FIGHT', 128, 74, 240);
   });
   const mesh = new Mesh(new PlaneGeometry(0.46, 0.17), new MeshBasicMaterial({ map: texture }));
   mesh.name = 'belt_plaque';

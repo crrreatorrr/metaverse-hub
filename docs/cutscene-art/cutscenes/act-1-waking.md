@@ -196,7 +196,7 @@ Proposal, under the art, not replacing the picker: "It looks like furniture."
 **Act:** 1, waking
 **Priority:** must
 **Story beat:** The Tidebreaker Belt comes home. The first win is not just a trophy. The bar holds the evidence and does not make a speech.
-**Plan source:** Quest map `hub_tidebreaker_plinth`. Relic `tidebreaker_belt`. Story draft: mud still on it. Live `RELIC_INFO`: Story World 1, Tidebreaker Marina.
+**Plan source:** Quest map `hub_tidebreaker_plinth`. Relic `tidebreaker_belt`. Story draft: mud still on it. Live `RELIC_INFO`: Story encounter 1, Yannix.
 
 ### Where it is implemented
 

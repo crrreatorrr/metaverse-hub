@@ -75,7 +75,7 @@ console.log('held badges ok');
     assert.doesNotMatch(info.unlock ?? '', /summon/i, `${id} promises no People's Bitcoin summon`);
     if (info.fighter) assert.equal((info.unlock ?? '').includes('(Sproto Fighter)'), false, `${id}: the menu adds the fighter itself`);
   }
-  assert.match(RELIC_INFO.tidebreaker_belt.how, /Halloween 2008/, 'the Belt comes from encounter 223');
+  assert.match(RELIC_INFO.tidebreaker_belt.how, /first Story fight/, 'the Belt comes from encounter 1');
   assert.equal(RELIC_INFO.tinubu_crown.fighter, 'Yelnacio Globulous');
 }
 // HUB-35: the welcome steps and the explainer count the games that give a Relic.

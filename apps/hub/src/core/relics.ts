@@ -28,7 +28,7 @@ export const RELIC_INFO: Record<RelicId, { game: string; how: string; fighter: s
   tinubu_crown: { game: 'Sproto Duel', how: 'Defeat Tinubu.', fighter: 'Yelnacio Globulous', unlock: "Tinubu's Crown aura · Fighter Staff (Sproto Duel)" },
   tidebreaker_belt: {
     game: 'Sproto Fighter (Bar arcade)',
-    how: 'Beat Halloween 2008 in Story mode (chapter 7, encounter 223).',
+    how: 'Win the first Story fight (chapter 1, Yannix).',
     fighter: '',
     unlock: "Tidebreaker Belt aura · Fighter's Might (Sproto Duel) · Champion's Crown (NOBU) · Champion Sproto (People's Bitcoin) · Tidebreaker skin (HPOS10I)",
   },
