@@ -2,6 +2,8 @@ namespace HubSchema {
   interface SchemaMigration {
     id: string;
     statements: string[];
+    /** Set through register(): an older release cannot run once this is applied. */
+    breaksOlder?: boolean;
   }
 
   // Dev databases have no ledger rows yet. This CREATE is idempotent, so the
@@ -3822,11 +3824,17 @@ namespace HubSchema {
     return parseInt(match[1], 10);
   }
 
-  function lockedRunQuery(plans: { id: string; checksum: string; statements: string[] }[]): string {
+  // A database may hold migrations this code does not know. Numbered above everything in the code,
+  // they came from a newer release and this is a rollback: migrations are additive, so the older
+  // release runs on. A newer one registered with `breaksOlder` says it does not, and an unknown id
+  // at or below the code's own range is another history: both refuse to boot.
+  function lockedRunQuery(plans: { id: string; checksum: string; statements: string[]; breaksOlder: boolean }[]): string {
     var ids: string[] = [];
+    var newest = 0;
     var codeValues: string[] = [];
     for (var i = 0; i < plans.length; i++) {
       ids.push(sqlLiteral(plans[i].id));
+      newest = Math.max(newest, migrationNumber(plans[i].id));
       codeValues.push("(" + migrationNumber(plans[i].id) + "::int, " + sqlLiteral(plans[i].id) + "::text)");
     }
     var sql = "DO $hub_lock$\nDECLARE\n  recorded text;\n  missing text;\n  out_of_order text;\n  highest text;\nBEGIN\n";
@@ -3835,8 +3843,12 @@ namespace HubSchema {
     sql += "BEGIN\n";
     sql += "CREATE SCHEMA IF NOT EXISTS game;\n";
     sql += statementExecute("0001_schema_migrations", SCHEMA_MIGRATIONS_TABLE);
-    sql += "SELECT id INTO missing FROM game.schema_migrations WHERE id <> ALL (ARRAY[" + ids.join(", ") + "]) LIMIT 1;\n";
+    sql += "ALTER TABLE game.schema_migrations ADD COLUMN IF NOT EXISTS breaks_older boolean NOT NULL DEFAULT false;\n";
+    sql += "SELECT id INTO missing FROM game.schema_migrations WHERE id <> ALL (ARRAY[" + ids.join(", ") + "])\n";
+    sql += "   AND CASE WHEN id ~ '^[0-9]+_' THEN split_part(id, '_', 1)::numeric <= " + newest + " ELSE true END LIMIT 1;\n";
     sql += "IF FOUND THEN\n  RAISE EXCEPTION 'schema migration recorded but missing from code: %', missing;\nEND IF;\n";
+    sql += "SELECT id INTO missing FROM game.schema_migrations WHERE id <> ALL (ARRAY[" + ids.join(", ") + "]) AND breaks_older LIMIT 1;\n";
+    sql += "IF FOUND THEN\n  RAISE EXCEPTION 'schema migration % is from a newer release that this one cannot run on', missing;\nEND IF;\n";
     sql += "SELECT string_agg(c.id, ', ' ORDER BY c.n), (\n";
     sql += "         SELECT id FROM game.schema_migrations\n";
     sql += "         WHERE split_part(id, '_', 1) ~ '^[0-9]+$'\n";
@@ -3866,8 +3878,8 @@ namespace HubSchema {
       for (var s = 0; s < plan.statements.length; s++) {
         sql += statementExecute(plan.id, plan.statements[s]);
       }
-      sql += "  INSERT INTO game.schema_migrations (id, checksum, applied_at) VALUES ("
-        + sqlLiteral(plan.id) + ", " + sqlLiteral(plan.checksum) + ", now());\n";
+      sql += "  INSERT INTO game.schema_migrations (id, checksum, applied_at, breaks_older) VALUES ("
+        + sqlLiteral(plan.id) + ", " + sqlLiteral(plan.checksum) + ", now(), " + (plan.breaksOlder ? "true" : "false") + ");\n";
       sql += "  RAISE NOTICE 'schema migration applied %', " + sqlLiteral(plan.id) + ";\n";
       sql += "END IF;\n";
     }
@@ -3947,13 +3959,17 @@ namespace HubSchema {
   // The runner refuses an unapplied id below the highest recorded one, so PRs merge and deploy in id order.
   var REGISTERED: SchemaMigration[] = [];
 
-  /** Call at top level of a game file. apply() sorts every migration by numeric prefix and rejects duplicates. */
-  export function register(m: { id: string; statements: string[] }): void {
+  /**
+   * Call at top level of a game file. apply() sorts every migration by numeric prefix and rejects duplicates.
+   * `breaksOlder` marks a migration the previous release cannot run on, so a rollback past it is
+   * refused at boot. Leave it out for an additive migration, which is the rule.
+   */
+  export function register(m: { id: string; statements: string[]; breaksOlder?: boolean }): void {
     if (!m || typeof m.id !== "string" || !/^[0-9]+_[a-z0-9_]+$/.test(m.id)) {
       throw new Error("schema migration id must be <number>_<name>: " + String(m && m.id));
     }
     if (!m.statements || !m.statements.length) throw new Error("schema migration has no statements: " + m.id);
-    REGISTERED.push({ id: m.id, statements: m.statements.slice() });
+    REGISTERED.push({ id: m.id, statements: m.statements.slice(), breaksOlder: m.breaksOlder === true });
   }
 
   // These independently merged migrations both shipped as 0050. Preserve their
@@ -3966,7 +3982,7 @@ namespace HubSchema {
   }
 
   /** Sorted by number, then full id. Only the two released 0050 identities may share a number. */
-  export function all(): { id: string; statements: string[] }[] {
+  export function all(): SchemaMigration[] {
     var list = MIGRATIONS.concat(REGISTERED);
     var ids: { [id: string]: boolean } = {};
     var numbers: { [n: string]: string } = {};
@@ -3989,8 +4005,8 @@ namespace HubSchema {
   }
 
   export function apply(nk: nkruntime.Nakama, logger: nkruntime.Logger): void {
-    var plans: { id: string; checksum: string; statements: string[] }[] = [];
-    var sorted: { id: string; statements: string[] }[];
+    var plans: { id: string; checksum: string; statements: string[]; breaksOlder: boolean }[] = [];
+    var sorted: SchemaMigration[];
     try {
       sorted = all();
     } catch (e) {
@@ -4001,6 +4017,7 @@ namespace HubSchema {
         id: sorted[i].id,
         checksum: nk.sha256Hash(migrationSource(sorted[i].statements)),
         statements: sorted[i].statements,
+        breaksOlder: sorted[i].breaksOlder === true,
       });
     }
 
