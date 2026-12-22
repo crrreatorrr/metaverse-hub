@@ -377,6 +377,11 @@ function assertNoLedger(room: Room, label: string): void {
   assert.equal(run.m.dispatcher.sent<{ reason: string }>(OP.REJECT).at(-1)?.body.reason, 'schema');
   run.m.loop([{ sender: run.p, opCode: OP.INPUT, data: 'x'.repeat(900) }]);
   assert.equal(run.m.dispatcher.sent<{ reason: string }>(OP.REJECT).at(-1)?.body.reason, 'oversized');
+  // The limits are bytes: 300 three-byte characters are 900 bytes, over the 768 of one input (SCB-L6).
+  run.m.loop([{ sender: run.p, opCode: OP.INPUT, data: '\u20bf'.repeat(300) }]);
+  assert.equal(run.m.dispatcher.sent<{ reason: string }>(OP.REJECT).at(-1)?.body.reason, 'oversized');
+  run.m.loop([{ sender: run.p, opCode: OP.INPUT, data: '\u20bf'.repeat(250) }]);
+  assert.equal(run.m.dispatcher.sent<{ reason: string }>(OP.REJECT).at(-1)?.body.reason, 'schema', '750 bytes is within the limit');
   const before = stateOf(run.m).session?.state.t ?? 0;
   run.m.loop([]);
   assert.ok((stateOf(run.m).session?.state.t ?? 0) >= before);

@@ -565,7 +565,7 @@ namespace HubRpc {
     // granted, as documented. godMode is not part of the request hash.
     var godMode = body.godMode === true || (data as { [key: string]: unknown }).godMode === true;
     var noPay = godMode && Flags.on(nk, FLAG_GODMODE_TICKETS, session.userId, logger);
-    // Sproto Duel boss claims: too short a fight, or too new a session (DUEL-ON-004, flag trust_sproto_boss_claim).
+    // Sproto Duel boss claims: too short a fight (always), or too new a session (flag trust_sproto_boss_claim). DUEL-ON-004.
     var bossRefusal = SprotoBossClaim.check(nk, logger, session.userId, session.game, eventId, data as { [key: string]: unknown }, function () { return sessionAgeS(nk, session.sid); });
     if (bossRefusal && bossRefusal.retryAfterS !== undefined) {
       // too_soon with retryAt keeps the event queued in the SDK outbox until the session is old enough.

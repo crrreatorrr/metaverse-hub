@@ -186,7 +186,7 @@ async function httpKeyWrites(): Promise<void> {
     ['tickets.exchange', { tickets: 20, key: 'http-exchange' }],
     ['tickets.spend', { game: 'sproto', shop_id: 'shop', item_id: 'item', packs: 1, key: 'http-spend' }],
     ['tickets.sell', { game: 'sproto', shop_id: 'shop', item_id: 'item', packs: 1, key: 'http-sell' }],
-    ['session.event', { eventId: 'sproto.boss_defeated', data: { boss: 'tinubu', elapsed: 12 }, key: 'http-crown' }],
+    ['session.event', { eventId: 'sproto.boss_defeated', data: { boss: 'tinubu', elapsed: 60 }, key: 'http-crown' }],
     ['score.submit', { boardId: 'sproto_wins', value: 1, meta: {} }],
     ['relic.grant', { relicId: 'tinubu_crown', amount: 1, key: 'http-relic' }],
   ];
@@ -317,14 +317,14 @@ async function sweepLeavesEconomy(): Promise<void> {
   assert.ok(redeemed.token, redeemed.body);
   const earned = await call('session.event', {
     eventId: 'sproto.boss_defeated',
-    data: { boss: 'sahil' },
+    data: { boss: 'sahil', elapsed: 60 },
     key: 'sweep-earn',
   }, redeemed.token);
   assert.equal(earned.body.error, undefined, JSON.stringify(earned.body));
   assert.equal(earned.body.tickets, 20);
   const crowned = await call('session.event', {
     eventId: 'sproto.boss_defeated',
-    data: { boss: 'tinubu', elapsed: 12 },
+    data: { boss: 'tinubu', elapsed: 60 },
     key: 'sweep-crown',
   }, redeemed.token);
   assert.equal(crowned.body.granted, 'tinubu_crown', JSON.stringify(crowned.body));
@@ -369,7 +369,7 @@ async function sweepLeavesEconomy(): Promise<void> {
   );
   const replayEarn = await call('session.event', {
     eventId: 'sproto.boss_defeated',
-    data: { boss: 'sahil' },
+    data: { boss: 'sahil', elapsed: 60 },
     key: 'sweep-earn',
   }, redeemed.token);
   assert.equal(replayEarn.body.tickets, 20, JSON.stringify(replayEarn.body));

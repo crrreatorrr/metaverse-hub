@@ -1,13 +1,13 @@
 {
   "kind": "sproto-racer-sim-pin",
   "repo": "crrreatorrr/Sproto-Racer",
-  "commit": "0780c69b83b907cf4eb9a836eb3d8ab83e8b9388",
+  "commit": "9650cb412fbe7cd0d014f53e2168ca4cf298fa30",
   "bundlePath": "build/racer-sim.js",
-  "bundleBytes": 447891,
+  "bundleBytes": 448199,
   "game": "sproto-racer",
-  "netVersion": "4",
-  "simVersion": "a944a40f8a13d073",
-  "bundleSha256": "2b2d0177e71880bf46539d81187673d0b784a2337e2c9223c6b97cbeea6bcfe8",
+  "netVersion": "5",
+  "simVersion": "a27274df62801974",
+  "bundleSha256": "71041957a2100035ca84e79633500130d59c966eb97c99432398b49671e0faca",
   "contentSha256": "475109cd6fdcbed6e45b99777a761c26c0d31eaa72be3a0fafa6ab0331715cf6",
-  "smokeHash240": "8b37aaea1ac3c777"
+  "smokeHash240": "17268f52b5f51ccf"
 }

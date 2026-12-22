@@ -46,7 +46,7 @@ function sqlFor(mod: ReturnType<typeof load>, fn: string) {
 {
   const mod = load();
   const log = 'x'.repeat(30000);
-  const big = mod.call<{ error?: string }>('session.event', game('sproto'), { eventId: 'sproto.boss_defeated', key: 'e1', data: { boss: 'sahil', log } });
+  const big = mod.call<{ error?: string }>('session.event', game('sproto'), { eventId: 'sproto.boss_defeated', key: 'e1', data: { boss: 'sahil', elapsed: 60, log } });
   assert.equal(big.error, undefined, 'a 30 KB replay log reaches apply_event');
   assert.equal(sqlFor(mod, 'apply_event').length, 1);
   assert.equal(mod.call<{ error?: string }>('session.event', game('sproto'), { eventId: 'sproto.boss_defeated', key: 'e2', data: { log: 'x'.repeat(70000) } }).error, 'bad_json');

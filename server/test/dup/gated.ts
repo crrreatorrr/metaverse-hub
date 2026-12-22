@@ -182,7 +182,7 @@ interface OutboxGame {
 const SPROTO_OUTBOX: OutboxGame = {
   game: 'sproto',
   eventId: 'sproto.boss_defeated',
-  data: { boss: 'tinubu', elapsed: 12 },
+  data: { boss: 'tinubu', elapsed: 60 },
   relicId: 'tinubu_crown',
   earnAmount: 20,
   exchangeTickets: 20,
@@ -320,7 +320,7 @@ async function freshSdk(kit: LiveKit, session: KeyValue): Promise<HubSdk> {
 
 async function loseAll(kit: LiveKit, keys: { earn: string; exchange: string; crown: string }): Promise<void> {
   if (kit.spec.game === 'sproto') {
-    await lose(kit, 'session.event', keys.earn, () => kit.sdk.reportEvent('sproto.boss_defeated', { boss: 'sahil' }, keys.earn));
+    await lose(kit, 'session.event', keys.earn, () => kit.sdk.reportEvent('sproto.boss_defeated', { boss: 'sahil', elapsed: 60 }, keys.earn));
   } else {
     await lose(kit, 'tickets.earn', keys.earn, () => kit.sdk.earnTickets(kit.spec.earnAmount, 'level_end', keys.earn));
   }
@@ -362,7 +362,7 @@ async function killBetween(kit: LiveKit, keys: { earn: string; exchange: string;
       kit,
       'grant.after_commit',
       () => earnLedgerCount(kit.playerId),
-      () => kit.sdk.reportEvent('sproto.boss_defeated', { boss: 'sahil' }, keys.earn),
+      () => kit.sdk.reportEvent('sproto.boss_defeated', { boss: 'sahil', elapsed: 60 }, keys.earn),
     );
   } else {
     await killOne(
@@ -424,7 +424,7 @@ async function runOutbox(runner: GateRunner): Promise<void> {
 }
 
 const SEQ_EVENTS = [
-  { game: 'sproto' as const, eventId: 'sproto.boss_defeated', data: { boss: 'tinubu', elapsed: 12 }, relicId: 'tinubu_crown' },
+  { game: 'sproto' as const, eventId: 'sproto.boss_defeated', data: { boss: 'tinubu', elapsed: 60 }, relicId: 'tinubu_crown' },
   {
     game: 'hpos10i' as const,
     eventId: 'hpos10i.level_complete',

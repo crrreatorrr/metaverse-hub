@@ -134,8 +134,8 @@ interface LivePair {
 const LIVE: LivePair[] = [
   { game: 'sproto-fighter', eventId: 'fighter.story_level_complete', data: { world: 1, stage: 'trenches', fighter: 'highsproto' }, kind: 'relic', id: 'tidebreaker_belt' },
   { game: 'nobu', eventId: 'nobu.boss_defeated', data: { boss: 'cone' }, kind: 'relic', id: 'cones_tip' },
-  { game: 'sproto', eventId: 'sproto.boss_defeated', data: { boss: 'tinubu', elapsed: 12 }, kind: 'relic', id: 'tinubu_crown' },
-  { game: 'sproto', eventId: 'sproto.boss_defeated', data: { boss: 'obama' }, kind: 'item', id: 'pet_presidential_sproto' },
+  { game: 'sproto', eventId: 'sproto.boss_defeated', data: { boss: 'tinubu', elapsed: 60 }, kind: 'relic', id: 'tinubu_crown' },
+  { game: 'sproto', eventId: 'sproto.boss_defeated', data: { boss: 'obama', elapsed: 60 }, kind: 'item', id: 'pet_presidential_sproto' },
   { game: 'nobu', eventId: 'nobu.boss_defeated', data: { boss: 'bird' }, kind: 'item', id: 'pet_mecha_sproto' },
   { game: 'nobu', eventId: 'nobu.boss_defeated', data: { boss: 'cat' }, kind: 'item', id: 'pet_conehead_sproto' },
   { game: 'sproto-arcade', eventId: 'arcade.boss_defeated', data: { boss: 'bront' }, kind: 'relic', id: 'breakwater_coin' },
@@ -577,7 +577,7 @@ async function holdMechanism(test: TestFn): Promise<void> {
     const verse = verseBalance(user);
     const result = await call('session.event', {
       eventId: 'sproto.not_a_real_event',
-      data: { boss: 'tinubu', relicId: 'genesis_shard', itemId: 'pet_honk_sproto' },
+      data: { boss: 'tinubu', elapsed: 60, relicId: 'genesis_shard', itemId: 'pet_honk_sproto' },
       key: 'forged-outside',
     }, session.gameToken);
     assert.equal(result.body.granted, undefined, JSON.stringify(result.body));

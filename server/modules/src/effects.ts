@@ -39,6 +39,8 @@ namespace HubEffects {
     dragon_scale: "sproto-shooter",
   };
 
+  // Only items a game has built. People's Bitcoin built the Belt's summon and none for the Core,
+  // the Cone's Tip or the Crown (HUB-07); a stored loadout that names one resolves to nothing.
   // §2 effect ids and param names. Relic effects never change Tickets, flags, or boards.
   // There is no ticket_multiplier. Ranked keeps the staff id and bolt color; only the params are gameplay.
   var MATRIX: MatrixRow[] = [
@@ -54,17 +56,6 @@ namespace HubEffects {
           kind: "gameplay",
           value: { charges_per_jump: 1, distance_m: 3, dash_time_s: 0.18, vel_y: 0 },
         },
-      ],
-    },
-    {
-      // Planned: People's Bitcoin has not built this summon.
-      id: "pb_summon_speed_sproto",
-      game: "peoples-bitcoin",
-      slot: "summon",
-      relic: "hpos10i_core",
-      parts: [
-        { key: "summon", value: "pb_summon_speed_sproto", kind: "cosmetic" },
-        { key: "summon_run_regen", kind: "gameplay", value: { run_regen_mult: 1.25 } },
       ],
     },
     {
@@ -136,21 +127,6 @@ namespace HubEffects {
       ],
     },
     {
-      // Planned: People's Bitcoin has not built this summon.
-      id: "pb_summon_nobu",
-      game: "peoples-bitcoin",
-      slot: "summon",
-      relic: "cones_tip",
-      parts: [
-        { key: "summon", value: "pb_summon_nobu", kind: "cosmetic" },
-        {
-          key: "summon_fetch",
-          kind: "gameplay",
-          value: { fetch_radius_tiles: 8, fetch_every_ticks: 3 },
-        },
-      ],
-    },
-    {
       id: "duel_staff_nobu",
       game: "sproto",
       slot: "staff",
@@ -159,21 +135,6 @@ namespace HubEffects {
         { key: "staff", value: "duel_staff_nobu", kind: "cosmetic" },
         { key: "bolt_color", value: 0xfff1a8, kind: "cosmetic" },
         { key: "bolt_knockback", value: 6, kind: "gameplay" },
-      ],
-    },
-    {
-      // Planned: People's Bitcoin has not built this summon.
-      id: "pb_summon_duelist_sproto",
-      game: "peoples-bitcoin",
-      slot: "summon",
-      relic: "tinubu_crown",
-      parts: [
-        { key: "summon", value: "pb_summon_duelist_sproto", kind: "cosmetic" },
-        {
-          key: "summon_stun",
-          kind: "gameplay",
-          value: { stun_ticks: 2, stun_cooldown_ticks: 10 },
-        },
       ],
     },
     {
@@ -263,9 +224,17 @@ namespace HubEffects {
 
   function assertMatrix(): void {
     var seen: { [id: string]: boolean } = {};
-    var relics = ["hpos10i_core", "genesis_shard", "cones_tip", "tinubu_crown"];
+    var expected: { [relic: string]: number } = {
+      hpos10i_core: 2,
+      genesis_shard: 3,
+      cones_tip: 2,
+      tinubu_crown: 2,
+      // The Belt's game is not one of the four, so it has an item in all four.
+      tidebreaker_belt: 4,
+    };
+    var relics = Object.keys(expected);
     var count: { [relic: string]: number } = {};
-    if (MATRIX.length !== 16) throw new Error("matrix_count");
+    if (MATRIX.length !== 13) throw new Error("matrix_count");
     for (var i = 0; i < MATRIX.length; i++) {
       var row = MATRIX[i];
       if (seen[row.id]) throw new Error("duplicate_item");
@@ -277,10 +246,8 @@ namespace HubEffects {
       }
     }
     for (var r = 0; r < relics.length; r++) {
-      if (count[relics[r]] !== 3) throw new Error("matrix_count");
+      if (count[relics[r]] !== expected[relics[r]]) throw new Error("matrix_count");
     }
-    // The Belt's game is not one of the four, so it has an item in all four.
-    if (count.tidebreaker_belt !== 4) throw new Error("matrix_count");
   }
   assertMatrix();
 
