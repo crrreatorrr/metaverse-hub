@@ -256,10 +256,11 @@ namespace SprotoDuel {
         : sql(nk, "SELECT game.sproto_wager_settle($1, $2::uuid, $3)::text AS r", [ctx.matchId, state.players[winnerSeat], reason]);
       if (!r || r["error"]) logger.error("sproto wager close failed " + JSON.stringify(r));
       var shown = wagerOutcome(state.players, winnerSeat, r);
+      var expected = outcome.status;
       outcome.status = shown.status;
       outcome.deltas = shown.deltas;
       if (shown.wagerError) outcome.wagerError = true;
-      if (shown.status !== outcome.status || shown.wagerError) logOutcome(logger, ctx, state, "wager " + shown.status, "error=" + String(shown.wagerError));
+      if (shown.status !== expected || shown.wagerError) logOutcome(logger, ctx, state, "wager " + shown.status, "error=" + String(shown.wagerError));
     }
     finish(dispatcher, tick, state, outcome);
   }
