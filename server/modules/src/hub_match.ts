@@ -269,6 +269,8 @@ namespace HubMatch {
       out[list[i].userId] = sanitizeName(list[i].username || "");
       ids.push(list[i].userId);
     }
+    // Everyone here only came back: Nakama turns an empty id list into an SQL error.
+    if (!ids.length) return out;
     try {
       var users = nk.usersGetId(ids);
       for (var j = 0; j < (users || []).length; j++) if (users[j].username) out[users[j].userId] = sanitizeName(users[j].username);

@@ -325,10 +325,18 @@ console.log('hub match tests ok');
   assert.deepEqual(plain(st.slots[0]!.relics), []);
   m.leave([P(9201)]);
   owned = ['tinubu_crown'];
+  // Nobody is new when a player only comes back: Nakama answers an empty id list with an SQL error.
+  const lookups: number[] = [];
+  const usersGetId = trip.nk.usersGetId as (ids: string[]) => unknown;
+  trip.nk.usersGetId = (ids: string[]) => (lookups.push(ids.length), usersGetId(ids));
   m.ticks(5);
   m.dispatcher.clear();
   m.join([{ ...P(9201), sessionId: 'sess-9201b' }], HUB);
   assert.deepEqual(plain(st.slots[0]!.relics), ['tinubu_crown'], 'a rejoin within grace re-reads Relics');
+  assert.deepEqual(lookups, [], 'a rejoin looks up no names');
+  m.join([P(9202)], HUB);
+  assert.deepEqual(lookups, [1], 'a new player is still looked up');
+  m.leave([P(9202)]);
   const snap = m.dispatcher.sent<{ you: number; roster: { u: string; r: string[] }[] }>(2);
   assert.deepEqual(plain(snap[0]!.body.roster[0]!.r), ['tinubu_crown'], 'and the snapshot carries them');
   // A failed read keeps the list the slot already has.
