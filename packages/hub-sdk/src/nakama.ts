@@ -22,6 +22,11 @@ export interface NakamaRpcOptions {
    * Defaults to the client's `requestTimeoutMs`. 0 means no timeout (feedback uploads).
    */
   timeoutMs?: number;
+  /**
+   * Treat a 200 with an empty body as a failed request (0.16.1): `rpc_failed`, status 502, retryable.
+   * The outbox sets it, so a reward is not dropped as delivered on an answer the hub never gives.
+   */
+  needsAnswer?: boolean;
 }
 
 /** Default per-request timeout for Nakama HTTP calls (0.12.0). */
@@ -263,6 +268,8 @@ export function createNakamaClient(options: NakamaClientOptions): NakamaClient {
         }
         throw new HubSdkError('rpc_failed', text || `HTTP ${response.status}`, response.status, undefined, undefined, undefined, details);
       }
+      // A proxy or a dying server can answer 200 with nothing: that is no proof the write was applied.
+      if (!text && opts.needsAnswer) throw new HubSdkError('rpc_failed', 'The hub sent an empty answer', 502);
       const parsed = (text ? JSON.parse(text) : {}) as T & {
         error?: string;
         message?: string;

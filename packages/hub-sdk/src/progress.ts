@@ -160,6 +160,8 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
   /** Body of the keepalive save still in flight, so exit() and `pagehide` do not send it twice. */
   let keepaliveBody: string | null = null;
   let offBeforeExit: (() => void) | null = null;
+  /** Unsynced marks storage refused (full, blocked) or cannot hold (0.16.1): kept for the page. */
+  const heldDirty = new Set<string>();
   const listeners = new Set<() => void>();
 
   const slotKey = (o: ProgressOwner): string | null =>
@@ -210,20 +212,24 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
 
   function setDirty(o: ProgressOwner, dirty: boolean): void {
     const k = dirtyKey(o);
-    if (!k || !storage) return;
+    if (!k) return;
+    heldDirty.delete(k);
     try {
+      if (!storage) throw new Error('no storage');
       if (dirty) storage.setItem(k, '1');
       else storage.removeItem(k);
     } catch {
-      /* The next attach syncs anyway. */
+      // Without the mark, the last save on exit was skipped. After a reload the next attach syncs anyway.
+      if (dirty) heldDirty.add(k);
     }
   }
 
   function isDirty(o: ProgressOwner): boolean {
     const k = dirtyKey(o);
-    if (!k || !storage) return false;
+    if (!k) return false;
+    if (heldDirty.has(k)) return true;
     try {
-      return storage.getItem(k) === '1';
+      return storage?.getItem(k) === '1';
     } catch {
       return false;
     }

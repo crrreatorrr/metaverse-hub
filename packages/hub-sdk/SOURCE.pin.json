@@ -1,6 +1,6 @@
 {
   "package": "@metaverse/hub-sdk",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "entry": "src/index.ts",
   "format": "iife",
   "global": "HubSDK",
@@ -16,13 +16,13 @@
     "src/env.ts": "cd559713b22b8a5659d5f96b0dfbf7ad1d6c1b5cd30d57d0d3dc6b78e256ea4f",
     "src/errors.ts": "8561014ae22d55d7a076d543805ce8cfee921aca8ab4fe0dcb36a8bc4885fd57",
     "src/events.ts": "a5553a48955390e8bece80e71d8f5d9429c71dbedb5784b9cf21130ff5669a1c",
-    "src/feedback.ts": "e91da1e18ea4f006ad850dfa2a2efefb9b5fa31a19c7be70835fc4af5606903f",
+    "src/feedback.ts": "58382fd951381849d244d98a0c4f85dd9e9dbeedaa4fee73c7383bb130403c50",
     "src/index.ts": "724cb5fa2edc0ad45a91ac44421e8442c6c7d50a76c6886d120af24fc00a9030",
-    "src/live.ts": "1891d2de7f7b3efcea62bcd6930f50b08ec04514d7b3d845cee488afb870f0ed",
-    "src/nakama.ts": "a2c30bb437e5989c2938cffd7db71a4466ac98353b85056f75a73a15973351d4",
+    "src/live.ts": "34df8e07e4ece2d7b565eaaffe0c8ffd04bef541b22037ee18e745f2e60a3813",
+    "src/nakama.ts": "7acbdf376c1af2dbb211529f1bc5957f61fd3286e29a0fdb82ef5030f46a4e12",
     "src/pageShot.ts": "8e562aa07991d5b716d9f83aa2f659dbd43782b5b6e063d411895f52dfc84af9",
     "src/pbShop.ts": "3bbeff5bcf3b6e2c724409eadce9907432e1e52b02988938ff5e6f2ebdfe0faf",
-    "src/progress.ts": "8bb12478c20842ecfbd80f347aadd3bb72c64b85f89bd64431508d64fb89f2cb",
+    "src/progress.ts": "d2806b4bdeb2044639ec8a163e791470d6f990a77b0c1387f4e46398f4473b98",
     "src/realtime/chatRules.ts": "26913facb5c4c28c0a3529a4ecb6a3a50fadfe067736c74fb571184a9aa81b0e",
     "src/realtime/client.ts": "879dca412b6ae848a1d7d07094408e954310cfce04d692afba14f5a83a993b5a",
     "src/realtime/friends.ts": "d2b309fca509ab6e46def7d4be20e470d7d932f6eacef63287ce7697225f86ef",
@@ -36,5 +36,5 @@
     "src/ticket.ts": "128e8025aced3a644f717350c0bac413a28c979c4e38754db3d0093a59ce0a6f",
     "src/types.ts": "d4fe03ccc789d5066f87ccef23aa2350a2a124f18e7b147ce620dd396dc72095"
   },
-  "iifeSha256": "18d97601c62b51f7000c0eb6d470b201f3b3a1249aaad225fb0b035ca1ee42f8"
+  "iifeSha256": "20816f2b4334afbe63f46001575270cd7f8ce20c89f5bd84369d98b6343fe9d2"
 }

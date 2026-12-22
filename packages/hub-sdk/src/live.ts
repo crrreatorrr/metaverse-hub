@@ -122,7 +122,43 @@ function cloneBody(body: Record<string, unknown>): Record<string, unknown> {
   return JSON.parse(JSON.stringify(body)) as Record<string, unknown>;
 }
 
+/** How long an IndexedDB operation may stay silent before the page stops waiting for it (0.16.1). */
+const STORAGE_SILENT_MS = 2000;
+/** Operations past that limit and still unanswered. While there is one, rows are kept in memory. */
+let silentOps = 0;
+
+/**
+ * `work`, or a rejection once it has been silent for STORAGE_SILENT_MS: some browsers neither open
+ * nor refuse the database, and a reward must not wait for them. IndexedDB is used again as soon as
+ * the late answer arrives.
+ */
+function answered<T>(work: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      silentOps += 1;
+      reject(new Error('indexedDB did not answer'));
+    }, STORAGE_SILENT_MS);
+    const settle = (): void => {
+      clearTimeout(timer);
+      if (late) silentOps = Math.max(0, silentOps - 1);
+    };
+    work.then(
+      (value) => {
+        settle();
+        resolve(value);
+      },
+      (error: unknown) => {
+        settle();
+        reject(error);
+      },
+    );
+  });
+}
+
 function useIndexedDb(): boolean {
+  if (silentOps > 0) return false;
   try {
     return typeof indexedDB !== 'undefined';
   } catch {
@@ -178,6 +214,7 @@ function openOutbox(name: string): Promise<IDBDatabase> {
 
 /** Test hook: close and forget the shared handles (fake-indexeddb resets between cases). */
 export function resetOutboxHandle(): void {
+  silentOps = 0;
   const dbs = [...outboxDbs.values()];
   outboxDbs.clear();
   for (const db of dbs) void db.then((d) => d.close()).catch(() => undefined);
@@ -198,7 +235,11 @@ function transactionDone(tx: IDBTransaction): Promise<void> {
   });
 }
 
-async function withStore<T>(name: string, mode: IDBTransactionMode, run: (store: IDBObjectStore) => Promise<T> | T): Promise<T> {
+function withStore<T>(name: string, mode: IDBTransactionMode, run: (store: IDBObjectStore) => Promise<T> | T): Promise<T> {
+  return answered(storeOperation(name, mode, run));
+}
+
+async function storeOperation<T>(name: string, mode: IDBTransactionMode, run: (store: IDBObjectStore) => Promise<T> | T): Promise<T> {
   let db = await openOutbox(name);
   let tx: IDBTransaction;
   try {
@@ -534,7 +575,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
   async function transmit(row: OutboxRecord): Promise<unknown> {
     let response: unknown;
     try {
-      response = await client.rpc(row.rpc, { ...row.body, key: row.key }, { token: row.token });
+      response = await client.rpc(row.rpc, { ...row.body, key: row.key }, { token: row.token, needsAnswer: true });
     } catch (error) {
       if (finalRefusal(error)) await forget(row);
       throw error;
