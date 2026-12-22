@@ -67,3 +67,22 @@ assert.ok(menu.includes('ownsFourLights(relics)'), 'menu fallback uses the four-
   assert.equal(HELD_BADGE, 'Not awarded yet');
 }
 console.log('held badges ok');
+
+// HUB-07 and HUB-08: the Relics page promises only what the games have built, and names the real task.
+{
+  const { RELIC_INFO } = await import('../src/core/relics');
+  for (const [id, info] of Object.entries(RELIC_INFO)) {
+    assert.doesNotMatch(info.unlock ?? '', /summon/i, `${id} promises no People's Bitcoin summon`);
+    if (info.fighter) assert.equal((info.unlock ?? '').includes('(Sproto Fighter)'), false, `${id}: the menu adds the fighter itself`);
+  }
+  assert.match(RELIC_INFO.tidebreaker_belt.how, /Halloween 2008/, 'the Belt comes from encounter 223');
+  assert.equal(RELIC_INFO.tinubu_crown.fighter, 'Yelnacio Globulous');
+}
+// HUB-35: the welcome steps and the explainer count the games that give a Relic.
+{
+  const onboarding = await import('../src/guide/onboarding');
+  const text = JSON.stringify(onboarding);
+  assert.match(text, /7 of the 9 games give a Relic, once each\./);
+  assert.doesNotMatch(text, /Each game gives one Relic|one per game/);
+}
+console.log('relic copy ok');

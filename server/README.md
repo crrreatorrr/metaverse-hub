@@ -21,7 +21,7 @@ The hub opens on a sign-up / log-in page. Accounts use Nakama's email auth with 
 - Usernames are 3–20 of `a-z 0-9 _ -`, lowercased. Passwords are 8–128 characters. The email is a backup address and is **not verified** yet.
 - `account.claim` returns `bad_username`, `bad_email`, `bad_password`, `username_taken`, `email_taken`, or `account_claimed`.
 - A before-hook on email auth forces `vars.scope = "hub"`, the same rule as device auth, so a client cannot mint itself a game-scoped session.
-- The hub keeps the refresh token in `localStorage` and refreshes on load, so a game round trip does not ask again. Compose sets `session.refresh_token_expiry_sec` to 30 days. The refresh before-hook writes `vars` at the top level of the refresh request.
+- The hub keeps the refresh token in `localStorage` and refreshes on load, so a game round trip does not ask again. Compose sets `session.refresh_token_expiry_sec` to 30 days (production: 7 days, `deploy/nakama/config.yml`). The refresh before-hook writes `vars` at the top level of the refresh request.
 
 ## Run it
 

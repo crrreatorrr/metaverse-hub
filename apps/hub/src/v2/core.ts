@@ -1,4 +1,5 @@
 import type { InstanceTransform } from './instance-transform';
+import { loadOnce } from './load-once';
 export type { InstanceTransform } from './instance-transform';
 import {
   Box3,
@@ -69,12 +70,7 @@ export async function initLoaders(renderer: WebGLRenderer): Promise<void> {
 const cache = new Map<string, Promise<import('three/addons/loaders/GLTFLoader.js').GLTF>>();
 
 export function loadGLTF(url: string): Promise<import('three/addons/loaders/GLTFLoader.js').GLTF> {
-  const existing = cache.get(url);
-  if (existing) return existing;
-  if (!loader) return Promise.reject(new Error('GLTF loaders are not initialised'));
-  const pending = loader.loadAsync(url);
-  cache.set(url, pending);
-  return pending;
+  return loadOnce(cache, url, () => loader ? loader.loadAsync(url) : Promise.reject(new Error('GLTF loaders are not initialised')));
 }
 
 export function fixMaterials(root: Object3D, options: { glow?: number; metal?: number } = {}): void {

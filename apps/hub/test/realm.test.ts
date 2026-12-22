@@ -71,3 +71,49 @@ for (const file of ['style.css', 'login.css']) {
   assert.doesNotMatch(css, /--(?:ink|blue|navy|yellow)\s*:/, 'palette definitions are consolidated');
   assert.doesNotMatch(css, /url\(['"]?\/world\/ui\//, 'art URLs use theme variables');
 }
+
+// HUB-66: back from another realm through the page cache, the gate works again, but only once the player steps out.
+{
+  const { createGateDwell } = await import('../src/core/gate-dwell');
+  const gate = createGateDwell();
+  assert.equal(gate.step(true, false, 0.6), false);
+  assert.equal(gate.step(true, true, 0.6), false, 'an open menu restarts the wait');
+  assert.equal(gate.step(true, false, 0.6), false);
+  assert.equal(gate.step(true, false, 0.6), true);
+  assert.equal(gate.leaving, true);
+  assert.equal(gate.step(true, false, 5), false, 'one crossing only');
+  gate.resume();
+  assert.equal(gate.leaving, false, 'the label no longer says Entering');
+  assert.equal(gate.step(true, false, 5), false, 'not sent straight back');
+  gate.step(false, false, 0.1);
+  assert.equal(gate.step(true, false, 1), true, 'the gate works again');
+}
+
+// HUB-65: one failed download must not lose an avatar or staff for the rest of the visit.
+{
+  const { loadOnce } = await import('../src/v2/load-once');
+  const cache = new Map<string, Promise<string>>();
+  let calls = 0;
+  const load = async () => { if (++calls === 1) throw new Error('offline'); return 'model'; };
+  const first = loadOnce(cache, 'a.glb', load);
+  assert.equal(loadOnce(cache, 'a.glb', load), first, 'requests in flight share one load');
+  await assert.rejects(first, /offline/);
+  assert.equal(await loadOnce(cache, 'a.glb', load), 'model', 'a failed load is retried');
+  await loadOnce(cache, 'a.glb', load);
+  assert.equal(calls, 2, 'a good load is kept');
+}
+
+// HUB-32, 34, 61, 63: style rules that a more general selector used to defeat.
+{
+  const style = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+  const login = readFileSync(new URL('../src/login.css', import.meta.url), 'utf8');
+  const reduced = style.split('@media (prefers-reduced-motion: reduce)').slice(1).join('');
+  for (const selector of ['#hud *::before', '#hud *::after', '.menu *::before', '.menu *::after']) {
+    assert.ok(reduced.includes(selector), `reduced motion stops ${selector}`);
+  }
+  assert.match(style, /\.menu-close:not\(\.menu-foot-extra\)::after \{\s*content: "ESC"/, 'only Resume names the Esc key');
+  assert.match(style, /\.menu \.menu-close \{\s*color: var\(--ink\)/, 'dark label on yellow in the menu');
+  assert.match(login, /\.login \.login-submit \{\s*color: var\(--ink\)/, 'dark label on yellow on the login page');
+  assert.match(style, /#hud:has\(> \.banner:not\(\[hidden\]\)\) > \.guide-card/, 'the welcome card makes room for the notice');
+}
+console.log('realm gate, loading and style regressions ok');

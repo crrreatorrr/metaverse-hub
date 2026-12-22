@@ -77,6 +77,7 @@ On the server:
 /srv/hub/current                    symlink to the live release
 /srv/play/<id>/releases/<stamp>/
 /srv/play/<id>/current
+/srv/play/shared-assets/sproto/current  Sproto Duel rigs and stage packs; no script here fills it
 /var/backups/metaverse/             local pg_dump files, mode 600
 /etc/caddy/Caddyfile
 /etc/caddy/cloudflare-proxies.caddy trusted proxy ranges, rewritten weekly

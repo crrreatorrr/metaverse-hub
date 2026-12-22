@@ -47,6 +47,10 @@ if (profile && sessionStorage.getItem('hub:sproto:session')) {
   exchange.disabled = false;
   const owned = profile.relics.includes('tinubu_crown') ? "Tinubu's Crown is already yours." : 'Tinubu is waiting.';
   status.textContent = `${owned} Player ${profile.playerId.slice(0, 8)}.`;
+  void sdk.getTicketBalance().then((held) => {
+    tickets = held.balance;
+    showWallet();
+  }, () => undefined);
 } else if (profile) {
   status.textContent = 'Open this page from the Castle portal in the hub.';
 }

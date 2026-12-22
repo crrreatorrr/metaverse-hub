@@ -1,4 +1,5 @@
-import { RELIC_IDS, TICKETS_PER_VERSE, VERSE_DAILY_CAP } from '@metaverse/hub-sdk';
+import { TICKETS_PER_VERSE, VERSE_DAILY_CAP } from '@metaverse/hub-sdk';
+import { GAME_LIST, relicOfGame } from '../game-list';
 
 /**
  * First-visit card (plan item D1). Pure: the HUD paints what `onboardingStep` returns.
@@ -29,9 +30,12 @@ export interface OnboardingView {
   current: 0 | 1 | 2 | 3;
 }
 
+/** Not every game has a Relic (Sproto Open World and Sproto Racer have none), so both texts count them. */
+const RELIC_GAMES = `${GAME_LIST.filter((game) => relicOfGame(game.id)).length} of the ${GAME_LIST.length} games give a Relic, once each.`;
+
 export const ONBOARDING_STEPS: readonly { title: string; note: string }[] = [
   { title: 'Walk to a gate', note: 'Follow a marker to an entrance and stand in it.' },
-  { title: 'Win your first Relic there', note: 'Each game gives one Relic, once.' },
+  { title: 'Win your first Relic there', note: RELIC_GAMES },
   { title: 'Come back', note: 'It lights a socket on the statue.' },
 ];
 
@@ -54,5 +58,5 @@ export function onboardingFinished(state: OnboardingState): boolean {
 export const EXPLAINER: readonly { term: string; text: string }[] = [
   { term: 'Tickets', text: `Earned inside a game and kept in that game's wallet. Exchange them in Menu → Wallet: ${TICKETS_PER_VERSE} Tickets make 1 Verse.` },
   { term: 'Verse', text: `One balance for your whole account. Each game can give up to ${VERSE_DAILY_CAP} Verse a day, so playing several games earns more.` },
-  { term: 'Relics', text: `${RELIC_IDS.length} trophies, one per game, each earned once. A Relic orbits you, lights a socket on the statue and unlocks an aura.` },
+  { term: 'Relics', text: `Trophies. ${RELIC_GAMES} A Relic orbits you, lights a socket on the statue and unlocks an aura.` },
 ];

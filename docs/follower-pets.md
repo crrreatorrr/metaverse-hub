@@ -15,12 +15,13 @@ height, follow speed, idle clip, reserved Tickets price, and unlock relic:
 
 | Pet | Unlock | Art |
 | --- | --- | --- |
-| Spark | Free starter for every account, and the default follower | `pet_starter.glb` (floating wisp, node-animated clips) |
+| Spark | Free for every account, and the default follower | `pet_starter.glb` (floating wisp, node-animated clips) |
+| Condor, Gorilla | Free for every account | Their own catalog models |
 | Pepe Bull | Sprotel's shelf in the Bar: 10 Tickets (`pets.buy`) | Pepe Bull model |
 | Nobu | Cone's Tip (`cones_tip`) | Existing Nobu model |
 | Speed Sproto | HPOS10I Core (`hpos10i_core`) | Existing Speed Sproto model |
 
-Every other non-starter choice in the panel requires its relic. `pets.catalog` exposes the price
+The other pets come from a Relic, a game event or a hub milestone (`PETS` in `server/modules/src/pets.ts`). `pets.catalog` exposes the price
 fields and the `pet_buying` feature flag; an absent row is off.
 
 ### Sprotel's shelf
@@ -54,7 +55,7 @@ Tests: `server/test/pg/pet_store.test.ts` (real Postgres), `server/test/unit/fol
 and `apps/hub/test/sprotel-store.test.ts`.
 
 On profile/equip reads, Nakama derives ownership from trusted relic/item records
-and adds the free starter, then materializes the owned ids in `pets/owned` with
+and adds the three free pets (Spark, Condor and Gorilla), then materializes the owned ids in `pets/owned` with
 owner-only read and server-only write permissions. The existing `loadout.set_hub`
 RPC equips one owned id or null in `loadout/hub`, with optimistic concurrency and
 monotonic sequence numbers. All reads/writes use the session's user id. Storage
