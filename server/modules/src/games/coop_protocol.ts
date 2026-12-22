@@ -45,8 +45,8 @@ namespace CoopProto {
   export var MATCH_NAME = "sproto_coop";
   export var KIND = "sproto_coop";
   export var REPO = "crrreatorrr/Sproto-Coop-Battle.";
-  export var COMMIT = "302179e0a1a16e166ccec46451ccd418673034a5";
-  export var BUNDLE_SHA256 = "9e67a9bdc3c46e94a79d00c9c1ed4b7b71a3e0e007419cfe4100a1b34b05d53b";
+  export var COMMIT = "4ed5cb8c43f7bc5d20e3234853b7fb09083d0fff";
+  export var BUNDLE_SHA256 = "adfd6cd0d817a44f23c86f3560d0f94bd3aaceeb9225c1a54af7ad789d2324de";
   export var PROTOCOL = 1;
   export var FINGERPRINT = "215e37dfc3dde16f03aecea79e3180a340b057d10c1e8ac5dd5fa1e2bb7ea98f";
 

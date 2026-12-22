@@ -70,7 +70,7 @@ const FIGHTER_WEAPONS = [
   { id: 'spear', name: 'Spear', tier: 5, reach: 68, dmg: 9, startup: 6, active: 4, recovery: 9, knock: 3.0 },
   { id: 'axe', name: 'Battle Axe', tier: 6, reach: 48, dmg: 12, startup: 7, active: 4, recovery: 10, knock: 4.2 },
   { id: 'flail', name: 'Chain Flail', tier: 7, reach: 56, dmg: 10, startup: 6, active: 6, recovery: 10, knock: 3.8 },
-  { id: 'scimitar', name: 'Scimitar', tier: 2, reach: 42, dmg: 7, startup: 3, active: 4, recovery: 6, knock: 2.8 },
+  { id: 'scimitar', name: 'Scimitar', tier: 2, reach: 42, dmg: 9, startup: 3, active: 4, recovery: 6, knock: 2.8 },
   { id: 'mace', name: 'Mace', tier: 3, reach: 42, dmg: 16, startup: 9, active: 4, recovery: 13, knock: 5.5 },
   { id: 'rapier', name: 'Rapier', tier: 9, reach: 59, dmg: 7, startup: 4, active: 3, recovery: 6, knock: 2.5, tint: '#8ec9ef' },
   { id: 'greatsword', name: 'Greatsword', tier: 10, reach: 58, dmg: 15, startup: 8, active: 5, recovery: 12, knock: 4.8, tint: '#e1a4ef' },
