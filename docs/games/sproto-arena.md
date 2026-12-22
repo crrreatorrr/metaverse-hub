@@ -161,9 +161,9 @@ win no longer mints Tickets, so that path does not add to the 1000/day game cap.
 (opcode 25) is not read: the hub has no Duel sim to replay it (sproto-duel DUEL-004).
 
 Story-boss claims (`sproto.boss_defeated`, single player, through `session.event`) are not replayed either.
-With the server flag `trust_sproto_boss_claim` on (off until a `game.server_flags` row turns it on),
-`games/sproto_boss_claim.ts` refuses a claimed fight shorter than 15 s or with no `elapsed` (`implausible`)
-and answers `too_soon` with `retryAt` while the game session is younger than that; the event rule's `day_limit 1` already
+`games/sproto_boss_claim.ts` always refuses a claimed fight shorter than 15 s or with no `elapsed` (`implausible`);
+the fastest win the Duel's sim allows is 30 s. With the server flag `trust_sproto_boss_claim` on (off until a
+`game.server_flags` row turns it on) it also answers `too_soon` with `retryAt` while the game session is younger than 15 s. The event rule's `day_limit 1` already
 allows one paid claim per boss per day. A forger who waits and claims a plausible time is still paid.
 
 ## Tuning (server constants)

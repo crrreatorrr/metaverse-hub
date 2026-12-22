@@ -139,7 +139,7 @@ async function defeat(
 ): Promise<RpcResult> {
   return call('session.event', {
     eventId: spec.eventId,
-    data: { boss, ...extra },
+    data: { boss, elapsed: 60, ...extra },
     key,
     ...fields,
   }, token);
@@ -309,7 +309,7 @@ async function sameKey(spec: BossSpec, parallel: boolean): Promise<void> {
   const session = await login(spec.game);
   const user = session.hub.userId;
   const times = repeatCount(parallel ? 'concurrent' : 'sequential');
-  const payload = { eventId: spec.eventId, data: { boss: spec.boss }, key: parallel ? 'boss-race' : 'boss-seq' };
+  const payload = { eventId: spec.eventId, data: { boss: spec.boss, elapsed: 60 }, key: parallel ? 'boss-race' : 'boss-seq' };
   const results: RpcResult[] = [];
   if (parallel) {
     results.push(...await Promise.all(Array.from({ length: times }, () => call('session.event', payload, session.gameToken))));
@@ -359,7 +359,7 @@ async function faultRaise(): Promise<void> {
   try {
     const session = await login(spec.game);
     const user = session.hub.userId;
-    const payload = { eventId: spec.eventId, data: { boss: spec.boss }, key: 'boss-fault' };
+    const payload = { eventId: spec.eventId, data: { boss: spec.boss, elapsed: 60 }, key: 'boss-fault' };
     arm(user, 'earn.after_wallet', 'raise');
     const failed = await call('session.event', payload, session.gameToken);
     assert.equal(faulted(failed), true, JSON.stringify(failed));
@@ -375,7 +375,7 @@ async function faultRaise(): Promise<void> {
     assert.equal(creditCount(user, spec.game), 1);
 
     const committed = await login(spec.game);
-    const committedPayload = { eventId: spec.eventId, data: { boss: spec.other }, key: 'boss-after-commit' };
+    const committedPayload = { eventId: spec.eventId, data: { boss: spec.other, elapsed: 60 }, key: 'boss-after-commit' };
     arm(committed.hub.userId, 'grant.after_commit', 'raise');
     const blown = await call('session.event', committedPayload, committed.gameToken);
     assert.equal(faulted(blown), true, JSON.stringify(blown));
@@ -392,7 +392,7 @@ async function faultRaise(): Promise<void> {
 async function lostResponse(): Promise<void> {
   const spec = BOSSES[0]!;
   const session = await login(spec.game);
-  const payload = { eventId: spec.eventId, data: { boss: spec.boss }, key: 'boss-lost' };
+  const payload = { eventId: spec.eventId, data: { boss: spec.boss, elapsed: 60 }, key: 'boss-lost' };
   const replay = await outboxSend('session.event', payload, session.gameToken, { loseFirst: true });
   assertPaid(replay, 'lost response retry');
   assert.equal(creditCount(session.hub.userId, spec.game), 1);
@@ -407,7 +407,7 @@ async function killBeforeCommit(): Promise<void> {
   const spec = BOSSES[0]!;
   const session = await login(spec.game);
   const user = session.hub.userId;
-  const payload = { eventId: spec.eventId, data: { boss: spec.other }, key: 'boss-kill' };
+  const payload = { eventId: spec.eventId, data: { boss: spec.other, elapsed: 60 }, key: 'boss-kill' };
   try {
     arm(user, 'earn.after_wallet', 'sleep');
     const inflight = call('session.event', payload, session.gameToken, { timeoutMs: 60_000 });
@@ -475,7 +475,7 @@ async function unknownBoss(spec: BossSpec): Promise<void> {
   const before = purse(session.hub.userId, spec.game);
   const nameless = await call('session.event', {
     eventId: spec.eventId,
-    data: { amount: 1000, itemId: 'tinubu_crown', relicId: 'tinubu_crown', tickets: PAY },
+    data: { elapsed: 60, amount: 1000, itemId: 'tinubu_crown', relicId: 'tinubu_crown', tickets: PAY },
     key: 'client-amount-only',
   }, session.gameToken);
   assert.equal(body(nameless).error, undefined, JSON.stringify(nameless.body));
@@ -488,7 +488,7 @@ async function unknownBoss(spec: BossSpec): Promise<void> {
   );
   const replay = await call('session.event', {
     eventId: spec.eventId,
-    data: { amount: 1000, itemId: 'tinubu_crown', relicId: 'tinubu_crown', tickets: PAY },
+    data: { elapsed: 60, amount: 1000, itemId: 'tinubu_crown', relicId: 'tinubu_crown', tickets: PAY },
     key: 'client-amount-only',
   }, session.gameToken);
   assert.equal(canonical(replay.body), canonical(nameless.body));
@@ -516,7 +516,7 @@ async function otherUser(): Promise<void> {
   assertPurse(victim.hub.userId, spec.game, before, 'attacker token');
   const hub = await call('session.event', {
     eventId: spec.eventId,
-    data: { boss: spec.boss, sessionId: victim.sessionId },
+    data: { boss: spec.boss, elapsed: 60, sessionId: victim.sessionId },
     key: 'hub-session',
     sessionId: attacker.sessionId,
   }, victim.hub.token);
@@ -528,7 +528,7 @@ async function otherUser(): Promise<void> {
   const anonKeys = num('SELECT count(*) FROM game.idempotency');
   const anon = await call('session.event', {
     eventId: spec.eventId,
-    data: { boss: spec.boss, amount: PAY },
+    data: { boss: spec.boss, elapsed: 60, amount: PAY },
     key: 'anon-boss',
   });
   assert.ok(anon.status >= 400 || Boolean(anon.body.error), JSON.stringify(anon.body));
@@ -543,6 +543,7 @@ async function clientAmountDoesNotOverride(): Promise<void> {
     eventId: spec.eventId,
     data: {
       boss: spec.boss,
+      elapsed: 60,
       amount: 1000,
       tickets: 1000,
       itemId: 'tinubu_crown',
@@ -564,7 +565,7 @@ async function tinubuOnce(): Promise<void> {
   const user = session.hub.userId;
   const payload = {
     eventId: 'sproto.boss_defeated',
-    data: { boss: 'tinubu', elapsed: 12 },
+    data: { boss: 'tinubu', elapsed: 60 },
     key: 'tinubu-once',
   };
   const first = await call('session.event', payload, session.gameToken);
@@ -582,7 +583,7 @@ async function tinubuOnce(): Promise<void> {
   assert.equal(creditCount(user, 'sproto'), 1);
   const again = await call('session.event', {
     eventId: 'sproto.boss_defeated',
-    data: { boss: 'tinubu', elapsed: 4 },
+    data: { boss: 'tinubu', elapsed: 60 },
     key: 'tinubu-next',
   }, session.gameToken);
   assert.equal(body(again).error, undefined, JSON.stringify(again.body));
@@ -603,7 +604,7 @@ async function capPath(kind: 'session_ticket_cap' | 'daily_ticket_cap'): Promise
   const beforeBalance = ticketBalance(user, 'sproto');
   const result = await call('session.event', {
     eventId: 'sproto.boss_defeated',
-    data: { boss: 'tinubu', elapsed: 12, amount: 1000, relicId: 'hpos10i_core' },
+    data: { boss: 'tinubu', elapsed: 60, amount: 1000, relicId: 'hpos10i_core' },
     key: `cap-${kind}`,
   }, session.gameToken);
   const paid = body(result);
@@ -620,7 +621,7 @@ async function capPath(kind: 'session_ticket_cap' | 'daily_ticket_cap'): Promise
   assert.equal(creditSum(user, 'sproto'), beforeBalance);
   const replay = await call('session.event', {
     eventId: 'sproto.boss_defeated',
-    data: { boss: 'tinubu', elapsed: 12, amount: 1000, relicId: 'hpos10i_core' },
+    data: { boss: 'tinubu', elapsed: 60, amount: 1000, relicId: 'hpos10i_core' },
     key: `cap-${kind}`,
   }, session.gameToken);
   assert.equal(body(replay).error, kind, JSON.stringify(replay.body));
@@ -634,7 +635,7 @@ async function capPath(kind: 'session_ticket_cap' | 'daily_ticket_cap'): Promise
   assert.equal(creditCount(user, 'sproto'), beforeCredits);
   const fresh = await call('session.event', {
     eventId: 'sproto.boss_defeated',
-    data: { boss: 'tinubu', elapsed: 4 },
+    data: { boss: 'tinubu', elapsed: 60 },
     key: `cap-${kind}-fresh`,
   }, session.gameToken);
   assert.equal(body(fresh).error, kind, JSON.stringify(fresh.body));

@@ -109,7 +109,7 @@ export async function runAccounts(test: TestFn): Promise<void> {
     const session = await logIn(username, PASSWORD, forged);
     assert.equal(session.status, 200, session.message);
     assert.deepEqual(claims(session.token ?? '').vrs, { scope: 'hub' });
-    const event = await call('session.event', { eventId: 'sproto.boss_defeated', data: { boss: 'tinubu' }, key: crypto.randomUUID() }, session.token);
+    const event = await call('session.event', { eventId: 'sproto.boss_defeated', data: { boss: 'tinubu', elapsed: 60 }, key: crypto.randomUUID() }, session.token);
     assert.ok(event.body.error, 'a login token cannot report game events');
 
     const refreshed = await post('/v2/account/session/refresh', { token: session.refresh_token, vars: forged });

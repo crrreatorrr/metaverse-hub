@@ -733,7 +733,7 @@ export async function runHubGate(runner: Runner): Promise<void> {
     seedOwned(who.userId, ['pb_space_goggles']);
     await wayOut(pb);
     const duel = await openGame(who.token, 'sproto');
-    const crown = await fire(duel, 'sproto.boss_defeated', { boss: 'tinubu', elapsed: 12 });
+    const crown = await fire(duel, 'sproto.boss_defeated', { boss: 'tinubu', elapsed: 60 });
     assert.equal(crown.body.granted, 'tinubu_crown', JSON.stringify(crown.body));
     const open = await profileOf(who.token);
     assert.equal(gateOf(open, 'hub_arcade_vcoin_game').unlocked, true);
@@ -878,7 +878,7 @@ export async function runHubGate(runner: Runner): Promise<void> {
     const session = await login('sproto');
     const user = session.hub.userId;
     const key = crypto.randomUUID();
-    const first = await fire(session, 'sproto.boss_defeated', { boss: 'tinubu', elapsed: 12 }, key);
+    const first = await fire(session, 'sproto.boss_defeated', { boss: 'tinubu', elapsed: 60 }, key);
     assert.equal(first.body.error, undefined, JSON.stringify(first.body));
     assert.equal(first.body.granted, 'tinubu_crown', JSON.stringify(first.body));
     assert.equal(ticketsOf(first.body), 20, JSON.stringify(first.body));
@@ -891,10 +891,10 @@ export async function runHubGate(runner: Runner): Promise<void> {
       num(`SELECT count(*) FROM game.game_beaten WHERE user_id = '${sqlId(user)}' AND relic_id = 'tinubu_crown'`),
       1,
     );
-    const replay = await fire(session, 'sproto.boss_defeated', { boss: 'tinubu', elapsed: 12 }, key);
+    const replay = await fire(session, 'sproto.boss_defeated', { boss: 'tinubu', elapsed: 60 }, key);
     assert.equal(canonical(replay.body), canonical(first.body));
     assert.equal(ticketBalance(user, 'sproto'), 20);
-    const second = await fire(session, 'sproto.boss_defeated', { boss: 'tinubu', elapsed: 4 });
+    const second = await fire(session, 'sproto.boss_defeated', { boss: 'tinubu', elapsed: 60 });
     assert.equal(second.body.error, undefined, JSON.stringify(second.body));
     assert.equal(second.body.granted, undefined, JSON.stringify(second.body));
     // 0083: a paying rule that already paid today answers tickets: 0. A boss with no rule omits the field.
@@ -904,7 +904,7 @@ export async function runHubGate(runner: Runner): Promise<void> {
     assert.equal(windowAmount(user, 'boss:sproto:tinubu'), 1);
     psql(`UPDATE game.earn_window SET day = day - 1 WHERE user_id = '${sqlId(user)}' AND bucket = 'boss:sproto:tinubu' AND day = (now() AT TIME ZONE 'utc')::date`);
     assert.equal(windowAmount(user, 'boss:sproto:tinubu', 'yesterday'), 1);
-    const nextDay = await fire(session, 'sproto.boss_defeated', { boss: 'tinubu', elapsed: 8 });
+    const nextDay = await fire(session, 'sproto.boss_defeated', { boss: 'tinubu', elapsed: 60 });
     assert.equal(ticketsOf(nextDay.body), 20, JSON.stringify(nextDay.body));
     assert.equal(nextDay.body.granted, undefined, JSON.stringify(nextDay.body));
     assert.equal(ticketBalance(user, 'sproto'), 40);
@@ -917,8 +917,8 @@ export async function runHubGate(runner: Runner): Promise<void> {
     const session = await login('sproto');
     const who = session.hub;
     const [left, right] = await Promise.all([
-      fire(session, 'sproto.boss_defeated', { boss: 'sahil' }),
-      fire(session, 'sproto.boss_defeated', { boss: 'sahil' }),
+      fire(session, 'sproto.boss_defeated', { boss: 'sahil', elapsed: 60 }),
+      fire(session, 'sproto.boss_defeated', { boss: 'sahil', elapsed: 60 }),
     ]);
     assert.equal(left.body.error, undefined, JSON.stringify(left.body));
     assert.equal(right.body.error, undefined, JSON.stringify(right.body));
@@ -958,7 +958,7 @@ export async function runHubGate(runner: Runner): Promise<void> {
     assert.equal(relicClaims(fighter.hub.userId, 'tidebreaker_belt'), 0);
 
     const duel = await login('sproto');
-    const midget = await fire(duel, 'sproto.boss_defeated', { boss: 'midget' });
+    const midget = await fire(duel, 'sproto.boss_defeated', { boss: 'midget', elapsed: 60 });
     assert.equal(midget.body.error, undefined, JSON.stringify(midget.body));
     assert.equal(ticketsOf(midget.body), undefined, JSON.stringify(midget.body));
     assert.equal(midget.body.granted, undefined, JSON.stringify(midget.body));

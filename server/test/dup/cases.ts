@@ -79,7 +79,7 @@ export const M1_FLOWS: DupFlow[] = [
     id: 'sproto.tinubu_crown',
     game: 'sproto',
     eventId: 'sproto.boss_defeated',
-    data: { boss: 'tinubu', elapsed: 12 },
+    data: { boss: 'tinubu', elapsed: 60 },
     mismatchData: { boss: 'tinubu', elapsed: 99 },
     relicId: 'tinubu_crown',
   },

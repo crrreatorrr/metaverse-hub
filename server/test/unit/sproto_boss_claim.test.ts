@@ -2,7 +2,7 @@
 // the claimed fight is at least the shortest possible boss fight and the game session is at least
 // that old. A forged `elapsed: 1` from a fresh session paid 20 Tickets plus a relic or pet. The
 // server still does not replay the fight (DUEL-004), so this only stops the naive claim.
-// Behind the server flag trust_sproto_boss_claim (off without a game.server_flags row).
+// The fight time is always checked; the session age only with the server flag trust_sproto_boss_claim.
 import assert from 'node:assert/strict';
 import { loadModule } from './harness';
 
@@ -28,10 +28,15 @@ const claim = (mod: ReturnType<typeof load>['mod'], data: Record<string, unknown
   mod.call<Answer>('session.event', ctx(game), { eventId, data, key });
 
 {
-  // Flag off (no row): today's behaviour, the instant claim still reaches apply_event.
+  // Flag off (no row, as in production): the fight time is still checked, the session age is not.
   const { mod, applied } = load(1, false);
-  assert.equal(claim(mod, { boss: 'tinubu', elapsed: 1 }, 'k0').error, undefined);
-  assert.equal(applied.length, 1);
+  for (const [i, elapsed] of [1, 14.9, 0, -5, NaN, '90', undefined].entries()) {
+    assert.equal(claim(mod, { boss: 'tinubu', elapsed }, `off-${i}`).error, 'implausible', String(elapsed));
+  }
+  assert.equal(applied.length, 0);
+  // The shortest fight possible in the sim is 30 s; the limit itself passes too.
+  for (const elapsed of [15, 30]) assert.equal(claim(mod, { boss: 'sahil', elapsed }, `off-ok-${elapsed}`).error, undefined);
+  assert.equal(applied.length, 2);
 }
 {
   // A claimed fight of 1 s (or 0.1 s) is refused and nothing is applied.

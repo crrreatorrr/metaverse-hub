@@ -92,7 +92,7 @@ const GAMES: readonly GameSpec[] = [
     chunk: SPROTO_WIN,
     relicId: 'tinubu_crown',
     eventId: 'sproto.boss_defeated',
-    data: { boss: 'tinubu', elapsed: 12 },
+    data: { boss: 'tinubu', elapsed: 60 },
   },
   {
     game: 'hpos10i',
@@ -233,7 +233,7 @@ async function fillSession(spec: GameSpec, token: string, prefix: string): Promi
     for (const boss of bosses) {
       const got = await call('session.event', {
         eventId: 'sproto.boss_defeated',
-        data: { boss },
+        data: { boss, elapsed: 60 },
         key: `${prefix}-boss-${boss}`,
       }, token);
       assert.equal(got.body.error, undefined, JSON.stringify(got.body));
@@ -498,7 +498,7 @@ async function ticketReuse(test: TestFn): Promise<void> {
       if (spec.game === 'sproto') {
         const replay = await outboxSend('session.event', {
           eventId: 'sproto.boss_defeated',
-          data: { boss: 'sahil' },
+          data: { boss: 'sahil', elapsed: 60 },
           key: `seq-${spec.game}-boss-sahil`,
         }, token);
         assert.equal(replay.body.tickets, SPROTO_WIN, JSON.stringify(replay.body));
@@ -546,14 +546,14 @@ async function reenter(test: TestFn): Promise<void> {
     const firstToken = tokenOf(await redeem(first.ticket, 'sproto'));
     const sahil = await call('session.event', {
       eventId: 'sproto.boss_defeated',
-      data: { boss: 'sahil' },
+      data: { boss: 'sahil', elapsed: 60 },
       key: 'visit-sahil',
     }, firstToken);
     assert.equal(sahil.body.error, undefined, JSON.stringify(sahil.body));
     assert.equal(sahil.body.tickets, SPROTO_WIN);
     const broccoli = await call('session.event', {
       eventId: 'sproto.boss_defeated',
-      data: { boss: 'broccoli' },
+      data: { boss: 'broccoli', elapsed: 60 },
       key: 'visit-broccoli',
     }, firstToken);
     assert.equal(broccoli.body.error, undefined, JSON.stringify(broccoli.body));
@@ -561,7 +561,7 @@ async function reenter(test: TestFn): Promise<void> {
     assert.equal(ticketBalance(who.userId, 'sproto'), SPROTO_WIN * 2);
     const crown = await call('session.event', {
       eventId: 'sproto.boss_defeated',
-      data: { boss: 'tinubu', elapsed: 12 },
+      data: { boss: 'tinubu', elapsed: 60 },
       key: 'visit-crown',
     }, firstToken);
     assert.equal(crown.body.granted, 'tinubu_crown', JSON.stringify(crown.body));
@@ -573,14 +573,14 @@ async function reenter(test: TestFn): Promise<void> {
     for (const key of ['visit-sahil', 'visit-broccoli']) {
       const replay = await call('session.event', {
         eventId: 'sproto.boss_defeated',
-        data: { boss: key === 'visit-sahil' ? 'sahil' : 'broccoli' },
+        data: { boss: key === 'visit-sahil' ? 'sahil' : 'broccoli', elapsed: 60 },
         key,
       }, secondToken);
       assert.equal(replay.body.tickets, SPROTO_WIN, JSON.stringify(replay.body));
     }
     const crownReplay = await call('session.event', {
       eventId: 'sproto.boss_defeated',
-      data: { boss: 'tinubu', elapsed: 12 },
+      data: { boss: 'tinubu', elapsed: 60 },
       key: 'visit-crown',
     }, secondToken);
     assert.equal(crownReplay.body.granted, 'tinubu_crown', JSON.stringify(crownReplay.body));
@@ -588,7 +588,7 @@ async function reenter(test: TestFn): Promise<void> {
     assert.equal(mints(who.userId, 'tinubu_crown'), 1);
     const again = await call('session.event', {
       eventId: 'sproto.boss_defeated',
-      data: { boss: 'agent' },
+      data: { boss: 'agent', elapsed: 60 },
       key: 'visit-agent',
     }, secondToken);
     assert.equal(again.body.error, undefined, JSON.stringify(again.body));
@@ -596,7 +596,7 @@ async function reenter(test: TestFn): Promise<void> {
     assert.equal(ticketBalance(who.userId, 'sproto'), SPROTO_WIN * 4);
     const secondCrown = await call('session.event', {
       eventId: 'sproto.boss_defeated',
-      data: { boss: 'tinubu', elapsed: 12 },
+      data: { boss: 'tinubu', elapsed: 60 },
       key: 'visit-2-crown',
     }, secondToken);
     assert.equal(secondCrown.body.granted, undefined, JSON.stringify(secondCrown.body));
@@ -684,7 +684,7 @@ async function reload(test: TestFn): Promise<void> {
       const earnKey = `reload-earn-${spec.game}`;
       if (spec.game === 'sproto') {
         dropOnce.add(`session.event:${earnKey}`);
-        await assert.rejects(() => page.sdk.reportEvent('sproto.boss_defeated', { boss: 'sahil' }, earnKey));
+        await assert.rejects(() => page.sdk.reportEvent('sproto.boss_defeated', { boss: 'sahil', elapsed: 60 }, earnKey));
       } else {
         dropOnce.add(`tickets.earn:${earnKey}`);
         await assert.rejects(() => page.sdk.earnTickets(spec.chunk, spec.reason, earnKey));
@@ -713,7 +713,7 @@ async function reload(test: TestFn): Promise<void> {
       const replay = spec.game === 'sproto'
         ? await outboxSend('session.event', {
           eventId: 'sproto.boss_defeated',
-          data: { boss: 'sahil' },
+          data: { boss: 'sahil', elapsed: 60 },
           key: earnKey,
         }, cached.token)
         : await outboxSend('tickets.earn', {
@@ -827,25 +827,25 @@ async function fromHash(test: TestFn): Promise<void> {
     const token = tokenOf(await redeem(opened.ticket, 'sproto'));
     const earned = await call('session.event', {
       eventId: 'sproto.boss_defeated',
-      data: { boss: 'sahil' },
+      data: { boss: 'sahil', elapsed: 60 },
       key: 'from-earn',
     }, token);
     assert.equal(earned.body.tickets, SPROTO_WIN, JSON.stringify(earned.body));
     const crown = await call('session.event', {
       eventId: 'sproto.boss_defeated',
-      data: { boss: 'tinubu', elapsed: 12 },
+      data: { boss: 'tinubu', elapsed: 60 },
       key: 'from-crown',
     }, token);
     assert.equal(crown.body.granted, 'tinubu_crown', JSON.stringify(crown.body));
     const [checkA, checkB] = await Promise.all([
       call('session.event', {
         eventId: 'sproto.boss_defeated',
-        data: { boss: 'tinubu', elapsed: 12 },
+        data: { boss: 'tinubu', elapsed: 60 },
         key: 'from-crown-check-a',
       }, token),
       call('session.event', {
         eventId: 'sproto.boss_defeated',
-        data: { boss: 'tinubu', elapsed: 12 },
+        data: { boss: 'tinubu', elapsed: 60 },
         key: 'from-crown-check-b',
       }, token),
     ]);
@@ -858,7 +858,7 @@ async function fromHash(test: TestFn): Promise<void> {
     await returnToHub(token, who.token);
     const forgedEvent = await call('session.event', {
       eventId: 'sproto.boss_defeated',
-      data: { boss: 'tinubu', elapsed: 12, from: 'hpos10i' },
+      data: { boss: 'tinubu', elapsed: 60, from: 'hpos10i' },
       key: 'forged-from-event',
     }, who.token);
     assert.equal(forgedEvent.body.error, 'not_game_session', JSON.stringify(forgedEvent.body));
@@ -871,7 +871,7 @@ async function fromHash(test: TestFn): Promise<void> {
     assert.equal(forgedEarn.body.error, 'not_game_session', JSON.stringify(forgedEarn.body));
     const replay = await call('session.event', {
       eventId: 'sproto.boss_defeated',
-      data: { boss: 'tinubu', elapsed: 12 },
+      data: { boss: 'tinubu', elapsed: 60 },
       key: 'from-crown',
     }, token);
     const stored = replay.body.granted === 'tinubu_crown' && !replay.body.error;
@@ -904,9 +904,9 @@ async function outboxAcrossVisits(test: TestFn): Promise<void> {
     const crownKey = 'tab-crown';
     const exchangeKey = 'tab-exchange';
     dropOnce.add(`session.event:${earnKey}`);
-    await assert.rejects(() => page.sdk.reportEvent('sproto.boss_defeated', { boss: 'sahil' }, earnKey));
+    await assert.rejects(() => page.sdk.reportEvent('sproto.boss_defeated', { boss: 'sahil', elapsed: 60 }, earnKey));
     dropOnce.add(`session.event:${crownKey}`);
-    await assert.rejects(() => page.sdk.reportEvent('sproto.boss_defeated', { boss: 'tinubu', elapsed: 12 }, crownKey));
+    await assert.rejects(() => page.sdk.reportEvent('sproto.boss_defeated', { boss: 'tinubu', elapsed: 60 }, crownKey));
     dropOnce.add(`tickets.exchange:${exchangeKey}`);
     await assert.rejects(() => page.sdk.exchange(SPROTO_WIN, exchangeKey));
     assert.equal(await outboxHas(earnKey), true);
@@ -940,20 +940,20 @@ async function outboxAcrossVisits(test: TestFn): Promise<void> {
     assert.equal(exchangeCount(who.userId), 1);
     assert.equal(mints(who.userId, 'tinubu_crown'), 1);
     assert.equal(earnSessions(who.userId, 'sproto'), 1);
-    const second = await nextPage.sdk.reportEvent('sproto.boss_defeated', { boss: 'broccoli' }, 'tab-earn-2');
+    const second = await nextPage.sdk.reportEvent('sproto.boss_defeated', { boss: 'broccoli', elapsed: 60 }, 'tab-earn-2');
     assert.equal(second.granted, undefined);
     assert.equal(ticketBalance(who.userId, 'sproto'), SPROTO_WIN * 2);
     const drainedAgain = openPage('', nextSession, client, closes);
     await drainedAgain.sdk.init('sproto');
     await outboxSend('session.event', {
       eventId: 'sproto.boss_defeated',
-      data: { boss: 'sahil' },
+      data: { boss: 'sahil', elapsed: 60 },
       key: earnKey,
     }, cached.token);
     await outboxSend('tickets.exchange', { tickets: SPROTO_WIN, key: exchangeKey }, cached.token);
     await outboxSend('session.event', {
       eventId: 'sproto.boss_defeated',
-      data: { boss: 'tinubu', elapsed: 12 },
+      data: { boss: 'tinubu', elapsed: 60 },
       key: crownKey,
     }, cached.token);
     assert.equal(positiveEarns(who.userId, 'sproto'), 3);

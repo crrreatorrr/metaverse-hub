@@ -1,25 +1,26 @@
 // Sproto Duel story-boss claims (`sproto.boss_defeated`, game "sproto"), DUEL-ON-004.
 //
-// The hub does not run the Duel's sim (DUEL-004), so it cannot replay the fight log that rides
-// in the event. Until it does, a claim is paid only when it could be a real fight: the claimed
-// fight time (`data.elapsed`, seconds) is at least MIN_FIGHT_S, and the game session that sends it
-// is at least that old. One claim per boss per day is already the event rule's day_limit 1
-// (migration 0031). A forger can still wait and claim a plausible time: this stops only the
-// instant claim (`elapsed: 1` from a fresh session paid 20 Tickets and a relic or pet).
+// The hub does not run the Duel's sim (DUEL-004), so it cannot replay the fight. Until it does:
 //
-// Behind the server flag trust_sproto_boss_claim, off until an operator turns it on (a missing
-// game.server_flags row is off), like the other trust hardenings in rpcs.ts: it refuses claims
-// older clients or test suites send without `elapsed`, and whether boss rewards stay
-// client-trusted is the owner's call (QA theme B).
+// - Always: a claimed fight time (`data.elapsed`, seconds) under MIN_FIGHT_S, or none, is refused
+//   (`implausible`, final). Every released client sends `elapsed`, and no fight can be that short.
+// - Behind the server flag trust_sproto_boss_claim (off: no game.server_flags row): the game session
+//   must be that old too (`too_soon` with retryAt).
+//
+// One paid claim per boss per day is the event rule's day_limit 1 (migration 0031). A forger can
+// still claim a plausible time: this stops only the instant claim (`elapsed: 1` paid 20 Tickets and
+// a relic or pet).
 
 namespace SprotoBossClaim {
   export var GAME_ID = "sproto";
   export var EVENT_ID = "sproto.boss_defeated";
   export var FLAG = "trust_sproto_boss_claim";
   /**
-   * Shortest plausible story-boss fight, seconds. Every boss has three health bars (1880 to 5220 HP
-   * in total, sproto-duel src/campaign/levels.ts) and the stock bolt does about 24 HP/s; the
-   * fastest recorded win, a god-mode bot on Broccoli (tests/golden), took 34 s.
+   * Shortest fight the hub accepts, seconds. Measured 2026-12-22 in the Duel's own sim (df51d19)
+   * with every advantage given: unlimited mana, no damage taken, perfect aim, the boss held still
+   * at 5 m, all reward spells, every staff. The fastest wins were Sahil 30.4 s, Obama 30.9 s,
+   * Tinubu 35.3 s, Broccoli 38.9 s and Agent 45.9 s. God-mode wins are not reported.
+   * Measure again when boss health or staff damage changes.
    */
   export var MIN_FIGHT_S = 15;
 
@@ -31,11 +32,11 @@ namespace SprotoBossClaim {
    */
   export function check(nk: nkruntime.Nakama, logger: nkruntime.Logger, userId: string, game: string, eventId: string, data: { [key: string]: unknown }, sessionAgeS: () => number): Refusal | null {
     if (game !== GAME_ID || eventId !== EVENT_ID) return null;
-    if (!Flags.on(nk, FLAG, userId, logger)) return null;
     var elapsed = data["elapsed"];
     if (typeof elapsed !== "number" || !isFinite(elapsed) || elapsed < MIN_FIGHT_S) {
       return { error: "implausible", message: "This boss fight is too short to count" };
     }
+    if (!Flags.on(nk, FLAG, userId, logger)) return null;
     var age = sessionAgeS();
     if (age >= 0 && age < MIN_FIGHT_S) {
       return { error: "too_soon", message: "This session is too new for a boss win", retryAfterS: MIN_FIGHT_S - age };

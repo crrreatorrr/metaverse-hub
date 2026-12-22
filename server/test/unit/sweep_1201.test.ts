@@ -62,14 +62,14 @@ function applyCalls(mod: ReturnType<typeof load>) {
 // session.event: God Mode pays nothing only while the flag is on.
 {
   const off = load();
-  off.call('session.event', ctx('sproto'), { eventId: 'sproto.boss_defeated', data: { boss: 'tinubu', godMode: true }, key: 'g1' });
+  off.call('session.event', ctx('sproto'), { eventId: 'sproto.boss_defeated', data: { boss: 'tinubu', elapsed: 60, godMode: true }, key: 'g1' });
   assert.equal(applyCalls(off).at(-1)!.args[8], false, 'flag off: God Mode still pays as before');
   const on = load(['trust_godmode_tickets']);
-  on.call('session.event', ctx('sproto'), { eventId: 'sproto.boss_defeated', data: { boss: 'tinubu', godMode: true }, key: 'g2' });
+  on.call('session.event', ctx('sproto'), { eventId: 'sproto.boss_defeated', data: { boss: 'tinubu', elapsed: 60, godMode: true }, key: 'g2' });
   assert.equal(applyCalls(on).at(-1)!.args[8], true, 'data.godMode');
-  on.call('session.event', ctx('sproto'), { eventId: 'sproto.boss_defeated', data: { boss: 'tinubu' }, key: 'g3', godMode: true });
+  on.call('session.event', ctx('sproto'), { eventId: 'sproto.boss_defeated', data: { boss: 'tinubu', elapsed: 60 }, key: 'g3', godMode: true });
   assert.equal(applyCalls(on).at(-1)!.args[8], true, 'body.godMode (SDK 0.12.0)');
-  on.call('session.event', ctx('sproto'), { eventId: 'sproto.boss_defeated', data: { boss: 'tinubu' }, key: 'g4' });
+  on.call('session.event', ctx('sproto'), { eventId: 'sproto.boss_defeated', data: { boss: 'tinubu', elapsed: 60 }, key: 'g4' });
   assert.equal(applyCalls(on).at(-1)!.args[8], false, 'an ordinary win pays');
   // godMode is not hashed: the same key with and without it is the same request.
   const hashes = on.nk.sqlCalls.filter((c) => c.sql.includes('SELECT game.apply_event(')).map((c) => c.args[6]);
@@ -80,7 +80,7 @@ function applyCalls(mod: ReturnType<typeof load>) {
 {
   const mod = load();
   mod.nk.onSql(/game\.apply_event/, () => [{ result: JSON.stringify({ error: 'daily_ticket_cap', dailyCapLeft: 0, capLeft: 0, relic_granted: true, tickets: 0 }) }]);
-  const capped = mod.call<{ error?: string; relic_granted?: boolean; tickets?: number; capLeft?: number }>('session.event', ctx('sproto'), { eventId: 'sproto.boss_defeated', data: { boss: 'tinubu' }, key: 'c1' });
+  const capped = mod.call<{ error?: string; relic_granted?: boolean; tickets?: number; capLeft?: number }>('session.event', ctx('sproto'), { eventId: 'sproto.boss_defeated', data: { boss: 'tinubu', elapsed: 60 }, key: 'c1' });
   assert.equal(capped.error, 'daily_ticket_cap');
   assert.equal(capped.relic_granted, true);
   assert.equal(capped.tickets, 0);

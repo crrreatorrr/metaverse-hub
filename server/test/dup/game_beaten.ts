@@ -43,7 +43,7 @@ const TRIGGERS: Trigger[] = [
   {
     game: 'sproto',
     eventId: 'sproto.boss_defeated',
-    data: { boss: 'tinubu', elapsed: 12 },
+    data: { boss: 'tinubu', elapsed: 60 },
     relicId: 'tinubu_crown',
   },
   {
@@ -108,6 +108,7 @@ function payloads(relicId: string): Array<{ label: string; data: object }> {
       label: 'mixed',
       data: {
         boss: 'tinubu',
+        elapsed: 60,
         zone: 'z1_retro_rush_hills',
         act: 1,
         questId: 'quest_tutorial',

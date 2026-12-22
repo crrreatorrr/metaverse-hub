@@ -212,7 +212,7 @@ const gameSession = (game: string) => ({ userId: USER, vars: { scope: 'game', ga
     const earned = mod.call('tickets.earn', gameSession(game), { key: 'k1', amount: 20, reason: 'boss' }) as { error?: string; balance?: number };
     assert.equal(earned.error, 'unknown_reason');
     assert.equal(earned.balance, undefined);
-    const event = mod.call('session.event', gameSession(game), { eventId: 'sproto.boss_defeated', key: 'k2', data: { boss: 'sahil' } }) as { granted?: string; tickets?: number };
+    const event = mod.call('session.event', gameSession(game), { eventId: 'sproto.boss_defeated', key: 'k2', data: { boss: 'sahil', elapsed: 60 } }) as { granted?: string; tickets?: number };
     assert.equal(event.granted, undefined);
     assert.equal(event.tickets, undefined);
     const coopBoard = mod.call('score.submit', gameSession(game), { boardId: 'coop_stage_clear_ms_v1', value: 10, meta: {} }) as { error?: string };

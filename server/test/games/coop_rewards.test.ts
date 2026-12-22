@@ -225,7 +225,7 @@ const present = { accountId: USER, slots: 4, presentAtStart: 1, nonNeutral: 4, n
   const score = mod.call<{ error?: string }>('score.submit', ctx, { boardId: CoopRewards.BOARD_ID, value: 10, meta: {} });
   assert.equal(score.error, 'bad_board');
   assert.deepEqual(
-    mod.call('session.event', ctx, { eventId: 'sproto.boss_defeated', key: 'k4', data: { boss: 'sahil' } }),
+    mod.call('session.event', ctx, { eventId: 'sproto.boss_defeated', key: 'k4', data: { boss: 'sahil', elapsed: 60 } }),
     { error: 'rpc_failed', message: 'internal', status: 500 },
     'Duel boss events still reach SQL',
   );

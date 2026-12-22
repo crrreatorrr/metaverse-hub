@@ -645,7 +645,7 @@ export async function fundLegal(
     const boss = spec.bosses[from + i]!;
     last = await call('session.event', {
       eventId: spec.eventId,
-      data: { boss },
+      data: { boss, elapsed: 60 },
       key: `${key}-${boss}`,
     }, token);
     if (last.body.error || last.body.tickets !== 20) {
