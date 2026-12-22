@@ -2626,6 +2626,29 @@ button:disabled {
   box-shadow: var(--px-edge), inset 4px 4px 0 0 var(--blue), inset 0 -4px 0 0 var(--accent, var(--yellow));
 }
 
+/* In a small window the centred return card would cover the right-hand card: end it to that card's left. */
+@media (max-width: 1099px) {
+  .guide-trip {
+    left: var(--hud-gap);
+    right: calc(340px + 2 * var(--hud-gap));
+    width: auto;
+    max-width: 360px;
+    margin-left: auto;
+    transform: none;
+  }
+}
+
+/* In a short window, keep the first-visit card above the hint bar. */
+@media (max-height: 499px) {
+  .guide-card {
+    padding-block: 8px;
+  }
+
+  .guide-steps {
+    gap: 4px;
+  }
+}
+
 .guide-lines li::before {
   content: "▸ ";
   color: var(--yellow);
