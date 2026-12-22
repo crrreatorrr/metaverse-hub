@@ -123,7 +123,7 @@ namespace CoopMatch {
 
   function bodyOf(payload: string): { [key: string]: unknown } | null {
     if (!payload) return {};
-    if (payload.length > 4096) return null;
+    if (HubChat.byteLength(payload) > 4096) return null;
     try {
       var parsed = JSON.parse(payload) as unknown;
       if (!parsed || typeof parsed !== "object" || Object.prototype.toString.call(parsed) === "[object Array]") return null;
@@ -1029,7 +1029,7 @@ namespace CoopMatch {
       var item = items[i];
       var len = 0;
       try {
-        len = JSON.stringify(item).length;
+        len = HubChat.byteLength(JSON.stringify(item));
       } catch (e) {
         len = CoopProtocol.LIMITS.maxPayloadBytes + 1;
       }
@@ -1107,7 +1107,8 @@ namespace CoopMatch {
       var op = message.opCode;
       // A single input has its own cap; a batch (t: 'inputs') only the payload cap, checked again by splitInputBatch.
       var batchable = op === CoopProto.OP_INPUT && CoopProto.wireFeatures().inputBatch && raw.indexOf('"inputs"') >= 0;
-      if (raw.length > 2048 || (op === CoopProto.OP_INPUT && !batchable && raw.length > CoopProtocol.LIMITS.maxInputBytes)) {
+      var rawBytes = HubChat.byteLength(raw);
+      if (rawBytes > 2048 || (op === CoopProto.OP_INPUT && !batchable && rawBytes > CoopProtocol.LIMITS.maxInputBytes)) {
         reject(d, presence, "oversized");
         continue;
       }
@@ -1138,7 +1139,7 @@ namespace CoopMatch {
         }
         onInputBatch(d, state, presence, msg);
       }
-      else if (op === CoopProto.OP_INPUT) onInput(d, state, presence, msg, raw.length);
+      else if (op === CoopProto.OP_INPUT) onInput(d, state, presence, msg, rawBytes);
       else if (CoopProto.banned(msg)) onCommand(d, presence);
     }
   }
@@ -1317,7 +1318,7 @@ namespace CoopMatch {
       simTick: session.state.t,
       savedAt: Date.now(),
     };
-    if (JSON.stringify(value).length > 200000) {
+    if (HubChat.byteLength(JSON.stringify(value)) > 200000) {
       logger.warn("sproto_coop checkpoint oversized " + matchId);
       return;
     }

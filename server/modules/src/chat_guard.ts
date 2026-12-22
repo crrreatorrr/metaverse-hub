@@ -29,7 +29,8 @@ namespace HubChat {
     effect?: string;
   }
 
-  function byteLength(text: string): number {
+  /** UTF-8 bytes, counted by hand: goja has no TextEncoder. */
+  export function byteLength(text: string): number {
     var n = 0;
     for (var i = 0; i < text.length; i++) {
       var c = text.charCodeAt(i);
