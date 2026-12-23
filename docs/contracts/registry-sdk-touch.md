@@ -102,9 +102,9 @@ Games call new members with `?.`: `if (hub.supports?.('party.v1')) showPartyMenu
 
 | Test | Holds |
 |---|---|
-| `packages/hub-sdk/test/compat-0.16.test.ts` | every export and constant of the real 0.16.1, every type in both directions, and what each member of `HubSdk` gives a game: a visit from the plaza, a game opened without a ticket, a page without a server |
+| `packages/hub-sdk/test/compat-0.16.test.ts` | every export and constant of the real 0.16.1, every type in both directions with every option, and what each member of `HubSdk` gives a game: a visit from the plaza, a game opened without a ticket, a page without a server. Also a tab that changes from one version to the other and back: session, saves and progress. Lists of ids may grow; any other answer that may grow goes into `WIDER` there, with the reason |
 | `packages/hub-sdk/test/outbox-0.16.test.ts` | the shared outbox, in both directions |
-| `packages/hub-sdk/contract/core-0.16.json` | the hub's answers that those games read, as samples for the mock and the server. Never edit a case to make it pass |
+| `packages/hub-sdk/contract/core-0.16.json` | the hub's answers that those games read, as samples for the mock. The server plays them on Postgres from the release on (`server/test/pg/samples.test.ts`, which comes with `hub-identity`). Never edit a case to make it pass |
 | `server/test/unit/sdk_0_16.test.ts` | the 14 RPCs the 0.16.1 SDK calls and the 19 the games call themselves are on the server |
 
 Remove them only when no game has 0.16.1 any more and its rows are gone from players' browsers.
@@ -345,9 +345,9 @@ npm run vendor:sdk -- <game-repo> [--with-mock] [--branch <name>] [--allow-unmer
 It copies the released SDK from the hub checkout into the game. It refuses, and changes nothing, when:
 
 - the version in `packages/hub-sdk/package.json` has a pre-release part such as `-dev`, or the version and the hash over `src/` are not those in `packages/hub-sdk/RELEASED.json`;
-- the hub has uncommitted changes in `packages/hub-sdk` or `scripts`, or its commit is not on `origin/main`. `--allow-unmerged` is for trials, and `VENDOR.md` then says so;
+- the hub has uncommitted changes in `packages/hub-sdk` or `scripts`, or its commit is not on `origin/main`. `--allow-unmerged` is for trials: it allows a commit that is not on `origin/main`, never uncommitted changes, and `VENDOR.md` then says so;
 - the classic script it builds does not match `SOURCE.pin.json`;
-- the game is on `main` or `master`, or has uncommitted changes in `vendor/hub-sdk`.
+- the game is on `main`, `master` or no branch, the path is a folder inside the game's repository, or the game has uncommitted changes in `vendor/hub-sdk`.
 
 Then it:
 
@@ -356,7 +356,11 @@ Then it:
 3. writes both classic scripts, `dist/hub-sdk.iife.js` and `dist/hub-touch.iife.js`, for every game;
 4. if `vendor/hub-sdk/src` exists (Fighter), replaces `src/` and `scripts/copy-third-party.mjs` too. Otherwise the next `npm run build:hub-sdk` there would rebuild an older `dist` from the old source.
 
-It never commits or pushes. `scripts/vendor-sdk.test.mjs` tests all of this.
+The new copy is made beside the old one and swapped in at the end. When a step fails, the old copy is left as it was.
+
+It never commits or pushes. At the end it says when the game's `.gitignore` would keep some of the files out of a commit, and how to add them. `scripts/vendor-sdk.test.mjs` tests the copy, the refusals about the two checkouts and the options, and `scripts/sdk-release.test.mjs` the refusals about the release.
+
+**Imports in the SDK.** A file with a dot in its name is imported with `.js`: `'./registry.gen.js'`. Sproto Racer's Node tests add `.js` only to a name without a dot.
 
 **The mock stays out.** No file of the mock hub is copied without `--with-mock`: not `mock/`, not `entry/mock.*`, not `dist/hub-mock.iife.js`. The copied `package.json` points `/mock` to `entry/mock-realtime`. A game that wants the mock hub in its tests or local play asks for it, and its published build must not contain it (§5.4). HPOS10I does not ask: the item list of the mock has a real person's name in it, which its word scan bans.
 
@@ -371,12 +375,12 @@ Tried on a copy of each game's `main` on 2026-12-23. The steps for a game's own 
 | Game | Loads | Update by hand |
 |---|---|---|
 | HPOS10I | alias `@hub-sdk` | line numbers in `tools/qa/originality_allow.txt` (§7.3) |
-| NOBU | package | `tests/sdk-vendor.test.js`: version, hub commit, content and classic-script hashes, the Relic and game id lists |
+| NOBU | package | `tests/sdk-vendor.test.js`: version, source line of `VENDOR.md`, list of files, hash of the classic script. Also the Relic and game ids, when a release adds one |
 | The People's Bitcoin | package | `tests/sdk-hash.test.ts`: version and three hashes |
 | Sproto Duel | package | nothing |
-| Sproto Fighter | package, plus `src/` | the version in `README.md` (`tests/readme-counts.test.ts` checks it), the notes in `VENDOR.md` |
+| Sproto Fighter | package, plus `src/` | the version in `README.md` (`tests/readme-counts.test.ts` checks it), its notes in `VENDOR.md` |
 | Sproto Arcade | classic script | run its own `tools/vendor-hub-sdk.mjs`, which refreshes the `?v=` keys |
-| Sproto Coop Battle | classic script | version and hash in `scripts/build.mjs` and `tests/hub.test.js`; `docs/coop-hub.md`, `docs/coop-online.md` |
+| Sproto Coop Battle | classic script | version and hash in `scripts/build.mjs` and `tests/hub.test.js`; `docs/coop-hub.md`, `docs/coop-online.md`. New files need `git add -f`: it ignores `dist/` |
 | Sproto Open World | package | nothing |
 | Sproto Racer | package | version in `src/hub/` comments (`tests/sdk-version-notes.test.js` checks them) and `README.md` |
 
@@ -388,6 +392,8 @@ HPOS10I's scan bans the id and name of The People's Bitcoin and allows them only
 
 - **The scan is never relaxed without the owner.** That includes allowing the whole vendored folder.
 - Re-pin moved lines, and review each new one before listing it.
+- 0.17.0 moves eight lines and adds three, all with the id: `dist/earnRules.js`, `dist/hub-sdk.iife.js` and `dist/registry.gen.d.ts`. The owner has not allowed them yet. Scan again with the released copy, because the lines move until then.
+- The scan also has names of device brands. SDK source, comments and `README.md` do without them.
 - To keep new ones few, `registry.gen.ts` holds ids only, one per line, and no names. Other SDK source refers to that game as `SERVER_ONLY_GAME` (`src/earnRules.ts`), in comments too.
 
 ### 7.4 Size limits

@@ -310,7 +310,6 @@ async function alone(version: Version, server: boolean): Promise<Seen> {
   local.setItem(copy.DEVICE_ID_KEY, 'device-1');
   const page = hub.page('nobu');
   page.env.local = local;
-  delete page.env.hubUrl; // The SDK's own default.
   const sdk = server ? published(copy, hub, page) : copy.createHubSdk({ ...page.env, client: undefined, serverUrl: undefined });
   const { seen, see } = recorder(sdk, copy);
   await see('init', (sdk) => sdk.init('nobu'));
@@ -345,6 +344,7 @@ async function reloaded(first: Version, second: Version): Promise<Seen> {
   let page = hub.page('nobu', { hash: await hub.enter('nobu') });
   const load = async (version: Version): Promise<{ sdk: HubSdk; own: Run; account: Run; add(level: string): Promise<void> }> => {
     const copy = loadSdk(version);
+    delete page.env.hubUrl; // The SDK's own default.
     const sdk = published(copy, hub, page);
     const progress = copy.createProgressStore<Run>({
       key: 'nobu-progress',
@@ -378,7 +378,9 @@ async function reloaded(first: Version, second: Version): Promise<Seen> {
   page = page.reload();
   const after = await load(second);
   assert.deepEqual(after.sdk.getSession!(), session, `${first}, then ${second}: the session of this tab goes on`);
-  return { own: after.own, account: after.account, cloud: (await after.sdk.loadSave!()).data };
+  const { data: cloud } = await after.sdk.loadSave!();
+  after.sdk.exit();
+  return { own: after.own, account: after.account, cloud, left: page.left() };
 }
 
 /** A new browser. Refused rewards are expected here, so the SDK's warnings are muted. */
@@ -419,6 +421,7 @@ async function inBrowser<T>(test: () => Promise<T>): Promise<T> {
   const kept = await inBrowser(() => reloaded('0.16.1', '0.16.1'));
   assert.deepEqual(kept.own, { levels: ['before sign-in'] });
   assert.deepEqual(kept.account, { levels: ['one', 'two'] });
+  assert.equal(kept.left, '/hub/#from=nobu');
   assert.deepEqual(await inBrowser(() => reloaded('0.16.1', 'today')), kept);
   assert.deepEqual(await inBrowser(() => reloaded('today', '0.16.1')), kept);
 }
