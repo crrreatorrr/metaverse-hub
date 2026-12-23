@@ -128,6 +128,18 @@ const CAR = manifest.cars[0]!.id;
 const DRIVER = manifest.drivers[0]!;
 const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim: PIN.simVersion, car: CAR, driver: DRIVER, ...extra });
 
+/** One INPUT message of one frame, as a client sends it. */
+function inputFrom(mod: LoadedModule, seat: number, tick: number, throttle: number): Uint8Array {
+  const api = (mod.global.RacerSim as { api(): { controlsToIntentFrame(tick: number, c: object): object; encodeIntentFrame(f: object, out: Uint8Array, at: number): void } }).api();
+  // The bundle only writes into a Uint8Array of its own realm, so the packet is built there and copied out.
+  const RealmBytes = vm.runInContext('Uint8Array', mod.global as vm.Context) as Uint8ArrayConstructor;
+  const bytes = new RealmBytes(14);
+  bytes[0] = seat;
+  bytes[1] = 1;
+  api.encodeIntentFrame(api.controlsToIntentFrame(tick, { throttle, steer: 0 }), bytes, 2);
+  return new Uint8Array(bytes);
+}
+
 // The RPCs answer only a sproto-racer game session; racer.metrics only the http key.
 {
   for (const id of ['racer.version', 'racer.room_create', 'racer.room_join', 'racer.online_count']) {
@@ -266,16 +278,7 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
   assert.equal(on.call<{ error?: string }>('racer.room_join', session(C), { code: made.code }).error, 'room_not_found', 'the code stops admitting new accounts');
 
   // Drive: both players hold the throttle, each input stamped two ticks ahead as a client would.
-  const api = (on.global.RacerSim as { api(): { controlsToIntentFrame(tick: number, c: object): object; encodeIntentFrame(f: object, out: Uint8Array, at: number): void } }).api();
-  // The bundle only writes into a Uint8Array of its own realm, so the packet is built there and copied out.
-  const RealmBytes = vm.runInContext('Uint8Array', on.global as vm.Context) as Uint8ArrayConstructor;
-  const input = (seat: number, tick: number) => {
-    const bytes = new RealmBytes(14);
-    bytes[0] = seat;
-    bytes[1] = 1;
-    api.encodeIntentFrame(api.controlsToIntentFrame(tick, { throttle: 1, steer: 0 }), bytes, 2);
-    return new Uint8Array(bytes);
-  };
+  const input = (seat: number, tick: number) => inputFrom(on, seat, tick, 1);
   let afterStart = 0;
   const drive = (who: [Presence, number][]) => {
     afterStart += 1;
@@ -368,8 +371,10 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
   assert.ok(result.standings[0]!.finishUs! > 0);
   assert.deepEqual(result.standings.filter((s) => s.human).map((s) => s.name).sort(), ['alice', 'bob b']);
   assert.ok(on.logger.lines.some((l) => l.level === 'info' && l.message.includes(`sproto_racer finished ${made.matchId}`) && l.message.includes(result.hash)));
-  // No Ticket, score or Relic statement ran for any of it. The boot's GameRef.sync names wallets, not Tickets.
-  assert.equal(on.nk.sqlCalls.filter((c) => !/server_flags|INTO game\.game_ref/.test(c.sql) && /ticket|ledger|score|relic|wallet/i.test(c.sql)).length, 0);
+  // No Ticket or score statement ran for any of it, and no Relic was written: the only Relic statements
+  // are the reads of what each player owned on joining the lobby. The boot's GameRef.sync names wallets, not Tickets.
+  const touched = on.nk.sqlCalls.filter((c) => !/server_flags|INTO game\.game_ref/.test(c.sql) && /ticket|ledger|score|relic|wallet/i.test(c.sql));
+  assert.deepEqual(touched.map((c) => /^SELECT [^;]* FROM game\.relic_claim WHERE user_id = ANY/.test(c.sql)), [true, true]);
 
   // The finished race lingers, so a player who reconnects still gets in; then the match closes without an error.
   assert.equal(on.call<{ hard: number; kinds: { racer: number } }>('maint.live', server, {}).kinds.racer, 1);
@@ -385,8 +390,8 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
   assert.deepEqual(users(again[0]!), [B]);
   assert.equal(again[0]!.text, results[0]!.text);
   sent.length = 0;
-  assert.ok(m.ticks(20 * RATE - 1));
-  assert.equal(stateOf(m).ended, false);
+  assert.ok(m.ticks(60 * RATE - 1));
+  assert.equal(stateOf(m).ended, false, 'open for a minute while somebody may want to race again');
   assert.ok(m.ticks(1));
   assert.equal(stateOf(m).ended, true);
   assert.equal(stateOf(m).endReason, 'finished');
@@ -534,14 +539,24 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
   assert.equal(stateOf(m).phase, 'starting');
   assert.deepEqual(json<{ race: { seats: { kind: string }[] } }>(sent, OP.START)[0]!.race.seats.map((s) => s.kind), ['remote', 'remote', 'remote', 'remote', 'remote', 'remote']);
 
-  // Six players and nobody drives: no kart ever finishes. The sim's own race time limit (Sproto Racer
+  // Six players who are there and keep their hands off (a page that runs says so in its inputs; one
+  // that says nothing for three seconds has the AI drive for it): no kart ever finishes. The sim's own race time limit (Sproto Racer
   // sim 3016e0d02dbd1c72, RACE_TIME_LIMIT_SECONDS 600) ends the race with results, well before the
   // hub's 15-minute race_timeout would.
   sent.length = 0;
-  assert.ok(m.ticks(119 + 590 * RATE));
+  const handsOff = (loops: number) => {
+    let open = true;
+    for (let i = 0; i < loops && open; i += RATE) {
+      const tick = (on.call<{ raceTick: number }>('racer.metrics', server, { matchId: id }).raceTick || 0) + 2;
+      open = m.loop(six.map((p, seat) => ({ sender: p, opCode: OP.INPUT, data: inputFrom(on, seat, tick, 0) }))) && m.ticks(Math.min(RATE, loops - i) - 1);
+    }
+    return open;
+  };
+  assert.ok(handsOff(119 + 590 * RATE));
   assert.equal(stateOf(m).phase, 'race', 'still racing just before the time limit');
   assert.equal(sent.filter((s) => s.opCode === OP.RESULT).length, 0);
-  assert.ok(m.ticks(20 * RATE));
+  assert.equal(sent.filter((s) => s.opCode === OP.SEAT).length, 0, 'and nobody lost the wheel for doing nothing');
+  assert.ok(handsOff(20 * RATE));
   assert.equal(stateOf(m).phase, 'finished', 'the time limit ends the race');
   const results = sent.filter((s) => s.opCode === OP.RESULT);
   assert.ok(results.length >= 1, 'everyone is sent the results');
@@ -638,6 +653,260 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
   assert.equal(drained.call<{ error?: string }>('racer.room_create', session(A), {}).error, 'maintenance');
   assert.throws(() => drained.rtBefore('MatchmakerAdd', { ...session(A), sessionId: 's-a' }, { matchmakerAdd: { stringProperties: props } }), /maintenance/);
   assert.equal(drained.matchmake([{ presence: presence(A), properties: props }, { presence: presence(B), properties: props }]), undefined);
+}
+
+// ---- Finishing online racing: the switch at the door, Relics, and racing again as a group ----
+
+const versions = { game: GAME, version: PIN.netVersion, simVersion: PIN.simVersion };
+const OP_REMATCH = 20;
+const OP_REMATCH_STATE = 21;
+interface Rematch { phase: string; waitS: number; matchId?: string; name?: string; reason?: string }
+
+/** The owner changes the switch; a node sees it once its five-second copy of the row is gone. */
+function setFlag(mod: LoadedModule, state: 'on' | 'off'): void {
+  mod.nk.onSql(/FROM game\.server_flags/, flagRow(state));
+  mod.nk.localcache.delete('flag:racer_online');
+}
+
+/** A private room with Alice and Bob in it, both past HELLO. */
+function pairRoom(mod: LoadedModule, extra: Record<string, unknown> = {}) {
+  const made = mod.call<{ matchId: string; code: string; error?: string }>('racer.room_create', session(A), { ...versions, courseId: 'track01', mode: 'race', maxSeats: 2, ...extra });
+  assert.equal(made.error, undefined, JSON.stringify(made));
+  mod.call('racer.room_join', session(B), { ...versions, code: made.code });
+  const m = mod.driver(made.matchId);
+  const sent = tap(m);
+  const a = presence(A, 'alice', 'a1a1a1a1-1111-4111-8111-111111111111');
+  const b = presence(B, 'bob', 'b1b1b1b1-2222-4222-8222-222222222222');
+  assert.equal(m.join([a], session(A))[0]!.accept, true);
+  assert.equal(m.join([b], session(B))[0]!.accept, true);
+  m.loop([{ sender: a, opCode: OP.HELLO, data: hello() }, { sender: b, opCode: OP.HELLO, data: hello() }]);
+  return { made, m, sent, a, b };
+}
+const bothReady = (m: MatchDriver, ...who: Presence[]) => m.loop(who.map((p) => ({ sender: p, opCode: OP.READY, data: { ready: true } })));
+/** One lap with two karts instead of three with six, so a whole race takes a second or two to run here. */
+function shortRace(mod: LoadedModule): LoadedModule {
+  Object.assign(mod.global.RacerProto as object, { LAPS: 1, SEATS: 2 });
+  return mod;
+}
+function toTheFlag(m: MatchDriver): void {
+  for (let i = 0; i < 20000 && stateOf(m).phase !== 'finished'; i += 1) assert.ok(m.loop([]));
+  assert.equal(stateOf(m).phase, 'finished');
+}
+const racerMatches = (mod: LoadedModule) => [...mod.nk.matches.values()].filter((row) => row.module === 'sproto_racer').length;
+
+// With the flag off nobody new joins a room that already exists, by code or by match id. A player
+// who holds a seat in a running race may still come back to it.
+{
+  const mod = load('on');
+  const made = mod.call<{ matchId: string; code: string }>('racer.room_create', session(A), { ...versions, courseId: 'track01', maxSeats: 3 });
+  assert.equal(mod.call<{ matchId?: string }>('racer.room_join', session(B), { ...versions, code: made.code }).matchId, made.matchId);
+  const m = mod.driver(made.matchId);
+  const a = presence(A, 'alice', 'a1a1a1a1-1111-4111-8111-111111111111');
+  const b = presence(B, 'bob', 'b1b1b1b1-2222-4222-8222-222222222222');
+  setFlag(mod, 'off');
+  const refused = mod.call<{ error?: string; message?: string; matchId?: string }>('racer.room_join', session(C), { ...versions, code: made.code });
+  assert.equal(refused.error, 'online_off');
+  assert.equal(refused.matchId, undefined, 'and is not told where the room is');
+  assert.deepEqual(m.joinAttempt(a, session(A)), { accept: false, rejectMessage: 'online_off' }, 'not even the player who made the room');
+  assert.deepEqual(m.joinAttempt(b, session(B)), { accept: false, rejectMessage: 'online_off' }, 'nor one who was let in before');
+  setFlag(mod, 'on');
+  assert.equal(m.join([a], session(A))[0]!.accept, true);
+  assert.equal(m.join([b], session(B))[0]!.accept, true);
+  m.loop([{ sender: a, opCode: OP.HELLO, data: hello() }, { sender: b, opCode: OP.HELLO, data: hello() }]);
+  bothReady(m, a, b);
+  for (let i = 0; i < 200; i += 1) m.loop([]);
+  assert.equal(stateOf(m).phase, 'race');
+  setFlag(mod, 'off');
+  m.leave([b]);
+  const back = presence(B, 'bob', 'b2b2b2b2-2222-4222-8222-222222222222');
+  assert.equal(m.join([back], session(B))[0]!.accept, true, 'the race they are in is theirs to finish');
+}
+
+// What an account owns is read by the server when it joins, and nothing the client says adds to it.
+{
+  const mod = load('on');
+  const reads: string[][] = [];
+  let broken = false;
+  mod.nk.onSql(/FROM game\.relic_claim/, (args) => {
+    if (broken) throw new Error('db down');
+    const ids = Array.from(args[0] as string[]);
+    reads.push(ids);
+    return ids.includes(A) ? [{ user_id: A, relics: JSON.stringify(['cones_tip', 'dragon_scale']) }] : [];
+  });
+  const joins: [string, { name: string; relics: string[] }][] = [];
+  const sim = mod.global.RacerSim as { createMatchHost(o: object): { join(id: string, meta: object): boolean } };
+  const real = sim.createMatchHost;
+  sim.createMatchHost = (options) => {
+    const host = real(options);
+    const join = host.join;
+    host.join = (id, meta) => {
+      joins.push([id, plain(meta) as { name: string; relics: string[] }]);
+      return join(id, meta);
+    };
+    return host;
+  };
+  const { m, a, b } = pairRoom(mod);
+  assert.deepEqual(joins, [[A, { name: 'alice', relics: ['cones_tip', 'dragon_scale'] }], [B, { name: 'bob', relics: [] }]]);
+  assert.deepEqual(reads, [[A], [B]], 'one read for each account that joins');
+  m.loop([{ sender: b, opCode: OP.HELLO, data: hello({ relics: ['tinubu_crown'] }) }]);
+  assert.equal(joins.length, 2, 'a list in HELLO is not a claim the hub reads');
+  // A failed read keeps what is known. It never locks a player out of the room.
+  broken = true;
+  m.leave([a]);
+  assert.equal(m.join([presence(A, 'alice', 'a2a2a2a2-1111-4111-8111-111111111111')], session(A))[0]!.accept, true);
+  assert.deepEqual(joins[2], [A, { name: 'alice', relics: ['cones_tip', 'dragon_scale'] }]);
+  // In a race the choice is made: coming back reads nothing.
+  broken = false;
+  const a3 = presence(A, 'alice', 'a2a2a2a2-1111-4111-8111-111111111111');
+  m.loop([{ sender: a3, opCode: OP.HELLO, data: hello() }]);
+  bothReady(m, a3, b);
+  assert.equal(stateOf(m).phase, 'starting');
+  reads.length = 0;
+  m.leave([b]);
+  assert.equal(m.join([presence(B, 'bob', 'b2b2b2b2-2222-4222-8222-222222222222')], session(B))[0]!.accept, true);
+  assert.equal(reads.length, 0);
+}
+
+// Race again: the finished room makes one new room for the same group.
+{
+  const mod = shortRace(load('on'));
+  const { made, m, sent, a, b } = pairRoom(mod);
+  bothReady(m, a, b);
+  // Nobody can ask before the finish.
+  m.loop([{ sender: a, opCode: OP_REMATCH, data: { yes: true } }]);
+  assert.equal(json(sent, OP_REMATCH_STATE).length, 0);
+  assert.equal(racerMatches(mod), 1);
+  toTheFlag(m);
+  const opened = sent.filter((s) => s.opCode === OP_REMATCH_STATE);
+  assert.equal(opened.length, 1, 'said once');
+  assert.deepEqual(users(opened[0]!), [A, B]);
+  assert.deepEqual(JSON.parse(opened[0]!.text!), { phase: 'open', waitS: 60 });
+
+  // Bob is first. One room is made and both are told where it is and who asked.
+  sent.length = 0;
+  m.loop([{ sender: b, opCode: OP_REMATCH, data: { yes: true } }]);
+  assert.equal(racerMatches(mod), 2);
+  const started = sent.filter((s) => s.opCode === OP_REMATCH_STATE);
+  assert.equal(started.length, 1);
+  assert.deepEqual(users(started[0]!), [A, B]);
+  const next = JSON.parse(started[0]!.text!) as Rematch;
+  assert.equal(next.phase, 'started');
+  assert.equal(next.name, 'bob');
+  assert.ok(next.matchId && next.matchId !== made.matchId, 'a race of its own, so nothing keyed by match id is ever given twice');
+  // Alice says yes too: the same room, told to her alone.
+  sent.length = 0;
+  m.loop([{ sender: a, opCode: OP_REMATCH, data: { yes: true } }, { sender: a, opCode: OP_REMATCH, data: { yes: true } }]);
+  assert.equal(racerMatches(mod), 2, 'a second yes makes nothing');
+  assert.deepEqual(sent.filter((s) => s.opCode === OP_REMATCH_STATE).map((s) => [users(s).join(), (JSON.parse(s.text!) as Rematch).matchId]), [[A, next.matchId], [A, next.matchId]]);
+  // Someone whose connection dropped at the finish hears of it with the welcome back.
+  m.leave([a]);
+  const a2 = presence(A, 'alice', 'a2a2a2a2-1111-4111-8111-111111111111');
+  assert.equal(m.join([a2], session(A))[0]!.accept, true);
+  sent.length = 0;
+  m.loop([{ sender: a2, opCode: OP.HELLO, data: hello() }]);
+  assert.deepEqual(json<Rematch>(sent, OP_REMATCH_STATE, A).map((r) => [r.phase, r.matchId]), [['started', next.matchId]]);
+
+  // The room code and the place on the node moved with the group; closing the old room frees neither.
+  const slotRows = () => [...mod.nk.storage.entries()].filter(([key]) => key.startsWith('sproto_racer/slot:')).map(([, row]) => row.value.matchId);
+  assert.deepEqual(slotRows(), [next.matchId]);
+  m.leave([a2, b]);
+  assert.equal(m.ticks(60 * RATE), false, 'the old room closes');
+  assert.deepEqual(slotRows(), [next.matchId]);
+  const n = mod.driver(next.matchId);
+  const nsent = tap(n);
+  assert.equal(stateOf(n).courseId, 'track01', 'the same circuit');
+  assert.equal(stateOf(n).privateRoom, true);
+  assert.equal(stateOf(n).code, made.code);
+  assert.equal(stateOf(n).maxHumans, 2);
+
+  // The group needs no code. A stranger with the match id still does.
+  assert.deepEqual(n.joinAttempt(presence(C, 'carol', 'c1c1c1c1-3333-4333-8333-333333333333'), session(C)), { accept: false, rejectMessage: 'not_admitted' });
+  assert.equal(n.join([b], session(B))[0]!.accept, true);
+  n.loop([{ sender: b, opCode: OP.HELLO, data: hello() }]);
+  bothReady(n, b);
+  n.ticks(5 * RATE);
+  assert.equal(stateOf(n).phase, 'lobby', 'one of two ready waits for the other');
+  assert.equal(n.join([a2], session(A))[0]!.accept, true);
+  n.loop([{ sender: a2, opCode: OP.HELLO, data: hello() }]);
+  bothReady(n, a2);
+  assert.equal(stateOf(n).phase, 'starting');
+  assert.deepEqual(json<{ race: { seats: { kind: string; name: string }[] } }>(nsent, OP.START)[0]!.race.seats.slice(0, 2).map((s) => s.name), ['bob', 'alice']);
+  // And that race ends with its own result, sent once, and its own offer.
+  nsent.length = 0;
+  toTheFlag(n);
+  assert.equal(nsent.filter((s) => s.opCode === OP.RESULT).length, 1);
+  assert.deepEqual(json<Rematch>(nsent, OP_REMATCH_STATE).map((r) => r.phase), ['open']);
+
+  // Nobody asks: the offer ends after a minute, everyone is told, and the room gives all back.
+  nsent.length = 0;
+  assert.ok(n.ticks(59 * RATE));
+  assert.equal(stateOf(n).ended, false);
+  n.ticks(2 * RATE);
+  assert.equal(stateOf(n).endReason, 'finished');
+  assert.deepEqual(json<Rematch>(nsent, OP_REMATCH_STATE).map((r) => [r.phase, r.reason]), [['closed', 'timeout']]);
+  assert.deepEqual(slotRows(), []);
+  assert.equal(mod.nk.storage.has(`sproto_racer/code:${made.code}/00000000-0000-0000-0000-000000000000`), false);
+}
+
+// Turning the flag off, or a deploy drain, stops the next race too: nothing is made, and it is said
+// why. Then: a rematch does not wait for ever for someone who went away, and an empty finished room
+// still closes after twenty seconds.
+{
+  const mod = shortRace(load('on'));
+  const { m, sent, a, b } = pairRoom(mod);
+  bothReady(m, a, b);
+  toTheFlag(m);
+  sent.length = 0;
+  setFlag(mod, 'off');
+  m.loop([{ sender: a, opCode: OP_REMATCH, data: { yes: true } }]);
+  assert.deepEqual(sent.filter((s) => s.opCode === OP_REMATCH_STATE).map((s) => [users(s).join(), JSON.parse(s.text!)]), [[A, { phase: 'closed', waitS: 0, reason: 'online_off' }]]);
+  setFlag(mod, 'on');
+  assert.equal(mod.call<{ ok?: boolean }>('maint.begin', server, { reason: 'deploy', deadline: Math.floor(1_700_000_000_000 / 1000) + 600 }).ok, true);
+  sent.length = 0;
+  m.loop([{ sender: a, opCode: OP_REMATCH, data: { yes: true } }]);
+  assert.deepEqual(json<Rematch>(sent, OP_REMATCH_STATE, A), [{ phase: 'closed', waitS: 0, reason: 'maintenance' }]);
+  assert.equal(racerMatches(mod), 1);
+  mod.call('maint.end', server, {});
+  sent.length = 0;
+  m.loop([{ sender: a, opCode: OP_REMATCH, data: { yes: true } }]);
+  const next = json<Rematch>(sent, OP_REMATCH_STATE)[0]!.matchId!;
+  m.leave([a, b]);
+  assert.ok(m.ticks(19 * RATE));
+  assert.equal(m.ticks(2 * RATE), false, 'nobody is here to ask');
+  const n = mod.driver(next);
+  assert.equal(n.join([a], session(A))[0]!.accept, true);
+  n.loop([{ sender: a, opCode: OP.HELLO, data: hello() }]);
+  bothReady(n, a);
+  assert.ok(n.ticks(28 * RATE));
+  assert.equal(stateOf(n).phase, 'lobby');
+  assert.ok(n.ticks(3 * RATE));
+  assert.equal(stateOf(n).phase, 'starting', 'half a minute, then whoever is in and ready races');
+}
+
+// A quick race's group races again in a public room that keeps their places and lets others in.
+{
+  const mod = shortRace(load('on'));
+  const props = { ...versions, mode: 'race' };
+  const a = presence(A, 'alice', 'a1a1a1a1-1111-4111-8111-111111111111');
+  const b = presence(B, 'bob', 'b1b1b1b1-2222-4222-8222-222222222222');
+  const m = mod.driver(mod.matchmake([{ presence: a, properties: props }, { presence: b, properties: props }])!);
+  const sent = tap(m);
+  m.join([a], session(A));
+  m.join([b], session(B));
+  m.loop([{ sender: a, opCode: OP.HELLO, data: hello() }, { sender: b, opCode: OP.HELLO, data: hello() }]);
+  bothReady(m, a, b);
+  toTheFlag(m);
+  (mod.global.RacerProto as { SEATS: number }).SEATS = 6;
+  sent.length = 0;
+  m.loop([{ sender: b, opCode: OP_REMATCH, data: { yes: true } }]);
+  const n = mod.driver(json<Rematch>(sent, OP_REMATCH_STATE)[0]!.matchId!);
+  assert.equal(stateOf(n).privateRoom, false);
+  assert.equal(labelOf(n).open, true, 'quick match may fill the other places');
+  const others = [0, 1, 2, 3, 4].map((i) => presence(`00000000-0000-4000-8000-0000000005${String(i).padStart(2, '0')}`, `new${i}`, `99999999-9999-4999-8999-0000000000${String(i).padStart(2, '0')}`));
+  for (const p of others.slice(0, 4)) assert.equal(n.join([p], session(p.userId))[0]!.accept, true);
+  assert.equal(n.joinAttempt(others[4]!, session(others[4]!.userId)).rejectMessage, 'match_full', 'two places are kept for the group');
+  assert.equal(n.join([a], session(A))[0]!.accept, true);
+  assert.equal(n.join([b], session(B))[0]!.accept, true);
 }
 
 console.log('racer_match tests ok');

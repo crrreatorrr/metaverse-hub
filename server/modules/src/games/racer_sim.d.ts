@@ -78,7 +78,8 @@ interface RacerHostOptions {
 }
 
 interface RacerMatchHost {
-  join(playerId: string, meta?: { name?: string }): boolean;
+  /** `relics`: what the server says this player owns. HELLO's car and driver are checked against it. */
+  join(playerId: string, meta?: { name?: string; relics?: string[] }): boolean;
   leave(playerId: string): boolean;
   /** Never throws. Malformed or over-rate input is dropped and counted in `stats`. */
   receive(playerId: string, opCode: number, data: Uint8Array | string): boolean;

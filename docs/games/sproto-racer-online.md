@@ -6,9 +6,10 @@ Tests: `server/test/games/racer_match.test.ts` (offline) and the `racer:` cases 
 `server/test/rt/realtime.test.ts` (real Nakama). A race grants nothing: no Tickets, no Relic, no score.
 The only row it writes is a room code in storage collection `sproto_racer`, deleted when the room closes.
 
-**It is off until the owner turns it on.** New rooms need the `racer_online` server flag, which has no
-row in `game.server_flags`, and a missing row is off. The game has no menu entry for online races yet
-either, so merging and deploying this changes nothing a player can reach.
+**It is off until the owner turns it on.** Making a room, joining one and racing again all need the
+`racer_online` server flag, which has no row in `game.server_flags`, and a missing row is off. The game
+shows its online menu only to an account `racer.version` answers `enabled: true`, so merging and
+deploying this changes nothing a player can reach.
 
 ## Model
 
@@ -34,9 +35,16 @@ from that. The hub passes presences and messages through and decides who may joi
   code sees the message. The limit counts the whole socket message, a JSON envelope with the data in
   base64, so the HELLO that fits is well under it: with Nakama's 4096-byte default, a HELLO of roughly
   3 KB already closed the socket. This is harmless, because the game's HELLO is about 100 bytes.
-- **After the start.** Nobody new joins. An account that holds a seat may always come back: while it is
-  away the AI drives its kart, and on return it is sent the whole race state in chunks of at most 4096
-  bytes. If it comes back after the finish it is sent the result again.
+- **Cars and drivers.** While the room is in its lobby, each join reads the account's Relics
+  (`HubMatch.lookupRelics`, `game.relic_claim`) and hands the list to the host, which refuses a locked
+  car or driver at HELLO (`locked_car`, `locked_driver`). Nothing a client sends about Relics is read.
+  If the read fails, the last list known in this room counts, or none. The game's unlock table is empty
+  today, so nothing is locked yet. No Relic is read once the race has started: the choice was checked.
+- **After the start.** Nobody new joins. An account that holds a seat may always come back, also with
+  the flag off by then: while it is away the AI drives its kart, and on return it is sent the whole race
+  state in chunks of at most 4096 bytes. If it comes back after the finish it is sent the result again.
+  A player who is still connected but has sent no input for three seconds (a locked phone, a hidden
+  tab) is driven by the AI too, until the next input.
 - **Messages.** Every send names its presences. Binary messages go out as a fresh `ArrayBuffer`:
   Nakama 3.41 rejects a `Uint8Array`, and it keeps the buffer until the socket writes it.
 
@@ -51,12 +59,35 @@ from that. The hub passes presences and messages through and decides who may joi
 
 A room closes when its lobby has been empty for 30 s, when its lobby has not started within 15 minutes,
 when every player has been gone from the race for 30 s, when a race has run 15 minutes without ending
-(nobody is finishing it), 20 s after the race finishes, on a host error and at shutdown. Players still
+(nobody is finishing it), 20 s after the race finishes (60 s while somebody is still there, who may want
+to race again), on a host error and at shutdown. Players still
 connected get an `ERROR` message with the reason (`lobby_timeout`, `race_timeout`, `server_error`,
 `server_shutdown`), except after a finished race.
 
 Room codes are six characters from the game's alphabet, made from Nakama's CSPRNG. A code is an
 invitation, not a password for the match id: knowing the match id does not get an account in.
+
+## Racing again
+
+The result opens a minute in which anyone who raced can send `REMATCH` (op 20, `{"yes":true}`). The first
+yes makes a **new match**; the rest are told where it is. `REMATCH_STATE` (op 21) says how it stands:
+
+| `phase` | Sent | Means |
+|---|---|---|
+| `open` | to everyone when the race ends, and to a player who says HELLO after that; `waitS` is the time left | A yes is accepted. |
+| `started` | to everyone after the first yes, and to a player who says HELLO after that; `matchId`, `name` of who asked | Join that match. |
+| `closed` | to everyone when the time is up; to the asker alone with `reason` (`online_off`, `maintenance`, `room_failed`) | No race from here. |
+
+- The new match has the same circuit, size and kind of room, and a new seed. Everybody who held a seat
+  may join it; the places of those still connected are kept for 15 s.
+- It takes over the old match's node slot and, for a private room, its code. A rematch therefore never
+  counts as another room, and friends can still come in with the code they have.
+- It starts when everyone who came is ready and the rest are in too, or after 30 s (`waitS`) when
+  everyone in the lobby is ready.
+- The flag and `maint.begin` are checked at the first yes.
+- One race is one match id. Anything paid per match can be paid once per match id and no more: a match
+  has one result, and a rematch cannot repeat it. A caller that stores a match id (a party's trip) has
+  to follow `started` to the next one.
 
 ## RPCs
 
@@ -94,8 +125,10 @@ INSERT INTO game.server_flags (key, state) VALUES ('racer_online', 'on')
 ON CONFLICT (key) DO UPDATE SET state = 'on', updated_at = now();
 ```
 
-`allowlist` and `percent` work as for every flag (`server/README.md`). Turning the flag off stops new
-rooms and tickets; a room that exists runs to its end. A change is seen within five seconds.
+`allowlist` and `percent` work as for every flag (`server/README.md`). Every player needs it, also one who
+joins a friend's room. Turning the flag off stops new rooms, tickets, joins and rematches (`online_off`);
+a race that is on runs to its end, and its players may come back to it. A change is seen within five
+seconds.
 
 ## Measured
 
@@ -137,10 +170,6 @@ it runs the game's own 240-tick smoke race to the hash in the pin.
 
 ## Not built
 
-- The game's menu entry and lobby screen. The game has the client (`src/net/hub-lobby.js`,
-  `src/net/online-runner.js`) and a developer-only test race, nothing a player can open.
-- Car and character unlocks. The host accepts every car and driver in the roster, which is right while
-  the game's unlock table is empty. When it is filled, the hub has to pass the account's Relics in.
 - A countdown for the forced start of a quick race: the race starts and the clients are told, but
   nothing announces the 45 s beforehand.
 - One quick-race room per matched group is not guaranteed if Nakama repeats a match callback: a second
@@ -149,4 +178,4 @@ it runs the game's own 240-tick smoke race to the hash in the pin.
   began) is handed a plain Nakama relay token with no match id. Nothing answers in such a match. The
   game's `quickMatch` should treat a matched message without a match id as "try again", and should ask
   for at most six seats.
-- A replay log, results kept anywhere, a rematch.
+- A replay log, and results kept anywhere.
