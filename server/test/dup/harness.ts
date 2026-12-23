@@ -13,6 +13,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Compose reads server/.env from the compose-file directory and lets the
 // shell environment win. Copy only the two keys this process sends.
 function loadComposeProjectEnv(): void {
+  copyEnv(new Set(['NAKAMA_SERVER_KEY', 'NAKAMA_HTTP_KEY']));
+}
+
+function copyEnv(wanted: Set<string>): void {
   let text: string;
   try {
     text = readFileSync(ENV_FILE, 'utf8');
@@ -20,7 +24,6 @@ function loadComposeProjectEnv(): void {
     if (isEnoent(error)) return;
     throw error;
   }
-  const wanted = new Set(['NAKAMA_SERVER_KEY', 'NAKAMA_HTTP_KEY']);
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(/^\uFEFF/, '').trim();
     if (!line || line.startsWith('#')) continue;
@@ -58,6 +61,13 @@ function requireHttpKey(): string {
 loadComposeProjectEnv();
 /** From server/.env when present. CI writes a random one (dev-env.sh --random-server-key). */
 export const SERVER_KEY = process.env.NAKAMA_SERVER_KEY ?? 'defaultkey';
+/** A key the test stack signs its logins with. Only to make a login as an older release made it. */
+export function signingKey(name: 'NAKAMA_SESSION_ENCRYPTION_KEY' | 'NAKAMA_REFRESH_ENCRYPTION_KEY'): string {
+  copyEnv(new Set([name]));
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} not set; run server/scripts/dev-env.sh`);
+  return value;
+}
 /** From server/.env. Server-to-server only; test clients that still redeem with it pass it explicitly. */
 export const HTTP_KEY = requireHttpKey();
 
@@ -311,12 +321,14 @@ export async function call(
   name: string,
   body: object,
   token?: string,
-  opts?: { timeoutMs?: number; signal?: AbortSignal },
+  /** `ip`: the caller's address as Caddy would report it, for limits that count per address. */
+  opts?: { timeoutMs?: number; signal?: AbortSignal; ip?: string },
 ): Promise<RpcResult> {
   const params = new URLSearchParams({ unwrap: 'true' });
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
   else params.set('http_key', HTTP_KEY);
+  if (opts?.ip) headers['X-Forwarded-For'] = opts.ip;
   const once = async (): Promise<RpcResult> => {
     const timeout = opts?.signal ?? AbortSignal.timeout(opts?.timeoutMs ?? 20_000);
     let response: Response;
