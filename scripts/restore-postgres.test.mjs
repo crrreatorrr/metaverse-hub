@@ -3,7 +3,7 @@
 // real Postgres and Nakama in docs/operations/live-state-and-restore.md.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -101,5 +101,47 @@ for (const step of ['--single-transaction', 'game.relic_claim']) {
 assert.equal(run([]).status, 2);
 assert.equal(run(['--chek', 'DUMP']).status, 2);
 assert.equal(run(['DUMP'], { dump: '' }).status, 1);
+
+// deploy/README.md, "repeat the account deletions": the list of accounts to delete once more. An owner pastes
+// these commands under pressure, so a wrong name or a failed command must leave no list.
+const page = readFileSync(join(root, 'deploy/README.md'), 'utf8');
+const step = /```bash\n(old=nakama_before_<stamp>[\s\S]*?)```/.exec(page)?.[1];
+assert.ok(step?.includes('d=/var/backups/metaverse\n'), 'deploy/README.md, Backups, has the step');
+
+/** Runs the page's step. `databases`: the account ids in each one. An unknown name fails, as psql does. */
+function deletedSince(databases, { old = 'nakama_before_now', most } = {}) {
+  const tmp = mkdtempSync(join(tmpdir(), 'restore-list-'));
+  try {
+    for (const [name, ids] of Object.entries(databases)) writeFileSync(join(tmp, name), ids.map((id) => `${id}\n`).join(''));
+    writeFileSync(join(tmp, 'deleted.txt'), 'from an earlier restore\n');
+    exe(join(tmp, 'docker'), `while [ "$1" != -d ]; do shift; done; cat "${tmp}/$2"\n`);
+    let commands = step.replace('nakama_before_<stamp>', old).replace('d=/var/backups/metaverse', `d=${tmp}`);
+    if (most) commands = commands.replace(/^most=\d+/m, `most=${most}`);
+    const res = spawnSync('bash', ['-c', commands], { encoding: 'utf8', env: { PATH: `${tmp}:${process.env.PATH}` } });
+    const list = join(tmp, 'deleted.txt');
+    return { said: res.stdout, ids: existsSync(list) ? readFileSync(list, 'utf8').split('\n').filter(Boolean) : null };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+const accounts = Array.from({ length: 60 }, (_, i) => `id-${String(i).padStart(3, '0')}`);
+const before = accounts.filter((id) => id !== 'id-007' && id !== 'id-030').concat('id-900'); // id-900 joined after the dump
+const listed = deletedSince({ nakama: accounts, nakama_before_now: before });
+assert.deepEqual(listed.ids, ['id-007', 'id-030']);
+assert.match(listed.said, /^2 of 60 accounts are missing in nakama_before_now$/m);
+assert.deepEqual(deletedSince({ nakama: accounts, nakama_before_now: accounts }).ids, [], 'nobody was deleted');
+const older = { nakama: accounts, nakama_before_old: accounts.slice(0, 20) };
+for (const [what, databases, options] of [
+  ['no such database', { nakama: accounts }, {}],
+  ['no such database, and so few accounts that the limit does not help', { nakama: accounts.slice(0, 5) }, {}],
+  ['the live database cannot be read', { nakama_before_now: before }, {}],
+  ['the database from an older restore', older, { old: 'nakama_before_old' }],
+]) {
+  const { said, ids } = deletedSince(databases, options);
+  assert.equal(ids, null, `${what}: no list, not even an old one`);
+  assert.match(said, /^STOP\. .*delete nobody/m, what);
+}
+assert.equal(deletedSince(older, { old: 'nakama_before_old', most: 40 }).ids?.length, 40, 'the owner can allow more');
 
 console.log('restore-postgres test ok');

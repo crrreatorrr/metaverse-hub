@@ -53,10 +53,9 @@ export function parseLastGame(stored: string | null): GameId | null {
 
 // ---------- 18+ confirm (D5)
 
-export const MATURE_OK_KEY = 'hub:mature-ok';
 export const MATURE_QUESTION = '18+ satire. Enter?';
 
-/** True when this launch must ask first: the game is marked mature and this browser has not said yes. */
+/** True when this launch must ask first: the game is marked mature and `stored`, the account's answer, is not a yes ('1'). */
 export function needsMatureConfirm(game: { mature?: boolean } | undefined, stored: string | null): boolean {
   return Boolean(game?.mature) && stored !== '1';
 }

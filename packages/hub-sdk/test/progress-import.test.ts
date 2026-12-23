@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createMockHub, type MockHub, type MockPage, type MockPageOptions } from '../src/entry/mock';
 import { HUB_FEATURES } from '../src/features';
-import { createHubSdk, createProgressStore, type GameId, type HubSdk, type ImportOffer, type ProgressImport, type ProgressModel, type ProgressStore } from '../src/index';
+import { IMPORT_TEXT, createHubSdk, createProgressStore, type GameId, type HubSdk, type ImportOffer, type ProgressImport, type ProgressModel, type ProgressStore } from '../src/index';
 
 const GAME: GameId = 'nobu';
 const KEY = 'nobu-progress';
@@ -294,6 +294,44 @@ for (const how of ['offline', 'lost_answer'] as const) {
   visit.store.release();
   assert.equal(await offer.accept(), 'failed');
   assert.deepEqual([cloud(hub), stored(visit, `${KEY}:imported-by`), decided(hub)], [null, null, 0]);
+}
+
+// --- §5.2: the words. ---
+assert.equal(
+  IMPORT_TEXT.question({ accountName: 'kenji', summary: ['3 levels', '12 dogs'] }),
+  'Add progress from this device to kenji? 3 levels, 12 dogs. You can do this once for each game. If you choose Not mine, we will not ask again on this device.',
+);
+assert.ok(IMPORT_TEXT.question({ accountName: 'kenji', summary: [] }).startsWith('Add progress from this device to kenji? You can'));
+assert.deepEqual([IMPORT_TEXT.accept, IMPORT_TEXT.decline], ['Add it', 'Not mine']);
+
+// --- §5.1: a wrapper that hides the two calls would never ask. The console says so, once. ---
+{
+  const warnings: string[] = [];
+  const real = console.warn;
+  console.warn = (...args: unknown[]) => void warnings.push(args.join(' '));
+  try {
+    const hub = newHub();
+    await playAlone(hub, ['1']);
+    const { sdk, store } = await signIn(hub);
+    const { playerId } = sdk.getSession!()!;
+    assert.deepEqual(warnings, [], 'the SDK itself');
+    const wrapper = { loadSave: () => sdk.loadSave!(), writeSave: sdk.writeSave!.bind(sdk), importStatus: () => sdk.importStatus!() };
+    await store.attach(wrapper, playerId);
+    await store.attach(wrapper, playerId);
+    assert.equal(await store.importOffer!(), null);
+    assert.equal(warnings.length, 1, warnings.join());
+    assert.match(warnings[0]!, /importStatus and recordImport/);
+    const without = createProgressStore<Save>({ key: 'no-import', model, storage: null });
+    stores.push(without);
+    await without.attach(wrapper, playerId);
+    // The SDK without a hub behind it, as in a game's own unit tests.
+    const alone = createProgressStore<Save>({ key: 'alone', model, storage: null, import: rules });
+    stores.push(alone);
+    await alone.attach(createHubSdk({ useMock: true }), 'p1');
+    assert.equal(warnings.length, 1, warnings.join());
+  } finally {
+    console.warn = real;
+  }
 }
 
 // --- §5.4: shared devices, and "Not mine". ---

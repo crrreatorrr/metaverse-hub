@@ -354,6 +354,28 @@ await Promise.all(
   assert.deepEqual([tickets(hub), await rows()], [20, []]);
 }
 
+// A game with a queue of its own sends the waiting key again. A refusal it gets itself ends the row, so the
+// Tickets may move to a new key. A key whose answer was lost gets that answer, also when the cap is full.
+for (const how of ['offline', 'lost_answer'] as const) {
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.fail('tickets.earn', how);
+  await assert.rejects(earn(tab, 'r1', 20));
+  const paid = how === 'lost_answer';
+  for (let i = tickets(hub) / 20; i < 10; i += 1) await earn(tab, `fill-${i}`, 20);
+  const again = await reload(tab);
+  assert.deepEqual([tickets(hub), await rows()], [200, paid ? [] : ['r1']], how);
+  if (paid) {
+    await earn(again, 'r1', 20);
+  } else {
+    assert.equal((await refusal(earn(again, 'r1', 20))).code, 'session_ticket_cap');
+    assert.deepEqual(await rows(), [], 'the game knows: nothing waits any more');
+    await earn(await enter(hub), 'r1-moved', 20);
+  }
+  await enter(hub);
+  assert.equal(tickets(hub), paid ? 200 : 220, `${how}: paid once`);
+}
+
 // The daily cap, and any cap on an event, are final answers.
 for (const [rpc, code] of [['tickets.earn', 'daily_ticket_cap'], ['session.event', 'session_ticket_cap'], ['session.event', 'daily_ticket_cap']] as const) {
   const hub = newHub();
@@ -488,4 +510,5 @@ for (const wrongBy of [0, -3 * HOUR]) {
 }
 
 assert.ok(SESSION_ENDED_TEXT.saved.includes('is saved') && SESSION_ENDED_TEXT.device.includes('on this device'));
+assert.doesNotMatch(Object.values(SESSION_ENDED_TEXT).join(' '), /Tickets|Relics/, 'not every game pays them');
 console.log('hub-sdk session state tests ok');
