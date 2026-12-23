@@ -42,7 +42,7 @@ async function resized(data: Pixels, size: { width: number; height: number }, pr
   return canvas;
 }
 
-async function shrink(source: Source, max: number, premultiplied: boolean): Promise<void> {
+async function shrink(source: Source<unknown>, max: number, premultiplied: boolean): Promise<void> {
   const data: unknown = source.data;
   if (!isPixels(data)) return;
   const size = fitSize(data.width, data.height, max);
@@ -88,7 +88,7 @@ function texturesOf(root: Object3D): Set<Texture> {
  */
 export async function limitTextures(root: Object3D, max: number): Promise<void> {
   if (!Number.isFinite(max)) return;
-  const sources = new Map<Source, boolean>();
+  const sources = new Map<Source<unknown>, boolean>();
   for (const texture of texturesOf(root)) {
     if ((texture as CompressedTexture).isCompressedTexture) dropTopLevels(texture as CompressedTexture, max);
     else sources.set(texture.source, texture.premultiplyAlpha);

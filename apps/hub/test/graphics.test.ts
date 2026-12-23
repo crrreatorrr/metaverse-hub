@@ -6,6 +6,7 @@ import {
   type GraphicsInput,
 } from '../src/core/graphics';
 import { graphicsLine } from '../src/core/graphics-menu';
+import { CHARACTERS, STAFFS } from '../src/config';
 import { fitSize, limitTextures } from '../src/core/texture-budget';
 
 // ---------- What decides the tier, first match wins
