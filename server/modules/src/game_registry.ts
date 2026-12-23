@@ -54,7 +54,7 @@ namespace GameRegistry {
    * behind the hub_arcade_vcoin_game gate, not an alias of sproto-arcade. The other retired id,
    * sproto-shooter, opens nothing, so isKnown would be too wide.
    */
-  export function hasSessions(id: string | undefined): boolean {
+  export function canOpenSession(id: string | undefined): boolean {
     return id === "vcoin" || isLive(id);
   }
 

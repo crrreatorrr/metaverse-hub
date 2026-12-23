@@ -279,7 +279,7 @@ namespace HubRpc {
   function requireGame(ctx: nkruntime.Context): { userId: string; game: string; sid: string; ranked: boolean } {
     var userId = requireUser(ctx);
     var vars = ctx.vars || {};
-    if (vars.scope !== "game" || !vars.game || !vars.sid || !GameRegistry.hasSessions(vars.game) || !UUID.test(vars.sid)) {
+    if (vars.scope !== "game" || !vars.game || !vars.sid || !GameRegistry.canOpenSession(vars.game) || !UUID.test(vars.sid)) {
       throw new Error("not_game_session");
     }
     return { userId: userId, game: vars.game, sid: vars.sid, ranked: vars.ranked === "1" };
@@ -459,7 +459,7 @@ namespace HubRpc {
       verseEarned: wallet.earned || [],
     };
     var profileGame = ctx.vars && ctx.vars.game ? ctx.vars.game : "";
-    if (scopeOf(ctx) === "game" && GameRegistry.hasSessions(profileGame)) {
+    if (scopeOf(ctx) === "game" && GameRegistry.canOpenSession(profileGame)) {
       profileBody.ticketsCapLeft = ticketsRoom(nk, userId, profileGame);
       var sid = ctx.vars && ctx.vars.sid ? ctx.vars.sid : "";
       profileBody.effects = sessionEffects(nk, userId, sid);
@@ -498,7 +498,7 @@ namespace HubRpc {
     sweepExpiredTickets(nk);
     var body = parse(payload);
     var game = text(body, "game");
-    if (!GameRegistry.hasSessions(game)) return fail("bad_game", "Unknown game");
+    if (!GameRegistry.canOpenSession(game)) return fail("bad_game", "Unknown game");
     // A session gate for this game id must pass. Games with no such row are unchanged.
     // The client answer is GATE_LOCKED only: checkGate's missing list is not sent.
     var sessionGates = HubGate.sessionGateIds(nk, game);
@@ -604,7 +604,7 @@ namespace HubRpc {
    * Used by server-settled co-op clears so their Relic follows the single-player path exactly.
    */
   export function grantEvent(nk: nkruntime.Nakama, logger: nkruntime.Logger, who: { userId: string; sid: string; game: string }, eventId: string, data: { [key: string]: unknown }, key: string): { [key: string]: unknown } {
-    if (!who || !UUID.test(who.userId || "") || !UUID.test(who.sid || "") || !GameRegistry.hasSessions(who.game)) return { error: "not_game_session" };
+    if (!who || !UUID.test(who.userId || "") || !UUID.test(who.sid || "") || !GameRegistry.canOpenSession(who.game)) return { error: "not_game_session" };
     if (!eventId || eventId.length > 80 || !key || key.length > 80) return { error: "bad_event" };
     var reqHash = nk.sha256Hash("session.event\n" + stable({ eventId: eventId, data: data }));
     var result = queryJson(
@@ -1243,7 +1243,7 @@ namespace HubRpc {
     var burnedGame = String(rows[0].game || "");
     var userId = String(rows[0].user_id || "");
     var sessionId = String(rows[0].session_id || "");
-    if (burnedGame !== game || !GameRegistry.hasSessions(burnedGame) || !UUID.test(userId) || !UUID.test(sessionId)) unauthenticated();
+    if (burnedGame !== game || !GameRegistry.canOpenSession(burnedGame) || !UUID.test(userId) || !UUID.test(sessionId)) unauthenticated();
     nk.sqlExec(
       "UPDATE game.game_session SET ticket_redeemed_at = now() WHERE session_id = $1::uuid AND user_id = $2::uuid AND game_id = $3 AND state = 'open' AND ticket_redeemed_at IS NULL",
       [sessionId, userId, burnedGame],

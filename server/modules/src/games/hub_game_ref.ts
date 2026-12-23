@@ -3,6 +3,11 @@
 // GameRef.sync adds it at boot from registry/games.json (GameRegistry). The hub's own file; it sits in
 // games/ only so it registers through HubSchema.register like the other numbered files.
 //
+// A game with a Relic, Tickets or items still needs a migration (docs/CONTRACTS.md, section 4): its rules
+// are rows, and relic_claim_known and relic_claim_pending_known list every Relic. GameRef.sync runs after
+// all migrations, so a migration that writes a row for a new game or board first inserts the id into
+// game.game_ref or game.board_ref itself.
+//
 // 0090 changes no stored row, and players can do exactly what they could before:
 // - The rows below are frozen: the registry on the day of 0090, plus the board `meta`, which belongs to
 //   no game. Later games and boards come from GameRef.sync, never from an edit here.

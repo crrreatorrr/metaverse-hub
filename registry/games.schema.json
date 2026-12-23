@@ -81,7 +81,7 @@
     },
     "retired": {
       "type": "object",
-      "description": "A game that left. Its stored rows stay valid and it is in no menu. It opens no session, except vcoin (GameRegistry.hasSessions).",
+      "description": "A game that left. Its stored rows stay valid and it is in no menu. It opens no session, except vcoin (GameRegistry.canOpenSession).",
       "additionalProperties": false,
       "required": ["id", "status", "wallet", "relic", "boards"],
       "properties": {

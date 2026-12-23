@@ -64,6 +64,22 @@ In-game feedback (`docs/feedback.md`) lives in the SDK from 0.7.0. Each game cal
 
 Game ids, Relic ids and events are additive too. An older SDK drops ids it does not know, so it hides newer Relics.
 
+### Answers to a queued write → only codes 0.16.1 knows
+
+The SDK keeps `session.event`, `tickets.earn`, `tickets.exchange`, `tickets.spend` and `tickets.sell` in the browser until the server answers. All games on the hub origin share that queue, and the game a player opens next sends the other games' rows too. Every game has SDK 0.16.1 (checked 2026-12-23), which **deletes the row for good** when it gets an error code it does not know. A newer SDK in another game cannot prevent that.
+
+| The server answers | SDK 0.16.1 | Use it when |
+|---|---|---|
+| `rate_limited`, `too_soon`, `maintenance`, or an HTTP error status | keeps the row | the same write can pass later, for example while a feature is switched off |
+| `session_closed`, `not_game_session` or `unauthorized` | keeps the row | the session is the problem |
+| `rpc_failed` | keeps the row | something unexpected failed. `HubRpc.guard` answers this by itself, with `status: 500` |
+| any other code | **deletes the row** | this write must never be paid, for example `amount_over_rule` or `bad_event` |
+
+- The caps (`session_ticket_cap`, `daily_ticket_cap`, `verse_cap`) and `insufficient_tickets` are in the last group on purpose: the player is told at once, and the write is not paid later. So are `server_reason` and `server_only`, because only the game's server may make those writes.
+- The rule covers any RPC a later SDK puts in the queue. Flag codes such as `online_off` or `exchange_off` are fine on other RPCs, never on a queued one.
+- Both outbox databases, `hub-outbox` and `hub-outbox-scoped`, stay at version 1. 0.16.1 opens version 1, and a browser refuses that once a newer SDK has raised it.
+- Tests: `queuedWriteCodes` in `packages/hub-sdk/test/sdk-0.16.test.ts` and the last block of `server/test/unit/ticket_rpc_guards.test.ts`.
+
 ### Game simulation changes → rebuild, vendor, pin, check
 
 When a hosted game's simulation changes:
@@ -190,7 +206,7 @@ On the server, ask `GameRegistry`. Four questions sound alike:
 | Call | True for | Use it for |
 |---|---|---|
 | `isLive(id)` | live games | travel, presence, feedback, posting scores |
-| `hasSessions(id)` | live games and `vcoin` | sessions, tickets, events, leases |
+| `canOpenSession(id)` | live games and `vcoin` | sessions, tickets, events, leases |
 | `walletIds()` | games with a Ticket wallet, `sproto-shooter` included | Tickets and the exchange to Verse |
 | `isKnown(id)` | every game, retired ones too | stored rows only, **never** a session, ticket, event or lease |
 

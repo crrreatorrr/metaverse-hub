@@ -89,7 +89,7 @@ namespace HubLease {
   function expectedSurface(ctx: nkruntime.Context): string | null {
     var vars = ctx.vars || {};
     if (vars.scope === "game") {
-      if (!vars.game || !GameRegistry.hasSessions(vars.game)) return null;
+      if (!vars.game || !GameRegistry.canOpenSession(vars.game)) return null;
       return vars.game;
     }
     return "hub";
