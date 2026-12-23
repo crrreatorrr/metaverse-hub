@@ -17,8 +17,8 @@ export type HubSessionState =
    */
   | { status: 'ended'; reason: SessionEndReason; savesContinue: boolean };
 
-/** The words every game shows when the session ends. `device`: cloud saves have stopped too. */
+/** The words every game shows when the session ends. `device`: cloud saves have stopped too. They name no reward: not every game pays Tickets or Relics. */
 export const SESSION_ENDED_TEXT: Readonly<Record<'saved' | 'device', string>> = Object.freeze({
-  saved: 'Your hub session has ended. Your progress is saved. Sign in again to earn Tickets and Relics.',
-  device: 'Your hub session has ended. Your progress is kept on this device until you sign in. Sign in again to earn Tickets and Relics.',
+  saved: 'Your hub session has ended. Your progress is saved. Sign in again to keep earning rewards.',
+  device: 'Your hub session has ended. Your progress is kept on this device until you sign in. Sign in again to keep earning rewards.',
 });

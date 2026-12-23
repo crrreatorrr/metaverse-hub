@@ -209,9 +209,11 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     return explains();
   }
 
-  /** Rejects unless the hub has `feature`. When `init` could not read the profile, it is read now. */
+  /** Rejects unless the hub has `feature`. When `init` could not read the profile, it is read now. Another player may sign in meanwhile: the call is not theirs. */
   async function need(feature: string): Promise<void> {
+    const asked = visit;
     if (features === null) await ask();
+    if (asked !== visit) throw new HubSdkError('no_session', 'The session of this call is over');
     if (!features?.includes(feature)) throw new HubSdkError('unsupported', `This hub does not have ${feature}`);
   }
 

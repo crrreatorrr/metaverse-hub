@@ -407,6 +407,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
   /** Accounts that said this device's progress is not theirs. Known on this device only. */
   const notMineKey = `${key}:not-mine`;
   const heldNotMine = new Set<string>();
+  let warned = false;
 
   function readNotMine(): string[] {
     const list = readRaw(notMineKey);
@@ -541,6 +542,10 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
       const next: ProgressOwner = { kind: 'account', playerId };
       moveTo(next);
       cloud = api;
+      if (options.import && !warned && (!api.importStatus || !api.recordImport)) {
+        warned = true;
+        console.warn('hub-sdk: the import question never appears: attach() got an object without importStatus and recordImport. Pass the SDK itself, or add both to the wrapper.');
+      }
       offBeforeExit = api.onBeforeExit?.(() => void flushKeepalive()) ?? null;
       value = readSlot(next);
       if (earned) {

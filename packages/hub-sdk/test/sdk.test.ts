@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createMockHub } from '../src/entry/mock';
 import {
   GAME_IDS,
   HubEvent,
@@ -393,6 +394,21 @@ async function main(): Promise<void> {
     await h.sdk.submitScore('pb_total_xp', 100);
     await h.sdk.submitScore('pb_total_xp', 80);
     assert.equal(h.local.getItem('hub:score:player-1:pb_total_xp'), '80');
+  }
+
+  {
+    // From the plaza an HPOS10I session is unranked. The server puts its time on the `open` list; both mocks do too.
+    const h = harness('hpos10i');
+    h.setHash(`#t=${await ticket('hpos10i', { ranked: false })}`);
+    const hub = createMockHub();
+    const onHub = createHubSdk(hub.page('hpos10i', { hash: await hub.enter('hpos10i') }).env);
+    for (const sdk of [h.sdk, onHub]) {
+      assert.equal((await sdk.init('hpos10i')).ranked, false);
+      const answer = await sdk.submitScore('hpos10i_act_time', 61, { zone: 'z1_retro_rush_hills', act: 1 });
+      assert.deepEqual(answer, { accepted: true, posted: true, value: 61, order: 'asc' });
+      const mine = async (variant: string) => (await sdk.getLeaderboard!('hpos10i_act_time', { variant })).me?.value;
+      assert.deepEqual([await mine('open'), await mine('')], [61, undefined]);
+    }
   }
 
   {

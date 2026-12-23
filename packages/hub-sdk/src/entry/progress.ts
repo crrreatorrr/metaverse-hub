@@ -8,4 +8,5 @@ export type {
   ProgressStoreOptions,
   ProgressSync,
 } from '../progress';
+export { IMPORT_TEXT } from '../progressImport';
 export type { ImportOffer, ProgressImport } from '../progressImport';

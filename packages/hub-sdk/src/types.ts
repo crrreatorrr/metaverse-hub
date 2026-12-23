@@ -341,7 +341,8 @@ export interface ScoreResult {
   posted?: boolean;
   value?: number;
   order?: 'asc' | 'desc';
-  reason?: 'god_mode' | 'server_board' | 'unranked';
+  /** `guest`: HPOS10I's open board needs an account. */
+  reason?: 'god_mode' | 'server_board' | 'unranked' | 'guest';
 }
 
 export interface LeaderboardRow { userId: string; name: string; value: number; rank: number }
