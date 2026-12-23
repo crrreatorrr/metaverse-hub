@@ -154,6 +154,8 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
   layer.setAttribute('aria-hidden', 'true');
   const markerNodes = new Map<string, { node: HTMLDivElement; text: string; width: number; height: number }>();
   const margins: MarkerMargins = { top: 76, bottom: 96, side: 84 };
+  /** By touch there is a second row of buttons (core/touch.css). */
+  const TOUCH_TOP = 136;
 
   // The "?" sits in the top-right button row, before the Relic count.
   const actions = hud.querySelector('.hud-actions');
@@ -229,8 +231,10 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
       layer.hidden = !visible;
       if (!visible) return;
       const seen = new Set<string>();
+      const touch = document.documentElement.hasAttribute('data-touch');
       const corner = !help.hidden ? help : !card.hidden ? card : null;
-      const cornerInset = corner ? corner.offsetWidth + 16 : 0;
+      // On a phone the card spans the screen: there is no room beside it to keep clear.
+      const cornerInset = corner && corner.offsetWidth < viewport.width / 2 ? corner.offsetWidth + 16 : 0;
       const rows = waypoints.map((point) => {
         seen.add(point.id);
         const distance = Math.hypot(point.x - player.x, point.z - player.z);
@@ -252,6 +256,7 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
         }
         const place = placeMarker(toCamera(point), fovYRadians, viewport, {
           ...margins,
+          top: touch ? TOUCH_TOP : margins.top,
           side: Math.max(margins.side, entry.width / 2 + 12),
           // Keep labels clear of whichever card is up in the top-right corner.
           rightInset: cornerInset,

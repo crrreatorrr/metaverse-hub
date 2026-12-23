@@ -1,11 +1,13 @@
-import { BackSide, CanvasTexture, CircleGeometry, Color, DirectionalLight, Fog, Group, HalfFloatType, HemisphereLight, LOD, Mesh, MeshBasicMaterial, NoToneMapping, PerspectiveCamera, PMREMGenerator, Scene, ShaderMaterial, SphereGeometry, SRGBColorSpace, WebGLRenderer } from 'three';
+import { ACESFilmicToneMapping, BackSide, CanvasTexture, CircleGeometry, Color, DirectionalLight, Fog, Group, HalfFloatType, HemisphereLight, LOD, Mesh, MeshBasicMaterial, NoToneMapping, PerspectiveCamera, PMREMGenerator, Scene, ShaderMaterial, SphereGeometry, SRGBColorSpace, UnsignedByteType, WebGLRenderer, type Texture } from 'three';
 import { EffectComposer, EffectPass, RenderPass, SelectiveBloomEffect, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
 import { isRelicId } from '@metaverse/hub-sdk';
 import { createAvatarRig, type AvatarAir } from '../avatar';
 import type { AvatarLook } from '../look';
 import { CAMERA_FOV } from '../config';
 import { STAND_Y } from '../physics';
-import { animated, initLoaders, mountGlow } from '../v2/core';
+import { animated, initLoaders, modelsLoading, mountGlow } from '../v2/core';
+import { createRatioStepper, graphicsState, graphicsTier, watchContext } from './graphics';
+import { createStoppedNotice } from './graphics-menu';
 import type { PetCollision } from './pet-motion';
 import { createPetFollower } from '../v2/pets';
 import type { PetEmote } from '../emotes';
@@ -24,21 +26,24 @@ export interface EngineOptions {
 export type Engine = Awaited<ReturnType<typeof createEngine>>;
 
 export async function createEngine(opts: EngineOptions, initialLook?: AvatarLook) {
+  const tier = graphicsTier();
   const scene = new Scene();
   scene.fog = new Fog(opts.fog.color, opts.fog.near, opts.fog.far);
   const camera = new PerspectiveCamera(CAMERA_FOV, 1, 0.08, 4000);
   const renderer = new WebGLRenderer({
-    antialias: false,
+    antialias: tier.antialias,
     powerPreference: 'high-performance',
     // Off: keeping the buffer costs a copy every frame on many GPUs. Feedback screenshots render
     // one frame in beforeCapture and read it in the same task (shell.ts installFeedback).
     preserveDrawingBuffer: false,
     stencil: false,
+    // Without the composer, the renderer draws the same linear picture and tone maps it once at the
+    // end. Tone mapping in each material instead would change the sky, the fog and every `toneMapped: false`.
+    outputBufferType: tier.postprocessing ? UnsignedByteType : HalfFloatType,
   });
-  // Every pass is fill-bound, and 1.5 drew 2.25x the pixels of 1.0 on high-DPI screens.
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, tier.maxPixelRatio));
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.toneMapping = NoToneMapping;
+  renderer.toneMapping = tier.postprocessing ? NoToneMapping : ACESFilmicToneMapping;
   camera.aspect = window.innerWidth / Math.max(window.innerHeight, 1);
   camera.updateProjectionMatrix();
 
@@ -56,16 +61,36 @@ export async function createEngine(opts: EngineOptions, initialLook?: AvatarLook
   const sky = new Mesh(new SphereGeometry(1500, 32, 16), skyMat);
   sky.name = 'sky';
   scene.add(sky);
-  try {
-    const pmrem = new PMREMGenerator(renderer);
-    const envScene = new Scene();
-    envScene.add(sky.clone());
-    scene.environment = pmrem.fromScene(envScene, 0.02).texture;
-    scene.environmentIntensity = opts.environmentIntensity;
-    pmrem.dispose();
-  } catch (error) {
-    console.warn('[hub] environment map skipped', error);
+  function skyReflections(): Texture | null {
+    try {
+      const pmrem = new PMREMGenerator(renderer);
+      const envScene = new Scene();
+      envScene.add(sky.clone());
+      const { texture } = pmrem.fromScene(envScene, 0.02);
+      pmrem.dispose();
+      return texture;
+    } catch (error) {
+      console.warn('[hub] environment map skipped', error);
+      return null;
+    }
   }
+  let environment = skyReflections();
+  if (environment) {
+    scene.environment = environment;
+    scene.environmentIntensity = opts.environmentIntensity;
+  }
+  const stopped = createStoppedNotice();
+  watchContext(renderer.domElement, window, () => document.hidden, {
+    lost: () => stopped.show(),
+    // Three.js uploads models and textures again. The sky's reflections were drawn on the lost
+    // context, so they are the one thing to draw again.
+    restored() {
+      const lost = environment;
+      environment = skyReflections();
+      if (scene.environment === lost) scene.environment = environment;
+      stopped.hide();
+    },
+  });
   const hemi = new HemisphereLight(opts.hemi.sky, opts.hemi.ground, opts.hemi.intensity);
   scene.add(hemi);
   const sun = new DirectionalLight(opts.sun.color, opts.sun.intensity);
@@ -108,26 +133,30 @@ export async function createEngine(opts: EngineOptions, initialLook?: AvatarLook
   }
   function actors() { return actor ??= mountActors(); }
 
-  const composer = new EffectComposer(renderer, { frameBufferType: HalfFloatType });
-  composer.addPass(new RenderPass(scene, camera));
-  const bloom = new SelectiveBloomEffect(scene, camera, {
-    intensity: opts.bloom,
-    luminanceThreshold: 0.15,
-    luminanceSmoothing: 0.4,
-    mipmapBlur: true,
-    radius: 0.7,
-    // The glow is a blur, so half resolution looks the same at a quarter of the fill cost.
-    resolutionScale: 0.5,
-  });
-  bloom.ignoreBackground = true;
-  mountGlow((obj) => {
-    obj.traverse((child) => {
-      const mesh = child as Mesh;
-      if (mesh.isMesh) bloom.selection.add(mesh);
+  function mountComposer(): EffectComposer {
+    const chain = new EffectComposer(renderer, { frameBufferType: HalfFloatType });
+    chain.addPass(new RenderPass(scene, camera));
+    const bloom = new SelectiveBloomEffect(scene, camera, {
+      intensity: opts.bloom,
+      luminanceThreshold: 0.15,
+      luminanceSmoothing: 0.4,
+      mipmapBlur: true,
+      radius: 0.7,
+      // The glow is a blur, so half resolution looks the same at a quarter of the fill cost.
+      resolutionScale: 0.5,
     });
-  });
-  composer.addPass(new EffectPass(camera, bloom, new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC })));
-
+    bloom.ignoreBackground = true;
+    mountGlow((obj) => {
+      obj.traverse((child) => {
+        const mesh = child as Mesh;
+        if (mesh.isMesh) bloom.selection.add(mesh);
+      });
+    });
+    chain.addPass(new EffectPass(camera, bloom, new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC })));
+    return chain;
+  }
+  const composer = tier.postprocessing ? mountComposer() : null;
+  const stepper = createRatioStepper(renderer.getPixelRatio());
 
   const gems = addOrbitGems(scene, { maxAvatars: 32 });
   loadGemModels(gems).catch((error: unknown) => console.warn('[m3] relic gem models did not load; octahedrons stay', error));
@@ -148,6 +177,8 @@ export async function createEngine(opts: EngineOptions, initialLook?: AvatarLook
     get shadow() { return actors().shadow; },
     get shadowMat() { return actors().shadowMat; },
     get sceneDraws() { return sceneDraws; },
+    /** The sky's reflections. Made again after a lost context, so read it here instead of keeping it. */
+    get environment() { return environment; },
     setLook: (look: AvatarLook) => actors().avatarRig.setLook(look),
     setPetCollision(collide: PetCollision) { petCollision = collide; },
     setPet: (id: string | null) => actors().pets.setPet(id),
@@ -168,10 +199,30 @@ export async function createEngine(opts: EngineOptions, initialLook?: AvatarLook
       return rigMoving;
     },
     /**
-     * `measure` draws the scene once more without post-processing to count its draw calls
-     * (`sceneDraws`). That doubles the frame's cost, so it is opt-in.
+     * Once per frame with the real frame time. In Auto it lowers the pixel ratio while the plaza
+     * stays slow. `playing` is false while something covers the plaza.
+     */
+    pace(delta: number, playing: boolean) {
+      const ratio = stepper.step(delta, playing && graphicsState().auto && !document.hidden && !modelsLoading());
+      if (ratio === null) return;
+      renderer.setPixelRatio(ratio);
+      composer?.setSize(window.innerWidth, window.innerHeight);
+      console.info(`[graphics] slow frames: pixel ratio ${ratio}`);
+    },
+    /**
+     * `measure` counts the scene's draw calls (`sceneDraws`). With post-processing it draws the
+     * scene once more to do that, which doubles the frame's cost, so it is opt-in.
      */
     render(measure = false) {
+      if (!composer) {
+        // One render call moves every matrix, picks LOD levels, draws and tone maps.
+        renderer.info.autoReset = false;
+        renderer.info.reset();
+        renderer.render(scene, camera);
+        if (measure) sceneDraws = renderer.info.render.calls - 1; // less the tone mapping pass
+        renderer.info.autoReset = true;
+        return;
+      }
       scene.updateMatrixWorld(true);
       scene.traverse((obj) => { const lod = obj as LOD; if (lod.isLOD) lod.update(camera); });
       if (measure) {
@@ -187,7 +238,7 @@ export async function createEngine(opts: EngineOptions, initialLook?: AvatarLook
       camera.aspect = width / Math.max(height, 1);
       camera.updateProjectionMatrix();
       renderer.setSize(width, height);
-      composer.setSize(width, height);
+      composer?.setSize(width, height);
     },
   };
 }

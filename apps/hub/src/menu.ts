@@ -8,6 +8,7 @@ import { MAX_SIMS } from './sims/sims';
 import { SIM_SPEEDS, cleanSimName, defaultSimName, newSimId, type SimSettings } from './sims/store';
 import type { MoveStick } from './core/gamepad';
 import type { GameId } from '@metaverse/hub-sdk';
+import { trackPointers } from '@metaverse/hub-sdk/touch';
 import { relicOfGame, type GameInfo } from './game-list';
 import { WALLET_CLOSED_LABEL, WALLET_CLOSED_TEXT, WALLET_OFFLINE_TEXT, WALLET_RATE_LINE, applyExchange, exchangeOffer, offerLabel, type ExchangeAnswer, type WalletGameId, type WalletState } from './wallet';
 import { HELD_NOTE, HELD_PET_NOTE, TICKET_PET_OWNED_LINE, grantBadge, isHeld, petSourceLine, storePriceLine, ticketPriceLine } from './v2/store-info';
@@ -165,7 +166,8 @@ export function createMenu(options: MenuOptions): Menu {
   panel.setAttribute('aria-modal', 'true');
   panel.setAttribute('aria-label', 'Menu');
   const stage = el('div', 'menu-stage');
-  const stageHint = el('p', 'menu-stage-hint', 'Drag to turn · Esc to close');
+  const stageHint = el('p', 'menu-stage-hint', 'Drag to turn');
+  stageHint.append(el('span', 'key-help', ' · Esc to close'));
   stage.append(stageHint);
   root.append(panel, stage);
   app.append(root);
@@ -679,19 +681,13 @@ export function createMenu(options: MenuOptions): Menu {
     }
   });
 
-  let dragging = false;
-  stage.addEventListener('pointerdown', (event) => {
-    dragging = true;
-    stage.setPointerCapture(event.pointerId);
+  const spin = trackPointers(stage, {
+    mouse: true,
+    // One finger turns the preview; a second one on top of it must not double the speed.
+    down: () => spin.fingers.size === 0,
+    move: (finger) => options.onSpin(finger.dx * 0.012),
+    end: () => undefined,
   });
-  stage.addEventListener('pointermove', (event) => {
-    if (dragging) options.onSpin(event.movementX * 0.012);
-  });
-  const stopDrag = () => {
-    dragging = false;
-  };
-  stage.addEventListener('pointerup', stopDrag);
-  stage.addEventListener('pointercancel', stopDrag);
 
   /** `repaint` false while typing the name, so the field keeps its caret. */
   function update(next: AvatarLook, repaint = true): void {
@@ -834,7 +830,7 @@ export function createMenu(options: MenuOptions): Menu {
     open = false;
     audio.play('ui_close');
     root.hidden = true;
-    dragging = false;
+    spin.releaseAll();
     if (document.activeElement instanceof HTMLElement && root.contains(document.activeElement)) {
       document.activeElement.blur();
     }

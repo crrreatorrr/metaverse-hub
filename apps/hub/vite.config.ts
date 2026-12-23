@@ -153,6 +153,8 @@ function unfetchedGames(): Plugin {
     plugins: [unfetchedGames(), redirectRoot(), dropFetchedBuilds(), realmPages(), feedbackWorkerDev(nakama)],
     resolve: {
       alias: {
+        // First: the plain name below would also match this sub-path.
+        '@metaverse/hub-sdk/touch': resolve(__dirname, '../../packages/hub-sdk/src/entry/touch.ts'),
         '@metaverse/hub-sdk': resolve(__dirname, '../../packages/hub-sdk/src/index.ts'),
       },
     },

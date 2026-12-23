@@ -129,6 +129,8 @@ export interface HubWorld {
   consumeWarp: () => Warp | null;
   render: () => void;
   resize: (width: number, height: number) => void;
+  /** Once per frame with the real frame time: lets Auto graphics lower the pixel ratio (engine.ts). */
+  pace: (delta: number, playing: boolean) => void;
 }
 
 interface SlotBuild {
@@ -458,13 +460,12 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
 
   // Club interior mood: warm dim hemisphere, sun off, room-captured environment. Restored on exit.
   const plazaMood = {
-    environment: scene.environment, environmentIntensity: scene.environmentIntensity,
+    environmentIntensity: scene.environmentIntensity,
     sky: hemi.color.clone(), ground: hemi.groundColor.clone(), intensity: hemi.intensity, sun: sun.visible,
   };
   function setClubMood(on: boolean): void {
     const mood = interior?.mood;
     if (on && mood) {
-      plazaMood.environment = scene.environment;
       plazaMood.environmentIntensity = scene.environmentIntensity;
       if (mood.environment) scene.environment = mood.environment;
       scene.environmentIntensity = mood.environmentIntensity;
@@ -473,7 +474,7 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
       hemi.intensity = mood.hemi.intensity;
       sun.visible = mood.sun;
     } else {
-      scene.environment = plazaMood.environment;
+      scene.environment = engine.environment;
       scene.environmentIntensity = plazaMood.environmentIntensity;
       hemi.color.copy(plazaMood.sky);
       hemi.groundColor.copy(plazaMood.ground);
@@ -1058,6 +1059,7 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
       }
     },
     resize: engine.resize,
+    pace: engine.pace,
   };
 }
 

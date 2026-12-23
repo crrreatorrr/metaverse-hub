@@ -761,3 +761,119 @@ body.gated #hud {
     animation: login-coin-spin 2400ms steps(12) infinite;
   }
 }
+
+/* ---------- Phones and tablets: a thinner frame, targets a finger can hit, notches, and the on-screen
+   keyboard (`data-keyboard`, `--vvh` and `--vvt` come from core/soft-keyboard.ts) ---------- */
+
+@media (pointer: coarse) {
+  .login {
+    --login-t: env(safe-area-inset-top, 0px);
+    --login-r: env(safe-area-inset-right, 0px);
+    --login-b: env(safe-area-inset-bottom, 0px);
+    --login-l: env(safe-area-inset-left, 0px);
+    touch-action: manipulation;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  .login-panel {
+    width: min(488px, calc(100% - var(--login-l) - var(--login-r) - 12px));
+    margin: calc(var(--login-t) + 26px) 6px calc(var(--login-b) + 8px) calc(var(--login-l) + 6px);
+    padding: 6px 8px 4px;
+    border-width: 24px;
+    border-image-width: 24px;
+  }
+
+  .login-head {
+    margin: -52px -8px 0;
+  }
+
+  .login-title {
+    width: 280px;
+    height: 61px;
+    background-size: 280px 61px;
+    font-size: 15px;
+  }
+
+  .login-view {
+    overscroll-behavior: contain;
+  }
+
+  .login-tab {
+    flex-direction: row;
+    justify-content: center;
+    min-height: 48px;
+  }
+
+  .login-tab-icon {
+    width: 32px;
+    height: 32px;
+  }
+
+  /* Key names. */
+  .login-tab-key,
+  .login-submit::after {
+    display: none;
+  }
+
+  .login-input,
+  .login-submit,
+  .login-guest {
+    min-height: 48px;
+  }
+
+  .login-reveal {
+    top: 6px;
+    right: 8px;
+    min-width: 56px;
+    height: 44px;
+  }
+
+  .login-or {
+    margin: 12px 4px 10px;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 760px) {
+  .login-panel {
+    margin-inline: auto;
+  }
+}
+
+/* On its side: no ribbon, and the guest button beside the load status. */
+@media (pointer: coarse) and (max-height: 499px) {
+  .login-panel {
+    margin-block: calc(var(--login-t) + 6px) calc(var(--login-b) + 6px);
+    border-width: 16px;
+    border-image-width: 16px;
+  }
+
+  .login-head,
+  .login-or {
+    display: none;
+  }
+
+  .login-foot {
+    margin-top: 4px;
+    padding-top: 6px;
+  }
+
+  .login-coin-stage {
+    display: none;
+  }
+}
+
+/* While typing, the form has the space above the keyboard to itself. */
+html[data-keyboard="open"] .login {
+  top: var(--vvt, 0px);
+  bottom: auto;
+  height: var(--vvh, 100%);
+}
+
+html[data-keyboard="open"] .login-panel {
+  margin-block: 6px;
+}
+
+html[data-keyboard="open"] :is(.login-head, .login-actions, .login-foot, .login-lede) {
+  display: none !important;
+}
