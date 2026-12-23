@@ -1,6 +1,6 @@
 # Contract: game registry, SDK 0.17.0, touch
 
-Agreed 2026-12-23. The registry and the touch helpers are built on their own branches; the rest is not built yet, or is being built now:
+Agreed 2026-12-23. The registry, migration 0090 and the touch helpers are in `main`. The state of each part:
 
 | Part | State | Built by |
 |---|---|---|
@@ -255,7 +255,7 @@ A browser can never make them, here or on the live hub. The live hub enforces it
 
 - Only in the `/mock` sub-path. For Arcade and Coop Battle there is a classic script, global `HubSDKMock`. Until 0.17.0 it is not in `dist/`: `node scripts/build-sdk-iife.mjs --mock-out <file>` makes one. The 0.17.0 vendor command writes it as `dist/hub-mock.iife.js` (§7.1).
 - Load that script after `hub-sdk.iife.js`. The SDK checks the class of an error, so the mock refuses with `HubSDK.HubSdkError`. For any other SDK copy, pass that copy's class: `createMockHub({ HubSdkError })`. One hub has one class.
-- For tests and local play. A game's published build never contains it. `npm run build` checks the hub's own build, and `node scripts/check-prod-bundle.mjs <folder>` checks a game's, however it loads the SDK.
+- For tests and local play. A game's published build never contains it. `npm run build` checks the hub's own build, and `node scripts/check-prod-bundle.mjs <folder>` checks a game's, however it loads the SDK. `scripts/fetch-game-web.mjs` checks each game build it installs, and `deploy/scripts/check-dist-secrets.sh` each build before it is published, `deploy-game.sh` included. So a published folder must not have a copy of the vendored `dist/` in it either: only the SDK files the pages load.
 - There is one mock server. An area does not write a second one.
 - `createMockRealtimeServer` stays exported, and the contract mock uses it. The standalone mode of `createHubSdk()`, for a game opened outside the hub, stays too.
 - The standalone mode still exchanges as it did in 0.16.1: when the request is larger than the Verse left today, it exchanges the part that fits. The hub and `createMockHub()` refuse all of it with `verse_cap` and take nothing. Test an "exchange all" button on `createMockHub()`.
@@ -331,6 +331,8 @@ Each area supplies one function that puts `given` into Postgres. If the mock or 
 
 - the version in `packages/hub-sdk/package.json` has no `-dev` or other pre-release part;
 - the version and the hash over `src/` are those in `packages/hub-sdk/RELEASED.json`.
+
+The other scripts that write a copy have the same check: `npm run pack:sdk`, `build-sdk-iife.mjs --out` and `build-touch-iife.mjs --out`. For tests and local play, `--unreleased` turns it off there. `vendor-sdk.mjs` has no such switch.
 
 **To release:** set the version in `packages/hub-sdk/package.json`, `apps/hub/package.json` and `package-lock.json`, then run `node scripts/build-sdk-iife.mjs --release` and `npm run build:sdk-iife`. The first change to `src/` after a release sets the next version, with `-dev`. `npm test` fails without it.
 

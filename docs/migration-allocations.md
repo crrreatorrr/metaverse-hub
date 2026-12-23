@@ -8,7 +8,6 @@ when merging; do not edit an applied migration's ID or statement body.
 
 | Prefix | Reserved for |
 | --- | --- |
-| 0090 | `hub-registry`: `0090_game_ref`, branch `claude/hub-registry-43daf4` |
 | 0091 | `hub-identity`: accounts, password reset, import ([contract](contracts/sign-in-import.md)) |
 | 0092 | `hub-inventory`: items and reward rules ([contract](contracts/items-rewards.md)) |
 | 0093 | `hub-social`: friends, parties, travel ([contract](contracts/social-travel.md)) |
