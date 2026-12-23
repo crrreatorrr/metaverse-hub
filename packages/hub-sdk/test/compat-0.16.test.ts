@@ -158,13 +158,8 @@ function withoutToken(session: unknown): unknown {
 
 async function visit(version: Version, hub: MockHub): Promise<{ seen: Seen; called: Set<string> }> {
   const copy = loadSdk(version);
-  const fetchImpl: typeof fetch = (input, init) =>
-    askOverHttp(hub, new URL(String(input)).pathname, JSON.parse(String(init?.body)) as Json, new Headers(init?.headers).get('Authorization')!.replace('Bearer ', ''));
-  const open = (page: MockPage): HubSdk =>
-    copy.createHubSdk({ ...page.env, client: copy.createNakamaClient({ serverUrl: 'https://hub.test', serverKey: '', fetchImpl }) });
-
   const page = hub.page('nobu', { hash: await hub.enter('nobu', { ranked: true }) });
-  const { seen, called, see } = recorder(open(page), copy);
+  const { seen, called, see } = recorder(published(copy, hub, page), copy);
   await see('init', (sdk) => sdk.init('nobu'));
   await see('getSession', (sdk) => withoutToken(sdk.getSession!()));
   await see('refreshSession', async (sdk) => withoutToken(await sdk.refreshSession!()));
@@ -208,19 +203,29 @@ async function visit(version: Version, hub: MockHub): Promise<{ seen: Seen; call
   await see('after exit', (sdk) => sdk.earnTickets(5, 'level_end', 'late'));
 
   // The same tab again: the hub gave it a new ticket, and the game redeems it by hand.
-  const next = recorder(open(hub.page('nobu', { hash: await hub.enter('nobu') })), copy);
+  const next = recorder(published(copy, hub, hub.page('nobu', { hash: await hub.enter('nobu') })), copy);
   await next.see('redeem', async (sdk) => withoutToken(await sdk.redeemTicket({ game: 'nobu' })));
   await next.see('redeem again', async (sdk) => withoutToken(await sdk.redeemTicket({ game: 'nobu' })));
   return { seen: { ...seen, next: next.seen }, called: new Set([...called, ...next.called]) };
 }
 
-/** The game opened by itself, with no hub. */
-async function alone(version: Version): Promise<Seen> {
+/** The SDK for this page, talking to `hub` over HTTP as a published game does. */
+function published(copy: ReturnType<typeof loadSdk>, hub: MockHub, page: MockPage): HubSdk {
+  const fetchImpl: typeof fetch = (input, init) =>
+    askOverHttp(hub, new URL(String(input)).pathname, JSON.parse(String(init?.body)) as Json, new Headers(init?.headers).get('Authorization')!.replace('Bearer ', ''));
+  return copy.createHubSdk({ ...page.env, client: copy.createNakamaClient({ serverUrl: 'https://hub.test', serverKey: '', fetchImpl }) });
+}
+
+/** The game opened by itself: a published one (`server`), or one on a developer's machine with no server at all. */
+async function alone(version: Version, server: boolean): Promise<Seen> {
   const copy = loadSdk(version);
   const hub = createMockHub({ now: () => NOW });
   const local = copy.memoryKeyValue();
   local.setItem(copy.DEVICE_ID_KEY, 'device-1');
-  const { seen, see } = recorder(copy.createHubSdk({ ...hub.page('nobu').env, local, client: undefined, serverUrl: undefined }), copy);
+  const page = hub.page('nobu');
+  page.env.local = local;
+  const sdk = server ? published(copy, hub, page) : copy.createHubSdk({ ...page.env, client: undefined, serverUrl: undefined });
+  const { seen, see } = recorder(sdk, copy);
   await see('init', (sdk) => sdk.init('nobu'));
   await see('getSession', (sdk) => sdk.getSession!());
   await see('refreshSession', (sdk) => sdk.refreshSession!());
@@ -268,7 +273,9 @@ async function inBrowser<T>(test: () => Promise<T>): Promise<T> {
     const now = await inBrowser(() => visit(version, hub()));
     assert.equal(lost(before.seen, now.seen, title), null);
   }
-  assert.equal(lost(await inBrowser(() => alone('0.16.1')), await inBrowser(() => alone('today')), 'with no hub'), null);
+  for (const server of [true, false]) {
+    assert.equal(lost(await inBrowser(() => alone('0.16.1', server)), await inBrowser(() => alone('today', server)), server ? 'with no ticket' : 'with no server'), null);
+  }
 }
 
 console.log('hub-sdk compatible with 0.16.1 ok');
