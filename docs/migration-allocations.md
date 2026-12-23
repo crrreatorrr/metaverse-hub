@@ -10,7 +10,7 @@ when merging; do not edit an applied migration's ID or statement body.
 | --- | --- |
 | 0090 | `hub-registry`: `0090_game_ref`, branch `claude/hub-registry-43daf4` |
 | 0091 | `hub-identity`: accounts, password reset, import ([contract](contracts/sign-in-import.md)) |
-| 0092 | `hub-inventory`: items and reward rules ([contract](contracts/items-rewards.md)) |
+| 0092 | `hub-inventory`: `0092_hub_inventory`, branch `claude/hub-inventory` |
 | 0093 | `hub-social`: friends, parties, travel ([contract](contracts/social-travel.md)) |
 
 | Prefix | Allocation |
@@ -56,6 +56,7 @@ when merging; do not edit an applied migration's ID or statement body.
 | 0088 | `0088_coop_full_roster_fingerprint` (`games/coop_rewards.ts`): new banked Coop clears carry the content fingerprint `215e37df…` of Coop `8bbf425` (every single and paired Sproto). Rewrites `game.settle_coop_clear`'s label only; existing receipts keep theirs. PR #242, merged with #224 |
 | 0089 | `0089_coop_same_day_best_time` (`games/coop_rewards.ts`): `game.settle_coop_clear` also lowers the player's board time when a boss already paid today is cleared faster. No Ticket, receipt or stored answer changes. Branch `claude/qa-fixes-1221` |
 | 0090 | `0090_game_ref` (`games/hub_game_ref.ts`): creates `game.game_ref` (every game id, and whether it holds Tickets) and `game.board_ref`, with today's 11 games (8 wallets) and 7 boards. The id lists in `game_session_game`, `auth_ticket_game`, `game_beaten_game`, `item_rule_game` and `ranked_score_board` become foreign keys under the same names (`NOT VALID`, so no table scan), the `play_lease.surface` check moves into `game.claim_play_lease`, and that function (0081's body), `game.exchange_tickets_hub` (0060's) and `game.buy_pet_tickets` (0084's) read the tables. No stored row changes. Sessions, tickets, scores, leases and wallets accept the same ids; `game_beaten` (8 ids before) and `item_rule` (4) now take any known game, and nothing writes the extra ones. `GameRef.sync` adds the id of a new game or board at boot from `registry/games.json`; a game with a Relic, Tickets or items still needs a migration for its rules ([CONTRACTS.md](CONTRACTS.md) §4). Branch `claude/hub-registry-43daf4` |
+| 0092 | `0092_hub_inventory` (`inventory.ts`): the item catalog (`game.item_def`, `game.item_from_relic`) and what a player wears (`game.loadout`); new columns on `game.item_owned` (`qty`), `game.item_ledger` (`delta`, `event_type`, `trust`) and `game.item_rule` (`trust`, `enabled`, `qty`, `day_limit`, `requires`). `game.apply_event` (0083's body) grants through `game.grant_rule_items` and also grants items when a Ticket cap refuses the event; `game.apply_server_event` and `game.award_event` are for what the server decided itself. `game.owned_item_ids` reads the pairs from the table. No stored row changes. `HubInventory.sync` writes `server/data/items.json` to the tables at each boot, so a new item or rule needs no migration ([contract](contracts/items-rewards.md)). Branch `claude/hub-inventory` |
 
 The two 0050 migrations merged independently. Their full IDs are ledger keys;
 renumbering either could orphan recorded history or replay an already applied

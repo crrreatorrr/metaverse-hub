@@ -448,7 +448,7 @@ export async function runHubGate(runner: Runner): Promise<void> {
     const who = await claimed();
     const body = await profileOf(who.token);
     assertMatchesCheck(body, who.userId);
-    assert.deepEqual(body.items, ['duel_staff_sproto']);
+    assert.deepEqual(body.items, ['duel_staff_sproto', 'pet_condor', 'pet_gorilla', 'pet_starter']);
     assert.ok(body.gates?.every((row) => row.unlocked === false), JSON.stringify(body.gates));
     assert.equal(body.gates?.some((row) => row.gateId === 'hub_arcade_v_cabinet'), false);
   });
@@ -593,7 +593,8 @@ export async function runHubGate(runner: Runner): Promise<void> {
     const before = purse(user, 'peoples-bitcoin');
     const first = await wayOut(session);
     assertNoPay(first, user, 'peoples-bitcoin', before);
-    assert.deepEqual(grantedItems(first.body), ['hub_v_coin'], JSON.stringify(first.body));
+    // The world's report is verified, so The Way Out also gives the Gavel (0092).
+    assert.deepEqual(grantedItems(first.body), ['hub_v_coin', 'pb_gavel'], JSON.stringify(first.body));
     assert.equal(first.body.granted, undefined, JSON.stringify(first.body));
     assert.equal(ownedCount(user, 'hub_v_coin'), 1);
     assert.equal(pendingCount(user, 'hub_v_coin'), 0);
@@ -611,14 +612,14 @@ export async function runHubGate(runner: Runner): Promise<void> {
     assert.equal(itemGrants(user, 'hub_v_coin'), 1);
   });
 
-  await runner.test('v-coin', 'way out without goggles grants nothing and the old event does not retro-grant', async () => {
+  await runner.test('v-coin', 'way out without goggles grants no V Coin and the old event does not retro-grant', async () => {
     const session = await login('peoples-bitcoin');
     const user = session.hub.userId;
     const before = purse(user, 'peoples-bitcoin');
     const key = crypto.randomUUID();
     const early = await wayOut(session, key);
     assertNoPay(early, user, 'peoples-bitcoin', before);
-    assert.deepEqual(grantedItems(early.body), [], JSON.stringify(early.body));
+    assert.deepEqual(grantedItems(early.body), ['pb_gavel'], JSON.stringify(early.body));
     assert.equal(ownedCount(user, 'hub_v_coin'), 0);
     assert.equal(pendingCount(user, 'hub_v_coin'), 0);
     assert.equal(itemGrants(user, 'hub_v_coin'), 0);
@@ -642,7 +643,7 @@ export async function runHubGate(runner: Runner): Promise<void> {
     const first = await wayOut(session, key);
     const replay = await wayOut(session, key);
     assert.equal(canonical(replay.body), canonical(first.body));
-    assert.deepEqual(grantedItems(replay.body), ['hub_v_coin']);
+    assert.deepEqual(grantedItems(replay.body), ['hub_v_coin', 'pb_gavel']);
     assert.equal(ownedCount(user, 'hub_v_coin'), 1);
     assert.equal(itemGrants(user, 'hub_v_coin'), 1);
     assert.equal(pendingCount(user, 'hub_v_coin'), 0);
@@ -678,7 +679,7 @@ export async function runHubGate(runner: Runner): Promise<void> {
       session.gameToken,
       { loseFirst: true },
     );
-    assert.deepEqual(grantedItems(retried.body), ['hub_v_coin'], JSON.stringify(retried.body));
+    assert.deepEqual(grantedItems(retried.body), ['hub_v_coin', 'pb_gavel'], JSON.stringify(retried.body));
     assert.equal(ownedCount(user, 'hub_v_coin'), 1);
     assert.equal(itemGrants(user, 'hub_v_coin'), 1);
     assert.equal(pendingCount(user, 'hub_v_coin'), 0);
