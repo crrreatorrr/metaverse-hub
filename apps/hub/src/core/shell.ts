@@ -14,7 +14,7 @@ import {
   type RecoveryRedeemResult,
 } from '@metaverse/hub-sdk';
 import { DefaultLoadingManager, DoubleSide, MathUtils, Matrix4, Ray, Timer, Vector3, type PerspectiveCamera } from 'three';
-import { leaveAccount, resume, saidMature, signOut, storeMatureYes } from '../auth';
+import { afterRefusal, handOver, leaveAccount, resume, saidMature, signOut, storeMatureYes } from '../auth';
 import '@fontsource-variable/inter/wght.css';
 import '@fontsource/press-start-2p/latin-400.css';
 import '@fontsource/vt323/latin-400.css';
@@ -33,7 +33,7 @@ import { createPetCollision } from './pet-collision';
 import { createPlanarSpeed } from './planar-speed';
 import { createFallGuard } from './fall-guard';
 import { DEFAULT_PET_ID, EQUIPPABLE_PET_IDS, isFreePet } from '../v2/pets';
-import { GAME_URLS, gameUrl, type GameUrlContext } from '../games';
+import { GAME_URLS, gameUrl, playDomain, type GameUrlContext } from '../games';
 import { gameUrlEnv } from '../game-url-env.gen';
 import { buyErrorText, storeFromAnswer, type Bought, type BuyAnswer, type BuyResult, type StoreAnswer, type StoreState } from '../v2/sprotel-store';
 import { createExchangeKeys, exchangeErrorText, serverAnswered, settleWhenAnswered, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletGameId, type WalletState } from '../wallet';
@@ -1439,10 +1439,12 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     wipe.textContent = `Entering ${portal.label}…`;
     wipe.classList.add('on');
     const shownAt = performance.now();
+    let used: HubSession | undefined;
     try {
       // One timer covers the session and the ticket, so a hung request cannot leave the wipe up.
       const entered = await withTimeout((async () => {
         const session = await boot();
+        used = session;
         // The plaza can outlive its 2 h access token (or start with minutes left after a game),
         // and nothing else refreshes it while the socket stays up.
         const token = await plazaToken(session);
@@ -1464,6 +1466,9 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       }
       window.location.assign(portalUrl(page, entered.ticket, graphicsTier().id));
     } catch (error) {
+      // "Entering…" stays up for this (4 s at most) and until a page that is leaving has gone, so nobody starts a second launch.
+      const renewed = await afterRefusal(error, gate.entry, used, loadAgain);
+      if (leaving) return;
       traveling = false;
       hubAudio.travelFailed();
       wipe.classList.remove('on');
@@ -1473,7 +1478,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         launch({ ...portal, mature: true }, page);
         return;
       }
-      portalError = launchErrorText(error, portal.label);
+      portalError = `${launchErrorText(error, portal.label)}${renewed ? ' Try again.' : ''}`;
       portalErrorAt = performance.now();
       hint.textContent = portalError;
       console.error(error);
@@ -1482,15 +1487,6 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
 
   function pageFor(id: GameId): string | null {
     return gameUrl(id, gameUrls);
-  }
-
-  function playDomain(): string | undefined {
-    const configured = import.meta.env.VITE_PLAY_DOMAIN?.trim();
-    if (configured) return configured;
-    if (import.meta.env.DEV) return undefined;
-    const host = window.location.hostname;
-    if (!host || host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local')) return undefined;
-    return host;
   }
 
   const gameUrls: GameUrlContext = {
@@ -1815,13 +1811,23 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
 
   let renewal: Promise<string> | null = null;
 
+  /** This page has ended: the login is over, or another tab has switched the player. It loads again once. */
+  let leaving = false;
+
+  function loadAgain(): void {
+    if (leaving) return;
+    leaving = true;
+    reopenPage(window.location);
+  }
+
   async function renewToken(session: HubSession): Promise<string> {
     const { userId } = session;
     const fresh = session.username ? await resume(userId) : await session.client.authenticateDevice(session.deviceId);
     // A recovery code moved this page to another guest meanwhile: its token is the new one.
     if (session.userId !== userId) return session.token;
     if (fresh?.userId !== userId) {
-      reopenPage(window.location);
+      if (session.username) handOver(session.username, fresh);
+      loadAgain();
       throw new HubSdkError('no_session', 'Sign in again to continue');
     }
     session.token = fresh.token;

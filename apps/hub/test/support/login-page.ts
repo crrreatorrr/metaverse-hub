@@ -11,7 +11,7 @@ const src = resolve(dirname(fileURLToPath(import.meta.url)), '../../src');
 const sdk = resolve(src, '../../../packages/hub-sdk/src');
 const html = readFileSync(resolve(src, '../hub/index.html'), 'utf8');
 
-const pagePlugin: Plugin = {
+const pagePlugin = (plaza: string): Plugin => ({
   name: 'hub-page',
   setup(bundle) {
     bundle.onResolve({ filter: /\.css$/ }, () => ({ path: 'css', namespace: 'stub' }));
@@ -21,23 +21,27 @@ const pagePlugin: Plugin = {
     bundle.onResolve({ filter: /^@metaverse\/hub-sdk\/touch$/ }, () => ({ path: resolve(sdk, 'entry/touch.ts') }));
     const stubs: Record<string, string> = {
       css: '',
-      plaza: 'globalThis.plazaDownloads += 1; if (globalThis.plazaFails) throw new Error("offline");',
+      plaza: `globalThis.plazaDownloads += 1; if (globalThis.plazaFails) throw new Error("offline");\n${plaza}`,
       audio: 'export const audio = { play() {} };',
     };
-    bundle.onLoad({ filter: /.*/, namespace: 'stub' }, ({ path }) => ({ contents: stubs[path], loader: 'js' }));
+    bundle.onLoad({ filter: /.*/, namespace: 'stub' }, ({ path }) => ({ contents: stubs[path], loader: 'ts', resolveDir: src }));
   },
-};
+});
 
-const bundled = await build({
+/** The page's script. `plaza` is what stands in for the plaza's chunk. */
+const bundlePage = (plaza = '') => build({
   entryPoints: [resolve(src, 'realms/plaza/entry.ts')],
   bundle: true,
   write: false,
   metafile: true,
   format: 'esm',
   target: 'es2022',
-  plugins: [pagePlugin],
+  plugins: [pagePlugin(plaza)],
   define: { 'import.meta.env': JSON.stringify({ DEV: false }), __NAKAMA_SERVER_KEY__: '"test-key"', __HUB_BUILD__: '"test"' },
 });
+export const pageScript = async (plaza: string): Promise<string> => (await bundlePage(plaza)).outputFiles[0]!.text;
+
+const bundled = await bundlePage();
 const script = bundled.outputFiles[0]!.text;
 /** Every file of the entry script. The plaza's chunk is not among them. */
 export const entryFiles = Object.keys(bundled.metafile.inputs);
@@ -250,7 +254,7 @@ export class Tab {
   private loads = 0;
   private busy = 0;
 
-  constructor(readonly backend: HubBackend = createHubBackend()) {}
+  constructor(readonly backend: HubBackend = createHubBackend(), private readonly page = script) {}
 
   get url(): string {
     return this.history[this.at]!.url;
@@ -278,6 +282,8 @@ export class Tab {
       activeElement: null as PageElement | null,
       createElement: element,
       getElementById: (id: string) => this.root.all().find((node) => node.id === id) ?? null,
+      /** Ids only, which is all that the shell's session code asks for. */
+      querySelector: (selector: string) => document.getElementById(selector.slice(1)),
     });
     const entry = () => this.history[this.at]!;
     const address = () => new URL(this.url);
@@ -288,6 +294,16 @@ export class Tab {
       get search() { return address().search; },
       get hostname() { return address().hostname; },
       reload: () => { void this.load(); },
+      assign: (url: string) => {
+        const next = new URL(url, this.url).href;
+        // With a hash, the address that is open already is a jump within the page. Without one it is a page load.
+        if (next === this.url && next.includes('#')) return;
+        if (next !== this.url) {
+          this.history.splice(this.at + 1, Infinity, { url: next, state: null });
+          this.at += 1;
+        }
+        if (next.startsWith(HUB)) void this.load();
+      },
       replace: (url: string) => { this.history[this.at] = { url: new URL(url, this.url).href, state: null }; },
     };
     const history = {
@@ -318,7 +334,7 @@ export class Tab {
     Object.defineProperty(globalThis, 'plazaDownloads', { configurable: true, get: () => this.plazaDownloads, set: (n: number) => { this.plazaDownloads = n; } });
     // A new address, so that Node runs the script again: a page load.
     this.loads += 1;
-    await import(`data:text/javascript;base64,${Buffer.from(`${script}\n// ${this.loads} ${Math.random()}`).toString('base64')}`);
+    await import(`data:text/javascript;base64,${Buffer.from(`${this.page}\n// ${this.loads} ${Math.random()}`).toString('base64')}`);
     await this.settle();
   }
 

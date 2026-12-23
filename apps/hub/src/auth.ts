@@ -611,6 +611,71 @@ export async function leaveAccount(endGames: () => Promise<unknown>, userId?: st
   }
 }
 
+export const SESSION_ENDED = 'Your session ended. Log in again.';
+/** The name of the player whose login ended in the open plaza, for the page that loads next. */
+const SESSION_ENDED_KEY = 'hub:session-ended';
+
+/**
+ * The open plaza cannot go on as `username`, and its page is about to load again. `now` is the account that
+ * another tab has switched to; null when the login is over. Leaves the next page what it needs.
+ */
+export function handOver(username: string, now: { userId: string } | null): void {
+  if (now) {
+    // The last player's look goes now. The next page would find it and load once more.
+    playAs(now.userId);
+    return;
+  }
+  try {
+    sessionStorage.setItem(SESSION_ENDED_KEY, username);
+  } catch {
+    // Storage is blocked: the next page knows nobody and shows the form to sign up, without a word.
+  }
+}
+
+/**
+ * The hub turned something down in the open plaza. When it was the login of an account, that was ended on
+ * another device (a password reset, a deletion), whatever time the token has left. `came` is how the player
+ * entered. The hub gets 4 s to say what is left of the login.
+ *
+ * True when the login is renewed: `came` and `session` have the new token. Otherwise the page loads again,
+ * because the login is over or another tab has switched the account, or nothing is known and nothing changes.
+ */
+export async function afterRefusal(error: unknown, came: Promise<HubEntry>, session: { token: string } | undefined, loadAgain: () => void): Promise<boolean> {
+  if (!loginRefused(error)) return false;
+  const entry = await came;
+  if (entry.kind !== 'account') return false;
+  const { userId } = entry;
+  // The stored login is asked about, also when it is newer than the refused one: another tab of this player
+  // may have renewed it before it ended. One request for each refusal, and a renewal leaves other tabs' tokens good.
+  const renewal = resume(userId, readStored()?.token).then((account) => {
+    // An answer after the 4 s still counts, for the next try.
+    if (account?.userId === userId) for (const holder of [entry, session]) if (holder) holder.token = account.token;
+    return account;
+  });
+  let account: SignedIn | null;
+  try {
+    account = await withTimeout(renewal, REOPEN_WAIT_MS);
+  } catch {
+    // Offline, silent or throttled: the login may still be good.
+    return false;
+  }
+  if (account?.userId === userId) return true;
+  handOver(entry.username, account);
+  loadAgain();
+  return false;
+}
+
+/** The name of the player whose login ended before this page loaded, once. */
+export function takeEndedLogin(): string {
+  try {
+    const username = sessionStorage.getItem(SESSION_ENDED_KEY) ?? '';
+    sessionStorage.removeItem(SESSION_ENDED_KEY);
+    return username;
+  } catch {
+    return '';
+  }
+}
+
 /** The sentence for a sign-out the hub did not confirm, once. */
 export function takeSignedOutNotice(): string {
   try {

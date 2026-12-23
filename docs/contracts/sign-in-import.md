@@ -244,16 +244,21 @@ A game that was open elsewhere shows `signed_out`. Progress after that stays on 
 
 ### 3.7 A login that ends in the open plaza
 
-A reset or a deletion on another device closes the plaza's socket, but the stored token still looks good for hours. The plaza finds out at the next portal. When the hub refuses `portal.enter` because of the login, and only then, the plaza asks for a new one with the stored refresh token:
+A reset or a deletion on another device closes the plaza's socket, but the stored token still looks good for hours. The plaza finds out in one of two ways:
+
+- **At a portal.** When the hub refuses a launch because of the login, and only then, the plaza asks for a new one with the stored refresh token. It asks once for each refusal, also when another tab has stored a newer login since: that one may be over too. It waits 4 s for the answer.
+- **By itself**, in the last 5 minutes of the token, when it renews the login as it always does.
 
 | Answer | What the player sees |
 |---|---|
-| The login is renewed | "Could not open <game>. Try again." The next try uses the new login |
+| The login is renewed | At a portal: "Could not open <game>. Try again." The next try uses the new login. By itself: nothing |
 | The login is over | One page load, then the log-in form with the name filled in: "Your session ended. Log in again." |
 | Another tab has switched to another account | One page load, then the plaza as that account |
-| No answer, or too many requests | The usual error. The login stays, and the next try asks again |
+| No answer in time, or too many requests | The usual error. The login stays, and the next try asks again |
 
-A guest has no login to renew, so nothing is asked. Until the player tries a portal, the page can still save its look, pet and last game on this device.
+"Entering ..." stays until the answer is there, and until a page that loads again has gone, so nobody starts a second launch. If the player pressed "Sign out" when the login was already over, the page says what §3.6 says and does not fill in the name. If the browser blocks storage, the next page is the form to sign up, without the sentence.
+
+A guest has no login to renew, so nothing is asked. Until the plaza finds out, the page can still save its look, pet and last game on this device.
 
 ## 4. Password reset by email
 
