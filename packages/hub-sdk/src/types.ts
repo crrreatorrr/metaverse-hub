@@ -1,8 +1,8 @@
 import type { HubFeature } from './features';
-import type { FeedbackAccess, FeedbackSubmission } from './feedback';
 import type { EquipInput, EquipResponse, Inventory, Look } from './inventory';
 import type { HubSessionState } from './sessionState';
 import type { SignInOptions } from './visit';
+import type { FeedbackAccess, FeedbackSubmission } from './feedback';
 /** Game ids stored on the server and used in `/hub#from=<game>` and `play/<game>`. */
 export const GAME_IDS = [
   'hpos10i',
