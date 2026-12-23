@@ -201,14 +201,31 @@ A purchase must not happen by itself days later. A game that says "will be sent 
 
 `init` answers `waiting` (absent when 0), so the game can say "2 rewards are waiting".
 
+**A game with a Ticket queue of its own gives way to the SDK.** The SDK keeps a waiting `tickets.earn` row under its key. If the game moves the same Tickets to a new key, both keys can be paid.
+
+- Tickets that were sent under a key stay under that key, with the same amount. When the cap is full, the game sends the same key again in the next session. Two sends of one key pay once.
+- A new key is only for Tickets that were never sent, or whose old key was refused in this visit when the **game itself** called `earnTickets` with it. The hub looks the key up before the cap, so that refusal means it was never paid, and the SDK has deleted its row.
+- A full cap that the game only knows from `sessionCapLeft` is not such a refusal. The old key may have been paid while its answer was lost.
+- A game never deletes rows from the SDK's outbox to make room for a new key. The delete can fail, or the page can close first.
+
+NOBU breaks this in `bankCarry()` (`src/hub/hubBridge.js`): when the cap is full it moves a carry to a new key without asking about the old one. Played through with its real bridge on the mock, 20 Tickets were paid twice:
+
+| Case | with 0.16.1 | with 0.17.0 |
+|---|---|---|
+| The carry was paid but the answer got lost, then the cap filled up and the page was reloaded | twice, **today** | twice |
+| The carry never arrived, and NOBU's delete of the SDK's row fails or the page closes first | once | twice |
+| `bankCarry()` returns on `session_ticket_cap` and leaves the carry under its key | once in all cases | once in all cases |
+
+So NOBU changes `bankCarry()` before it takes 0.17.0, better sooner.
+
 ### 3.5 Words
 
-Every game shows `SESSION_ENDED_TEXT` and a Sign in button that calls `signIn()`.
+Every game shows `SESSION_ENDED_TEXT` and a Sign in button that calls `signIn()`. The text names no Tickets or Relics, because not every game pays them.
 
 | Saves | Text |
 |---|---|
-| continue | "Your hub session has ended. Your progress is saved. Sign in again to earn Tickets and Relics." |
-| stopped | "Your hub session has ended. Your progress is kept on this device until you sign in. Sign in again to earn Tickets and Relics." |
+| continue | "Your hub session has ended. Your progress is saved. Sign in again to keep earning rewards." |
+| stopped | "Your hub session has ended. Your progress is kept on this device until you sign in. Sign in again to keep earning rewards." |
 
 `signIn()` brings the player back to the same place. `exit()` still goes to the plaza.
 
@@ -473,11 +490,13 @@ Types: `packages/hub-sdk/src/progressImport.ts`; `import` and `importOffer()` in
 - this device's progress was not added to another account, and this player did not say "Not mine" here
 - `from()` gives something, and the result fits into a cloud save (`encodeSave`)
 
+**Pass the SDK itself to `attach()`.** A wrapper around it must also pass on `importStatus` and `recordImport`; without them the question never appears. When the game supplies `import` and one of the two is missing, the store writes one warning to the console.
+
 ### 5.2 The question
 
 > Add progress from this device to **kenji**? 3 levels, 12 dogs. You can do this once for each game. If you choose Not mine, we will not ask again on this device.
 
-Buttons: "Add it", "Not mine". Closing it stores nothing, and it comes back next visit. The game draws the question. The SDK owns the rules. The account name is there because the computer may be shared.
+Buttons: "Add it", "Not mine". Closing it stores nothing, and it comes back next visit. The words are in `IMPORT_TEXT` (`question(offer)`, `accept`, `decline`), so every game asks the same. The game draws the question, and puts it on the page as text, never as HTML: a player chose the account name. The SDK owns the rules. The account name is there because the computer may be shared.
 
 ### 5.3 "Add it"
 
@@ -609,6 +628,9 @@ If the read behind `account` and `session` fails, `profile.get` leaves both out 
 Additive. It runs after 0090, which creates `game.game_ref`. This SQL was run on Postgres 16.8, twice in a row, on top of every migration up to 0090.
 
 ```sql
+-- As in 0090: a start that cannot get a lock within 10 s fails and changes nothing.
+SET LOCAL lock_timeout = '10s';
+
 CREATE TABLE IF NOT EXISTS game.account_identity (
   user_id uuid PRIMARY KEY,
   mature_ok_at timestamptz,
@@ -907,6 +929,8 @@ BEGIN
   RETURN true;
 END;
 $fn$;
+
+SET LOCAL lock_timeout = DEFAULT;
 ```
 
 - `account.mail_done` is one `UPDATE` of a `claimed` row: `sent`, `failed`, or unchanged for a retry.
@@ -994,8 +1018,8 @@ The tables stay, and older images ignore them.
 | Where | Shows |
 |---|---|
 | `packages/hub-sdk/test/visit.test.ts` | Every row of §2.3 and §2.4. The default `hubUrl` on `play.<domain>` with the apex as referrer is `verified`. `?room=ABCD` and a fragment survive the trip, and so does `g=low`. 15 minutes. Blocked storage. A second call. Reload. Arcade's forward. A refused ticket written as `#t=`, `#%74=` and `#?t=`, and put back a second time, through `init` and `redeemTicket` |
-| `packages/hub-sdk/test/session-state.test.ts` | Each reason. A network error is no ending. Saves go on after `expired`, `superseded` and `closed`, and stop after `signed_out`. A wrong device clock. A reward after the end arrives exactly once. The purchase that finds the ending leaves no row; one whose first answer was lost does. Caps and `too_soon` while sending. An older hub, where `init`, a call or the timer finds the ending |
-| `packages/hub-sdk/test/progress-import.test.ts` | Each condition of §5.1. A stop after every step of §5.3. Cloud read failed. Another device writes during the push. Too large. Shared device. "Not mine" on one device, asked on another |
+| `packages/hub-sdk/test/session-state.test.ts` | Each reason. A network error is no ending. Saves go on after `expired`, `superseded` and `closed`, and stop after `signed_out`. A wrong device clock. A reward after the end arrives exactly once. The purchase that finds the ending leaves no row; one whose first answer was lost does. Caps and `too_soon` while sending. A game that sends a waiting key itself is paid once. An older hub, where `init`, a call or the timer finds the ending |
+| `packages/hub-sdk/test/progress-import.test.ts` | Each condition of §5.1. A stop after every step of §5.3. Cloud read failed. Another device writes during the push. Too large. Shared device. "Not mine" on one device, asked on another. The words. The warning about a wrapper |
 | `server/test/unit/identity_reset.test.ts` | Same answer for known, unknown and over the limit. Every error. The order of §4.2. A failure at each step. Passwords of 72 and 73 bytes, with emoji. Token parts of every length modulo 4. The 7200 constant against both config files |
 | `server/test/unit/identity_import.test.ts`, `identity_mature.test.ts` | Game from the token. Guests. Both flag states |
 | `server/test/pg/identity.test.ts` | Two confirms at once, with one link and with two. Expiry. Changed email. Claim and retry. A steady attacker and one request from the owner. Each state of §3.2. `portal_ticket_store` and `recovery_create_checked` against `account_revoke` in both orders. 0091 runs twice. **Deletion (§4.10):** an account with a row in every table is erased twice; the test finds every `uuid` column in schema `game` by itself, and only the tables of the "kept" rows may still have the id; no text or JSON has the name or the email; the other player's rows are untouched; `audit.sql` passes |

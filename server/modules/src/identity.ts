@@ -9,9 +9,13 @@
 //
 // Lock order: portal:<user>, then event:<user>, then economy:<user>, then rows. Nothing that holds a row
 // or one of the later two may ask for portal:.
+//
+// lock_timeout as in 0090 (games/hub_game_ref.ts says why). Here the wait would be for game.game_ref, which
+// progress_import refers to.
 HubSchema.register({
   id: "0091_hub_identity",
   statements: [
+    "SET LOCAL lock_timeout = '10s'",
     `CREATE TABLE IF NOT EXISTS game.account_identity (
   user_id uuid PRIMARY KEY,
   mature_ok_at timestamptz,
@@ -294,6 +298,7 @@ BEGIN
   RETURN true;
 END;
 $fn$`,
+    "SET LOCAL lock_timeout = DEFAULT",
   ],
 });
 
@@ -682,13 +687,12 @@ namespace HubIdentity {
   // ---------------------------------------------------------------- a deleted account
 
   /** DELETE /v2/account, before Nakama. Only a note: Nakama can still fail, and then nothing was lost. */
-  export function beforeDeleteAccount(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, data: { [key: string]: unknown }): { [key: string]: unknown } {
-    HubRpc.beforeHubLoginChange(ctx, logger, nk, data);
+  export function beforeDeleteAccount(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama): void {
+    HubRpc.beforeHubLoginChange(ctx, logger, nk, {});
     nk.sqlExec(
       "INSERT INTO game.account_erase (user_id) VALUES ($1::uuid) ON CONFLICT (user_id) DO UPDATE SET asked_at = now()",
       [ctx.userId],
     );
-    return data;
   }
 
   function accountExists(nk: nkruntime.Nakama, userId: string): boolean {

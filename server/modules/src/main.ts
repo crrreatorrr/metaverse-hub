@@ -315,8 +315,9 @@ function beforeUnlinkEmail(ctx: nkruntime.Context, logger: nkruntime.Logger, nk:
   return HubRpc.beforeEmailChange(ctx, logger, nk, data);
 }
 
-function beforeDeleteAccount(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, data: { [key: string]: unknown }): { [key: string]: unknown } {
-  return HubIdentity.beforeDeleteAccount(ctx, logger, nk, data);
+/** Nakama has no data for this hook and ignores its answer. */
+function beforeDeleteAccount(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama): void {
+  HubIdentity.beforeDeleteAccount(ctx, logger, nk);
 }
 
 function afterDeleteAccount(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama): void {
@@ -402,7 +403,7 @@ function rpcPartyArrived(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: n
 }
 
 /** Nakama's own friend, status and party calls: only the RPCs above check blocks and limits. */
-function beforeSocialClosed(_ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, _data: { [key: string]: unknown }): { [key: string]: unknown } {
+function beforeSocialClosed(_ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama): { [key: string]: unknown } {
   return HubFriends.closed();
 }
 
