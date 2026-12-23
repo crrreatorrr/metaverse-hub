@@ -268,10 +268,15 @@ The script loads the dump into a new database and renames it into place; the old
 **After a restore, repeat the account deletions made since the dump.** The dump brings those players back, with their email and password. Every account that is in the restored database and not in the one it replaced was deleted in between. Make the list **before `start nakama`**: from then on, new guests are missing in the old database too, and would be deleted with the others.
 
 ```bash
-ids() { docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres -d "$1" -Atc 'SELECT id FROM users' | LC_ALL=C sort; }
-LC_ALL=C comm -13 <(ids nakama_before_<stamp>) <(ids nakama) > /var/backups/metaverse/deleted-<stamp>.txt
-wc -l /var/backups/metaverse/deleted-<stamp>.txt
+old=nakama_before_<stamp>   # the name the restore script printed. Its stamp is not the one of the dump
+ids() { docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres -d "$1" -Atc 'SELECT id FROM users ORDER BY id'; }
+rm -f /var/backups/metaverse/deleted.txt
+ids "$old" > /var/backups/metaverse/ids-before.txt && ids nakama > /var/backups/metaverse/ids-now.txt \
+  && LC_ALL=C comm -13 /var/backups/metaverse/ids-{before,now}.txt > /var/backups/metaverse/deleted.txt \
+  && wc -l /var/backups/metaverse/{ids-now,deleted}.txt
 ```
+
+Expect a handful of ids, or none: no page has a button for deleting an account. If the second number comes near the first, or there is no `deleted.txt`, something went wrong. Then delete nobody.
 
 Then start Nakama. For each id in the file, write the note first, then delete the account in the Nakama console (`127.0.0.1:7351`, Accounts) within a day. The console deletes only Nakama's own rows. The note makes the hourly run remove the rest, at the first portal entry after it is due.
 
@@ -287,8 +292,10 @@ Accounts deleted in the console without a note, or under an image from before mi
 ```bash
 docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres -d nakama -c \
   "INSERT INTO game.account_erase (user_id)
-   SELECT t.user_id FROM (SELECT user_id FROM game.item_owned UNION SELECT user_id FROM game.score_best
-     UNION SELECT user_id FROM game.recovery_code UNION SELECT user_id FROM game.portal_attempt
+   SELECT t.user_id FROM (SELECT user_id FROM game.account_identity UNION SELECT user_id FROM game.progress_import
+     UNION SELECT user_id FROM game.recovery_code UNION SELECT user_id FROM game.item_owned
+     UNION SELECT user_id FROM game.score_best UNION SELECT user_id FROM game.ranked_score
+     UNION SELECT target FROM game.chat_report UNION SELECT reporter FROM game.chat_report
      UNION SELECT user_id FROM game.feedback WHERE username <> 'Deleted player') t
    WHERE t.user_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = t.user_id)
    ON CONFLICT (user_id) DO NOTHING"
