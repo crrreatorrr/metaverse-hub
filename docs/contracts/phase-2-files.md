@@ -61,7 +61,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | `src/social.ts`, `src/entry/social.ts`, `src/realtime/friends.ts`, `src/mock/social.ts`, `contract/social.json`, `test/social.test.ts` | `hub-social` | |
 | the rest of `src/realtime/` | `hub-social` | |
 | `src/touch/`, `src/entry/touch.ts`, `test/touch.test.ts`, `scripts/build-touch-iife.mjs` | `hub-touch` | |
-| `package.json` (`version`), `README.md`, `scripts/{vendor-sdk,build-sdk-iife,check-sdk-size}.mjs`, `games.local.json` | the session that releases 0.17.0 (step 7) | `hub-touch`: its section of the README |
+| `package.json` (`version`), `RELEASED.json`, `README.md`, `scripts/{vendor-sdk,build-sdk-iife,check-sdk-size,check-prod-bundle,sdk-release.test}.mjs`, `games.local.json` | the session that releases 0.17.0 (step 7) | `hub-touch`: its section of the README |
 | `package.json` (`exports`) | `hub-identity` | `hub-touch`: the `./touch` entry, which merges first. `./inventory` and `./social` are already there |
 | `test/entries.test.ts` | `hub-identity` | `hub-touch`: its touch checks, which merge first |
 | `src/registry.gen.ts` | generated from `registry/games.json` | |

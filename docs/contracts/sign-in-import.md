@@ -75,8 +75,10 @@ The port is part of the host. A referrer that is not an http(s) address counts a
 | This page's own host, when that is not the hub | `portal`, `verified: false` |
 | Empty | `portal`, `verified: false` |
 | Another host, hub host unknown | `portal`, `verified: false`. Never refused, or local play would break |
+| Another host, hub host known, and both this page and the referrer are on the developer's own machine | `portal`, `verified: false`. The plaza and a game run on two ports there |
 | Another host, hub host known | `refused`, reason `origin`. The ticket is removed, and nothing redeems it |
 
+- **"The developer's own machine"** is `localhost`, a name under `.localhost`, `127.0.0.1` or `[::1]`, with any port. A page on `play.<domain>` is never that, so there a referrer on `localhost` is refused like any other host.
 - **Names in the fragment are compared decoded**, both to read a key and to remove it: `#%74=` and `#?t=` are a `t` too. All other keys keep their exact text.
 - `init` and `redeemTicket` both ask `beginHubVisit` before they use a ticket. After `refused` they take none. A refused ticket that is put into the address again is refused and removed again.
 

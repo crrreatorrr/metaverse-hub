@@ -44,11 +44,12 @@ Every game keeps its own vendored copy in `vendor/hub-sdk`, which `VENDOR.md` de
 In this repo:
 
 - `npm run build:sdk-iife` refreshes `packages/hub-sdk/SOURCE.pin.json`. `npm test` runs `build-sdk-iife.mjs --check`.
-- Bump the version in the root `README.md` and `packages/hub-sdk/README.md`.
+- Between releases the version ends in `-dev`, and the vendor script refuses to copy it. How to release is in [registry-sdk-touch.md §7.1](contracts/registry-sdk-touch.md#71-the-command).
+- With a release, bump the version in the root `README.md` and `packages/hub-sdk/README.md`.
 
 Then in each game: `npm run vendor:sdk -- <game-repo>` (`scripts/vendor-sdk.mjs`). It copies `dist/`, the IIFE (`dist/hub-sdk.iife.js`, global `HubSDK`), `README.md`, `package.json` and `SOURCE.pin.json`, and rewrites the header of `VENDOR.md`.
 
-The SDK is at 0.16.1 (`packages/hub-sdk/package.json`). On 2026-12-08 every game's `main` vendored 0.13.0, except Sproto Coop Battle at 0.12.0.
+The last release is 0.16.1 (`packages/hub-sdk/RELEASED.json`). The source is `0.17.0-dev`. On 2026-12-08 every game's `main` vendored 0.13.0, except Sproto Coop Battle at 0.12.0.
 
 | Game | Extra steps after the vendor script |
 |---|---|
@@ -179,11 +180,11 @@ Portal pages are resolved in `apps/hub/src/games.ts`. The rings and cabinet choi
 ## 6. `effects` in `InitResult` (decision, 0.9.0)
 
 `effects` is kept, not removed. `portal.enter` stores `HubEffects.resolve(game, relics, ranked)`
-(`server/modules/src/effects.ts`, compiled and live) on the game session, and `init` returns it:
-the effects of the Relics the player owns, for this game, with gameplay parts dropped in Ranked
-(except People's Bitcoin). What is not live is the M3 loadout (`server/modules/src/loadout.ts`,
-`equip_change`, docs/m3-server-prep.md): it is not compiled, so a player cannot choose which owned
-effect sits in a slot, and every game gets its default slots. Games should keep reading Relics from
+(`server/modules/src/effects.ts`, compiled and live) on the game session, and `init` returns it.
+**Today it is always `{}`.** Effects come only from what a player has put in a slot, and nothing fills
+the slots: the M3 loadout (`server/modules/src/loadout.ts`, `equip_change`, docs/m3-server-prep.md)
+is not compiled. (Until 2026-12-23 this section said that `init` returns the effects of all owned
+Relics. The code does not do that.) Games should keep reading Relics from
 `relics` and owned items from `items`, and treat `effects` as an optional bonus that may be empty;
 no game may require a key in it. Wiring `loadout.ts` is a separate change (it needs its own
 migration and an SDK call); until then `effects` stays exactly as it is.

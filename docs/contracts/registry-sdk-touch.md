@@ -9,9 +9,9 @@ Agreed 2026-12-23. The registry and the touch helpers are built on their own bra
 | SDK types and functions, contract mock, sample runner | being built with this contract | the integrating session |
 | Server features list | not built | `hub-identity`, Phase 2 |
 | The RPCs behind each feature | not built | `hub-identity`, `hub-inventory`, `hub-social`, Phase 2 |
-| Vendor command, size check, the 0.17.0 release | not built | the integrating session, end of Phase 2 |
+| Vendor command, size check, the 0.17.0 release | not built. Today's command already refuses unreleased source (§7.1) | the integrating session, end of Phase 2 |
 
-Today the SDK is 0.16.1, and all nine games vendor it from hub commit `b67ac08`.
+The last SDK release is 0.16.1, and all nine games vendor it from hub commit `b67ac08`. The source here is newer and calls itself `0.17.0-dev`.
 
 The other contracts are [sign-in-import.md](sign-in-import.md), [items-rewards.md](items-rewards.md) and [social-travel.md](social-travel.md).
 
@@ -74,7 +74,9 @@ The age field is `mature` everywhere: registry, server, SDK and plaza.
 
 ## 2. SDK 0.17.0
 
-One release, at the end of Phase 2. Until then the version stays 0.16.1, Phase 2 work merges to hub `main`, and no game re-vendors.
+One release, at the end of Phase 2. Until then the version is `0.17.0-dev`, Phase 2 work merges to hub `main`, and no game re-vendors: `scripts/vendor-sdk.mjs` refuses (§7.1).
+
+The hub itself does not wait. `apps/hub/vite.config.ts` builds the plaza from this source, so every hub deploy carries what `main` holds that day.
 
 ### 2.1 Rules
 
@@ -85,6 +87,7 @@ One release, at the end of Phase 2. Until then the version stays 0.16.1, Phase 2
 5. A refusal is a normal answer, `{ "error": "<code>", "message": "…" }`, not an HTTP error.
 6. Each area has its own source file and its own sub-path in `package.json`. The root exports only what Arcade or Coop Battle call, because they load the classic script `dist/hub-sdk.iife.js` (global `HubSDK`), which is built from the root. An area says in its contract what goes there. Coop Battle takes part in party travel, so it needs the party arrival functions.
 7. Nothing from `/touch` or the contract mock is in the root, `/core` or `/realtime`.
+8. A request body is at most 8,192 characters of JSON. `session.event` may have 65,536, `feedback.submit` 240,000, and the `meta` of a score 512. A longer one answers `bad_json`, and the SDK then deletes the reward, because sending it again cannot help.
 
 Games call new members with `?.`: `if (hub.supports?.('party.v1')) showPartyMenu();`
 
@@ -216,8 +219,12 @@ await sdk.init('nobu');
 | Same key, other body | `idempotency_mismatch` |
 | Unknown RPC, or one of a feature that is not in `features` and has no flag | HTTP 404 `rpc_failed`, as on a hub that does not have it |
 | An RPC of `friends.v1` or `party.v1`, when `features` lists others but not that one | `unsupported`, as on a hub whose flag is off (§3.1) |
-| `features: []` | a hub from before 0.17.0: no `features` field, and 404 for all the new RPCs |
+| `features: []` | a hub from before 0.17.0: no `features` field, and 404 for all the new RPCs. An event over a Ticket cap grants its Relic but not its items |
 | Who is calling | the token's player and game, never the body's |
+| A body over the limits of §2.1 rule 8 | `bad_json`, as on the server |
+| Outbox | The mock's own, one per device. It never reads, sends or deletes a row of the browser's shared outbox. A game's older SDK copy does not know this and still uses the shared one |
+| Two mocks, or one after `reset()` | They share nothing: no player, no login, no waiting reward. A login from before is refused with 401 |
+| A Ticket cap that is hit | The refusal names that cap only, as on the server: `sessionCapLeft` or `dailyCapLeft` |
 
 `fail(rpc, how, times = 1)` makes the next calls fail. `*` means any RPC.
 
@@ -228,6 +235,8 @@ await sdk.init('nobu');
 | `lost_answer` | the hub applies the change, then the answer is lost. This is the case that pays a reward twice when a key is wrong |
 | `session_closed` | the hub says the session is over |
 | `{ error, status?, … }` | that refusal, or that HTTP error when `status` is given |
+
+`session_closed` and a refusal without `status` come from the hub's own code, so the login is checked first. A call with a bad login gets 401 and does not use up the planned failure.
 
 ### 5.2 Areas
 
@@ -244,14 +253,23 @@ A browser can never make them, here or on the live hub. The live hub enforces it
 
 ### 5.4 Where it may be
 
-- Only in the `/mock` sub-path. For Arcade and Coop Battle there is a classic build, `dist/hub-mock.iife.js`, global `HubSDKMock`.
-- Load it after `hub-sdk.iife.js`. The SDK checks the class of an error, so the mock refuses with `HubSDK.HubSdkError`. For any other SDK copy, pass that copy's class: `createMockHub({ HubSdkError })`. One hub has one class.
-- For tests and local play. A game's published build never contains it.
+- Only in the `/mock` sub-path. For Arcade and Coop Battle there is a classic script, global `HubSDKMock`. Until 0.17.0 it is not in `dist/`: `node scripts/build-sdk-iife.mjs --mock-out <file>` makes one. The 0.17.0 vendor command writes it as `dist/hub-mock.iife.js` (§7.1).
+- Load that script after `hub-sdk.iife.js`. The SDK checks the class of an error, so the mock refuses with `HubSDK.HubSdkError`. For any other SDK copy, pass that copy's class: `createMockHub({ HubSdkError })`. One hub has one class.
+- For tests and local play. A game's published build never contains it. `npm run build` checks the hub's own build, and `node scripts/check-prod-bundle.mjs <folder>` checks a game's, however it loads the SDK.
 - There is one mock server. An area does not write a second one.
 - `createMockRealtimeServer` stays exported, and the contract mock uses it. The standalone mode of `createHubSdk()`, for a game opened outside the hub, stays too.
 - The standalone mode still exchanges as it did in 0.16.1: when the request is larger than the Verse left today, it exchanges the part that fits. The hub and `createMockHub()` refuse all of it with `verse_cap` and take nothing. Test an "exchange all" button on `createMockHub()`.
 
-It does not copy flags, rate limits, chat moderation, a game's own match code or real sockets. A test that passes here shows that the game is right about the contract, not that the server is. That is what the samples are for.
+It leaves these out:
+
+- **Rate limits.** The server answers `rate_limited` after 10 `portal.enter` in a minute, for a second `score.submit` to the same list within 5 seconds, and after 6 `feedback.submit` in 10 minutes or 40 in a day.
+- **Flags of the server,** such as `trust_min_session`, which refuses a Ticket earn in the first 20 seconds with `too_soon`.
+- **The checks on a feedback note:** `empty`, `meta_too_large` and `bad_image`.
+- Chat moderation, a game's own match code and real sockets.
+
+`fail()` can give any of these refusals to a test. `effects` is always `{}`, and that is today's server too ([CONTRACTS.md §6](../CONTRACTS.md#6-effects-in-initresult-decision-090)).
+
+A test that passes here shows that the game is right about the contract, not that the server is. That is what the samples are for.
 
 ## 6. Contract samples
 
@@ -294,8 +312,9 @@ A file cannot name an id the server makes up. A flow that needs one goes in the 
 - With `"as": "guest"` in the case or in one of its steps, the player is a guest in the whole case.
 - `null` in an answer also matches a field that is not there: an SDK reads both the same way.
 - A list must match item by item.
+- `{ "$text": n }` in a request stands for a text of `n` characters, to test a size limit.
 
-**Every case runs twice.**
+**Every case has to pass twice.** So far all of them have run against the mock only.
 
 1. Against the mock, in `npm test`, now.
 2. Against the real server module, when its session builds the area. Caps, replays, `idempotency_mismatch` and grants are decided in SQL, so these run on the Postgres rig (`server/test/pg/rig.ts`, `npm run test:pg`, CI job `economy-pg`). The harness in `server/test/unit` answers SQL with what the test typed in, so it only suits a case that no SQL decides. What needs Nakama itself (sign-in, sockets) is tested in `npm run test:dup` and `npm run test:rt`.
@@ -308,7 +327,14 @@ Each area supplies one function that puts `given` into Postgres. If the mock or 
 
 ### 7.1 The command
 
-`scripts/vendor-sdk.mjs` today takes one repo and copies whatever the hub checkout holds. For 0.17.0:
+`scripts/vendor-sdk.mjs` today takes one repo and copies the released SDK from the hub checkout. It refuses, and changes nothing, unless both are true:
+
+- the version in `packages/hub-sdk/package.json` has no `-dev` or other pre-release part;
+- the version and the hash over `src/` are those in `packages/hub-sdk/RELEASED.json`.
+
+**To release:** set the version in `packages/hub-sdk/package.json`, `apps/hub/package.json` and `package-lock.json`, then run `node scripts/build-sdk-iife.mjs --release` and `npm run build:sdk-iife`. The first change to `src/` after a release sets the next version, with `-dev`. `npm test` fails without it.
+
+For 0.17.0 the command becomes:
 
 ```
 npm run vendor:sdk -- <game-repo>        # as today, with the checks below
@@ -319,7 +345,7 @@ npm run vendor:sdk -- --check <repo>     # exit 1 when a vendored file differs f
 
 Folders come from `gamesDir()` in `scripts/feedback-worker.mjs`, and from an untracked `games.local.json` for a game that lives elsewhere, as Racer does.
 
-It refuses, and changes nothing, when:
+It then also refuses when:
 
 - the hub has uncommitted changes, or its commit is not on `origin/main` (`--allow-unmerged` is for trials, and `VENDOR.md` then says so);
 - the classic script it builds does not match `SOURCE.pin.json`;
@@ -371,7 +397,7 @@ HPOS10I's scan bans the id and name of The People's Bitcoin and allows them only
 | `hub-sdk.iife.js` | 267,527 | 320,000 |
 | the same, gzip level 9 | 62,353 | 75,000 |
 | `entry/touch.js` with its imports | 20,224 (branch) | 24,000 |
-| `hub-touch.iife.js`, minified | not measured | 14,000 |
+| `hub-touch.iife.js`, minified | about 7,891 (branch) | 14,000 |
 | `registry.gen.js` | 1,287 (branch) | 4,000 |
 | vendored folder | 707,089 to 714,607 | 950,000 |
 | the same, Arcade and Coop Battle (two more classic scripts) | | 1,200,000 |
@@ -431,7 +457,8 @@ Games run on another host, so they cannot read the plaza's graphics setting. The
 | A page sends a reward for The People's Bitcoin | Refused, on the server and in both mocks |
 | Someone adds a list of game ids by hand | Review sends it back to the registry. A new `CHECK` list fails as soon as a game is added |
 | Two branches change the SDK | `SOURCE.pin.json` conflicts. Run `npm run build:sdk-iife`, never merge it by hand. For a registry file, run `npm run registry` |
-| A re-vendor from an unmerged hub | The command refuses |
+| A re-vendor of unreleased source | The command refuses, today already (§7.1) |
+| A re-vendor from an unmerged hub | The command refuses, from 0.17.0 |
 | A call or app switch while a finger is down | The finger ends once, not as a lift. Movement stops |
 | Another site opens a game with `g=low` | The game may start in Low. Nothing else changes |
 
@@ -445,8 +472,9 @@ Games run on another host, so they cannot read the plaza's graphics setting. The
 | Outbox, each answer | after each "kept" answer of §4.2 the 0.16.1 copy still has the row |
 | Types | a class with only the 0.16.1 members still satisfies `HubSdk` |
 | Features | list with a flag off, on, `allowlist` and `percent`; the RPC agrees with the list; one failed `profile.get`, then a feature method that works |
-| Mock | replay, mismatch, `lost_answer` then a retry pays once, unknown RPC, a feature that is switched off, `features: []`, no People's Bitcoin Tickets |
+| Mock | replay, mismatch, `lost_answer` then a retry pays once, unknown RPC, a feature that is switched off, `features: []`, no People's Bitcoin Tickets, body limits, one cap per refusal, nothing left over in the next mock, no row of a real outbox touched |
 | Samples | every case on the mock; each area's file on the server when it is built |
+| `scripts/sdk-release.test.mjs` | unreleased source cannot be vendored; the mock is found in a game's build, minified or not, loaded late or as a classic script |
 | `entries.test.ts` | the root, `/core` and `/realtime` contain nothing from `/touch` or `src/mock/` |
 | Vendor command | the same hash from any folder, each refusal, `src/` replaced for Fighter, a second run changes nothing |
 | Touch: `packages/hub-sdk/test/touch.test.ts` | on the branch: every way a finger can end, in every order; a press after a silently lost finger |
