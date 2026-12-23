@@ -12,6 +12,8 @@ export interface RemotePlayer {
   relics: string[];
   game: string;
   away: boolean;
+  /** What they wear in the plaza, slot to item id. */
+  look: Readonly<Record<string, string>>;
   interp: Interp;
   /** Bumped when name/look/relics change, so renderers can refresh. */
   version: number;
@@ -63,6 +65,7 @@ export function createRemoteWorld(): RemoteWorld {
       p.game = e.g;
       if (p.away !== e.away && !e.away) p.interp.clear();
       p.away = e.away;
+      p.look = e.lk ?? {};
       p.version += 1;
       return;
     }
@@ -76,6 +79,7 @@ export function createRemoteWorld(): RemoteWorld {
       relics: e.r,
       game: e.g,
       away: e.away,
+      look: e.lk ?? {},
       interp: createInterp(),
       version: 0,
     });

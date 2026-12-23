@@ -26,6 +26,7 @@ import {
   type Scene,
 } from 'three';
 import { isRelicId, type RelicId } from '@metaverse/hub-sdk';
+import { paintNameTag } from './items-panel';
 import { createAvatarRig, type AvatarRig } from './avatar';
 import { isCharacterId, isStaffId } from './config';
 import { defaultLook } from './look';
@@ -72,6 +73,8 @@ export interface Remotes {
   /** Players drawn this frame by tier. */
   readonly counts: { near: number; far: number };
   setPetsHidden(hidden: boolean): void;
+  /** Writes every name tag again: the title names have arrived. */
+  refreshNames(): void;
   /** A remote player's pet plays along with their emote, when it is drawn in detail. */
   petEmote(userId: string, name: PetEmote): void;
   dispose(): void;
@@ -84,6 +87,8 @@ export interface RemotesOptions {
   /** Near-tier avatars for the orbit-gem instancer. */
   setOrbitAvatars?: (avatars: OrbitAvatar[]) => void;
   viewport: () => { width: number; height: number };
+  /** The catalog's name for a worn title, or null when the plaza does not know it. */
+  titleName: (itemId: string) => string | null;
 }
 
 function colorFor(key: string): Color {
@@ -157,6 +162,10 @@ export function createRemotes(scene: Scene, world: RemoteWorld, opts: RemotesOpt
     return look;
   }
 
+  function nameTag(label: HTMLElement, p: RemotePlayer): void {
+    paintNameTag(label, p.name, p.look.title ? opts.titleName(p.look.title) : null);
+  }
+
   function assign(slotObj: NearSlot, p: RemotePlayer): void {
     slotObj.slot = p.slot;
     slotObj.userId = p.userId;
@@ -169,7 +178,7 @@ export function createRemotes(scene: Scene, world: RemoteWorld, opts: RemotesOpt
     slotObj.airborne = false;
     slotObj.rig.setLook(lookFor(p));
     slotObj.rig.load();
-    slotObj.label.textContent = p.name;
+    nameTag(slotObj.label, p);
     nearBySlot.set(p.slot, slotObj);
   }
 
@@ -247,7 +256,7 @@ export function createRemotes(scene: Scene, world: RemoteWorld, opts: RemotesOpt
         n.version = p.version;
         void n.pet.setPet(n.detailedPet && EQUIPPABLE_PET_IDS.includes(p.pet) ? p.pet : null).catch(console.warn);
         n.rig.setLook(lookFor(p));
-        n.label.textContent = p.name;
+        nameTag(n.label, p);
       }
     }
     for (const slot of [...rendered.keys()]) if (!world.players.has(slot)) { rendered.delete(slot); petMotions.delete(slot); }
@@ -257,6 +266,12 @@ export function createRemotes(scene: Scene, world: RemoteWorld, opts: RemotesOpt
   return {
     counts,
     setPetsHidden(hidden) { petsHidden = hidden; },
+    refreshNames() {
+      for (const n of near) {
+        const p = n.slot === null ? undefined : world.players.get(n.slot);
+        if (p) nameTag(n.label, p);
+      }
+    },
     petEmote(userId, name) {
       const p = world.byUser(userId);
       const n = p ? nearBySlot.get(p.slot) : undefined;

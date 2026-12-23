@@ -3,6 +3,7 @@ import { RELICS } from './relics';
 import { MOVEMENT, frameSteps } from '../core/movement';
 import {
   HubSdkError,
+  createInventoryClient,
   createNakamaClient,
   installFeedback,
   type ChatChannel,
@@ -23,6 +24,7 @@ import { connectPlaza, plazaRetryDelay, type Plaza, type PlazaStatus } from '../
 import { animIndex } from '../net/protocol';
 import { createRemoteWorld } from '../net/remoteWorld';
 import { createRemotes } from '../remotes';
+import { NO_ITEMS, createItemsStore, readItemsAccess } from '../items-panel';
 import { createSims } from '../sims/sims';
 import { loadSims, saveSims } from '../sims/store';
 import { createOverheads } from '../overheads';
@@ -338,13 +340,24 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   // Other players: the shard's RemoteWorld (fed by net/plaza.ts) drawn by remotes.ts.
   const hudRoot = document.querySelector('#hud');
   const remoteWorld = createRemoteWorld();
+  // The shared inventory: the menu's Items page, and the titles under other players' names.
+  const items = createItemsStore(createInventoryClient({
+    async call<T>(id: string, body: object): Promise<T> {
+      if (!sessionPromise) throw new Error('no hub session');
+      const session = await sessionPromise;
+      return session.client.rpc<T>(id, body, { token: await plazaToken(session) });
+    },
+    now: Date.now,
+  }));
   const remotes = createRemotes(world.scene, remoteWorld, {
+    titleName: (id) => items.titleName(id),
     realm: definition.id,
     petCollision,
     hud: hudRoot instanceof HTMLElement ? hudRoot : document.body,
     setOrbitAvatars: (avatars) => world.setRemoteOrbit(avatars),
     viewport: () => ({ width: window.innerWidth, height: window.innerHeight }),
   });
+  items.onChange(() => remotes.refreshNames());
   let otherPetsHidden = false;
   try { otherPetsHidden = localStorage.getItem('hub:hide-other-pets') === '1'; } catch { /* Optional preference. */ }
   remotes.setPetsHidden(otherPetsHidden);
@@ -436,6 +449,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   }
 
   const menu = createMenu({
+    items,
     // The HUD's Account and "?" buttons are mouse targets; a controller reaches them here.
     // (The Relics count opens the Relics tab, which LB / RB already reach.)
     footer: [
@@ -1600,6 +1614,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       showVerse(profile.verse ?? 0);
       showOwnedPets(profile.pets?.owned ?? null);
       adoptServerPet(profile.pets);
+      items.reset(readItemsAccess(profile));
       content.onInventory?.({
         items: profile.items ?? [],
         gates: profile.gates ?? [],
@@ -1752,6 +1767,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           );
           session.token = restored.token;
           session.userId = restored.userId;
+          items.reset(NO_ITEMS);
           idLine.textContent = `Guest ${session.userId.slice(0, 8)}`;
           setGuest(session.userId);
           const profile = await session.client.rpc<ProfileResult>('profile.get', {}, { token: session.token });
@@ -1759,6 +1775,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           showVerse(profile.verse ?? 0);
           showOwnedPets(profile.pets?.owned ?? null);
           adoptServerPet(profile.pets);
+          items.reset(readItemsAccess(profile));
           content.onInventory?.({
             items: profile.items ?? [],
             gates: profile.gates ?? [],
