@@ -2,7 +2,7 @@ import { SERVER_ONLY_GAME } from '../earnRules';
 import { GOALS, type EquipResponse, type ItemDef, type ItemTarget, type Look, type OwnedItem, type WornRow } from '../inventory';
 import { isGameId, type GameId, type HubGateView, type RelicId } from '../types';
 import { requireHub, sessionIsOpen } from './core';
-import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, STARTERS } from './items.data';
+import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, SLOTS, STARTERS } from './items.gen';
 import { refuse, sized } from './refuse';
 import type { MockArea, MockCtx, MockEvent, MockOwned } from './types';
 
@@ -11,18 +11,6 @@ const DAY_MS = 86_400_000;
 /** Items one account can get in one UTC day from goals that a browser reports. */
 const REPORTED_A_DAY = 12;
 
-/** What can be worn where. A game without a row has no slots. The plaza pet has its own RPC, `loadout.set_hub`. */
-const SLOTS: Readonly<Partial<Record<ItemTarget, readonly string[]>>> = {
-  hub: ['title', 'trail', 'outfit', 'held'],
-  hpos10i: ['feet', 'pet'],
-  nobu: ['raft', 'trail'],
-  sproto: ['staff_look', 'bolt'],
-  'sproto-fighter': ['nameplate'],
-  'sproto-arcade': ['vehicle', 'pet'],
-  'sproto-coop-battle': ['weapon', 'outfit', 'pet'],
-  'sproto-open-world': ['trail', 'outfit', 'pet'],
-  'sproto-racer': ['trail', 'passenger', 'decal'],
-};
 /** Which plaza item wins when two fit the same slot of a game. */
 const PLAZA_ORDER = ['trail', 'outfit', 'held', 'pet'];
 

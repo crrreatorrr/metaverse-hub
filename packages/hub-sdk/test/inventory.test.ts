@@ -10,7 +10,7 @@ import { HubSdkError, createHubSdk, type GameId, type HubSdk, type InitResult } 
 import { GOALS, createInventoryClient } from '../src/inventory';
 import { resetOutboxHandle } from '../src/live';
 import { itemsArea } from '../src/mock/items';
-import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, STARTERS } from '../src/mock/items.data';
+import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, STARTERS } from '../src/mock/items.gen';
 import type { MockHubCore } from '../src/mock/types';
 
 const NOW = Date.parse('2026-12-23T12:00:00Z');
@@ -504,7 +504,7 @@ async function catalogRows(): Promise<void> {
   }
 
   // HPOS10I scans the SDK for the 18+ game's id and name: this code takes both from SERVER_ONLY_GAME.
-  for (const file of ['inventory.ts', 'entry/inventory.ts', 'mock/items.ts', 'mock/items.data.ts']) {
+  for (const file of ['inventory.ts', 'entry/inventory.ts', 'mock/items.ts', 'mock/items.gen.ts']) {
     assert.doesNotMatch(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'), /people'?s[\s_-]*bitcoin/i, file);
   }
 }
