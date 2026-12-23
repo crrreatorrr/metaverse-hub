@@ -84,7 +84,8 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | `apps/hub/src/menu.ts` | `hub-inventory` | `hub-touch`: its changes merge first. The items panel is a file of its own, `apps/hub/src/items-panel.ts`, and `menu.ts` only mounts it |
 | `apps/hub/src/net/{plaza,protocol,remoteWorld}.ts` | `hub-inventory`: other players' worn look | |
 | `apps/hub/src/social/` | `hub-social` | |
-| `apps/hub/src/remotes.ts`, `apps/hub/vite.config.ts` | `hub-touch` | |
+| `apps/hub/src/remotes.ts` | `hub-touch` | `hub-inventory`: the title under the name, after `hub-touch` has merged |
+| `apps/hub/vite.config.ts` | `hub-touch` | |
 | `apps/hub/src/chat.ts` | `hub-social`: hiding blocked players | `hub-touch`: its change merges first |
 
 ## Tests, scripts and docs

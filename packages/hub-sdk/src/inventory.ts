@@ -116,14 +116,14 @@ const undecided = (error: unknown): boolean => !(error instanceof HubSdkError) |
  * page load. Only a send that got no answer may go out again.
  */
 export async function reportGoal(
-  sdk: Pick<HubSdk, 'reportEvent' | 'getSession'>,
+  sdk: Pick<HubSdk, 'reportEvent'>,
   init: Pick<InitResult, 'playerId' | 'items'>,
   goal: GoalEvent,
 ): Promise<string[]> {
   let send: GoalSend | undefined;
   try {
     const rule = Object.prototype.hasOwnProperty.call(GOALS, goal) ? GOALS[goal] : undefined;
-    if (!rule || init.items?.includes(rule.itemId) || sdk.getSession?.() === null) return [];
+    if (!rule || init.items?.includes(rule.itemId)) return [];
     const sends = goalSends.get(sdk) ?? new Map<string, GoalSend>();
     goalSends.set(sdk, sends);
     const id = `${init.playerId}\n${goal}`;

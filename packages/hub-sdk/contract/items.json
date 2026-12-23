@@ -1,0 +1,515 @@
+[
+  {
+    "name": "a new account has the four starters, and Spark follows it in the plaza",
+    "rpc": "inventory.get", "as": "hub",
+    "request": { "v": 1 },
+    "answer": {
+      "ok": true, "v": 1, "catalogVersion": "*", "catalog": "*",
+      "items": [
+        { "id": "duel_staff_sproto", "qty": 1, "acquiredAt": null, "from": "starter" },
+        { "id": "pet_condor", "qty": 1, "acquiredAt": null, "from": "starter" },
+        { "id": "pet_gorilla", "qty": 1, "acquiredAt": null, "from": "starter" },
+        { "id": "pet_starter", "qty": 1, "acquiredAt": null, "from": "starter" }
+      ],
+      "worn": { "hub": { "target": "hub", "slots": {}, "seq": 0, "updatedAt": 0 }, "game": null },
+      "shown": { "pet": "pet_starter" }, "serverTime": "*"
+    }
+  },
+  {
+    "name": "a game's inventory adds what is worn in that game",
+    "rpc": "inventory.get", "as": "game", "game": "nobu",
+    "request": { "v": 1 },
+    "answer": { "ok": true, "worn": { "hub": { "target": "hub", "seq": 0 }, "game": { "target": "nobu", "slots": {}, "seq": 0, "updatedAt": 0 } }, "shown": {} }
+  },
+  {
+    "name": "a guest has an inventory too",
+    "rpc": "inventory.get", "as": "guest",
+    "request": { "v": 1 },
+    "answer": { "ok": true, "items": [{ "id": "duel_staff_sproto" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_starter" }] }
+  },
+  {
+    "name": "a Relic brings its items, and each id is listed once",
+    "rpc": "inventory.get", "as": "hub",
+    "given": { "player": { "items": ["cones_tip", "breakwater_coin", "pet_scrapjaw"] } },
+    "request": { "v": 1 },
+    "answer": {
+      "items": [
+        { "id": "breakwater_coin", "qty": 1, "acquiredAt": "*", "from": "relic" },
+        { "id": "cones_tip", "qty": 1, "acquiredAt": "*", "from": "relic" },
+        { "id": "duel_staff_alien_ray", "qty": 1, "acquiredAt": "*", "from": "derived" },
+        { "id": "duel_staff_nobu", "from": "derived" },
+        { "id": "duel_staff_sproto", "from": "starter" },
+        { "id": "hpos_skin_nobu", "from": "derived" },
+        { "id": "nobu_wizard_hat_2", "from": "derived" },
+        { "id": "pb_summon_nobu", "from": "derived" },
+        { "id": "pet_condor", "from": "starter" },
+        { "id": "pet_gorilla", "from": "starter" },
+        { "id": "pet_mecha", "from": "derived" },
+        { "id": "pet_nobu", "from": "derived" },
+        { "id": "pet_scrapjaw", "qty": 1, "acquiredAt": "*", "from": "event" },
+        { "id": "pet_starter", "from": "starter" }
+      ]
+    }
+  },
+  {
+    "name": "a version the hub does not have gets the whole catalog",
+    "rpc": "inventory.get", "as": "hub",
+    "request": { "v": 1, "catalogVersion": "0000000000000000" },
+    "answer": { "ok": true, "catalogVersion": "*", "catalog": "*" }
+  },
+  {
+    "name": "an 18+ item is left out until the account has said yes",
+    "rpc": "inventory.get", "as": "hub",
+    "given": { "player": { "items": ["pb_gavel"] } },
+    "request": { "v": 1 },
+    "answer": { "items": [{ "id": "duel_staff_sproto" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_starter" }] }
+  },
+  {
+    "name": "an 18+ item is listed for an account that has said yes",
+    "rpc": "inventory.get", "as": "hub",
+    "given": { "player": { "items": ["pb_gavel"], "matureOk": true } },
+    "request": { "v": 1 },
+    "answer": { "items": [{ "id": "duel_staff_sproto" }, { "id": "pb_gavel", "from": "event" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_starter" }] }
+  },
+  {
+    "name": "the 18+ game hides nothing",
+    "rpc": "inventory.get", "as": "game", "game": "peoples-bitcoin",
+    "given": { "player": { "items": ["pb_gavel"] } },
+    "request": { "v": 1 },
+    "answer": {
+      "items": [{ "id": "duel_staff_sproto" }, { "id": "pb_gavel" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_starter" }],
+      "worn": { "game": { "target": "peoples-bitcoin", "slots": {}, "seq": 0 } }
+    }
+  },
+  {
+    "name": "an 18+ item that is worn does not show without the yes",
+    "rpc": "inventory.get", "as": "game", "game": "sproto",
+    "given": { "player": { "items": ["pb_gavel", "arc_the_remote"] } },
+    "steps": [
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "sproto", "slot": "staff_look", "itemId": "pb_gavel", "seq": 1000 }, "answer": { "ok": true } },
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "sproto", "slot": "bolt", "itemId": "arc_the_remote", "seq": 1001 }, "answer": { "ok": true } }
+    ],
+    "request": { "v": 1 },
+    "answer": { "worn": { "game": { "slots": { "staff_look": null, "bolt": "arc_the_remote" }, "seq": 1001 } }, "shown": { "staff_look": null, "bolt": "arc_the_remote" } }
+  },
+  {
+    "name": "an equip does not name an 18+ item without the yes, and the row keeps it",
+    "rpc": "loadout.equip", "as": "game", "game": "sproto",
+    "given": { "player": { "items": ["pb_gavel", "arc_the_remote"] } },
+    "steps": [
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "sproto", "slot": "staff_look", "itemId": "pb_gavel", "seq": 1000 }, "answer": { "ok": true, "slots": { "staff_look": null }, "seq": 1000 } }
+    ],
+    "request": { "v": 1, "target": "sproto", "slot": "bolt", "itemId": "arc_the_remote", "seq": 999 },
+    "answer": { "ok": false, "reason": "stale_seq", "slots": { "staff_look": null, "bolt": null }, "seq": 1000 }
+  },
+  {
+    "name": "an equip names an 18+ item for an account that has said yes",
+    "rpc": "loadout.equip", "as": "game", "game": "sproto",
+    "given": { "player": { "items": ["pb_gavel"], "matureOk": true } },
+    "request": { "v": 1, "target": "sproto", "slot": "staff_look", "itemId": "pb_gavel", "seq": 1000 },
+    "answer": { "ok": true, "slots": { "staff_look": "pb_gavel" }, "seq": 1000 }
+  },
+  {
+    "name": "an inventory request names its version",
+    "rpc": "inventory.get", "as": "hub",
+    "request": {},
+    "answer": { "error": "bad_json" }
+  },
+  {
+    "name": "an inventory request of a later version is refused",
+    "rpc": "inventory.get", "as": "hub",
+    "request": { "v": 2 },
+    "answer": { "error": "bad_json" }
+  },
+  {
+    "name": "a catalog version is text",
+    "rpc": "inventory.get", "as": "hub",
+    "request": { "v": 1, "catalogVersion": 7 },
+    "answer": { "error": "bad_json" }
+  },
+  {
+    "name": "no login, no inventory",
+    "rpc": "inventory.get", "as": "none",
+    "request": { "v": 1 },
+    "answer": { "error": "unauthorized" }
+  },
+
+  {
+    "name": "the plaza wears an owned item",
+    "rpc": "loadout.equip", "as": "hub",
+    "given": { "player": { "items": ["hpos_speed_trail"] } },
+    "request": { "v": 1, "target": "hub", "slot": "trail", "itemId": "hpos_speed_trail", "seq": 1000 },
+    "answer": { "ok": true, "v": 1, "target": "hub", "slots": { "trail": "hpos_speed_trail" }, "seq": 1000, "updatedAt": "*" }
+  },
+  {
+    "name": "a guest wears items too",
+    "rpc": "loadout.equip", "as": "guest",
+    "given": { "player": { "items": ["hpos_speed_trail"] } },
+    "request": { "v": 1, "target": "hub", "slot": "trail", "itemId": "hpos_speed_trail", "seq": 1000 },
+    "answer": { "ok": true, "slots": { "trail": "hpos_speed_trail" } }
+  },
+  {
+    "name": "the plaza chooses for a game",
+    "rpc": "loadout.equip", "as": "hub",
+    "given": { "player": { "items": ["racer_racing_stripes"] } },
+    "request": { "v": 1, "target": "nobu", "slot": "raft", "itemId": "racer_racing_stripes", "seq": 1000 },
+    "answer": { "ok": true, "target": "nobu", "slots": { "raft": "racer_racing_stripes" }, "seq": 1000 }
+  },
+  {
+    "name": "a game chooses for itself, and the other slots stay",
+    "rpc": "loadout.equip", "as": "game", "game": "sproto-open-world",
+    "given": { "player": { "items": ["pet_kennel_pup", "duel_warlock_robe"] } },
+    "steps": [
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "sproto-open-world", "slot": "pet", "itemId": "pet_kennel_pup", "seq": 1000 }, "answer": { "ok": true } }
+    ],
+    "request": { "v": 1, "target": "sproto-open-world", "slot": "outfit", "itemId": "duel_warlock_robe", "seq": 1001 },
+    "answer": { "ok": true, "slots": { "pet": "pet_kennel_pup", "outfit": "duel_warlock_robe" }, "seq": 1001 }
+  },
+  {
+    "name": "an equip names its version",
+    "rpc": "loadout.equip", "as": "hub",
+    "request": { "target": "hub", "slot": "trail", "itemId": null, "seq": 1000 },
+    "answer": { "error": "bad_json" }
+  },
+  {
+    "name": "an equip names an item, or null to empty the slot",
+    "rpc": "loadout.equip", "as": "hub",
+    "request": { "v": 1, "target": "hub", "slot": "trail", "seq": 1000 },
+    "answer": { "error": "bad_json" }
+  },
+  {
+    "name": "a seq is above zero",
+    "rpc": "loadout.equip", "as": "hub",
+    "request": { "v": 1, "target": "hub", "slot": "trail", "itemId": null, "seq": 0 },
+    "answer": { "error": "bad_json" }
+  },
+  {
+    "name": "a seq is a whole number",
+    "rpc": "loadout.equip", "as": "hub",
+    "request": { "v": 1, "target": "hub", "slot": "trail", "itemId": null, "seq": 1000.5 },
+    "answer": { "error": "bad_json" }
+  },
+  {
+    "name": "a seq more than a day ahead is refused, or it would lock the row for good",
+    "rpc": "loadout.equip", "as": "hub",
+    "request": { "v": 1, "target": "hub", "slot": "trail", "itemId": null, "seq": 9007199254740991 },
+    "answer": { "error": "bad_json" }
+  },
+  {
+    "name": "a broken body is told before an unknown target",
+    "rpc": "loadout.equip", "as": "hub",
+    "request": { "v": 1, "target": "no-such-game", "slot": "trail", "itemId": null, "seq": 0 },
+    "answer": { "error": "bad_json" }
+  },
+  {
+    "name": "nothing is worn in a game the hub does not have",
+    "rpc": "loadout.equip", "as": "hub",
+    "request": { "v": 1, "target": "no-such-game", "slot": "trail", "itemId": null, "seq": 1000 },
+    "answer": { "error": "bad_target" }
+  },
+  {
+    "name": "a game page cannot change the plaza look",
+    "rpc": "loadout.equip", "as": "game", "game": "nobu",
+    "given": { "player": { "items": ["hpos_speed_trail"] } },
+    "request": { "v": 1, "target": "hub", "slot": "trail", "itemId": "hpos_speed_trail", "seq": 1000 },
+    "answer": { "error": "not_hub_session" }
+  },
+  {
+    "name": "a game page cannot change another game's look",
+    "rpc": "loadout.equip", "as": "game", "game": "nobu",
+    "given": { "player": { "items": ["hpos_speed_trail"] } },
+    "request": { "v": 1, "target": "sproto-racer", "slot": "trail", "itemId": "hpos_speed_trail", "seq": 1000 },
+    "answer": { "error": "wrong_game" }
+  },
+  {
+    "name": "a wrong target is told before a wrong slot",
+    "rpc": "loadout.equip", "as": "game", "game": "nobu",
+    "request": { "v": 1, "target": "sproto-racer", "slot": "no_such_slot", "itemId": null, "seq": 1000 },
+    "answer": { "error": "wrong_game" }
+  },
+  {
+    "name": "a slot the target does not have",
+    "rpc": "loadout.equip", "as": "game", "game": "nobu",
+    "request": { "v": 1, "target": "nobu", "slot": "pet", "itemId": null, "seq": 1000 },
+    "answer": { "ok": false, "v": 1, "target": "nobu", "slots": {}, "seq": 0, "updatedAt": 0, "reason": "bad_slot" }
+  },
+  {
+    "name": "an item that does not fit the slot",
+    "rpc": "loadout.equip", "as": "game", "game": "nobu",
+    "given": { "player": { "items": ["hpos_speed_trail"] } },
+    "request": { "v": 1, "target": "nobu", "slot": "raft", "itemId": "hpos_speed_trail", "seq": 1000 },
+    "answer": { "ok": false, "slots": {}, "seq": 0, "reason": "bad_slot" }
+  },
+  {
+    "name": "a look that a game draws from the Relic itself has no slot",
+    "rpc": "loadout.equip", "as": "game", "game": "sproto",
+    "given": { "player": { "items": ["cones_tip"] } },
+    "request": { "v": 1, "target": "sproto", "slot": "staff_look", "itemId": "duel_staff_nobu", "seq": 1000 },
+    "answer": { "ok": false, "reason": "bad_slot" }
+  },
+  {
+    "name": "the plaza pet has its own call",
+    "rpc": "loadout.equip", "as": "hub",
+    "request": { "v": 1, "target": "hub", "slot": "pet", "itemId": "pet_starter", "seq": 1000 },
+    "answer": { "ok": false, "target": "hub", "reason": "bad_slot" }
+  },
+  {
+    "name": "the 18+ game has no slots",
+    "rpc": "loadout.equip", "as": "game", "game": "peoples-bitcoin",
+    "given": { "player": { "items": ["pb_gavel"], "matureOk": true } },
+    "request": { "v": 1, "target": "peoples-bitcoin", "slot": "weapon", "itemId": "pb_gavel", "seq": 1000 },
+    "answer": { "ok": false, "target": "peoples-bitcoin", "slots": {}, "reason": "bad_slot" }
+  },
+  {
+    "name": "a closed session changes nothing",
+    "rpc": "loadout.equip", "as": "game", "game": "nobu",
+    "given": { "player": { "items": ["hpos_speed_trail"] } },
+    "steps": [{ "rpc": "session.close", "request": {}, "answer": { "ok": true } }],
+    "request": { "v": 1, "target": "nobu", "slot": "trail", "itemId": "hpos_speed_trail", "seq": 1000 },
+    "answer": { "error": "session_closed" }
+  },
+  {
+    "name": "a wrong slot is told before a closed session",
+    "rpc": "loadout.equip", "as": "game", "game": "nobu",
+    "steps": [{ "rpc": "session.close", "request": {}, "answer": { "ok": true } }],
+    "request": { "v": 1, "target": "nobu", "slot": "pet", "itemId": null, "seq": 1000 },
+    "answer": { "ok": false, "reason": "bad_slot" }
+  },
+  {
+    "name": "an older seq changes nothing and gets the stored row",
+    "rpc": "loadout.equip", "as": "game", "game": "nobu",
+    "given": { "player": { "items": ["hpos_speed_trail"] } },
+    "steps": [
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "nobu", "slot": "trail", "itemId": "hpos_speed_trail", "seq": 1000 }, "answer": { "ok": true } }
+    ],
+    "request": { "v": 1, "target": "nobu", "slot": "trail", "itemId": null, "seq": 999 },
+    "answer": { "ok": false, "v": 1, "target": "nobu", "slots": { "trail": "hpos_speed_trail" }, "seq": 1000, "updatedAt": "*", "reason": "stale_seq" }
+  },
+  {
+    "name": "the same seq with another item is stale",
+    "rpc": "loadout.equip", "as": "game", "game": "nobu",
+    "given": { "player": { "items": ["racer_racing_stripes", "marina_anchor"] } },
+    "steps": [
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "nobu", "slot": "raft", "itemId": "racer_racing_stripes", "seq": 1000 }, "answer": { "ok": true } }
+    ],
+    "request": { "v": 1, "target": "nobu", "slot": "raft", "itemId": "marina_anchor", "seq": 1000 },
+    "answer": { "ok": false, "slots": { "raft": "racer_racing_stripes" }, "seq": 1000, "reason": "stale_seq" }
+  },
+  {
+    "name": "the same change sent twice is fine",
+    "rpc": "loadout.equip", "as": "game", "game": "nobu",
+    "given": { "player": { "items": ["hpos_speed_trail"] } },
+    "steps": [
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "nobu", "slot": "trail", "itemId": "hpos_speed_trail", "seq": 1000 }, "answer": { "ok": true } }
+    ],
+    "request": { "v": 1, "target": "nobu", "slot": "trail", "itemId": "hpos_speed_trail", "seq": 1000 },
+    "answer": { "ok": true, "slots": { "trail": "hpos_speed_trail" }, "seq": 1000, "reason": null }
+  },
+  {
+    "name": "an old seq is told before an item that is not owned",
+    "rpc": "loadout.equip", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "nobu", "slot": "trail", "itemId": null, "seq": 1000 }, "answer": { "ok": true } }
+    ],
+    "request": { "v": 1, "target": "nobu", "slot": "trail", "itemId": "hpos_speed_trail", "seq": 999 },
+    "answer": { "ok": false, "seq": 1000, "reason": "stale_seq" }
+  },
+  {
+    "name": "an item that is not owned stays off",
+    "rpc": "loadout.equip", "as": "game", "game": "nobu",
+    "request": { "v": 1, "target": "nobu", "slot": "trail", "itemId": "hpos_speed_trail", "seq": 1000 },
+    "answer": { "ok": false, "target": "nobu", "slots": {}, "seq": 0, "updatedAt": 0, "reason": "not_owned" }
+  },
+
+  {
+    "name": "a plaza look shows in a game that has a use for it, and the title shows everywhere",
+    "rpc": "profile.get", "as": "game", "game": "sproto-racer",
+    "given": { "player": { "items": ["hpos_speed_trail", "fighter_duelist_title"] } },
+    "steps": [
+      { "rpc": "loadout.equip", "as": "hub", "request": { "v": 1, "target": "hub", "slot": "trail", "itemId": "hpos_speed_trail", "seq": 1000 }, "answer": { "ok": true } },
+      { "rpc": "loadout.equip", "as": "hub", "request": { "v": 1, "target": "hub", "slot": "title", "itemId": "fighter_duelist_title", "seq": 1001 }, "answer": { "ok": true } }
+    ],
+    "request": {},
+    "answer": { "worn": { "trail": "hpos_speed_trail", "title": "fighter_duelist_title" } }
+  },
+  {
+    "name": "an empty slot in a game keeps the plaza look out",
+    "rpc": "profile.get", "as": "game", "game": "sproto-racer",
+    "given": { "player": { "items": ["hpos_speed_trail"] } },
+    "steps": [
+      { "rpc": "loadout.equip", "as": "hub", "request": { "v": 1, "target": "hub", "slot": "trail", "itemId": "hpos_speed_trail", "seq": 1000 }, "answer": { "ok": true } },
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "sproto-racer", "slot": "trail", "itemId": null, "seq": 1000 }, "answer": { "ok": true } }
+    ],
+    "request": {},
+    "answer": { "worn": { "trail": null } }
+  },
+  {
+    "name": "the Hatchery stays shut for a player with all five solo goals",
+    "rpc": "profile.get", "as": "hub",
+    "given": { "player": { "items": ["hpos_speed_trail", "pet_kennel_pup", "duel_warlock_robe", "pet_scrapjaw", "arc_the_remote"] } },
+    "request": {},
+    "answer": {
+      "gates": [
+        { "gateId": "hub_arcade_vcoin_game", "unlocked": false, "actionType": "session", "target": "vcoin", "lockedHintPool": "*" },
+        { "gateId": "hub_hatchery", "unlocked": false, "actionType": "portal", "target": "hatchery", "lockedHintPool": "*" },
+        { "gateId": "hub_quantum_door", "unlocked": false, "actionType": "zone", "target": "quantum_door", "lockedHintPool": "*" }
+      ]
+    }
+  },
+
+  {
+    "name": "HPOS10I's eight emeralds give the Speed Trail",
+    "rpc": "session.event", "as": "game", "game": "hpos10i",
+    "request": { "eventId": "hpos10i.emeralds_complete", "data": { "count": 8, "godMode": false }, "key": "k1" },
+    "answer": { "granted": null, "granted_items": ["hpos_speed_trail"], "tickets": null }
+  },
+  {
+    "name": "NOBU's empty kennel gives the Kennel Pup",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "request": { "eventId": "nobu.kennel_complete", "data": { "all": true }, "key": "k1" },
+    "answer": { "granted_items": ["pet_kennel_pup"] }
+  },
+  {
+    "name": "Duel's Boss Gauntlet gives the Warlock Robe",
+    "rpc": "session.event", "as": "game", "game": "sproto",
+    "request": { "eventId": "sproto.gauntlet_complete", "data": { "complete": true, "godMode": false }, "key": "k1" },
+    "answer": { "granted_items": ["duel_warlock_robe"] }
+  },
+  {
+    "name": "Open World's Scrapjaw gives the pet",
+    "rpc": "session.event", "as": "game", "game": "sproto-open-world",
+    "request": { "eventId": "openworld.boss_defeated", "data": { "boss": "scrapjaw", "godMode": false }, "key": "k1" },
+    "answer": { "granted_items": ["pet_scrapjaw"] }
+  },
+  {
+    "name": "Arcade's campaign gives The Remote",
+    "rpc": "session.event", "as": "game", "game": "sproto-arcade",
+    "request": { "eventId": "arcade.campaign_complete", "data": { "complete": true }, "key": "k1" },
+    "answer": { "granted_items": ["arc_the_remote"] }
+  },
+  {
+    "name": "HPOS10I's second act gives its pet, as before",
+    "rpc": "session.event", "as": "game", "game": "hpos10i",
+    "request": { "eventId": "hpos10i.level_complete", "data": { "zone": "z1_retro_rush_hills", "act": 2 }, "key": "k1" },
+    "answer": { "granted": null, "granted_items": ["pet_honk_sproto"] }
+  },
+  {
+    "name": "NOBU's Bird gives its pet, as before",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "bird" }, "key": "k1" },
+    "answer": { "granted": null, "granted_items": ["pet_mecha_sproto"] }
+  },
+  {
+    "name": "Duel's second boss pays Tickets and gives its pet",
+    "rpc": "session.event", "as": "game", "game": "sproto",
+    "request": { "eventId": "sproto.boss_defeated", "data": { "boss": "obama", "elapsed": 60 }, "key": "k1" },
+    "answer": { "granted_items": ["pet_presidential_sproto"], "tickets": 20 }
+  },
+  {
+    "name": "Deathbot's medal is held back, so nothing is granted",
+    "rpc": "session.event", "as": "game", "game": "hpos10i",
+    "request": { "eventId": "hpos10i.boss_defeated", "data": { "boss": "deathbot" }, "key": "k1" },
+    "answer": { "granted": null, "granted_items": [] }
+  },
+  {
+    "name": "the granted item is in the inventory, with its source",
+    "rpc": "inventory.get", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "session.event", "request": { "eventId": "nobu.kennel_complete", "data": { "all": true }, "key": "k1" }, "answer": { "granted_items": ["pet_kennel_pup"] } }
+    ],
+    "request": { "v": 1 },
+    "answer": { "items": [{ "id": "duel_staff_sproto" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_kennel_pup", "qty": 1, "acquiredAt": "*", "from": "event" }, { "id": "pet_starter" }] }
+  },
+  {
+    "name": "the same goal key gives the first answer again, the item included",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "session.event", "request": { "eventId": "nobu.kennel_complete", "data": { "all": true }, "key": "k1" }, "answer": { "granted_items": ["pet_kennel_pup"] } },
+      { "rpc": "session.close", "request": {}, "answer": { "ok": true } }
+    ],
+    "request": { "eventId": "nobu.kennel_complete", "data": { "all": true }, "key": "k1" },
+    "answer": { "granted_items": ["pet_kennel_pup"] }
+  },
+  {
+    "name": "the same goal key with other data is a mismatch",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "session.event", "request": { "eventId": "nobu.kennel_complete", "data": { "all": true }, "key": "k1" }, "answer": { "granted_items": ["pet_kennel_pup"] } }
+    ],
+    "request": { "eventId": "nobu.kennel_complete", "data": { "all": true, "dogs": 20 }, "key": "k1" },
+    "answer": { "error": "idempotency_mismatch" }
+  },
+  {
+    "name": "an item is granted once, whatever the key",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "session.event", "request": { "eventId": "nobu.kennel_complete", "data": { "all": true }, "key": "k1" }, "answer": { "granted_items": ["pet_kennel_pup"] } }
+    ],
+    "request": { "eventId": "nobu.kennel_complete", "data": { "all": true }, "key": "k2" },
+    "answer": { "granted_items": [] }
+  },
+  {
+    "name": "an item the account has already is not granted again",
+    "rpc": "session.event", "as": "game", "game": "sproto-arcade",
+    "given": { "player": { "items": ["arc_the_remote"] } },
+    "request": { "eventId": "arcade.campaign_complete", "data": { "complete": true }, "key": "k1" },
+    "answer": { "granted_items": [] }
+  },
+  {
+    "name": "a goal reached in God Mode gives nothing where the rule says so",
+    "rpc": "session.event", "as": "game", "game": "hpos10i",
+    "request": { "eventId": "hpos10i.emeralds_complete", "data": { "count": 8, "godMode": true }, "key": "k1" },
+    "answer": { "granted_items": [] }
+  },
+  {
+    "name": "half a goal gives nothing",
+    "rpc": "session.event", "as": "game", "game": "hpos10i",
+    "request": { "eventId": "hpos10i.emeralds_complete", "data": { "count": 7, "godMode": false }, "key": "k1" },
+    "answer": { "granted_items": [] }
+  },
+  {
+    "name": "one game's goal gives nothing in another game",
+    "rpc": "session.event", "as": "game", "game": "sproto-racer",
+    "request": { "eventId": "nobu.kennel_complete", "data": { "all": true }, "key": "k1" },
+    "answer": { "granted_items": [] }
+  },
+  {
+    "name": "an item named by the browser is ignored: the item comes from the rule",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "request": { "eventId": "nobu.kennel_complete", "data": { "all": true, "itemId": "pb_gavel", "qty": 5 }, "key": "k1" },
+    "answer": { "granted_items": ["pet_kennel_pup"] }
+  },
+  {
+    "name": "a browser cannot report the quest behind the Gavel",
+    "rpc": "session.event", "as": "game", "game": "peoples-bitcoin",
+    "request": { "eventId": "pb.quest_complete", "data": { "questId": "quest_way_out" }, "key": "k1" },
+    "answer": { "error": "server_reason" }
+  },
+  {
+    "name": "the quest behind the Gavel gives nothing from another game",
+    "rpc": "session.event", "as": "game", "game": "sproto",
+    "request": { "eventId": "pb.quest_complete", "data": { "questId": "quest_way_out" }, "key": "k1" },
+    "answer": { "granted": null, "granted_items": [] }
+  },
+  {
+    "name": "a browser cannot report a won duel",
+    "rpc": "session.event", "as": "game", "game": "sproto-fighter",
+    "request": { "eventId": "srv.fighter.duel_won", "data": { "online": true }, "key": "k1" },
+    "answer": { "error": "server_reason" }
+  },
+  {
+    "name": "a browser cannot report a won race",
+    "rpc": "session.event", "as": "game", "game": "sproto-racer",
+    "request": { "eventId": "srv.racer.race_won", "data": { "online": true }, "key": "k1" },
+    "answer": { "error": "server_reason" }
+  },
+  {
+    "name": "a refused server event left no item",
+    "rpc": "inventory.get", "as": "game", "game": "sproto-fighter",
+    "steps": [
+      { "rpc": "session.event", "request": { "eventId": "srv.fighter.duel_won", "data": { "online": true }, "key": "k1" }, "answer": { "error": "server_reason" } }
+    ],
+    "request": { "v": 1 },
+    "answer": { "items": [{ "id": "duel_staff_sproto" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_starter" }] }
+  }
+]

@@ -17,7 +17,7 @@ What exists today:
 
 One bug is fixed on the way: when a Ticket cap refuses an event, `apply_event` returns before its item step. The player keeps the Relic and loses the item for good, because that answer is stored under the key.
 
-None of the SQL below has been run yet.
+The SQL blocks below ran in a review on Postgres 16.8, on top of 0090. The functions that are only described in words are still to be written, `sync_items` and `equip_item` among them.
 
 The other contracts are [registry-sdk-touch.md](registry-sdk-touch.md), [sign-in-import.md](sign-in-import.md) and [social-travel.md](social-travel.md).
 
@@ -62,7 +62,7 @@ The catalog has 66 rows: the nine in §5, and the rest in [Appendix A](#appendix
 The generator also refuses:
 
 - an id twice, or a row that breaks §2.1;
-- a use for a target that is neither `hub` nor a registry game, or for a slot that is not in §6.2;
+- a use for a target that is neither `hub` nor a registry game, or for a slot that is not in the table of §6.2. The one exception is `hub` → `pet`, for items of type `pet`;
 - a mature flag that differs from §2.5;
 - an art path with no file under `apps/hub/public`;
 - a rule more trusted than the game's `trust` in the registry;
@@ -113,7 +113,7 @@ They are marked **S** in Appendix A. This copy is frozen; the boot step corrects
 
 ### 2.4 Boot step
 
-`HubInventory.sync(nk, logger)` runs in `InitModule` right after `GameRef.sync`. It sends the bundle's data to one SQL function, `game.sync_items(p_items jsonb, p_pairs jsonb, p_rules jsonb)`, so everything is written or nothing is.
+`HubInventory.sync(nk, logger)` runs in `InitModule` right after `SprotoDuel.expireAllHeldAtBoot`. By then `game_ref` is filled, and held wagers are refunded even if this step fails. It sends the bundle's data to one SQL function, `game.sync_items(p_items jsonb, p_pairs jsonb, p_rules jsonb)`, so everything is written or nothing is.
 
 - It takes an advisory lock and writes in id order, so two servers can start at once.
 - Items and rules are inserted or updated, and only rows that differ are written. Pairs are inserted.
@@ -133,9 +133,11 @@ They are the items earned in The People's Bitcoin, the only game the registry ma
 |---|---|
 | `inventory.get`: `items`, `worn`, `shown` | Mature items are left out. In a session of a mature game nothing is left out |
 | `profile.get`: `worn` | the same |
+| `loadout.equip`: `slots` | Mature items are left out, as in `inventory.get`. The stored row keeps them |
 | `inventory.get`: `catalog` | Not filtered, because it is the same for every account. The panel never draws a mature row for an account without `matureOk` |
 | Ownership, `init().items`, and the Relic and pet fields of `profile.get` | **Never filtered.** Players own and see these today. They must not vanish because a new question was not answered yet |
-| What others see (`lookOf`) | Mature items are left out for every target except `peoples-bitcoin`, whoever is looking |
+| What others see: `lookOf`, and with it `lk` in the plaza roster | Mature items are left out for every target except `peoples-bitcoin`, whoever is looking |
+| What others see: `pt` (pet) and `r` (Relics) in the plaza roster | **Not filtered**, as today. Everyone in the plaza, guests included, sees a Moon Sproto, a Sproto Pup and the Genesis Block Shard on the players who have them. Whether that stays is a question for the owner, §16 |
 
 The account's answer is `account.matureOk` from [sign-in-import.md](sign-in-import.md). If it cannot be read, it counts as no.
 
@@ -210,10 +212,10 @@ None of the 11 is a key of any hub gate.
 1. Take the advisory lock `event:<user>`, the one every grant takes.
 2. If the item is a Relic, a starter or comes with a Relic: `{"error":"not_revocable"}`.
 3. Delete the `item_owned` row **and** the `item_owned_pending` row.
-4. If either existed, write one ledger row: `op = 'admin_revoke'`, `delta` = minus the owned quantity (0 when only a pending row existed), `source = 'admin: ' || p_note`.
+4. **Always** write one ledger row: `op = 'admin_revoke'`, `delta` = minus the owned quantity (0 when the account owned nothing), `source = 'admin: ' || p_note`. This row is what blocks later grants, so it is written also when the account has nothing yet.
 5. Answer `{"revoked": <quantity>, "pending": <true or false>}`.
 
-After that no rule grants the item to that account again. The player can still buy it, if it is sold. To undo a revoke, an operator inserts the `item_owned` row (source `meta`) and a `grant_item` ledger row with the same `ref_id`.
+After that no rule grants the item to that account again, whether the revoke came before or after the goal. The player can still buy it, if it is sold. To undo a revoke, an operator inserts the `item_owned` row (source `meta`) and a `grant_item` ledger row with the same `ref_id`.
 
 ## 4. Reward rules
 
@@ -415,7 +417,7 @@ The SDK call still rejects. The ids are in `error.details.granted_items`, and th
 | Topic | Rule |
 |---|---|
 | Browser goal key | `goal:<event id>:<uuid>`. A new one per page load, and only while `init().items` lacks the item. A fixed key would be wrong: an answer stored before the rule existed would say "nothing" for ever |
-| Server key | `srv:<item id>:<first 16 hex digits of sha256(match id)>`. At most 80 characters |
+| Server key | `srv:<item id>:<first 16 hex digits of sha256(match id)>`. The Gavel catch-up has no match and uses `srv:pb_gavel:<session id>`. At most 80 characters |
 | What stops duplicates | The primary key (account, item). The idempotency key only makes a retry give the same answer |
 | Reported cap | 12 items per account per UTC day. Exactly 12 items can be earned through reported rules today: five new ones and seven pets. So the cap never refuses a real player. The V Coin and the Life Medal are not among them, because nobody can get them yet. A test fails when a 13th is added without raising the cap. Items that are held or already owned do not use up the cap |
 | God Mode | It blocks Tickets where it does today. For items see §5.2 |
@@ -462,7 +464,7 @@ Uses. `kind` is `look` except in the last row:
 | `racer_racing_stripes` | `hpos10i` | `feet` | Striped shoes. |
 | | `nobu` | `raft` | A striped raft. |
 | | `sproto-arcade` | `vehicle` | Stripes on your vehicle. |
-| `fighter_duelist_title` | `hub` | `title` | Shown with your name, in the plaza and in every game. |
+| `fighter_duelist_title` | `hub` | `title` | Shown with your name in the plaza, and in games that draw titles. |
 | `arc_the_remote` | `hub` | `held` | Hold it in the plaza. |
 | | `sproto` | `bolt` | Your bolts look like TV static. |
 | `marina_anchor` | `sproto` | `staff_look` | Your staff looks like the Anchor. |
@@ -522,14 +524,16 @@ An opponent who leaves later still counts. Computer drivers never count. `racer_
 
 1. If the account has `pb_gavel` in `item_owned`, stop.
 2. Read the stored character (`pb_character/main`, value `{save}`).
-3. If `save.player.quests.quest_way_out.complete` is true and `save.player.importedAt` is not set, call
+3. If `save.player.quests.quest_way_out.complete` is true, call
 
    ```ts
    HubInventory.award(nk(), state.env.logger, { userId: w.userId, game: "peoples-bitcoin" },
      "pb.quest_complete", { questId: "quest_way_out" }, "srv:pb_gavel:" + w.sid);
    ```
 
-The whole step is inside `try/catch` and never changes what `loadProfile` returns. A character with `importedAt` is skipped, because its quests may come from a browser copy; that player can finish the quest online.
+The whole step is inside `try/catch` and never changes what `loadProfile` returns.
+
+That game imports no browser save today. If it ever does, `reportQuests` must skip the quests that came with the save. The world reports every complete quest it has not reported before, on each join, and that report is verified.
 
 All award calls sit in `try/catch`. A failed award must not stop a match from ending.
 
@@ -541,7 +545,7 @@ All award calls sit in `try/catch`. A failed award must not stop a match from en
 |---|---|---|
 | `game.loadout`, target `hub` | `title`, `trail`, `outfit`, `held` | a plaza session |
 | `game.loadout`, one row per game | that game's slots | a plaza session, or that game's own session |
-| Nakama storage `loadout/hub` | the plaza pet | `loadout.set_hub`, unchanged |
+| Nakama storage `loadout/hub` | the plaza pet. No row means `pet_starter`, as today | `loadout.set_hub`, unchanged |
 
 ```sql
 CREATE TABLE IF NOT EXISTS game.loadout (
@@ -586,13 +590,26 @@ For each slot of the target:
 Then:
 
 - **`title` always comes from the `hub` row and is added for every target.** It needs no use in the game.
-- For the target `hub`, the plaza pet is added as `pet`.
+- For the target `hub`, the plaza pet is added as `pet`. An account that never chose one has `pet_starter`, as today.
 - Items the account no longer owns are dropped when read. "Owned" here is `owned_item_ids()` plus `relic_claim`, because Relics are not in that function.
 - Mature items follow §2.5.
 
 Example: Speed Trail and Scrapjaw are worn in the plaza, and the title is Duelist. In Racer the account shows `{"trail":"hpos_speed_trail","passenger":"pet_scrapjaw","title":"fighter_duelist_title"}`.
 
-`HubInventory.lookOf` uses the same rules. Rosters, lobbies and party screens read it and never believe a look sent by a client.
+### 6.4 What other players see
+
+`HubInventory.lookOf` uses the rules of §6.3. A roster, lobby or party screen that shows someone else's look reads it there, and never believes a look sent by a client. In this release the plaza roster is the only one that does.
+
+| Step | In `hub_match.ts` |
+|---|---|
+| A player joins | One call `lookOf(ids, "hub")` for all who join together, next to the read of their pets. The roster entry gets the answer as `lk`, slot → item id, **without `pet`**: the pet stays in `pt`. `lk` is left out when nothing is worn |
+| The call fails | It is logged, and the player still joins, without a look |
+| The look changes | After a write to the target `hub`, `loadout.equip` signals every plaza shard with `{"op":"look","u":userId}`, as `loadout.set_hub` does for the pet. The signal carries no look. The shard that has this player reads `lookOf([userId], "hub")` and sends the entry as a roster `upd` on its next loop. If that read fails, the old look stays |
+| A player comes back within the rejoin grace | The slot keeps its look. A change in between has already reached it through the signal |
+
+- The signal is best effort: a shard that misses it shows the new look on the player's next join.
+- An entry replaces the older one as a whole. The plaza client reads a missing `lk` as nothing worn, so an older server works too, and it drops every value that is not a string.
+- **Drawing:** the title is text, under the player's name. The robe, the trail and The Remote in the hand wait for their art. Their ids are in `lk` from the start, so adding the art needs no change on the server.
 
 ## 7. The Hatchery
 
@@ -673,7 +690,7 @@ Pending items are not listed.
 interface EquipRequest { v: 1; target: ItemTarget; slot: string; itemId: string | null; seq: number }
 interface EquipResponse {
   ok: boolean; v: 1; target: ItemTarget;
-  slots: Record<string, string | null>; seq: number; updatedAt: number;   // always the stored row
+  slots: Record<string, string | null>; seq: number; updatedAt: number;   // the stored row, without mature items when §2.5 hides them
   reason?: 'not_owned' | 'bad_slot' | 'stale_seq';                        // when ok is false
 }
 ```
@@ -698,6 +715,7 @@ Checks, in this order:
 - From `session_closed` on, the checks and the write are one plpgsql function, `game.equip_item(p_user_id, p_session_id, p_target, p_slot, p_item_id, p_seq)`, under the advisory lock `loadout:<user>`. `p_session_id` is null for a plaza session.
 - Clients send the larger of the stored `seq` + 1 and the server's time, taken from `serverTime`. They do not use the device clock: one that runs a day ahead would be refused.
 - `loadout.set_hub` keeps its own `seq` rule.
+- After a write to the target `hub`, the plaza shards are told (§6.4). A refused or repeated call sends no signal. A signal that fails does not change the answer.
 
 ### 9.3 Changed RPCs
 
@@ -782,13 +800,13 @@ The migration is additive: do not register it with `breaksOlder`.
 | A race against computers, or against one's own second seat | No award |
 | Two real accounts agree who loses | Possible, and accepted: the prize is a look |
 | Equip something not owned, or in a wrong slot | `not_owned` or `bad_slot`. The stored row does not change |
-| Two tabs equip at once | One wins. The other gets `stale_seq` with the stored row |
+| Two tabs equip at once | The call with the higher `seq` always counts. The other succeeds if it arrives first. If it arrives second, it gets `stale_seq` with the stored row, also when it was for another slot |
 | Store a huge `seq` | `bad_json` |
 | A game page changes the plaza look, or another game's | `not_hub_session` or `wrong_game` |
-| Claim a look in a lobby | Ignored. Others see `lookOf` |
+| Claim a look in a roster or lobby | Ignored. Others see only what the server's `lookOf` says |
 | Put items in a cloud or imported save | Ignored. Saves never grant items |
 | Reach a Ticket cap on an event with an item | Tickets refused, item granted |
-| Earn an item again after a revoke, or wait for its pending row | No grant. The pending row is gone too |
+| Earn an item after a revoke, for the first time or again, or wait for its pending row | No grant. The pending row is gone too |
 
 ## 13. Tests
 
@@ -812,7 +830,8 @@ The migration is additive: do not register it with `breaksOlder`.
 | The old module (`reload` with a transform) on the new database | Moon Sproto and Sproto Pup are still granted |
 | Boot step: twice; with a switched-off rule; with a broken row | Nothing written the second time; still off; the server does not start |
 | Revoke an owned and a pending item, then earn it | Gone, one ledger row, no new grant |
-| `loadout.equip` | Every row of the table in §9.2 |
+| Revoke an item the account does not have, then earn it | One ledger row with `delta` 0, no grant |
+| `loadout.equip` | Every row of the table in §9.2. Two calls at once with `seq` n and n + 1: the row ends with n + 1 |
 
 **`server/test/dup/inventory.ts`**: 20 parallel calls with one key, and 20 with different keys, leave one item and one ledger row. A revoke in parallel with a goal leaves no item.
 
@@ -826,10 +845,11 @@ The migration is additive: do not register it with `breaksOlder`.
 | File | Cases |
 |---|---|
 | `unit/inventory.test.ts` | request checks, both kinds of session, the order in §6.3, the title in every target, mature items hidden and shown, a failed read is `inventory_unavailable` |
+| `unit/hub_match.test.ts`, `apps/hub/test/net.test.ts` | `lk` at join, without the pet and without mature items; the `look` signal changes it for everyone in the shard; `lookOf` fails: the player joins without a look; an entry with no `lk` |
 | `unit/item_catalog.test.ts` | the rules of §2.2; no name or how-to text contains a word from a list of real people |
 | `unit/sproto_duel_*.test.ts` | awards for `verified`, `time_up`, and `forfeit` after 30 s with more hp; none for an early forfeit, one with less hp, a draw, a cancel, a guest |
 | `games/racer_match.test.ts` | the conditions of §5.4, an opponent who leaves after 30 s, one award per race |
-| `games/pb_world.test.ts` | the catch-up grants once, skips `importedAt`, and changes nothing in the profile when it fails |
+| `games/pb_world.test.ts` | the catch-up grants once, and changes nothing in the profile when it fails |
 | SDK | every case of `contract/items.json` on the mock; `reportGoal` never throws; `usableHere` drops perks |
 | Each game | with every shared item equipped, a ranked, PvP or time-trial run gives the same result as with none |
 
@@ -849,6 +869,9 @@ The migration is additive: do not register it with `breaksOlder`.
 | `pets.ts`, `server/data/follower-pets.json`, the generated `pet_catalog.ts` | Two pets |
 | `rpcs.ts` | `sessionEvent`, `grantEvent`, `failBody`, `profile`, `mapError` |
 | `sproto_duel.ts`, `games/racer_match.ts`, `games/pb_world.ts`, `games/arcade_coop.ts`, `games/stage_relics.ts` | One hook or argument each |
+| `server/modules/src/hub_match.ts` | `lk` in the roster entry, and the `look` signal, §6.4 |
+| `apps/hub/src/net/{plaza,protocol,remoteWorld}.ts` | Read `lk` and keep it with the remote player |
+| `apps/hub/src/remotes.ts` | The title under the name. `hub-touch` owns this file and merges first |
 | `main.ts`, `tsconfig.json` | Two RPCs, the boot step, the file list |
 | `apps/hub/src/menu.ts` | The panel in the `items` tab, and two pets. It works by tap alone and at phone width |
 | `apps/hub/src/core/relics.ts`, `menu.ts`, and Sproto Duel's `goal` in `registry/games.json` | The neutral names of §16 |
@@ -856,7 +879,7 @@ The migration is additive: do not register it with `breaksOlder`.
 
 **Order:** the registry (0090), `hub-identity` (0091), then this migration and server, then the SDK release, then the games one by one. HPOS10I and Coop Battle go first. The migration runner refuses an id below the highest one already applied; if this area is ready before 0091, the two numbers are swapped before merging.
 
-**Art still needed:** Kennel Pup, a small Scrapjaw (the boss model has about 19,000 triangles), the robe, the trail, the stripes and the icons. None of it blocks the server.
+**Art still needed:** Kennel Pup, a small Scrapjaw (the boss model has about 19,000 triangles), the robe, the trail, The Remote in the hand, the stripes and the icons. None of it blocks the server.
 
 ## 15. What the other areas rely on
 
@@ -864,7 +887,7 @@ The migration is additive: do not register it with `breaksOlder`.
 |---|---|
 | Sign-in and import | A guest who signs up keeps the same account id, so no item moves. Import never grants an item; the game may send its goal afterwards (§5.2) |
 | | Deleting an account must also cover `item_owned`, `item_owned_pending` and `loadout`. The ledger refuses DELETE |
-| Friends, parties, travel | They read `HubInventory.lookOf`. Travel carries no items: the next game reads them at `init()` |
+| Friends, parties, travel | They show no worn items in this release. A screen that does so later reads `HubInventory.lookOf`. Travel carries no items: the next game reads them at `init()` |
 | | Party rooms count for Duelist and Racing Stripes like any other room |
 | Registry | `game.game_ref` exists before 0092. Its `trust` is a ceiling, §4.1 |
 
@@ -873,6 +896,8 @@ The migration is additive: do not register it with `breaksOlder`.
 The release ships with these values. Each can change later in `items.json`, without a migration.
 
 **Mature:** the six ids in §2.5.
+
+**A question: 18+ pets and Relics in the plaza.** Today every player in the plaza, guests included, sees the pets Moon Sproto and Sproto Pup and the Genesis Block Shard on the players who have them. This release keeps that. The other choice is to leave them out of the roster for everyone who looks: then players who show them today look bare to others. That would be a small change in `pets.ts` and `hub_match.ts`, not in `items.json`.
 
 **Names that change.** The id stays the same.
 
