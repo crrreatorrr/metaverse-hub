@@ -178,6 +178,8 @@ html[data-touch] #hud .chat-prompt {
 
 /* Open, the box sits on the keyboard. */
 html[data-touch] #hud .chat.open {
+  /* Over the speech bubbles while somebody types. */
+  z-index: 1;
   top: auto;
   right: calc(var(--edge-r) + 4px);
   bottom: max(calc(var(--edge-b) + 4px), calc(var(--kb, 0px) + 12px));
@@ -276,6 +278,8 @@ html[data-touch] .guide-feedback {
   html[data-touch] #hud .guide-card {
     top: calc(var(--row-2) + 4px);
     right: var(--beside-bar);
+    /* Right of the status text, unless that leaves less than 280px. */
+    left: min(calc(var(--edge-l) + 170px), calc(100% - var(--beside-bar) - 280px));
     /* The hint keeps the row below, where a gate says why it did not open. */
     max-height: calc(100% - var(--row-2) - var(--edge-b) - 60px);
   }
@@ -290,7 +294,8 @@ html[data-touch] .guide-feedback {
   }
 
   html[data-touch] #hud .chat {
-    top: calc(var(--row-2) + 48px);
+    /* Under three lines of status or two of the hint. */
+    top: calc(var(--row-2) + 72px);
     width: min(300px, 40%);
   }
 

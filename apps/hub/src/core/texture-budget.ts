@@ -1,4 +1,4 @@
-import type { CompressedTexture, Material, Mesh, Object3D, Source, Texture } from 'three';
+import type { CompressedTexture, Material, Mesh, Object3D, Texture } from 'three';
 
 /**
  * Shrinks a model's textures as it loads, before they reach the graphics chip. It works on whatever
@@ -42,7 +42,7 @@ async function resized(data: Pixels, size: { width: number; height: number }, pr
   return canvas;
 }
 
-async function shrink(source: Source<unknown>, max: number, premultiplied: boolean): Promise<void> {
+async function shrink(source: Texture['source'], max: number, premultiplied: boolean): Promise<void> {
   const data: unknown = source.data;
   if (!isPixels(data)) return;
   const size = fitSize(data.width, data.height, max);
@@ -88,7 +88,7 @@ function texturesOf(root: Object3D): Set<Texture> {
  */
 export async function limitTextures(root: Object3D, max: number): Promise<void> {
   if (!Number.isFinite(max)) return;
-  const sources = new Map<Source<unknown>, boolean>();
+  const sources = new Map<Texture['source'], boolean>();
   for (const texture of texturesOf(root)) {
     if ((texture as CompressedTexture).isCompressedTexture) dropTopLevels(texture as CompressedTexture, max);
     else sources.set(texture.source, texture.premultiplyAlpha);
