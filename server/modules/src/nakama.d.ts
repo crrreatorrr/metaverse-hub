@@ -188,6 +188,9 @@ declare namespace nkruntime {
     registerBeforeUnlinkCustom(fn: BeforeHook): void;
     registerBeforeUnlink(fn: BeforeHook): void;
     registerBeforeUnlinkDevice(fn: BeforeHook): void;
+    registerBeforeLinkEmail(fn: BeforeHook): void;
+    registerBeforeUnlinkEmail(fn: BeforeHook): void;
+    registerBeforeDeleteAccount(fn: BeforeHook): void;
     registerBeforeUpdateAccount(fn: BeforeHook): void;
     registerAfterLinkEmail(fn: AfterHook): void;
   }

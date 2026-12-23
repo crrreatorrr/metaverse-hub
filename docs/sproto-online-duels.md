@@ -21,7 +21,9 @@ the winner takes the 20-Ticket pot. Tickets have no real-money value.
    (2 players, same wager setting, same simulation build).
 2. `SprotoDuel.onMatched` creates a `sproto_duel` match for the pair and expires
    any escrow a crashed match left behind.
-3. Both join and send `HELLO {fighter, stage, sim}`. When both have, a wagered
+3. Both join and send `HELLO {fighter, stage, sim}`. When both have, the match first
+   checks that each account owns the Relic its fighter needs (`fighter_locked` if not, free
+   or wagered; see [Relic fighters](#relic-fighters)). Then a wagered
    match calls `game.sproto_wager_hold`; a guest on either seat is `wager_guest` and the hold is not called. On any error both get `CANCEL {reason, seat}`
    and nothing is held. Otherwise each gets `START {seat, fighters, stage, names, wager}`.
 4. Peers connect over WebRTC; `SIGNAL` messages are relayed between them. If no
@@ -73,6 +75,7 @@ the winner takes the 20-Ticket pot. Tickets have no real-money value.
 | No KO by frame 50,400 (14 minutes; online rounds have no clock) | More health wins (`time_up`); even health is a refund |
 | Both leave | Refund (`both_left`) |
 | No result after 15 minutes of play (streams behind real time) | Refund (`timeout`) |
+| A player's fighter needs a Relic the account does not own | `CANCEL` `fighter_locked` with that player's `seat`, free or wagered, nothing held |
 | Either player is a guest | `CANCEL` `wager_guest`, nothing held |
 | A player can't cover the stake, or hits a limit | `CANCEL`, nothing held |
 | Server shutdown mid-match | Refund (`server_shutdown`) |
@@ -97,6 +100,23 @@ Wagers are open to any signed-in non-guest. A guest on either seat is refused wi
 | --- | --- |
 | Wagered matches per pair of players per UTC day | 5 |
 | Net Tickets won from wagers per player per UTC day | 200 |
+
+## Relic fighters
+
+Five fighters are unlocked by other games' Relics. `server/modules/src/games/fighter_relics.ts` is the
+server's copy of the rule in Sproto-Fighter's `src/hub/roster.ts`; change both together.
+
+| Fighter | Relics the account must own |
+| --- | --- |
+| `sproto2616` Sun God | `hpos10i_core` |
+| `sproto3215` Captain Green | `genesis_shard` |
+| `sproto3152` Pissing Sproto | `cones_tip` or `breakwater_coin` |
+| `captain` Yelnacio Globulous | `tinubu_crown` |
+| `sproto1870` Error 333 | `hpos10i_core`, `genesis_shard`, `cones_tip` and `tinubu_crown` |
+
+The Relics are read from the account when both players have said HELLO, before any stake. If they
+cannot be read, the duel is cancelled (`server_error`). Every other fighter is unlocked by the
+campaign, which only the browser records, so the hub does not check those.
 
 ## Updating the simulation
 
