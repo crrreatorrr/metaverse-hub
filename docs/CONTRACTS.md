@@ -5,7 +5,7 @@ This page indexes what the hub and the nine games depend on each other for. It l
 - the numbered contracts C1–C14 that code comments cite
 - what each kind of change forces in other repos
 - the migration id ranges
-- the games and their server bundles
+- the game registry, how to add a game, and the games' server bundles
 - names that are easy to mix up
 
 The SDK rows in §2 and the SDK globals in §5 were checked against `main` of the hub and every game repo on 2026-12-08; the rest was last checked on 2026-11-08. When code and this page disagree, the code wins: fix this page in the same PR.
@@ -136,11 +136,79 @@ Sproto Duel's online 1v1 is hosted, but as a relay and referee (`games/sproto_ar
 | 0086 | sproto-coop-battle | `games/coop_rewards.ts` | `0086_coop_roster_fingerprint` (labels new cooperative clears with the expanded roster fingerprint `3699a753…`) |
 | 0087 | hub | `games/hub_relic_rule_order.ts` | `0087_relic_rule_order` (`game.relic_for_event` orders its rule pick: most match keys, then rule_key, then relic_id; no rule or stored row changes) |
 | 0088 | sproto-coop-battle | `games/coop_rewards.ts` | `0088_coop_full_roster_fingerprint` (labels new cooperative clears with the full-roster fingerprint `215e37df…`; no row or amount changes) |
-| 0089+ | next free | | `docs/migration-allocations.md` is the list of record; check open PRs before taking an id |
+| 0089 | sproto-coop-battle | `games/coop_rewards.ts` | `0089_coop_same_day_best_time` (a faster clear of a boss already paid today lowers the board time; no Ticket or receipt changes) |
+| 0090 | hub | `games/hub_game_ref.ts` | `0090_game_ref` (`game.game_ref` and `game.board_ref`: the SQL lists of games become foreign keys and lookups, §4; no existing row changes) |
+| later | see `docs/migration-allocations.md` | | It is the list of record. Check open PRs before taking an id. |
 
 The game ranges (0013–0029) predate the runner's ordering rule. A game that needs a new migration now takes the next id above the highest recorded one, as 0039–0044 did.
 
 ## 4. The games
+
+### The registry
+
+`registry/games.json` is the one list of games. The hub client, the SDK, the server module, the scripts and the deploy config all read it, or a file generated from it. Never add a game id to a list by hand.
+
+This is not `HubGames.register` (C4), which only routes matchmaking and realtime hooks to a game's server code.
+
+| File | What it is |
+|---|---|
+| `registry/games.json` | The data. Edit this. |
+| `registry/games.schema.json` | Its shape, with a description of each field. |
+| `registry/permanent.txt` | Generated. Every id, slug, wallet, Relic, board and feedback prefix that has ever shipped. Lines are only ever added. |
+| `*.gen.ts`, `*.gen.sh`, and blocks between `>>> … (npm run registry)` and `<<<` | Generated. Never edit these. |
+
+`npm run registry` rebuilds everything. `npm run registry:check` changes nothing and fails when a generated file is stale, the data is invalid or a permanent fact has changed. It is part of `npm test`, so CI runs it. After a merge conflict in a generated file, take either side and run `npm run registry`.
+
+### Fields
+
+| Field | Meaning | Can it change? |
+|---|---|---|
+| `id` | Stored in sessions, wallets, saves, scores and Tickets | **Never** |
+| `status` | `live`, or `retired` for a game that left | `live` → `retired` only |
+| `name`, `shortName` | Shown to players. `shortName` is for tight places and defaults to `name` | Yes |
+| `slug` | Path under `/play/` and on the play host. It also names `VITE_GAME_URL_<SLUG>` and `GAME_COOP_<SLUG>`, in capitals with `_` for `-` | **Never** once deployed |
+| `category` | Genre, for menus | Yes |
+| `entry` | `ring` (a plaza portal) or `cabinet` (a choice in the Bar) | Yes, with the matching placement |
+| `mature` | 18+: the plaza asks once before launching | Yes |
+| `seats` | Most players in one match or world; 1 is single player | Yes |
+| `online` | `null`, or the match name, its `create`, `join` and `resume` RPCs, and the `game.server_flags` key that turns it on | Yes, with the server code |
+| `touch` | What touch alone can do today: `none`, `menus`, `most` or `full` | Yes |
+| `sdkMin` | Oldest SDK that works for this game, not the version it vendors | Yes |
+| `trust` | Highest trust its rewards may use: `none`, `reported` (the client says so) or `verified` (the server saw it). Nothing reads it yet | Yes |
+| `wallet` | Has a Ticket wallet | `false` → `true` only |
+| `relic` | The Relic this game grants, or `null` | **Never** once granted |
+| `boards` | Its leaderboards: `mode` (`asc` keeps the lower value, `desc` the higher, `incr` adds), `writer`, `sdk` (listed in the SDK's `BOARD_IDS`) and `feedsMeta` (counts toward HUB RANKING) | Add boards; retire them, never remove them |
+| `feedbackPrefix` | Stored in feedback ids such as `COOP-0042` | **Never** |
+| `menu` | `order`, the four texts, the color and the Bar board tab | Yes |
+| `source` | Repo, its build artifact, and its GitHub Pages URL | Yes |
+
+The order of `games` is the stored order: wallet and presence answers follow it. Add new games at the end. `menu.order` sets what players see.
+
+Some lists stay handwritten because they hold more than ids: Relic amounts, art and order, item rules, dialogue, ring placement and cabinet art. Types and tests make them fail when a game is missing.
+
+### In the database
+
+`game.game_ref` (`id`, `wallet`) and `game.board_ref` (`id`) hold the ids the database accepts. Foreign keys and `game.claim_play_lease` check against them, so a new game needs **no migration**.
+
+- `0090_game_ref` fills both tables with every id the old lists accepted.
+- At each boot, after the migrations, the server adds ids its registry has and the tables lack, and turns a wallet on. It never deletes a row or turns a wallet off, so an older server that starts later removes nothing.
+- When nothing is missing, boot writes nothing. If the step fails, the server logs it and starts: every id already in the tables keeps working.
+
+### How to add a game
+
+1. Append it to `registry/games.json`. Use an id and slug you can keep forever.
+2. Run `npm run registry`, and commit `registry/permanent.txt` with the other generated files.
+3. Add what is handwritten: a ring in `apps/hub/src/realms/plaza/config.ts` or cabinet art in the Bar, and dialogue. `npm run typecheck` and `npm test` name what is missing.
+4. If it grants a Relic, add the Relic and its rules. If it plays online, add its server code ([realtime.md](realtime.md#adding-a-games-server-code)).
+5. Set `VITE_GAME_URL_<SLUG>` where the plaza is built, and `GAME_COOP_<SLUG>` on the server if it needs cross-origin isolation.
+6. Bump the SDK, because `GameId` gained an id. Re-vendor it into the new game first; the others can wait, since an older SDK ignores ids it does not know.
+7. Deploy the server before the plaza, so the first ticket finds the id in the database.
+
+### How to retire a game
+
+Replace its entry with `id`, `"status": "retired"`, `wallet`, `relic` and `boards`, and a `name` if it had a wallet. Leave it where it is in the list. It leaves the menus, pages and redirects. Its sessions, Tickets, Relics and scores stay valid, and its slug and feedback prefix stay reserved.
+
+### Bundles and hosting
 
 | Game | Game id | Hub entry (slug) | Repo | Server bundle | Hosted on the hub |
 |---|---|---|---|---|---|
@@ -154,7 +222,7 @@ The game ranges (0013–0029) predate the runner's ordering rule. A game that ne
 | Sproto Open World | `sproto-open-world` | ring, Sproutvale in front of the Bar (`sproto-open-world`) | crrreatorrr/Sproto-Open-World | none | no: session, `save.get` / `save.put`, `session.close`, lease, presence and feedback only. No Relic, Tickets or boards |
 | Sproto Racer | `sproto-racer` | ring, The Paddock beside Sproutvale (`sproto-racer`) | crrreatorrr/Sproto-Racer | `racer-sim.js` | **yes, behind the `racer_online` flag (off)**: `sproto_racer` match (online races, six karts, no Tickets), `racer.version`, `racer.room_*`, `racer.online_count`, `racer.metrics` ([games/sproto-racer-online.md](games/sproto-racer-online.md)). No Relic of its own: session, `save.get` / `save.put` (time-trial records, under 16384 bytes), `session.close`, lease, presence and feedback. `profile.get` / `init` return the Relics the account already owns. No Tickets or boards. Car and character unlocks are not mapped here |
 
-Portal pages are resolved in `apps/hub/src/games.ts`. The rings and cabinet choices are in `apps/hub/src/realms/plaza/config.ts`. `scripts/fetch-game-web.mjs` pulls the dev builds.
+Portal pages are resolved in `apps/hub/src/games.ts`. Ring placement is in `apps/hub/src/realms/plaza/config.ts`. `npm run fetch:game -- <slug>` pulls a dev build.
 
 ## 5. Naming traps
 
