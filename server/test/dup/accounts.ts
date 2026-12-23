@@ -4,7 +4,7 @@
  * mint hub-scoped sessions only, and refresh must keep that scope.
  */
 import assert from 'node:assert/strict';
-import { SERVER_KEY, authenticate, call, ensureNakama, guest, num, openGame, sqlId } from './harness.ts';
+import { SERVER_KEY, authenticate, call, ensureNakama, guest, num, openGame, psql, sqlId } from './harness.ts';
 
 type TestFn = (category: string, name: string, fn: () => Promise<void>) => Promise<void>;
 
@@ -116,9 +116,8 @@ export async function runAccounts(test: TestFn): Promise<void> {
       const result = await call('account.claim', body, other.token);
       assert.equal(result.body.error, code, `${JSON.stringify(body)} -> ${JSON.stringify(result.body)}`);
     }
-    const account = await fetch(`${BASE}/v2/account`, { headers: { Authorization: `Bearer ${other.token}` } });
-    const user = ((await account.json()) as { user: { username: string } }).user;
-    assert.notEqual(user.username, `n${username}`, 'username is reverted when the email clashes');
+    const name = psql(`SELECT username FROM users WHERE id = '${sqlId(other.userId)}'`);
+    assert.ok(name && name !== `n${username}`, 'username is reverted when the email clashes');
   });
 
   await test('accounts', 'login rejects a wrong password and unknown user', async () => {

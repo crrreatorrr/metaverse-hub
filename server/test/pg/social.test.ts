@@ -1,6 +1,7 @@
 // Friends, blocks, reports and status through the RPCs, on Postgres (docs/contracts/social-travel.md §4.2,
 // §4.3, §5.1 to §5.3). social_samples.test.ts has one case per answer; this file has what needs a story.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { plain } from '../unit/harness';
 import { freshPg, openGameSession } from './rig';
 import { friendCalls, makeFriends, newMinute, ok, page, person, plaza, sentTo, socialOn } from './social_kit';
@@ -239,14 +240,29 @@ const age = (key: string, seconds: number): void => {
 }
 
 // Signed out everywhere, or a new password: offline at once, and nothing of the old page is left.
-{
-  const [ann, ben] = [person(pg, 'out_ann'), person(pg, 'out_ben')];
+for (const how of ['sign-out', 'reset'] as const) {
+  const [ann, ben] = [person(pg, `${how}_ann`), person(pg, `${how}_ben`)];
   makeFriends(pg, ann, ben);
   ok(plaza(pg, ben, 'social.beat'));
-  ok(page(pg, ben, 'nobu', openGameSession(pg, ben, 'nobu'), 'social.beat'));
-  (pg.mod.global.SocialPresence as { clear(nk: unknown, userId: string): void }).clear(pg.mod.nk, ben);
-  assert.equal(row(ann, ben)!.place!.where, 'offline');
-  assert.deepEqual([...cache.keys()].filter((key) => key.includes(ben) && /^soc:([hgb]|open):/.test(key)), []);
+  const sid = openGameSession(pg, ben, 'nobu');
+  ok(page(pg, ben, 'nobu', sid, 'social.beat'));
+  assert.equal(row(ann, ben)!.place!.where, 'game');
+  if (how === 'sign-out') {
+    ok(plaza(pg, ben, 'account.sign_out'));
+  } else {
+    // The link the mail worker would have sent.
+    const token = 'ab'.repeat(32);
+    pg.run("UPDATE users SET email = 'ben@example.test' WHERE id = $1::uuid", [ben]);
+    pg.run(`INSERT INTO game.account_mail (id, kind, user_id, email, state, token_hash, token_expires_at)
+      VALUES (gen_random_uuid(), 'password_reset', $1::uuid, 'ben@example.test', 'sent', decode($2, 'hex'), now() + interval '10 minutes')`,
+    [ben, createHash('sha256').update(`test-pepper:reset:${token}`).digest('hex')]);
+    ok(plaza(pg, person(pg, 'reset_visitor'), 'account.reset_confirm', { token, password: 'a brand new password' }));
+  }
+  assert.equal(row(ann, ben)!.place!.where, 'offline', how);
+  assert.deepEqual([...cache.keys()].filter((key) => key.includes(ben) && /^soc:([hgb]|open):/.test(key)), [], how);
+  // The game page that is still open brings nothing back.
+  assert.equal(page<{ error?: string }>(pg, ben, 'nobu', sid, 'social.beat').error, 'session_closed', how);
+  assert.equal(row(ann, ben)!.place!.where, 'offline', how);
 }
 
 // A beat of someone without a party needs no SQL once it is known. What changes it is told.
@@ -256,9 +272,9 @@ const age = (key: string, seconds: number): void => {
   assert.equal(beat().requests, 0);
   const sql = pg.mod.nk.sqlQuery as (...args: unknown[]) => unknown;
   let asked: string[] = [];
-  (pg.mod.nk as { sqlQuery: unknown }).sqlQuery = (...args: unknown[]) => { asked.push(String(args[0])); return sql(...args); };
+  (pg.mod.nk as unknown as { sqlQuery: unknown }).sqlQuery = (...args: unknown[]) => { asked.push(String(args[0])); return sql(...args); };
   beat();
-  (pg.mod.nk as { sqlQuery: unknown }).sqlQuery = sql;
+  (pg.mod.nk as unknown as { sqlQuery: unknown }).sqlQuery = sql;
   asked = asked.filter((one) => !/server_flags/.test(one));
   assert.deepEqual(asked, []);
   add(ben, ann);
