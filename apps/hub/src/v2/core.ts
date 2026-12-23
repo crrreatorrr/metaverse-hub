@@ -36,7 +36,21 @@ export const animated: ((t: number, dt: number) => void)[] = [];
 const bloomSet = new Set<Object3D>();
 const glowListeners: ((obj: Object3D) => void)[] = [];
 
+/** Bloom carries a neon's colour. Without it a bright one only clips to white, so Low dims it to this. */
+const PLAIN_GLOW = 1.2;
+
+function dimNeon(root: Object3D): void {
+  root.traverse((obj) => {
+    const { material } = obj as Mesh;
+    for (const mat of Array.isArray(material) ? material : [material]) {
+      const standard = mat as MeshStandardMaterial | undefined;
+      if (standard?.isMeshStandardMaterial) standard.emissiveIntensity = Math.min(standard.emissiveIntensity, PLAIN_GLOW);
+    }
+  });
+}
+
 export function glow<T extends Object3D>(obj: T): T {
+  if (!graphicsTier().postprocessing) dimNeon(obj);
   bloomSet.add(obj);
   for (const listener of glowListeners) listener(obj);
   return obj;
@@ -113,6 +127,8 @@ export function fixMaterials(root: Object3D, options: { glow?: number; metal?: n
       if (glowAmount === 0) standard.emissiveIntensity = 0;
       else if (standard.map && glowAmount > 0) {
         standard.emissive = new Color('#ffffff');
+        // Two places can share a file, so it may already be on screen without this texture.
+        if (standard.emissiveMap !== standard.map) standard.needsUpdate = true;
         standard.emissiveMap = standard.map;
         standard.emissiveIntensity = glowAmount;
       }

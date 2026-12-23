@@ -36,11 +36,16 @@ the engine is built, so a change to the other tier needs a reload.
 
 Auto picks Low on a device whose main input is touch and High on any other, so nothing changes on a
 computer until somebody picks Low. While Auto is in Low, ten slow seconds in a row also lower the pixel
-ratio a step. If the browser takes the graphics away, a notice offers to reload in Low. `?graphics=low` or `?graphics=high` in the address wins for that
-visit and is not saved.
+ratio a step. If the browser takes the graphics away, a notice offers to reload in Low. `?graphics=low`
+or `?graphics=high` in the address wins for that visit and is not saved.
 
 The tiers are the two objects at the top of `core/graphics.ts`. Low draws without bloom at pixel ratio 1,
-loads only the small models, caps texture sizes, and draws fewer other players in full.
+loads only the small models, caps texture sizes, and draws fewer other players in full. Anything passed to
+`glow()` is dimmed there, because without bloom a bright neon turns white.
+
+Measured at 390x844, after a walk round the plaza and into the Bar: 603 MB of textures in High and 154 MB
+in Low, 44.9 MB and 17.4 MB downloaded, 267,000 and 126,000 triangles a frame. Low does not save processor
+time in a crowded plaza.
 
 Nothing in it lists assets. New art works in Low with no extra step:
 

@@ -38,13 +38,14 @@ export async function loadNeonSign(scale = 1, lod1Distance = 14): Promise<LOD> {
       const mats = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as MeshStandardMaterial[];
       const own = mats.map((m) => m.clone());
       mesh.material = Array.isArray(mesh.material) ? own : own[0];
+      // Low dims it here, before the flicker keeps its brightness.
+      if (BLOOM.has(name)) glow(mesh);
       for (const mat of own) {
         filterEnvironmentSurface(mat);
         if (mat.transparent) mat.depthWrite = false;
         if (ADDITIVE.has(name)) mat.blending = AdditiveBlending;
         if (FLICKER.has(name)) lit.push({ mat, base: mat.emissiveIntensity });
       }
-      if (BLOOM.has(name)) glow(mesh);
     });
     return root;
   };
