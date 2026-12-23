@@ -2,15 +2,16 @@
 // The single RPC answers are in contract/items.json; here is what needs a page, two tabs or a second visit.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { mock } from 'node:test';
 import { IDBFactory } from 'fake-indexeddb';
-import { reportGoal, usableHere, type GoalEvent, type ItemDef, type OwnedItem } from '../src/entry/inventory';
+import { announceEarned, earnedText, reportGoal, usableHere, type GoalEvent, type ItemDef, type OwnedItem } from '../src/entry/inventory';
 import { createMockHub, type MockHub, type MockHubOptions } from '../src/entry/mock';
 import { HUB_FEATURES, type HubFeature } from '../src/features';
 import { HubSdkError, createHubSdk, type GameId, type HubSdk, type InitResult } from '../src/index';
 import { GOALS, createInventoryClient } from '../src/inventory';
 import { resetOutboxHandle } from '../src/live';
 import { itemsArea } from '../src/mock/items';
-import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, STARTERS } from '../src/mock/items.gen';
+import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, STARTERS, TARGET_NAMES } from '../src/mock/items.gen';
 import type { MockHubCore } from '../src/mock/types';
 
 const NOW = Date.parse('2026-12-23T12:00:00Z');
@@ -289,7 +290,7 @@ async function equipTwoSlotsAtOnce(): Promise<void> {
   await turn();
   sent[2]!.answer();
   const done = await all;
-  assert.deepEqual(sent.map(({ slot, seq }) => [slot, seq]), [['trail', 5_000], ['raft', 5_001], ['title', 5_001]]);
+  assert.deepEqual(sent.map(({ slot, seq }) => [slot, seq]), [['trail', 5_000], ['raft', 5_001], ['title', 5_002]]);
   assert.deepEqual(done.map(({ status }) => status), ['fulfilled', 'rejected', 'fulfilled'], 'one that fails does not stop the next');
 }
 
@@ -364,6 +365,162 @@ async function catalogOncePerVersion(): Promise<void> {
   const got = await client.get();
   assert.deepEqual([got.catalogVersion, [...got.defs.keys()]], ['c', ['item_c']]);
   assert.deepEqual(asked.slice(3), ['b', undefined]);
+}
+
+/** What one account did never reaches the next one on the same page, and a lost answer uses its `seq` up. */
+async function changesOfOneAccount(): Promise<void> {
+  const calls: { itemId: string | null; seq: number }[] = [];
+  const answers: ((answer: object | Error) => void)[] = [];
+  const client = createInventoryClient({
+    now: () => 5_000,
+    call: <T>(_id: string, body: object) => new Promise<T>((done, fail) => {
+      calls.push(body as { itemId: string; seq: number });
+      answers.push((answer) => (answer instanceof Error ? fail(answer) : done(answer as T)));
+    }),
+  });
+  const settle = () => new Promise((done) => setImmediate(done));
+  const wear = (itemId: string) => client.equip({ target: 'nobu', slot: 'raft', itemId });
+
+  const lost = wear('one');
+  const next = wear('two');
+  await settle();
+  answers[0]!(new HubSdkError('network', 'gone'));
+  await assert.rejects(lost, isCode('network'));
+  await settle();
+  assert.deepEqual(calls.map((call) => [call.itemId, call.seq]), [['one', 5_000], ['two', 5_001]], 'the hub may have stored the lost one');
+
+  const waiting = wear('three');
+  client.forget();
+  const other = wear('first of the next player');
+  await settle();
+  assert.deepEqual(calls.slice(2).map((call) => [call.itemId, call.seq]), [['first of the next player', 5_000]], 'it waits for nothing of the player before');
+  answers[1]!({ ok: true, target: 'nobu', slots: {}, seq: 9_000, updatedAt: 0 });
+  await next;
+  await assert.rejects(waiting, isCode('no_session'));
+  answers[2]!({ ok: true, target: 'nobu', slots: {}, seq: 5_000, updatedAt: 0 });
+  await other;
+  void wear('second');
+  await settle();
+  assert.deepEqual(calls.slice(3).map((call) => call.seq), [5_001], 'an old answer does not count for the next player');
+}
+
+/** "You earned X": once per item, from the catalog, a little after the match. */
+async function earnedNews(): Promise<void> {
+  const reads = (hub: MockHub) => hub.calls('inventory.get').length;
+  const defs = new Map<string, ItemDef>(CATALOG.map((def) => [def.id, def]));
+  assert.equal(earnedText(defs.get('racer_racing_stripes')!, TARGET_NAMES), 'You earned Racing Stripes. Use it in HPOS10I, NOBU: Saviour Dog and Sproto Arcade.');
+  assert.equal(earnedText(defs.get('fighter_duelist_title')!, TARGET_NAMES), 'You earned Duelist. Use it in the plaza.');
+  assert.equal(earnedText(defs.get('genesis_shard')!, TARGET_NAMES), 'You earned Genesis Block Shard.', 'no use anywhere');
+  assert.equal(earnedText(defs.get('fighter_duelist_title')!, {}), 'You earned Duelist.', 'a hub that sends no names');
+  assert.equal(PB in TARGET_NAMES, false, 'every account gets the names');
+
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    /** Lets the time pass, and every answer arrive. */
+    const pass = async (ms: number): Promise<void> => {
+      for (let i = 0; i < 20; i += 1) await new Promise((done) => setImmediate(done));
+      mock.timers.tick(ms);
+      for (let i = 0; i < 20; i += 1) await new Promise((done) => setImmediate(done));
+    };
+    const signedIn = (options: MockHubOptions = {}) => newHub({ player: { guest: false }, ...options });
+    const watch = (visit: Visit, granted?: readonly string[]) => {
+      const shown: string[] = [];
+      return { shown, done: announceEarned(visit.sdk, visit.init, ({ text }) => shown.push(text), granted) };
+    };
+
+    // The grant comes 3 s after the result: the read at 2 s is too early, the one at 6 s finds it.
+    const hub = signedIn();
+    const visit = await enter(hub, 'sproto-racer');
+    const first = watch(visit);
+    await pass(1_999);
+    assert.equal(reads(hub), 0);
+    await pass(1);
+    assert.deepEqual([reads(hub), first.shown], [1, []]);
+    hub.player().give('racer_racing_stripes');
+    hub.player().give('hpos_speed_trail');
+    await pass(4_000);
+    await first.done;
+    assert.deepEqual([reads(hub), first.shown], [2, ['You earned Racing Stripes. Use it in HPOS10I, NOBU: Saviour Dog and Sproto Arcade.']], 'what another game gave meanwhile is not news here');
+    // The next race: nothing new, and nothing left to win here, so one read is enough.
+    const second = watch(visit);
+    await pass(2_000);
+    await second.done;
+    assert.deepEqual([reads(hub), second.shown], [3, []], 'said once');
+    // A later visit: the item is in init.items.
+    const later = await enter(hub, 'sproto-racer');
+    const third = watch(later);
+    await pass(2_000);
+    await third.done;
+    assert.deepEqual(third.shown, []);
+
+    // Two finished matches close together say it once.
+    const twice = signedIn();
+    const fighter = await enter(twice, 'sproto-fighter');
+    twice.player().give('fighter_duelist_title');
+    const both = [watch(fighter), watch(fighter)];
+    await pass(2_000);
+    await pass(4_000);
+    await Promise.all(both.map((one) => one.done));
+    assert.deepEqual(both.flatMap((one) => one.shown), ['You earned Duelist. Use it in the plaza.']);
+
+    // After reportGoal: at once, for guests too, and only what it granted.
+    const guests = newHub({ player: { guest: true } });
+    const dog = await enter(guests, 'nobu');
+    const granted = await reportGoal(dog.sdk, dog.init, 'nobu.kennel_complete');
+    const goal = watch(dog, granted);
+    await pass(0);
+    await goal.done;
+    assert.deepEqual(goal.shown, [earnedText(defs.get('pet_kennel_pup')!, TARGET_NAMES)]);
+    const nothing = watch(dog, await reportGoal(dog.sdk, dog.init, 'nobu.kennel_complete'));
+    await nothing.done;
+    assert.deepEqual([nothing.shown, reads(guests)], [[], 1]);
+    // A guest's match gives nothing, so nobody asks.
+    await watch(dog).done;
+    assert.equal(reads(guests), 1);
+
+    // An older hub, and the game on its own.
+    const older = signedIn({ features: [] });
+    const old = watch(await enter(older, 'sproto-racer'));
+    await pass(2_000);
+    await old.done;
+    assert.equal(reads(older), 0);
+    const alone = createHubSdk({ ...hub.page('sproto-racer').env });
+    await watch({ sdk: alone, init: await alone.init('sproto-racer') }).done;
+
+    // A read that fails is tried once more, and is never an error for the game.
+    const shaky = signedIn();
+    const online = await enter(shaky, 'sproto-racer');
+    shaky.player().give('racer_racing_stripes');
+    const get = online.sdk.getInventory!;
+    let fails = 1;
+    const sdk = { ...online.sdk, getInventory: () => ((fails -= 1) >= 0 ? Promise.reject(new HubSdkError('network', 'gone')) : get()) } as HubSdk;
+    const retried = watch({ ...online, sdk });
+    await pass(2_000);
+    assert.deepEqual(retried.shown, []);
+    await pass(4_000);
+    await retried.done;
+    assert.equal(retried.shown.length, 1);
+
+    // The session ends, or another player comes, while it waits or while the hub answers.
+    for (const during of ['the wait', 'the answer']) {
+      const shared = signedIn();
+      const ann = await enter(shared, 'sproto-racer');
+      shared.player().give('racer_racing_stripes');
+      let tell: (state: { status: 'none' }) => void = () => assert.fail('it listens');
+      const swapped = { ...ann.sdk, onSessionState: (listener: typeof tell) => ((tell = listener), () => undefined), getInventory: async () => {
+        const answer = await ann.sdk.getInventory!();
+        if (during === 'the answer') tell({ status: 'none' });
+        return answer;
+      } } as unknown as HubSdk;
+      const news = watch({ ...ann, sdk: swapped });
+      if (during === 'the wait') tell({ status: 'none' });
+      await pass(2_000);
+      await news.done;
+      assert.deepEqual([news.shown, reads(shared)], [[], during === 'the wait' ? 0 : 1], during);
+    }
+  } finally {
+    mock.timers.reset();
+  }
 }
 
 /** The example of the contract: Speed Trail, Scrapjaw and the title Duelist, worn in the plaza. */
@@ -555,6 +712,8 @@ await reportedCap();
 await equipTwoSlotsAtOnce();
 await equipFromTwoTabs();
 await catalogOncePerVersion();
+await changesOfOneAccount();
+await earnedNews();
 await plazaLookInGames();
 await matureItems();
 await ownedOnce();

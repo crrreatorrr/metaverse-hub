@@ -903,7 +903,10 @@ namespace HubInventory {
       logger.error("inventory read failed user " + userId + ": " + String(e));
       return fail("inventory_unavailable");
     }
-    if (body.catalogVersion !== ItemCatalog.VERSION) answer.catalog = ItemCatalog.ITEMS;
+    if (body.catalogVersion !== ItemCatalog.VERSION) {
+      answer.catalog = ItemCatalog.ITEMS;
+      answer.targetNames = ItemCatalog.TARGET_NAMES;
+    }
     return JSON.stringify(answer);
   }
 

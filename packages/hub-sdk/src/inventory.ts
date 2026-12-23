@@ -61,9 +61,11 @@ export type Look = Record<string, string>;
 
 export interface Inventory {
   catalogVersion: string;
-  /** Every item there is, 18+ ones too: draw those only with `matureOk`. */
+  /** Every item there is, 18+ ones too: outside the 18+ game, draw those only with `matureOk`. */
   defs: ReadonlyMap<string, ItemDef>;
-  /** The account's own answer about 18+ things, as `items` and `worn` were filtered with. */
+  /** Target to its name as players read it, `hub` included. The SDK itself holds no game's name. */
+  targetNames: Readonly<Record<string, string>>;
+  /** The account's own answer about 18+ things. `items` and `worn` were filtered with it, except in the 18+ game, which hides nothing. */
   matureOk: boolean;
   items: OwnedItem[];
   worn: Worn;
@@ -123,6 +125,7 @@ const undecided = (error: unknown): boolean => !(error instanceof HubSdkError) |
 
 /**
  * Tells the hub that the player reached `goal`, and resolves with the item ids this call granted.
+ * `facts` is what else the game knows about it. No rule reads it today; a stricter one could.
  * Never throws. Call it when the goal is reached, and after `init` when the save shows it was reached
  * before: it sends nothing when `init.items` has the item, without a session, or a second time in one
  * page load. Only a send that got no answer may go out again.
@@ -131,6 +134,7 @@ export async function reportGoal(
   sdk: Pick<HubSdk, 'reportEvent'>,
   init: Pick<InitResult, 'playerId' | 'items'>,
   goal: GoalEvent,
+  facts: Readonly<Record<string, unknown>> = {},
 ): Promise<string[]> {
   let send: GoalSend | undefined;
   try {
@@ -144,7 +148,7 @@ export async function reportGoal(
     sends.set(id, send);
     if (!send.open) return [];
     send.open = false;
-    return itemIds((await sdk.reportEvent(goal, { ...rule.data }, send.key)).granted_items);
+    return itemIds((await sdk.reportEvent(goal, { ...facts, ...rule.data }, send.key)).granted_items);
   } catch (error) {
     if (send) send.open = undecided(error);
     // A Ticket cap refuses the Tickets of an event, not its item.
@@ -159,6 +163,73 @@ export async function reportGoal(
 export function usableHere(def: ItemDef | undefined, target: ItemTarget, competitive: boolean): ItemUse | null {
   const use = def?.uses[target];
   return use && !(competitive && use.kind === 'perk') ? use : null;
+}
+
+export interface EarnedItem {
+  def: ItemDef;
+  /** The line to show, from `earnedText`. */
+  text: string;
+}
+
+/** "You earned Racing Stripes. Use it in …", with every place where the item can be used. */
+export function earnedText(def: ItemDef, targetNames: Readonly<Record<string, string>>): string {
+  const places = Object.entries(targetNames).filter(([target]) => def.uses[target as ItemTarget]).map(([, name]) => name);
+  const last = places.pop();
+  if (!last) return `You earned ${def.name}.`;
+  return `You earned ${def.name}. Use it in ${places.length ? `${places.join(', ')} and ` : ''}${last}.`;
+}
+
+/** The items each SDK need not announce any more, by player: owned when the game started, or announced since. */
+const known = new WeakMap<object, Map<string, Set<string>>>();
+
+const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * Calls `show` once for each item the player has just earned in this game. The game draws the message.
+ *
+ * - After a finished match, call it without `granted`: the hub's server grants the item, which can be after the
+ *   page has the result. It asks the hub 2 and 6 seconds later. Guests win no such item, so it does nothing for them.
+ * - After `reportGoal`, pass what that resolved with. It asks at once, for these items only.
+ *
+ * It does nothing offline, without a session, or on a hub without `items.v1`, and never rejects because of the hub.
+ */
+export async function announceEarned(
+  sdk: Pick<HubSdk, 'supports' | 'getInventory' | 'onSessionState'>,
+  init: Pick<InitResult, 'playerId' | 'items' | 'account'>,
+  show: (item: EarnedItem) => void,
+  granted?: readonly string[],
+): Promise<void> {
+  if (!init.items || (granted ? !granted.length : init.account?.guest !== false)) return;
+  const players = known.get(sdk) ?? new Map<string, Set<string>>();
+  known.set(sdk, players);
+  const old = players.get(init.playerId) ?? new Set<string>();
+  players.set(init.playerId, old);
+  for (const id of init.items) old.add(id);
+
+  /** The session ended, or another player may be next: what the hub answers now is not about this one. */
+  let over = false;
+  const off = sdk.onSessionState?.((state) => {
+    if (state.status !== 'live') over = true;
+  });
+  try {
+    let waited = 0;
+    for (const at of granted ? [0, 4_000] : [2_000, 6_000]) {
+      await pause(at - waited);
+      waited = at;
+      if (over || !sdk.supports?.('items.v1')) return;
+      const inventory = await sdk.getInventory?.().catch(() => null);
+      if (over) return;
+      if (!inventory) continue;
+      const { defs, items, targetNames, worn } = inventory;
+      const fromHere = (def: ItemDef): boolean => (granted ? granted.includes(def.id) : def.sourceGame === worn.game?.target);
+      const news = items.flatMap(({ id }) => defs.get(id) ?? []).filter((def) => fromHere(def) && !old.has(def.id));
+      for (const def of news) old.add(def.id);
+      for (const def of news) show({ def, text: earnedText(def, targetNames) });
+      if (news.length || ![...defs.values()].some((def) => def.status === 'live' && fromHere(def) && !old.has(def.id))) return;
+    }
+  } finally {
+    off?.();
+  }
 }
 
 const LOOK_ID = /^[a-z0-9_]{1,48}$/;
@@ -177,7 +248,7 @@ const emptyRow = (target: ItemTarget): WornRow => ({ target, slots: {}, seq: 0, 
 
 /** What `getInventory` answers without a hub session. */
 export function noSessionInventory(): Inventory {
-  return { catalogVersion: '', defs: new Map(), matureOk: false, items: [], worn: { hub: emptyRow('hub'), game: null }, shown: {} };
+  return { catalogVersion: '', defs: new Map(), targetNames: {}, matureOk: false, items: [], worn: { hub: emptyRow('hub'), game: null }, shown: {} };
 }
 
 /** What `equipItem` answers without a hub session. */
@@ -188,6 +259,7 @@ export function noSessionEquip(input: EquipInput): EquipResponse {
 interface InventoryAnswer {
   catalogVersion: string;
   catalog?: ItemDef[];
+  targetNames?: Record<string, string>;
   matureOk?: unknown;
   items: OwnedItem[];
   worn: Worn;
@@ -206,6 +278,9 @@ export interface InventoryClient {
 export function createInventoryClient(options: { call<T>(id: string, body: object): Promise<T>; now(): number }): InventoryClient {
   let version = '';
   let defs: ReadonlyMap<string, ItemDef> = new Map();
+  let targetNames: Readonly<Record<string, string>> = {};
+  /** Counts `forget`, so nothing of one account reaches the next. */
+  let visit = 0;
   /** Target to the highest `seq` seen: a change must be newer than the stored one. */
   const seqs = new Map<string, number>();
   /** Hub clock minus this page's clock, so a page with a slow clock does not send an old `seq`. */
@@ -223,26 +298,30 @@ export function createInventoryClient(options: { call<T>(id: string, body: objec
     if (Array.isArray(answer.catalog)) {
       version = answer.catalogVersion;
       defs = new Map(answer.catalog.map((def) => [def.id, def]));
+      targetNames = answer.targetNames ?? {};
     }
     return answer;
   }
 
   return {
     async get() {
+      const mine = visit;
       let answer = await ask(version);
       // The hub left the catalog out for a version this page does not hold: ask for all of it.
       if (answer.catalogVersion !== version) answer = await ask('');
-      note(answer.worn.hub);
-      note(answer.worn.game);
-      for (const row of answer.worn.games ?? []) note(row);
-      return { catalogVersion: version, defs, matureOk: answer.matureOk === true, items: answer.items, worn: answer.worn, shown: readLook(answer.shown) };
+      if (mine === visit) for (const row of [answer.worn.hub, answer.worn.game, ...(answer.worn.games ?? [])]) note(row);
+      return { catalogVersion: version, defs, targetNames, matureOk: answer.matureOk === true, items: answer.items, worn: answer.worn, shown: readLook(answer.shown) };
     },
 
     equip({ target, slot, itemId }) {
+      const mine = visit;
       const sent = queue.then(async () => {
+        if (mine !== visit) throw new HubSdkError('no_session', 'The session of this change is over');
         const seq = Math.max((seqs.get(target) ?? 0) + 1, Math.floor(options.now() + skew));
+        // Before the answer: it can get lost, and the next change must still be newer.
+        note({ target, seq });
         const answer = await options.call<EquipResponse>('loadout.equip', { v: 1, target, slot, itemId, seq });
-        note(answer);
+        if (mine === visit) note(answer);
         return answer;
       });
       queue = sent.catch(() => undefined);
@@ -250,7 +329,9 @@ export function createInventoryClient(options: { call<T>(id: string, body: objec
     },
 
     forget() {
+      visit += 1;
       seqs.clear();
+      queue = Promise.resolve();
     },
   };
 }

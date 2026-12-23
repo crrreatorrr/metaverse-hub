@@ -59,7 +59,8 @@ function start(over: Partial<World> = {}) {
   const t = start();
   const first = t.get();
   assert.ok(Array.isArray(first.catalog) && first.catalog.length > 40);
-  assert.equal('catalog' in t.get(hub, { v: 1, catalogVersion: first.catalogVersion }), false);
+  const again = t.get(hub, { v: 1, catalogVersion: first.catalogVersion });
+  assert.deepEqual(['catalog' in again, 'targetNames' in again], [false, false]);
   assert.ok('catalog' in t.get(hub, { v: 1, catalogVersion: 'older' }));
 }
 

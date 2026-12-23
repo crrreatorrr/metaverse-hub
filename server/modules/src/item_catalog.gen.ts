@@ -31,11 +31,14 @@ namespace ItemCatalog {
     held: boolean;
   }
 
-  /** The first 16 hex digits of the sha256 of ITEMS. */
-  export var VERSION = "ce47850a628c2268";
+  /** The first 16 hex digits of the sha256 of ITEMS and TARGET_NAMES. */
+  export var VERSION = "5ebfdcaa7ab39ef8";
 
   /** What can be worn where. */
   export var SLOTS: { [target: string]: string[] } = {"hub":["title","trail","outfit","held"],"hpos10i":["feet","pet"],"nobu":["raft","trail"],"sproto":["staff_look","bolt"],"sproto-fighter":["nameplate"],"sproto-arcade":["vehicle","pet"],"sproto-coop-battle":["weapon","outfit","pet"],"sproto-open-world":["trail","outfit","pet"],"sproto-racer":["trail","passenger","decal"]};
+
+  /** The places items can be used in, as players read them. The 18+ game is left out: every account gets this. */
+  export var TARGET_NAMES: { [target: string]: string } = {"hub":"the plaza","hpos10i":"HPOS10I","nobu":"NOBU: Saviour Dog","sproto":"Sproto Duel","sproto-fighter":"Sproto Fighter","sproto-arcade":"Sproto Arcade","sproto-coop-battle":"Sproto Coop Battle","sproto-open-world":"Sproto Open World","sproto-racer":"Sproto Racer"};
 
   /** In the order of `sort`, as clients get them. */
   export var ITEMS: Item[] = [

@@ -4,7 +4,7 @@
     "rpc": "inventory.get", "as": "hub",
     "request": { "v": 1 },
     "answer": {
-      "ok": true, "v": 1, "catalogVersion": "*", "catalog": "*",
+      "ok": true, "v": 1, "catalogVersion": "*", "catalog": "*", "targetNames": "*",
       "items": [
         { "id": "duel_staff_sproto", "qty": 1, "acquiredAt": null, "from": "starter" },
         { "id": "pet_condor", "qty": 1, "acquiredAt": null, "from": "starter" },
@@ -76,7 +76,10 @@
     "name": "a version the hub does not have gets the whole catalog",
     "rpc": "inventory.get", "as": "hub",
     "request": { "v": 1, "catalogVersion": "0000000000000000" },
-    "answer": { "ok": true, "catalogVersion": "*", "catalog": "*" }
+    "answer": {
+      "ok": true, "catalogVersion": "*", "catalog": "*",
+      "targetNames": { "hub": "the plaza", "hpos10i": "HPOS10I", "sproto-racer": "Sproto Racer", "peoples-bitcoin": null }
+    }
   },
   {
     "name": "an 18+ item is left out until the account has said yes",

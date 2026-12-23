@@ -173,7 +173,16 @@ const fullRule = (rule) => ({
   held: rule.held ?? false,
 });
 
-function serverFile(items, version, data) {
+/**
+ * The places items can be used in, as players read them, in the order `earnedText` names them.
+ * The 18+ game is left out: this goes to every account.
+ */
+const targetNames = (items, games) => Object.fromEntries([
+  ['hub', 'the plaza'],
+  ...games.filter((game) => game.status === 'live' && !game.mature && items.some((item) => item.uses[game.id])).map((game) => [game.id, game.name]),
+]);
+
+function serverFile(items, version, data, names) {
   const starters = items.filter((item) => item.starter).map((item) => item.id);
   const pairs = Object.entries(data.fromRelic).flatMap(([relic, ids]) => ids.map((item) => ({ item, relic })));
   return `// ${NOTE}
@@ -209,11 +218,14 @@ namespace ItemCatalog {
     held: boolean;
   }
 
-  /** The first 16 hex digits of the sha256 of ITEMS. */
+  /** The first 16 hex digits of the sha256 of ITEMS and TARGET_NAMES. */
   export var VERSION = ${js(version)};
 
   /** What can be worn where. */
   export var SLOTS: { [target: string]: string[] } = ${js(SLOTS)};
+
+  /** The places items can be used in, as players read them. The 18+ game is left out: every account gets this. */
+  export var TARGET_NAMES: { [target: string]: string } = ${js(names)};
 
   /** In the order of \`sort\`, as clients get them. */
   export var ITEMS: Item[] = [
@@ -239,7 +251,7 @@ ${lines(data.rules.map(fullRule), '    ')}
  * The mock's copy. HPOS10I scans its vendored SDK for the 18+ game's id and name, so this file takes
  * both from SERVER_ONLY_GAME and never spells them out.
  */
-function mockFile(items, version, data, mature) {
+function mockFile(items, version, data, names, mature) {
   const own = (text) => text
     .replaceAll(js(mature.id), 'SERVER_ONLY_GAME')
     .replace(new RegExp(`"([^"]*)${mature.name}([^"]*)"`, 'g'), (_all, before, after) => `\`${before}\${SERVER_ONLY_NAME}${after}\``);
@@ -270,6 +282,9 @@ export const CATALOG_VERSION = ${js(version)};
 /** What can be worn where. A game without a row has no slots. The plaza pet has its own RPC, \`loadout.set_hub\`. */
 export const SLOTS: Readonly<Partial<Record<ItemTarget, readonly string[]>>> = ${js(SLOTS)};
 
+/** The places items can be used in, as players read them. */
+export const TARGET_NAMES: Readonly<Record<string, string>> = ${js(names)};
+
 /** What every account has. */
 export const STARTERS: readonly string[] = ${js(starters)};
 
@@ -299,10 +314,11 @@ export function render(data = JSON.parse(readFileSync(join(root, 'server/data/it
   const found = problems(data, { games, sold: soldIds(), hasArt: (path) => existsSync(join(root, 'apps/hub/public', path)) });
   if (found.length) throw new Error(`server/data/items.json:\n  ${found.join('\n  ')}`);
   const items = data.items.map(fullItem).sort((a, b) => a.sort - b.sort || (a.id < b.id ? -1 : 1));
-  const version = createHash('sha256').update(JSON.stringify(items.map(wire))).digest('hex').slice(0, 16);
+  const names = targetNames(items, games);
+  const version = createHash('sha256').update(JSON.stringify([items.map(wire), names])).digest('hex').slice(0, 16);
   const mature = games.filter((game) => game.mature);
   if (mature.length !== 1) throw new Error('items: the mock file expects exactly one 18+ game');
-  return { [SERVER_FILE]: serverFile(items, version, data), [MOCK_FILE]: mockFile(items, version, data, mature[0]) };
+  return { [SERVER_FILE]: serverFile(items, version, data, names), [MOCK_FILE]: mockFile(items, version, data, names, mature[0]) };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

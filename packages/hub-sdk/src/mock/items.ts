@@ -2,7 +2,7 @@ import { SERVER_ONLY_GAME } from '../earnRules';
 import { GOALS, type EquipResponse, type ItemDef, type ItemTarget, type Look, type OwnedItem, type WornRow } from '../inventory';
 import { isGameId, type GameId, type HubGateView, type RelicId } from '../types';
 import { requireHub, sessionIsOpen } from './core';
-import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, SLOTS, STARTERS } from './items.gen';
+import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, SLOTS, STARTERS, TARGET_NAMES } from './items.gen';
 import { refuse, sized } from './refuse';
 import type { MockArea, MockCtx, MockEvent, MockOwned } from './types';
 
@@ -97,7 +97,7 @@ function inventoryGet(ctx: MockCtx, body: Record<string, unknown>): object {
     v: 1,
     catalogVersion: CATALOG_VERSION,
     matureOk: ctx.player.matureOk,
-    ...(body.catalogVersion === CATALOG_VERSION ? {} : { catalog: CATALOG }),
+    ...(body.catalogVersion === CATALOG_VERSION ? {} : { catalog: CATALOG, targetNames: TARGET_NAMES }),
     items: ownedItems(ctx.hub.owned(ctx.player.id)).filter(({ id }) => mayShow(ctx, id)),
     worn: {
       hub: visible(ctx, wornAt(ctx, 'hub')),

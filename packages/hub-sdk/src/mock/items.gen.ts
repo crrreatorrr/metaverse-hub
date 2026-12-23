@@ -18,10 +18,13 @@ export interface ItemRule {
   held?: true;
 }
 
-export const CATALOG_VERSION = "ce47850a628c2268";
+export const CATALOG_VERSION = "5ebfdcaa7ab39ef8";
 
 /** What can be worn where. A game without a row has no slots. The plaza pet has its own RPC, `loadout.set_hub`. */
 export const SLOTS: Readonly<Partial<Record<ItemTarget, readonly string[]>>> = {"hub":["title","trail","outfit","held"],"hpos10i":["feet","pet"],"nobu":["raft","trail"],"sproto":["staff_look","bolt"],"sproto-fighter":["nameplate"],"sproto-arcade":["vehicle","pet"],"sproto-coop-battle":["weapon","outfit","pet"],"sproto-open-world":["trail","outfit","pet"],"sproto-racer":["trail","passenger","decal"]};
+
+/** The places items can be used in, as players read them. */
+export const TARGET_NAMES: Readonly<Record<string, string>> = {"hub":"the plaza","hpos10i":"HPOS10I","nobu":"NOBU: Saviour Dog","sproto":"Sproto Duel","sproto-fighter":"Sproto Fighter","sproto-arcade":"Sproto Arcade","sproto-coop-battle":"Sproto Coop Battle","sproto-open-world":"Sproto Open World","sproto-racer":"Sproto Racer"};
 
 /** What every account has. */
 export const STARTERS: readonly string[] = ["pet_starter","pet_gorilla","pet_condor","duel_staff_sproto"];

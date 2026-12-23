@@ -1,6 +1,7 @@
 // @metaverse/hub-sdk/inventory: items, what is worn, and goals (0.17.0).
-export { createInventoryClient, reportGoal, usableHere } from '../inventory';
+export { announceEarned, createInventoryClient, earnedText, reportGoal, usableHere } from '../inventory';
 export type {
+  EarnedItem,
   EquipInput,
   EquipResponse,
   GoalEvent,
