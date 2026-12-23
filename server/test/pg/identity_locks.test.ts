@@ -174,6 +174,19 @@ const entering = (user: string, sid: string) => `SELECT game.open_portal('${user
   assert.equal(view(pg, user, sid)!.session!.state, 'signed_out');
 }
 
+// ---------------------------------------------------------------- the clean-up after a deleted account
+
+// A call of the player that is still running holds one of these. The clean-up waits, and takes its row too.
+for (const name of ['portal', 'event', 'economy']) {
+  const { user } = player(`erased_${name}`);
+  pg.run('DELETE FROM users WHERE id = $1::uuid', [user]);
+  await a!.run(`BEGIN; ${locking(user, name)}; INSERT INTO game.progress_import (user_id, game_id, decision) VALUES ('${user}', 'nobu', 'imported')`);
+  await b!.waits(`SELECT game.account_erase_run('${user}')`);
+  await a!.run('COMMIT');
+  await b!.done();
+  assert.equal(count(pg, 'SELECT 1 FROM game.progress_import WHERE user_id = $1::uuid', [user]), 0, name);
+}
+
 // ---------------------------------------------------------------- the mail limit and the worker
 
 {

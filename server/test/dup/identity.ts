@@ -529,10 +529,13 @@ async function resets(test: TestFn): Promise<void> {
     assert.match(slow, /^\$2a\$16\$/);
     psql(`UPDATE users SET password = convert_to('${slow}', 'UTF8') WHERE id = '${sqlId(owner.userId)}'`);
     let answered = false;
+    const start = psql('SELECT clock_timestamp()');
     const halfway = logIn(owner, OLD_PASSWORD).finally(() => {
       answered = true;
     });
-    await sleep(300);
+    // From here on it holds the old hash, and only compares.
+    await until('the log-in to read the old password', () => num(`SELECT count(*) FROM pg_stat_activity
+      WHERE query LIKE 'SELECT id, %password%FROM users WHERE%' AND query_start > '${start}'`) > 0);
     const answer = await confirm(link, NEW_PASSWORD);
     assert.equal(answered, false, 'the log-in was answered before the reset ended; the test held nothing');
     const fresh = await assertWorks(owner, NEW_PASSWORD);
@@ -975,7 +978,7 @@ async function deletions(test: TestFn): Promise<void> {
   /**
    * A world writes characters with nk.storageWrite, which is one transaction, and storage rows refer to
    * users. The deleted player here was never saved, which is the harder case for the world: their save fails.
-   * Not shown: a single write that has both characters (a trade, or a world that shuts down).
+   * One write with both characters, when a world shuts down, is in unit/identity_world.test.ts.
    */
   await test('identity', "deleting an account in a People's Bitcoin world does not stop others there from being saved", async () => {
     const enter = async () => {
@@ -992,19 +995,21 @@ async function deletions(test: TestFn): Promise<void> {
       await until('the world to answer', () => (socket.seen.get(101) ?? 0) > 0);
       return { who, socket, matchId: world.matchId };
     };
-    const saved = (who: Guest) => num(`SELECT count(*) FROM storage WHERE collection = 'pb_character' AND user_id = '${sqlId(who.userId)}'`);
+    /** '' while there is no saved character. Each save has a new version. */
+    const saved = (who: Guest) => psql(`SELECT max(version) FROM storage WHERE collection = 'pb_character' AND user_id = '${sqlId(who.userId)}'`);
     const [gone, leaving, staying] = [await enter(), await enter(), await enter()];
     assert.equal(gone.matchId, leaving.matchId);
     assert.equal(gone.matchId, staying.matchId);
-    assert.equal(saved(gone.who) + saved(leaving.who), 0);
 
     assert.equal((await account(gone.who.token, 'DELETE', '/v2/account')).status, 200);
     await until('the deleted player to drop out', () => gone.socket.closed, 3_000);
-    // The world saves a player about 10 s after they left. This one leaves later, so the failing save comes first.
-    await sleep(1_500);
+    // The world saves a player about 10 s after they left, and each of them once a minute besides.
+    const failed = `logout save of ${gone.who.userId} failed`;
+    await until('the save of the deleted player to fail', () => compose(['logs', '--no-log-prefix', '--since', '2m', 'nakama']).includes(failed), 30_000);
+    const version = saved(leaving.who);
     leaving.socket.close();
-    await until('the other player to be saved', () => saved(leaving.who) === 1, 30_000);
-    assert.equal(saved(gone.who), 0);
+    await until('the other player to be saved after that', () => saved(leaving.who) !== version, 30_000);
+    assert.equal(saved(gone.who), '');
 
     // The world itself goes on for the third.
     const before = staying.socket.seen.get(103) ?? 0;

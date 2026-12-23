@@ -179,6 +179,8 @@ function live(user: string, name: string, mail: string, versus: string): void {
     -- What the server reports by itself: a word of the other player in their direct chat.
     INSERT INTO game.chat_report (reporter, target, channel_id, message_id, text, reason) VALUES (NULL, $2::uuid, $4, '', 'a hard word', 'auto');
     INSERT INTO game.chat_mute (user_id, until, by) VALUES ($1::uuid, now() + interval '1 day', $2::uuid)`, [user, versus, name, channel]);
+  // A report from the plaza: its channel names nobody.
+  pg.run("INSERT INTO game.chat_report (reporter, target, channel_id, message_id, text, reason) VALUES ($1::uuid, $2::uuid, '2.plaza-1', 'm3', 'spam', 'abuse')", [user, versus]);
   // Rows of the server itself.
   pg.run(`INSERT INTO storage (collection, key, user_id, value) VALUES
       ('coop_verified_progress', $1, $2::uuid, '{"bosses":["b1"]}'),
@@ -297,6 +299,7 @@ assert.deepEqual(
   'a report they wrote, and one about somebody else in their direct chat, stay without them',
 );
 assert.equal(count(pg, "SELECT 1 FROM game.chat_report WHERE channel_id LIKE '4.%'"), 2, "the other player's own stay as they were");
+assert.deepEqual(pg.run("SELECT channel_id, reporter FROM game.chat_report WHERE text = 'spam' ORDER BY reporter NULLS FIRST"), [{ channel_id: '2.plaza-1', reporter: '' }, { channel_id: '2.plaza-1', reporter: other }], 'a report from the plaza still says where');
 assert.equal(count(pg, 'SELECT 1 FROM game.chat_mute WHERE by = $1::uuid', [gone]), 1, 'whom they muted stays muted');
 assert.equal(count(pg, 'SELECT 1 FROM game.chat_mute WHERE user_id = $1::uuid', [gone]), 0);
 pg.audit();
