@@ -786,6 +786,21 @@ const racerMatches = (mod: LoadedModule) => [...mod.nk.matches.values()].filter(
   assert.equal(reads.length, 0);
 }
 
+// The whole way, with a car that needs a Relic (the game's own table is empty today): the owner may
+// race it, somebody else may not, whatever their HELLO says.
+{
+  const mod = load('on');
+  mod.nk.onSql(/FROM game\.relic_claim/, (args) => (Array.from(args[0] as string[]).includes(A) ? [{ user_id: A, relics: JSON.stringify(['cones_tip']) }] : []));
+  const sim = mod.global.RacerSim as { createMatchHost(o: object): object };
+  const real = sim.createMatchHost;
+  sim.createMatchHost = (options) => real({ ...options, unlockTable: [{ relic: 'cones_tip', kind: 'car', id: 'gecko' }] });
+  const { m, sent, a, b } = pairRoom(mod);
+  sent.length = 0;
+  m.loop([{ sender: a, opCode: OP.HELLO, data: hello({ car: 'gecko' }) }, { sender: b, opCode: OP.HELLO, data: hello({ car: 'gecko', relics: ['cones_tip'] }) }]);
+  assert.deepEqual(json(sent, OP.ERROR, A), []);
+  assert.deepEqual(json<{ error: string }>(sent, OP.ERROR, B).map((e) => e.error), ['locked_car']);
+}
+
 // Race again: the finished room makes one new room for the same group.
 {
   const mod = shortRace(load('on'));
