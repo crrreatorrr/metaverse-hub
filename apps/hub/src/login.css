@@ -840,6 +840,27 @@ body.gated #hud {
   }
 }
 
+/* A notch and a home bar take about 80px that max-height still counts, so the 800px rules above
+   start sooner on a phone. */
+@media (pointer: coarse) and (min-height: 801px) and (max-height: 899px) {
+  .login-tabs,
+  .login-lede {
+    margin-bottom: 10px;
+  }
+
+  .login-form {
+    gap: 10px;
+  }
+
+  .login-hint:not(.is-error) {
+    display: none;
+  }
+
+  .login-field:focus-within .login-hint {
+    display: block;
+  }
+}
+
 /* On its side: no ribbon and tighter margins, so the form and the guest button fit. */
 @media (pointer: coarse) and (max-height: 499px) {
   .login-panel {
