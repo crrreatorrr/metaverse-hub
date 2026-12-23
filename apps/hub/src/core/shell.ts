@@ -1826,7 +1826,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     // A recovery code moved this page to another guest meanwhile: its token is the new one.
     if (session.userId !== userId) return session.token;
     if (fresh?.userId !== userId) {
-      if (session.username) handOver(session.username, fresh);
+      if (session.username) handOver({ userId, username: session.username }, fresh);
       loadAgain();
       throw new HubSdkError('no_session', 'Sign in again to continue');
     }

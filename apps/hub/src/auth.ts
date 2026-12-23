@@ -612,21 +612,21 @@ export async function leaveAccount(endGames: () => Promise<unknown>, userId?: st
 }
 
 export const SESSION_ENDED = 'Your session ended. Log in again.';
-/** The name of the player whose login ended in the open plaza, for the page that loads next. */
+/** The player whose login ended in the open plaza, for the page that loads next. */
 const SESSION_ENDED_KEY = 'hub:session-ended';
 
 /**
- * The open plaza cannot go on as `username`, and its page is about to load again. `now` is the account that
- * another tab has switched to; null when the login is over. Leaves the next page what it needs.
+ * The open plaza cannot go on as `player`, and its page loads again. `now` is the account that another tab
+ * has switched to; null when nothing is left of the login. Leaves the next page what it needs.
  */
-export function handOver(username: string, now: { userId: string } | null): void {
+export function handOver({ userId, username }: { userId: string; username: string }, now: { userId: string } | null): void {
   if (now) {
     // The last player's look goes now. The next page would find it and load once more.
     playAs(now.userId);
     return;
   }
   try {
-    sessionStorage.setItem(SESSION_ENDED_KEY, username);
+    sessionStorage.setItem(SESSION_ENDED_KEY, JSON.stringify({ userId, username }));
   } catch {
     // Storage is blocked: the next page knows nobody and shows the form to sign up, without a word.
   }
@@ -648,7 +648,7 @@ export async function afterRefusal(error: unknown, came: Promise<HubEntry>, sess
   // The stored login is asked about, also when it is newer than the refused one: another tab of this player
   // may have renewed it before it ended. One request for each refusal, and a renewal leaves other tabs' tokens good.
   const renewal = resume(userId, readStored()?.token).then((account) => {
-    // An answer after the 4 s still counts, for the next try.
+    // A login that is renewed after the 4 s still counts, for the next try.
     if (account?.userId === userId) for (const holder of [entry, session]) if (holder) holder.token = account.token;
     return account;
   });
@@ -656,21 +656,28 @@ export async function afterRefusal(error: unknown, came: Promise<HubEntry>, sess
   try {
     account = await withTimeout(renewal, REOPEN_WAIT_MS);
   } catch {
-    // Offline, silent or throttled: the login may still be good.
+    // Offline, silent or throttled: the login may still be good. When it turns out to be over after the 4 s,
+    // the page stays, and the one that the player loads next says so.
+    void renewal.then((late) => { if (!late) handOver(entry, null); }, () => undefined);
     return false;
   }
   if (account?.userId === userId) return true;
-  handOver(entry.username, account);
+  handOver(entry, account);
   loadAgain();
   return false;
 }
 
-/** The name of the player whose login ended before this page loaded, once. */
+/**
+ * The name of the player whose login ended before this page loaded, once. '' when they have signed out in
+ * this browser since, or before in another tab: then the name must not come back. Only a sign-out or the
+ * next player takes away whose look the browser holds; a login that ends leaves it.
+ */
 export function takeEndedLogin(): string {
   try {
-    const username = sessionStorage.getItem(SESSION_ENDED_KEY) ?? '';
+    const note = sessionStorage.getItem(SESSION_ENDED_KEY);
     sessionStorage.removeItem(SESSION_ENDED_KEY);
-    return username;
+    const { userId, username } = JSON.parse(note ?? '{}') as { userId?: string; username?: string };
+    return userId && username && owners().look === userId ? username : '';
   } catch {
     return '';
   }

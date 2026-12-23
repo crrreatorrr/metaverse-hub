@@ -222,7 +222,7 @@ function parse(markup: string): PageElement {
 }
 const body = /<body>([\s\S]*)<\/body>/.exec(html)![1]!;
 
-class Store {
+export class Store {
   readonly map = new Map<string, string>();
   get length(): number { return this.map.size; }
   key(at: number): string | null { return [...this.map.keys()][at] ?? null; }

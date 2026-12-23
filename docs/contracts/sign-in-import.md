@@ -256,9 +256,10 @@ A reset or a deletion on another device closes the plaza's socket, but the store
 | The login is renewed | At a portal: "Could not open <game>. Try again." The next try uses the new login. By itself: nothing |
 | The login is over | One page load, then the log-in form with the name filled in: "Your session ended. Log in again." |
 | Another tab has switched to another account | One page load, then the plaza as that account |
-| No answer in time, or too many requests | The usual error. The login stays, and the next try asks again |
+| The player has signed out in another tab | One page load, then the form for somebody new, without a name and without a sentence |
+| No answer in time, or too many requests | The usual error. The login stays, and the next try asks again. If the answer comes later and the login is over, the page stays, and the next page load ends like "The login is over" |
 
-"Entering ..." stays until the answer is there, and until a page that loads again has gone, so nobody starts a second launch. If the player pressed "Sign out" when the login was already over, the page says what §3.6 says and does not fill in the name. If the browser blocks storage, the next page is the form to sign up, without the sentence.
+"Entering ..." stays until the answer is there, and until a page that loads again has gone, so nobody starts a second launch. After "Sign out", in this tab or another one, no page fills in the name. If the login was already over by then, the page says what §3.6 says. If the browser blocks storage, the next page is the form to sign up, without the sentence.
 
 A guest has no login to renew, so nothing is asked. Until the plaza finds out, the page can still save its look, pet and last game on this device.
 
