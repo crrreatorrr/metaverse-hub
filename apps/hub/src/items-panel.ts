@@ -17,14 +17,16 @@ export interface ItemsClient {
 export interface ItemsAccess {
   /** This hub has the shared inventory (`items.v1`). */
   supported: boolean;
+  /** The hub says this is a guest. An older hub does not say. */
+  guest: boolean;
 }
 
-export const NO_ITEMS: ItemsAccess = { supported: false };
+export const NO_ITEMS: ItemsAccess = { supported: false, guest: false };
 
 /** Reads it from `profile.get`. A hub that does not send its features has none. */
 export function readItemsAccess(profile: object): ItemsAccess {
-  const { features } = profile as { features?: unknown };
-  return { supported: Array.isArray(features) && features.includes('items.v1') };
+  const { features, account } = profile as { features?: unknown; account?: { guest?: unknown } | null };
+  return { supported: Array.isArray(features) && features.includes('items.v1'), guest: account?.guest === true };
 }
 
 // ---------- The account's copy
@@ -361,7 +363,8 @@ export function describeItems(store: ItemsStore, pet: PlazaPet, games: PanelGame
       const uses = targets.filter(({ id }) => def.uses[id]?.slot).map(({ label }) => label);
       return card(def, [from(def, held.get(def.id)!.from), ...(uses.length ? [`Use it in: ${uses.join(', ')}`] : [])], true);
     }),
-    earn: shown.filter((def) => def.status === 'live' && !mine.has(def.id) && !tells(def.howTo)).map((def) => card(def, [def.howTo], false)),
+    // What this player can really get: nothing from a retired game, and for a guest nothing that needs an account.
+    earn: shown.filter((def) => def.status === 'live' && !mine.has(def.id) && !tells(def.howTo) && !(store.access.guest && def.signedInOnly)).map((def) => card(def, [def.howTo], false)),
   };
 }
 

@@ -215,6 +215,7 @@ async function main(): Promise<void> {
 
   // ---------- Only with items.v1
   {
+    for (const account of [undefined, null, {}, { guest: 'yes' }, { guest: false }]) assert.equal(readItemsAccess({ account }).guest, false);
     for (const profile of [{}, { features: null }, { features: 'items.v1' }, { features: ['rewards.v1'] }]) assert.equal(readItemsAccess(profile).supported, false);
     for (const features of [[], ['rewards.v1']] as HubFeature[][]) {
       const w = await world({ features });
@@ -283,6 +284,19 @@ async function main(): Promise<void> {
     await plain.open();
     const text = await everything(plain);
     for (const name of ['Life Medal', 'Quantum Cell', 'Time Spirit Potion', 'Dragon Scale']) assert.equal(text.includes(`\n${name}`), false, `${name} is not announced`);
+    // Nobody can get these today. The text of the first two names a Relic that no game gives any more.
+    showAll(plain);
+    for (const name of ['Soldier Pet', 'Shooter Staff', 'Hopium Sproto', 'Coom Sproto']) assert.equal(names(plain, 'items-earn').includes(name), false, name);
+    assert.ok(owned.includes('Soldier Pet') && owned.includes('Shooter Staff'), 'who has the Relic still has them');
+    // Guests are not sent after what only a signed-in player can win. What they can win stays.
+    for (const [guest, offered] of [[true, false], [false, true]] as const) {
+      const visitor = await world({ guest });
+      await visitor.open();
+      showAll(visitor);
+      for (const name of ['Racing Stripes', 'Duelist']) assert.equal(names(visitor, 'items-earn').includes(name), offered, `${name}, guest: ${guest}`);
+      assert.ok(names(visitor, 'items-earn').includes('Speed Trail'));
+    }
+    assert.ok(owned.includes('Racing Stripes ×3'), 'a guest who has one still sees it');
     // Its own icon, or one for its kind.
     const pictures = Object.fromEntries(w.root.findAll('pet-card').map((card) => [card.dataset.item, card.findAll('pet-icon')[0]!.children[0]!]));
     assert.equal(pictures.racer_racing_stripes!.src, '/base/world/items/stripes.png');
@@ -362,7 +376,7 @@ async function main(): Promise<void> {
 
     // After a reload of the page the stored rows are back.
     const again = createItemsStore(createInventoryClient({ call: (id, body) => w.hub.plaza('ann').rpc(id, body), now: () => START }), () => START);
-    again.reset({ supported: true });
+    again.reset({ supported: true, guest: false });
     again.open();
     await settle();
     assert.equal(again.row('sproto-racer')?.slots.trail, null);
@@ -459,7 +473,7 @@ async function main(): Promise<void> {
       }, () => START);
       const panel = createItemsPanel({ store: refusing, pet: { active: () => null, set: () => undefined, deployable: [] }, games: { list: [], nameOf: () => undefined }, icon: () => document.createElement('img'), asset: (path) => path });
       const r = { ...w, root: panel.element as unknown as FakeElement };
-      refusing.reset({ supported: true });
+      refusing.reset({ supported: true, guest: false });
       panel.setVisible(true);
       await settle();
       const trail = () => r.root.findAll('items-slot').find((node) => node.getAttribute('aria-label') === 'Trail')!;
@@ -770,7 +784,7 @@ async function main(): Promise<void> {
     // Signed out, or a hub that went away: the tab is as it was before.
     await w.open();
     assert.ok(w.root.findAll('pet-card').length > 0);
-    w.store.reset({ supported: false });
+    w.store.reset({ supported: false, guest: false });
     assert.equal(w.root.hidden, true);
     assert.equal(w.root.findAll('pet-card').length, 0);
   }

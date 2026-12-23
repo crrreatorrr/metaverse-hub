@@ -12,7 +12,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { announceEarned, earnedText, reportGoal, usableHere, type GoalEvent, type ItemDef, type OwnedItem } from '../src/entry/inventory';
 import { createMockHub, type MockHub, type MockHubOptions } from '../src/entry/mock';
 import { HUB_FEATURES, type HubFeature } from '../src/features';
-import { HubSdkError, createHubSdk, type GameId, type HubSdk, type InitResult } from '../src/index';
+import { HubSdkError, createHubSdk, type GameId, type HubSdk, type InitResult, type Worn } from '../src/index';
 import { GOALS, createInventoryClient } from '../src/inventory';
 import { resetOutboxHandle } from '../src/live';
 import { itemsArea } from '../src/mock/items';
@@ -275,12 +275,22 @@ async function reportedCap(): Promise<void> {
   assert.ok(new Set(reachable.map((rule) => rule.itemId)).size <= 12);
 }
 
+/** An empty inventory that says the hub's time. */
+const emptyAnswer = (serverTime: number) => {
+  const worn: Worn = { hub: { target: 'hub', slots: {}, seq: 0, updatedAt: 0 }, game: null };
+  return { ok: true, v: 1, catalogVersion: 'a', catalog: [], items: [], worn, shown: {}, serverTime };
+};
+
 /** A game that changes two slots at once. The hub keeps one `seq` per row, so they must arrive in order. */
 async function equipTwoSlotsAtOnce(): Promise<void> {
   const sent: { slot: string; seq: number; answer: (error?: Error) => void }[] = [];
   const client = createInventoryClient({
     now: () => 5_000,
-    call: <T>(_id: string, body: object) => new Promise<T>((resolve, reject) => {
+    call: <T>(id: string, body: object) => new Promise<T>((resolve, reject) => {
+      if (id === 'inventory.get') {
+        resolve(emptyAnswer(5_000) as T);
+        return;
+      }
       const { slot, seq, itemId } = body as { slot: string; seq: number; itemId: string };
       sent.push({ slot, seq, answer: (error) => (error ? reject(error) : resolve({ ok: true, v: 1, target: 'nobu', slots: { [slot]: itemId }, seq, updatedAt: 0 } as T)) });
     }),
@@ -309,6 +319,7 @@ async function equipFromTwoTabs(): Promise<void> {
   const b = createHubSdk(page.reload().env);
   await b.init('nobu');
   assert.equal(b.getSession!()?.playerId, hub.player().id, 'the copied tab has the same session');
+  await b.getInventory!();
 
   const first = await a.equipItem!({ target: 'nobu', slot: 'raft', itemId: 'racer_racing_stripes' });
   assert.deepEqual([first.ok, first.slots], [true, { raft: 'racer_racing_stripes' }]);
@@ -372,13 +383,61 @@ async function catalogOncePerVersion(): Promise<void> {
   assert.deepEqual(asked.slice(3), ['b', undefined]);
 }
 
+/** The hub refuses a `seq` more than a day ahead of its clock, and an old one. This page's clock can be wrong either way. */
+async function wrongClock(): Promise<void> {
+  const hub = newHub();
+  hub.player().give('racer_racing_stripes');
+  const plaza = hub.plaza();
+  /** What `fail` says no to, once. */
+  const page = (off: number, fail = '') => {
+    let clock = NOW + off;
+    const sent: string[] = [];
+    const client = createInventoryClient({
+      now: () => clock,
+      async call<T>(id: string, body: object): Promise<T> {
+        sent.push(id);
+        if (id !== fail) return plaza.rpc<T>(id, body);
+        fail = '';
+        throw new HubSdkError('timeout', 'no answer');
+      },
+    });
+    return { client, sent, jump: (ms: number) => { clock += ms; }, wear: (itemId: string | null) => client.equip({ target: 'nobu', slot: 'raft', itemId }) };
+  };
+  for (const days of [3, -3]) {
+    const { sent, wear } = page(days * DAY);
+    const first = await wear('racer_racing_stripes');
+    assert.deepEqual([first.ok, first.slots], [true, { raft: 'racer_racing_stripes' }], `${days} days off, and nothing was read before`);
+    assert.equal((await wear(null)).ok, true);
+    assert.deepEqual(sent, ['inventory.get', 'loadout.equip', 'loadout.equip'], 'the time is asked for once');
+  }
+
+  // The clock jumps ahead after the read. One change is refused; the next one works, without a reload.
+  const jumping = page(0);
+  await jumping.client.get();
+  jumping.jump(3 * DAY);
+  await assert.rejects(jumping.wear('racer_racing_stripes'), isCode('bad_json'));
+  assert.equal((await jumping.wear('racer_racing_stripes')).ok, true);
+
+  // Without the hub's time, this page's clock has to do. The next change asks again.
+  const silent = page(DAY / 2, 'inventory.get');
+  assert.equal((await silent.wear(null)).ok, true);
+  assert.equal((await silent.wear('racer_racing_stripes')).ok, true);
+  assert.deepEqual(silent.sent, ['inventory.get', 'loadout.equip', 'inventory.get', 'loadout.equip']);
+}
+
 /** What one account did never reaches the next one on the same page, and a lost answer uses its `seq` up. */
 async function changesOfOneAccount(): Promise<void> {
+  let timed = false;
   const calls: { itemId: string | null; seq: number }[] = [];
   const answers: ((answer: object | Error) => void)[] = [];
   const client = createInventoryClient({
     now: () => 5_000,
     call: <T>(_id: string, body: object) => new Promise<T>((done, fail) => {
+      if (!timed) {
+        timed = true;
+        done(emptyAnswer(5_000) as T);
+        return;
+      }
       calls.push(body as { itemId: string; seq: number });
       answers.push((answer) => (answer instanceof Error ? fail(answer) : done(answer as T)));
     }),
@@ -426,6 +485,15 @@ async function factsOfAGoal(): Promise<void> {
   const { sdk, init } = await enter(hub, 'sproto-arcade');
   assert.deepEqual(await reportGoal(sdk, init, 'arcade.campaign_complete', { parts: 3, complete: false }), ['arc_the_remote']);
   assert.deepEqual(events(hub)[0]!.data, { parts: 3, complete: true });
+
+  // A goal reached in god mode does not count, whatever the rule asks for. A later run without it does.
+  for (const goal of goals) {
+    const cheat = newHub();
+    const run = await enter(cheat, GOAL_GAMES[goal]);
+    assert.deepEqual(await reportGoal(run.sdk, run.init, goal, { godMode: true }), [], goal);
+    assert.equal(events(cheat).length, 0, goal);
+    assert.deepEqual(await reportGoal(run.sdk, run.init, goal, { godMode: false }), [GOALS[goal].itemId], goal);
+  }
 }
 
 /** "You earned X": once per item, from the catalog, a little after the match. */
@@ -563,6 +631,18 @@ async function earnedNews(): Promise<void> {
     // A guest's match gives nothing, so nobody asks.
     await watch(dog).done;
     assert.equal(reads(guests), 1);
+
+    // `init` could not read the profile. What a goal has just granted is new anyway; after a match nobody can tell.
+    const dropped = signedIn();
+    dropped.fail('profile.get', 'offline');
+    const late = await enter(dropped, 'nobu');
+    assert.deepEqual([late.init.items, late.init.account, late.sdk.supports!('items.v1')], [undefined, undefined, false]);
+    const kennel = watch(late, await reportGoal(late.sdk, late.init, 'nobu.kennel_complete'));
+    await pass(0);
+    await kennel.done;
+    assert.deepEqual(kennel.shown, [earnedText(defs.get('pet_kennel_pup')!, TARGET_NAMES)]);
+    await watch(late).done;
+    assert.equal(reads(dropped), 1);
 
     // An older hub, and the game on its own.
     const older = signedIn({ features: [] });
@@ -762,6 +842,12 @@ async function catalogRows(): Promise<void> {
     assert.equal(def.howTo === '', def.status === 'unreleased', def.id);
   }
 
+  // Guests cannot win what only the hub's server gives.
+  assert.deepEqual(CATALOG.filter((def) => def.signedInOnly).map((def) => def.id), ['pb_gavel', 'racer_racing_stripes', 'fighter_duelist_title']);
+  // A retired Relic takes what comes only with it along. What is not on sale yet is not out.
+  assert.deepEqual(CATALOG.filter((def) => def.status === 'retired').map((def) => def.id), ['dragon_scale', 'pet_soldier', 'duel_staff_shooter']);
+  for (const id of ['pet_hopium_sproto', 'pet_coom_sproto']) assert.equal(CATALOG.find((def) => def.id === id)!.status, 'unreleased', id);
+
   // Every use names a slot the hub accepts, and nothing else does.
   const hub = newHub();
   const plaza = hub.plaza();
@@ -830,6 +916,7 @@ await reportedCap();
 await equipTwoSlotsAtOnce();
 await equipFromTwoTabs();
 await catalogOncePerVersion();
+await wrongClock();
 await changesOfOneAccount();
 await factsOfAGoal();
 await earnedNews();

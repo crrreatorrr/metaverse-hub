@@ -116,11 +116,11 @@
       "uses": {
         "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
       } },
-    { "id": "pet_hopium_sproto", "name": "Hopium Sproto", "type": "pet", "sourceGame": null, "sort": 430, "howTo": "Not on sale yet.", "art": { "model": "/world/v2/pets/pet_hopium_sproto.glb" },
+    { "id": "pet_hopium_sproto", "name": "Hopium Sproto", "type": "pet", "sourceGame": null, "sort": 430, "status": "unreleased", "art": { "model": "/world/v2/pets/pet_hopium_sproto.glb" },
       "uses": {
         "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
       } },
-    { "id": "pet_coom_sproto", "name": "Coom Sproto", "type": "pet", "sourceGame": null, "sort": 440, "howTo": "Not on sale yet.", "art": { "model": "/world/v2/pets/pet_coom_sproto.glb" },
+    { "id": "pet_coom_sproto", "name": "Coom Sproto", "type": "pet", "sourceGame": null, "sort": 440, "status": "unreleased", "art": { "model": "/world/v2/pets/pet_coom_sproto.glb" },
       "uses": {
         "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
       } },
@@ -156,7 +156,7 @@
       "uses": {
         "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
       } },
-    { "id": "pet_soldier", "name": "Soldier Pet", "type": "pet", "sourceGame": "sproto-shooter", "sort": 530, "howTo": "Comes with the Dragon Scale.", "art": { "model": "/world/v2/pets/pet_soldier.glb" },
+    { "id": "pet_soldier", "name": "Soldier Pet", "type": "pet", "sourceGame": "sproto-shooter", "sort": 530, "status": "retired", "howTo": "Comes with the Dragon Scale.", "art": { "model": "/world/v2/pets/pet_soldier.glb" },
       "uses": {
         "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
       } },
@@ -167,7 +167,7 @@
     { "id": "duel_staff_fighter", "name": "Fighter Staff", "type": "wearable", "sourceGame": "sproto", "sort": 640, "howTo": "Comes with the Archmage's Crown." },
     { "id": "duel_staff_fighters_might", "name": "Fighter's Might", "type": "wearable", "sourceGame": "sproto-fighter", "sort": 650, "howTo": "Comes with the Tidebreaker Belt." },
     { "id": "duel_staff_alien_ray", "name": "Alien Ray Staff", "type": "wearable", "sourceGame": "sproto-arcade", "sort": 660, "howTo": "Comes with the Breakwater Coin." },
-    { "id": "duel_staff_shooter", "name": "Shooter Staff", "type": "wearable", "sourceGame": "sproto-shooter", "sort": 670, "howTo": "Comes with the Dragon Scale." },
+    { "id": "duel_staff_shooter", "name": "Shooter Staff", "type": "wearable", "sourceGame": "sproto-shooter", "sort": 670, "status": "retired", "howTo": "Comes with the Dragon Scale." },
     { "id": "hpos_skin_golden_sproto", "name": "Golden Sproto", "type": "wearable", "sourceGame": "peoples-bitcoin", "sort": 680, "howTo": "Comes with the Genesis Block Shard." },
     { "id": "hpos_skin_nobu", "name": "Nobu Suit", "type": "wearable", "sourceGame": "nobu", "sort": 690, "howTo": "Comes with Cone's Tip or the Breakwater Coin." },
     { "id": "hpos_skin_tidebreaker", "name": "Tidebreaker Suit", "type": "wearable", "sourceGame": "sproto-fighter", "sort": 700, "howTo": "Comes with the Tidebreaker Belt." },

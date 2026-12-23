@@ -125,6 +125,11 @@ export function problems(data, { games, sold, hasArt }) {
     }
   }
 
+  for (const id of derived) {
+    const relics = Object.keys(data.fromRelic).filter((relic) => data.fromRelic[relic].includes(id));
+    if (relics.every((relic) => byId.get(relic)?.status === 'retired') && byId.get(id)?.status !== 'retired') out.push(`item ${id}: it comes only with a retired Relic, so it must be retired too`);
+  }
+
   const ruleIds = new Set();
   for (const rule of data.rules) {
     const say = (text) => out.push(`rule ${rule.item} (${rule.event}): ${text}`);
@@ -203,6 +208,8 @@ namespace ItemCatalog {
     mature: boolean;
     status: string;
     sort: number;
+    /** Guests cannot win it. */
+    signedInOnly: boolean;
   }
   export interface Pair { item: string; relic: string }
   export interface Rule {
@@ -313,7 +320,12 @@ export function render(data = JSON.parse(readFileSync(join(root, 'server/data/it
   const { games } = loadRegistry();
   const found = problems(data, { games, sold: soldIds(), hasArt: (path) => existsSync(join(root, 'apps/hub/public', path)) });
   if (found.length) throw new Error(`server/data/items.json:\n  ${found.join('\n  ')}`);
-  const items = data.items.map(fullItem).sort((a, b) => a.sort - b.sort || (a.id < b.id ? -1 : 1));
+  /** The hub's server gives it, and `HubInventory.mayWin` keeps guests out. */
+  const signedInOnly = (id) => {
+    const rules = data.rules.filter((rule) => rule.item === id);
+    return rules.length > 0 && rules.every((rule) => rule.trust === 'verified');
+  };
+  const items = data.items.map((row) => ({ ...fullItem(row), signedInOnly: signedInOnly(row.id) })).sort((a, b) => a.sort - b.sort || (a.id < b.id ? -1 : 1));
   const names = targetNames(items, games);
   const version = createHash('sha256').update(JSON.stringify([items.map(wire), names])).digest('hex').slice(0, 16);
   const mature = games.filter((game) => game.mature);

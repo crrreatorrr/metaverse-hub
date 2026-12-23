@@ -55,7 +55,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | File | Owner | Others |
 |---|---|---|
 | `src/live.ts`, `liveFeatures.ts`, `visit.ts`, `sessionState.ts`, `progress.ts`, `progressImport.ts`, `ticket.ts`, `storage.ts`, `env.ts`, `features.ts` | `hub-identity` | |
-| `src/index.ts`, `src/entry/core.ts`, `src/entry/progress.ts` | `hub-identity` | `hub-inventory`: `announceEarned`, `earnedText` and `EarnedItem` in `src/index.ts`, for the games that load the classic script |
+| `src/index.ts`, `src/entry/core.ts`, `src/entry/progress.ts` | `hub-identity` | `hub-inventory`: `announceEarned`, `earnedText`, `EarnedItem` and `Worn` in `src/index.ts`, for the games that load the classic script |
 | `src/mock/hub.ts`, `core.ts`, `refuse.ts`, `types.ts`, `src/entry/mock.ts`, `contract/core.json`, `test/contract.test.ts`, `examples/sample-game/` | `hub-identity` | `hub-inventory`, `hub-social`: their own seeding call in `contract.test.ts`, their own steps in the sample game |
 | `src/mock/identity.ts`, `contract/identity.json`, `test/{visit,session-state,progress-import}.test.ts` | `hub-identity` | |
 | `src/inventory.ts`, `src/entry/inventory.ts`, `src/mock/items*.ts`, `contract/items.json`, `test/inventory.test.ts`, `src/earnRules.ts` | `hub-inventory` | |
@@ -112,7 +112,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | `package.json` in the root, `test:rt` | `hub-social`: also runs `server/test/rt/party.test.ts`. Today it runs one file by name | |
 | `server/test/dup/suite.ts` (it calls each file by hand) | `hub-identity`: the call of `dup/identity.ts` | `hub-inventory`: the call of `dup/inventory.ts`, right after `runPets` |
 | `server/test/dup/migrations.ts` | `hub-identity`: splits `POST_PB_TABLES` into one name per line and adds `progress_import` | `hub-inventory`: its own changes. `hub-social`: adds `party_travel`. Both new tables have a `game_id` column, and `test:dup` fails in CI until they are in this list |
-| `server/test/dup/{pets,hub_gate,hold}.ts` | `hub-inventory` | |
+| `server/test/dup/{pets,hub_gate,hold}.ts`, the item checks in `server/test/dup/audit.sql`, `server/test/unit/follower-pets.test.ts` | `hub-inventory` | |
 | `server/test/pg/game_ref.test.ts` | `hub-inventory` | An area whose boot step needs its own migration adds that call to `LATER_STEPS`. On a merge conflict, keep every entry |
 | `server/test/pg/samples.ts` (runs `contract/<area>.json` on the server's SQL) | `hub-inventory` | `hub-social`: short ids of other people in a sample |
 | `server/test/pg/rig.ts` | `hub-social`: a stand-in for Nakama's `user_edge` table | |

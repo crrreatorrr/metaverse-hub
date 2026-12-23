@@ -83,6 +83,7 @@ export type {
   ItemUse,
   Look,
   OwnedItem,
+  Worn,
   WornRow,
 } from './inventory';
 export { createSocial, runPartyArrival, socialFromSdk } from './social';

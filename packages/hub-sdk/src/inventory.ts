@@ -27,6 +27,8 @@ export interface ItemDef {
   accountBound: boolean;
   /** 18+: the panel hides it until the account has said yes. */
   mature: boolean;
+  /** Guests cannot win it: the hub's server gives it, to signed-in players only. */
+  signedInOnly: boolean;
   status: 'live' | 'unreleased' | 'retired';
   sort: number;
 }
@@ -125,7 +127,8 @@ const undecided = (error: unknown): boolean => !(error instanceof HubSdkError) |
 
 /**
  * Tells the hub that the player reached `goal`, and resolves with the item ids this call granted.
- * `facts` is what else the game knows about it. No rule reads it today; a stricter one could.
+ * `facts` is what else the game knows about it. With `godMode` in it, nothing is sent: that run does not
+ * count, and a later one without it still can. No rule reads the rest today; a stricter one could.
  * Never throws. Call it when the goal is reached, and after `init` when the save shows it was reached
  * before: it sends nothing when `init.items` has the item, without a session, or a second time in one
  * page load. Only a send that got no answer may go out again.
@@ -139,7 +142,7 @@ export async function reportGoal(
   let send: GoalSend | undefined;
   try {
     const rule = Object.prototype.hasOwnProperty.call(GOALS, goal) ? GOALS[goal] : undefined;
-    if (!rule || init.items?.includes(rule.itemId)) return [];
+    if (!rule || facts.godMode || init.items?.includes(rule.itemId)) return [];
     const sends = goalSends.get(sdk) ?? new Map<string, GoalSend>();
     goalSends.set(sdk, sends);
     const id = `${init.playerId}\n${goal}`;
@@ -189,7 +192,8 @@ const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
  *
  * - After a finished match, call it without `granted`: the hub's server grants the item, which can be after the
  *   page has the result. It asks the hub 2 and 6 seconds later. Guests win no such item, so it does nothing for them.
- * - After `reportGoal`, pass what that resolved with. It asks at once, for these items only.
+ * - After `reportGoal`, pass what that resolved with. It asks at once, for these items only. This works also when
+ *   `init` could not read the profile.
  *
  * What comes with a Relic is not announced, only the Relic. It does nothing offline, without a session, or on a hub without `items.v1`, and never rejects because of the hub.
  */
@@ -199,14 +203,15 @@ export async function announceEarned(
   show: (item: EarnedItem) => void,
   granted?: readonly string[],
 ): Promise<void> {
-  // Every account has the starters: an empty list says that the hub could not read what is owned, so an old item would look new.
-  if (!init.items || (granted ? !granted.length : !init.items.length || init.account?.guest !== false)) return;
+  // Every account has the starters: an empty list says that the hub could not read what is owned, so after a match
+  // an old item would look new. What a goal has just granted is new in any case.
+  if (granted ? !granted.length : !init.items?.length || init.account?.guest !== false) return;
   const players = known.get(sdk) ?? new Map<string, Set<string>>();
   known.set(sdk, players);
   const old = players.get(init.playerId) ?? new Set<string>();
   players.set(init.playerId, old);
   // `init.items` leaves Relics out; the inventory has them.
-  for (const id of [...init.items, ...init.relics, ...(init.otherRelics ?? [])]) old.add(id);
+  for (const id of [...(init.items ?? []), ...init.relics, ...(init.otherRelics ?? [])]) old.add(id);
 
   /** The session ended, or another player may be next: what the hub answers now is not about this one. */
   let over = false;
@@ -218,7 +223,8 @@ export async function announceEarned(
     for (const at of granted ? [0, 4_000] : [2_000, 6_000]) {
       await pause(at - waited);
       waited = at;
-      if (over || !sdk.supports?.('items.v1')) return;
+      // Only a hub with items grants one, and `getInventory` reads the features when `init` could not.
+      if (over || (!granted && !sdk.supports?.('items.v1'))) return;
       const inventory = await sdk.getInventory?.().catch(() => null);
       if (over) return;
       if (!inventory) continue;
@@ -287,15 +293,16 @@ export function createInventoryClient(options: { call<T>(id: string, body: objec
   let targetNames: Readonly<Record<string, string>> = {};
   /** Counts `forget`, so nothing of one account reaches the next. */
   let visit = 0;
-  /** Target to the highest `seq` seen: a change must be newer than the stored one. */
-  const seqs = new Map<string, number>();
-  /** Hub clock minus this page's clock, so a page with a slow clock does not send an old `seq`. */
-  let skew = 0;
+  /** Target to the highest `seq` the hub has stored, and to the last one sent: a change must be newer than both. */
+  const stored = new Map<string, number>();
+  const sentLast = new Map<string, number>();
+  /** Hub clock minus this page's clock. Null: not known. The hub refuses a `seq` that is old, or a day ahead. */
+  let skew: number | null = null;
   /** Changes go out one after the other: sent together, the older one could arrive last and be refused. */
   let queue: Promise<unknown> = Promise.resolve();
 
   function note(row: { target: string; seq: number } | null | undefined): void {
-    if (row && Number.isSafeInteger(row.seq)) seqs.set(row.target, Math.max(seqs.get(row.target) ?? 0, row.seq));
+    if (row && Number.isSafeInteger(row.seq)) stored.set(row.target, Math.max(stored.get(row.target) ?? 0, row.seq));
   }
 
   async function ask(known: string): Promise<InventoryAnswer> {
@@ -309,26 +316,39 @@ export function createInventoryClient(options: { call<T>(id: string, body: objec
     return answer;
   }
 
+  async function get(): Promise<Inventory> {
+    const mine = visit;
+    let answer = await ask(version);
+    // The hub left the catalog out for a version this page does not hold: ask for all of it.
+    if (answer.catalogVersion !== version) answer = await ask('');
+    if (mine === visit) for (const row of [answer.worn.hub, answer.worn.game, ...(answer.worn.games ?? [])]) note(row);
+    return { catalogVersion: version, defs, targetNames, matureOk: answer.matureOk === true, items: answer.items, worn: answer.worn, shown: readLook(answer.shown) };
+  }
+
   return {
-    async get() {
-      const mine = visit;
-      let answer = await ask(version);
-      // The hub left the catalog out for a version this page does not hold: ask for all of it.
-      if (answer.catalogVersion !== version) answer = await ask('');
-      if (mine === visit) for (const row of [answer.worn.hub, answer.worn.game, ...(answer.worn.games ?? [])]) note(row);
-      return { catalogVersion: version, defs, targetNames, matureOk: answer.matureOk === true, items: answer.items, worn: answer.worn, shown: readLook(answer.shown) };
-    },
+    get,
 
     equip({ target, slot, itemId }) {
       const mine = visit;
       const sent = queue.then(async () => {
+        // This page's clock can be days off, so the hub says the time first. Without an answer, this clock has to do.
+        if (mine === visit && skew === null) await get().catch(() => undefined);
         if (mine !== visit) throw new HubSdkError('no_session', 'The session of this change is over');
-        const seq = Math.max((seqs.get(target) ?? 0) + 1, Math.floor(options.now() + skew));
+        const seq = Math.max(stored.get(target) ?? 0, sentLast.get(target) ?? 0, Math.floor(options.now() + (skew ?? 0)) - 1) + 1;
         // Before the answer: it can get lost, and the next change must still be newer.
-        note({ target, seq });
-        const answer = await options.call<EquipResponse>('loadout.equip', { v: 1, target, slot, itemId, seq });
-        if (mine === visit) note(answer);
-        return answer;
+        sentLast.set(target, seq);
+        try {
+          const answer = await options.call<EquipResponse>('loadout.equip', { v: 1, target, slot, itemId, seq });
+          if (mine === visit) note(answer);
+          return answer;
+        } catch (error) {
+          // The `seq` is too far ahead. Keep neither it nor the time it came from.
+          if (mine === visit && error instanceof HubSdkError && error.code === 'bad_json') {
+            sentLast.delete(target);
+            skew = null;
+          }
+          throw error;
+        }
       });
       queue = sent.catch(() => undefined);
       return sent;
@@ -336,7 +356,8 @@ export function createInventoryClient(options: { call<T>(id: string, body: objec
 
     forget() {
       visit += 1;
-      seqs.clear();
+      stored.clear();
+      sentLast.clear();
       queue = Promise.resolve();
     },
   };

@@ -53,6 +53,8 @@ const cases: [what: string, change: (copy: Data) => void, says: RegExp][] = [
   ['a rule for a starter', (c) => { rule(c, 'hpos_speed_trail').item = 'pet_condor'; }, /everyone has this item/],
   ['a rule for an item that comes with a Relic', (c) => { rule(c, 'hpos_speed_trail').item = 'pet_nobu'; }, /comes with a Relic/],
   ['a rule for an item that is sold', (c) => { rule(c, 'hpos_speed_trail').item = 'pet_pepe_bull'; }, /this item is sold/],
+  ['an item that comes only with a retired Relic', (c) => { item(c, 'pet_soldier').status = 'live'; }, /pet_soldier: it comes only with a retired Relic/],
+  ['the same, when a second Relic retires', (c) => { for (const id of ['cones_tip', 'breakwater_coin']) item(c, id).status = 'retired'; }, /hpos_skin_nobu: it comes only with a retired Relic/],
   ['an empty match', (c) => { rule(c, 'hpos_speed_trail').match = {}; }, /empty match/],
   ['a stack without a day limit', (c) => { item(c, 'hpos_speed_trail').maxQty = 5; }, /needs a dayLimit/],
   ['a rule for a game that is not live', (c) => { rule(c, 'hpos_speed_trail').game = 'sproto-shooter'; }, /not a live game/],

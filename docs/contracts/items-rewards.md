@@ -1,10 +1,10 @@
 # Contract: items, inventory and rewards
 
-Agreed 2026-12-23. Not built yet: `hub-inventory` builds it in Phase 2.
+Agreed 2026-12-23. Built by `hub-inventory` in Phase 2, with migration `0092_hub_inventory`.
 
-What exists today:
+What was there before 0092:
 
-| Thing | Today |
+| Thing | Before |
 |---|---|
 | Relics | `game.relic_claim`, one row per account and Relic, 8 known ids |
 | Other items | `game.item_owned`, one row per account and item, no quantity. Pets are rows here too: there is no pet table |
@@ -17,7 +17,7 @@ What exists today:
 
 One bug is fixed on the way: when a Ticket cap refuses an event, `apply_event` returns before its item step. The player keeps the Relic and loses the item for good, because that answer is stored under the key.
 
-The SQL blocks below ran in a review on Postgres 16.8, on top of 0090. The functions that are only described in words are still to be written, `sync_items` and `equip_item` among them.
+The SQL blocks below ran in a review on Postgres 16.8, on top of 0090. The functions that are only described in words are in `server/modules/src/inventory.ts`, `sync_items` and `equip_item` among them.
 
 The other contracts are [registry-sdk-touch.md](registry-sdk-touch.md), [sign-in-import.md](sign-in-import.md) and [social-travel.md](social-travel.md).
 
@@ -45,7 +45,8 @@ The other contracts are [registry-sdk-touch.md](registry-sdk-touch.md), [sign-in
 | max_qty | 1 for every row in this release |
 | account_bound | true for every row in this release. There is no trading |
 | mature | §2.5 |
-| status | `live`; `unreleased` (nobody is told how to get it); `retired` (rules no longer grant it; owners keep it) |
+| signedInOnly | Not in the file: the generator sets it when every rule for the item is `verified`. Guests cannot win those (§5.4), so the panel does not offer them to a guest |
+| status | `live`; `unreleased` (nobody is told how to get it); `retired` (rules no longer grant it; owners keep it). The panel lists only `live` items under "Still to earn" |
 | art | `{icon?, model?}`, paths that start with `/` and are served by the plaza. A missing icon means the panel draws one for the type. A missing model means each game draws its own version |
 
 The catalog has 66 rows: the nine in §5, and the rest in [Appendix A](#appendix-a-the-rest-of-the-catalog).
@@ -64,6 +65,7 @@ The generator also refuses:
 - an id twice, or a row that breaks §2.1;
 - a use for a target that is neither `hub` nor a registry game, or for a slot that is not in the table of §6.2. The one exception is `hub` → `pet`, for items of type `pet`;
 - a mature flag that differs from §2.5;
+- an item that comes only with retired Relics and is not `retired` itself;
 - an art path with no file under `apps/hub/public`;
 - a rule more trusted than the game's `trust` in the registry;
 - a `reported` rule for an item that is not account-bound, or not a pet, wearable, trophy or effect;
@@ -766,12 +768,12 @@ Types: `packages/hub-sdk/src/inventory.ts` (sub-path `./inventory`) and `src/typ
 | `supports('items.v1')` | the inventory and equipping. Check it before showing a panel |
 | `supports('rewards.v1')` | the new goals grant something. `reportGoal` does not need it |
 | `getInventory()` | Keeps the catalog between calls, so it is downloaded once per version. Rejects with `inventory_unavailable` or a network error; the panel then keeps its last copy. Without a session: an empty inventory |
-| `equipItem({target, slot, itemId})` | Picks `seq` itself. Resolves with `ok: false` and a `reason` for a refusal the player can meet. Without a session: `ok: false`, `no_session` |
+| `equipItem({target, slot, itemId})` | Picks `seq` itself, from the hub's clock: the first change of a page reads the inventory when nothing has read it yet. Resolves with `ok: false` and a `reason` for a refusal the player can meet. Without a session: `ok: false`, `no_session` |
 | `init().worn` | what to draw at the start, with no extra call |
-| `reportGoal(sdk, init, goal, facts?)` | Does nothing when `init.items` already has the item. Otherwise sends the event once per page load and resolves with the ids granted. **Never throws.** Without a session: `[]`. `facts` is what else the game knows, and goes out with the event data (§5.2) |
+| `reportGoal(sdk, init, goal, facts?)` | Does nothing when `init.items` already has the item. Does nothing with `godMode: true` in `facts`: that run does not count. Otherwise sends the event once per page load and resolves with the ids granted. **Never throws.** Without a session: `[]`. `facts` is what else the game knows, and goes out with the event data (§5.2) |
 | `announceEarned(sdk, init, show, granted?)` | "You earned X", once per item (§10.1) |
 | `earnedText(def, targetNames)` | the line on its own: "You earned Racing Stripes. Use it in HPOS10I, NOBU: Saviour Dog and Sproto Arcade." |
-| `usableHere(def, target, competitive)` | the use to apply, or null. A perk is null when `competitive` is true |
+| `usableHere(def, target, competitive)` | the use to apply, or null. A perk is null when `competitive` is true. A title is null in every game, because its only use is in the plaza: a game that draws name tags reads `init().worn.title` and takes the name from `defs` |
 
 | Goal | Event data | Item |
 |---|---|---|
@@ -790,9 +792,18 @@ Types: `packages/hub-sdk/src/inventory.ts` (sub-path `./inventory`) and `src/typ
 | A match or a stage is over: `announceEarned(sdk, init, show)` | Asks for the inventory 2 and 6 seconds later, because the hub's server may grant the item after the page has the result. Shows the items of this game that are new. Nothing for a guest: a guest wins no verified item |
 | After a goal: `announceEarned(sdk, init, show, await reportGoal(…))` | Asks at once, for these items only. For guests too, because a guest does get them |
 
-- **Once:** what `init` listed (items and Relics), or what was shown before in this page, is not shown again. So it is once per account, with nothing stored on the device. Only two pages that are open at the same time both show it. Nothing is shown after a match when `init.items` is empty: every account has the starters, so the hub could not read what is owned. A player who leaves within the 6 seconds does not see the line; the item is in the plaza's Items page.
+**The line can be missing. The item never is:** it is in the plaza's Items page.
+
+| When | What to know |
+|---|---|
+| The connection drops while a goal is sent | `reportGoal` resolves with `[]`, and the SDK keeps the event. A game that calls both again on the same page, for example at the next menu, gets the item and the line. Otherwise the next visit delivers the event before `init` resolves, so the item is in `init.items` and is no news |
+| `init` could not read the profile | After a goal the line still comes. After a match it does not, because nobody can tell a new item from an old one |
+| The player leaves within the 6 seconds after a match | No line |
+
+- **Once:** what `init` listed (items and Relics), or what was shown before in this page, is not shown again. So it is once per account, with nothing stored on the device. Only two pages that are open at the same time both show it.
 - It does nothing offline, without a session, on a hub without `items.v1`, and when the session ends or another player comes while it waits. An error of the hub never reaches the game.
 - A Relic is an item too. A game with its own Relic message skips `def.type === 'relic'`. The items that come with a Relic are never announced on their own.
+- The pets from before this release are items too: Honk and Spiral Sproto in HPOS10I, Mecha and Conehead Sproto in NOBU, Presidential Sproto in Duel. A game that already has a message for one of them skips it by `def.id`, or drops its own message. Else the player reads it twice.
 - It is in `@metaverse/hub-sdk/inventory`, in the root import, and on `HubSDK` for the games that load the classic script.
 - After a match it needs `init.account`, to know that this is no guest. That field comes with `hub-identity`; until then nothing is shown.
 
@@ -1013,8 +1024,8 @@ All rows: `max_qty` 1, account-bound. **S** = seeded by the migration (§2.3). W
 | `pet_sproto_pup` (mature) | Sproto Pup | `peoples-bitcoin` | Finish the Hatchery quest. | S |
 | `pet_four_lights_sproto` | Four Lights Sproto | hub | Own all four Relics of the Four Lights. | |
 | `pet_baby_sproto` | Baby Sproto | hub | Make your first Ticket exchange. | |
-| `pet_hopium_sproto` | Hopium Sproto | hub | Not on sale yet. | |
-| `pet_coom_sproto` | Coom Sproto | hub | Not on sale yet. | |
+| `pet_hopium_sproto` (unreleased) | Hopium Sproto | hub | Empty: not on sale yet | |
+| `pet_coom_sproto` (unreleased) | Coom Sproto | hub | Empty: not on sale yet | |
 | `pet_speed_sproto` | Speed Sproto | `hpos10i` | Comes with the HPOS10I Core. | S |
 | `pet_runner` | Runner Pet | `hpos10i` | Comes with the HPOS10I Core. | S |
 | `pet_president` | President Pet | `peoples-bitcoin` | Comes with the Genesis Block Shard. | S |
@@ -1023,7 +1034,7 @@ All rows: `max_qty` 1, account-bound. **S** = seeded by the migration (§2.3). W
 | `pet_wizard` | Wizard Pet | `sproto` | Comes with the Archmage's Crown. | S |
 | `pet_fighter` | Fighter Pet | `sproto-fighter` | Comes with the Tidebreaker Belt. | S |
 | `pet_mecha` | Mecha Pet | `sproto-arcade` | Comes with the Breakwater Coin. | S |
-| `pet_soldier` | Soldier Pet | `sproto-shooter` | Comes with the Dragon Scale. | S |
+| `pet_soldier` (retired) | Soldier Pet | `sproto-shooter` | Comes with the Dragon Scale. | S |
 
 **Relic looks, staves and summons.** Type `wearable`, `uses: {}`, status `live`, all **S**. How to: "Comes with …" and the Relic of §3.2. Source: that Relic's game. Sort goes from 600 in steps of 10, in this order.
 
@@ -1036,7 +1047,7 @@ All rows: `max_qty` 1, account-bound. **S** = seeded by the migration (§2.3). W
 | `duel_staff_fighter` | Fighter Staff |
 | `duel_staff_fighters_might` | Fighter's Might |
 | `duel_staff_alien_ray` | Alien Ray Staff |
-| `duel_staff_shooter` | Shooter Staff |
+| `duel_staff_shooter` (retired) | Shooter Staff |
 | `hpos_skin_golden_sproto` | Golden Sproto |
 | `hpos_skin_nobu` (source `nobu`) | Nobu Suit |
 | `hpos_skin_tidebreaker` | Tidebreaker Suit |
