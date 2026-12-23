@@ -71,6 +71,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | `src/friends.ts`, `party.ts`, `party_travel.ts`, `social_presence.ts`, `src/games/hub_social_schema.ts`, `src/chat_guard.ts`, `src/games/coop_match.ts` | `hub-social` | |
 | `src/hub_match.ts` | `hub-inventory`: the worn look in the roster, and its signal | |
 | `server/modules/lua/social_hooks.lua` (new) and its line in `server/Dockerfile` | `hub-social`. Nakama never calls the JavaScript hook for `ListFriendsOfFriends`, so this one is Lua | |
+| `server/modules/vendor/{pb,coop,racer,sproto}-sim.js` and their `.pin.json` | none of the four | Generated from a game's commit. The session that releases that game's change refreshes them, and the hub and the game go out together. The People's Bitcoin's fix that keeps unknown items in a character works online only after its bundle is refreshed |
 | `src/schema.ts` | nobody | New migrations are registered from the area's own file with `HubSchema.register` |
 | `src/game_registry.ts`, `src/game_registry.gen.ts`, `src/games/hub_game_ref.ts` | `hub-registry` | |
 
