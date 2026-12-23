@@ -224,9 +224,15 @@ export interface Chat {
   setPad(on: boolean): void;
   /** Float a line over your own head without sending or logging it (an emote). */
   floatOwn(parsed: ParsedChat): void;
-  /** True when the attached account ignores that player (/ignore): hide their emote bubbles too. */
+  /** True when the attached account ignores (/ignore) or blocks that player: hide their emote bubbles too. */
   isIgnored(userId: string): boolean;
+  /** The players the account blocks: their lines go, history included. */
+  setBlocked(ids: ReadonlySet<string>): void;
+  /** A press on another player's line while the box is open. Null: lines do nothing. */
+  onSpeaker(run: SpeakerPress | null): void;
 }
+
+export type SpeakerPress = (userId: string, name: string, line: { messageId: string; channelId: string } | null) => void;
 
 export function createChat(options: ChatOptions): Chat {
   const hud = document.querySelector('#hud');
@@ -333,6 +339,19 @@ export function createChat(options: ChatOptions): Chat {
   /** Message ids already in the log. Attaching to the same room again loads the same history. */
   const logged = new Set<string>();
   let lastReceiveSound = 0;
+  let blocked: ReadonlySet<string> = new Set();
+  /** Who said the lines in the log. System lines, the player's own and the sims' are not here. */
+  const said = new WeakMap<Element, { userId: string; name: string; messageId: string; channelId: string }>();
+  let pressed: SpeakerPress | null = null;
+  // The field keeps the focus: without it the box closes before the press is over.
+  log.addEventListener('mousedown', (event) => { if (pressed) event.preventDefault(); });
+  log.addEventListener('click', (event) => {
+    const line = [...log.children].find((item) => item.contains(event.target as Node));
+    const from = line && said.get(line);
+    if (!from || !pressed) return;
+    close(false);
+    pressed(from.userId, from.name, from.messageId ? { messageId: from.messageId, channelId: from.channelId } : null);
+  });
 
   function storeIgnored(): void {
     if (!ignoreOwner) return;
@@ -409,7 +428,7 @@ export function createChat(options: ChatOptions): Chat {
   }
 
   function receive(message: ChatMessage, live: boolean): void {
-    if (ignored.has(message.senderId)) {
+    if (ignored.has(message.senderId) || blocked.has(message.senderId)) {
       hushed.note(message, connection?.nameOf?.(message.senderId) || message.username, '');
       return;
     }
@@ -430,7 +449,11 @@ export function createChat(options: ChatOptions): Chat {
       // Only as many as a history page and the log can hold matter.
       if (logged.size > LOG_LINES + HISTORY_LINES) logged.delete(logged.values().next().value!);
     }
-    addLine(shown, parsed.text, live ? 'public' : 'history');
+    const item = addLine(shown, parsed.text, live ? 'public' : 'history');
+    if (!mine) {
+      item.classList.add('from');
+      said.set(item, { userId: message.senderId, name: shown, messageId: message.messageId, channelId: channel?.id ?? '' });
+    }
     if (!live) return;
     if (mine) float(parsed);
     else {
@@ -468,7 +491,7 @@ export function createChat(options: ChatOptions): Chat {
     channel = null;
   }
 
-  function addLine(name: string | null, text: string, kind: 'public' | 'system' | 'history'): void {
+  function addLine(name: string | null, text: string, kind: 'public' | 'system' | 'history'): HTMLElement {
     const item = document.createElement('li');
     item.className = `chat-line ${kind}`;
     if (name) {
@@ -485,6 +508,7 @@ export function createChat(options: ChatOptions): Chat {
     while (log.children.length > LOG_LINES) log.firstElementChild?.remove();
     log.scrollTop = log.scrollHeight;
     markActive();
+    return item;
   }
 
   function float(parsed: ParsedChat): void {
@@ -520,7 +544,18 @@ export function createChat(options: ChatOptions): Chat {
       float(parsed);
     },
     isIgnored(userId: string) {
-      return ignored.has(userId);
+      return ignored.has(userId) || blocked.has(userId);
+    },
+    setBlocked(ids: ReadonlySet<string>) {
+      blocked = ids;
+      for (const item of [...log.children] as HTMLElement[]) {
+        const from = said.get(item);
+        if (from) item.hidden = ids.has(from.userId);
+      }
+    },
+    onSpeaker(run: SpeakerPress | null) {
+      pressed = run;
+      box.classList.toggle('names', run !== null);
     },
     setPad(on: boolean) {
       prompt.textContent = on ? 'Press View to chat' : 'Press Enter to chat';

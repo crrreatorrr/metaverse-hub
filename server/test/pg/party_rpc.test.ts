@@ -1,0 +1,286 @@
+// Parties and trips through the RPCs, on Postgres and with real Coop Battle rooms (docs/contracts/social-travel.md
+// §4.4, §5.4 to §5.6, §6.4 to §6.6). The SQL functions alone, with races, are in party.test.ts.
+import assert from 'node:assert/strict';
+import { plain, presence } from '../unit/harness';
+import { freshPg, hubCtx, openGameSession } from './rig';
+import { friendCalls, makeFriends, makeParty, newMinute, ok, page, person, plaza, sentTo, socialOn, type PartyView } from './social_kit';
+
+const COOP = 'sproto-coop-battle';
+const pg = freshPg('party_rpc', { COOP_AUTHORITATIVE: '1' });
+socialOn(pg);
+const nk = pg.mod.nk;
+const versions = plain((pg.mod.global.CoopMatch as { partyRoom: { versions(): Record<string, string> } }).partyRoom.versions());
+
+type Refused = { error?: string; [more: string]: unknown };
+interface Arrival { travelId: string; game: string; room: string; state: string; matchId?: string; code?: string; leaderId: string; seats: { userId: string; name: string }[] }
+
+let count = 0;
+const people = (n: number): string[] => Array.from({ length: n }, () => person(pg, `traveller_${(count += 1)}`));
+const party = (me: string): PartyView | null => { newMinute(pg); return ok<{ party: PartyView | null }>(plaza(pg, me, 'party.get')).party; };
+const set = (me: string, body: Record<string, string>) => plaza<Refused & { party: PartyView }>(pg, me, 'party.set', body);
+const travel = (me: string, body: Record<string, unknown> = {}) => plaza<Refused & { party: PartyView }>(pg, me, 'party.travel', { game: COOP, ...body });
+const enter = (me: string, id: string, body: Record<string, unknown> = {}) => plaza<Refused & { ticket: string; sessionId: string }>(pg, me, 'portal.enter', { game: COOP, travel: id, ...body });
+const arrive = (me: string, sid: string, body: Record<string, unknown> = {}) => page<Refused & { arrival: Arrival | null }>(pg, me, COOP, sid, 'party.arrival', { versions, ...body });
+const seats = (view: PartyView | null): Record<string, string> => Object.fromEntries(view!.travel!.seats.map((seat) => [seat.userId, seat.state + (seat.code ? `:${seat.code}` : '')]));
+const openSessions = (id: string): string[] => pg.run("SELECT session_id::text AS sid FROM game.game_session WHERE user_id = $1::uuid AND state = 'open'", [id]).map((one) => one.sid!);
+const tickets = (id: string): number => Number(pg.run('SELECT count(*) AS n FROM game.auth_ticket WHERE user_id = $1::uuid', [id])[0]!.n);
+
+/** A party with a trip that has just started. */
+function trip(size: number): { ids: string[]; id: string } {
+  const ids = people(size);
+  makeParty(pg, ids);
+  return { ids, id: ok<{ party: PartyView }>(travel(ids[0]!)).party.travel!.travelId };
+}
+
+// ---------------------------------------------------------------- nobody is in a party without a yes
+
+{
+  const [ann, ben, cat] = people(3) as [string, string, string];
+  makeFriends(pg, ann, ben);
+  makeFriends(pg, ann, cat);
+  ok(plaza(pg, ann, 'party.invite', { userId: ben }));
+  assert.deepEqual(sentTo(pg, ben).filter(([code]) => code === 1102), [[1102, 'party_invite']]);
+  assert.equal(party(ben), null, 'an invite puts nobody in');
+  const { inviteId } = ok<{ invites: { inviteId: string }[] }>(plaza(pg, ben, 'party.get')).invites[0]!;
+  // Someone else's invite is no invite.
+  assert.equal(plaza<Refused>(pg, cat, 'party.respond', { inviteId, accept: true }).error, 'invite_invalid');
+  ok(plaza(pg, ben, 'party.respond', { inviteId, accept: true }));
+  assert.equal(plaza<Refused>(pg, ben, 'party.respond', { inviteId, accept: true }).error, 'invite_invalid', 'an invite works once');
+  assert.deepEqual(party(ann)!.members.map((one) => one.userId), [ann, ben]);
+  // Only the leader invites, kicks, opens the party and starts trips.
+  makeFriends(pg, ben, cat);
+  for (const no of [plaza<Refused>(pg, ben, 'party.invite', { userId: cat }), set(ben, { kick: ann }), set(ben, { open: 'friends' }), set(ben, { leader: ben }), travel(ben)]) assert.equal(no.error, 'not_leader');
+  // Joining a friend's party without an invite only works while it is open to friends.
+  assert.equal(plaza<Refused>(pg, cat, 'party.join', { friendId: ben }).error, 'invite_invalid');
+  ok(set(ann, { open: 'friends' }));
+  assert.equal(ok<{ party: PartyView }>(plaza(pg, cat, 'party.join', { friendId: ben })).party.members.length, 3);
+  // Kicked: not back through the open door. An invite takes the kick back.
+  ok(set(ann, { kick: cat }));
+  assert.equal(party(cat), null);
+  assert.equal(plaza<Refused>(pg, cat, 'party.join', { friendId: ben }).error, 'invite_invalid');
+  ok(plaza(pg, ann, 'party.invite', { userId: cat }));
+  assert.equal(ok<{ party: PartyView }>(plaza(pg, cat, 'party.join', { friendId: ben })).party.members.length, 3);
+}
+
+// ---------------------------------------------------------------- blocks in a party
+
+{
+  const [ann, ben, cat, dan] = people(4) as [string, string, string, string];
+  makeParty(pg, [ann, ben, cat]);
+  // The blocker leads: the other one is out, with their seat.
+  const { travelId } = ok<{ party: PartyView }>(travel(ann)).party.travel!;
+  ok(plaza(pg, ann, 'friends.block', { userId: ben }));
+  assert.equal(party(ben), null);
+  assert.equal(enter(ben, travelId).error, 'not_on_travel');
+  // The blocker does not lead: the blocker leaves.
+  ok(plaza(pg, cat, 'friends.block', { userId: ann }));
+  assert.equal(party(cat), null);
+  assert.deepEqual(party(ann)!.members.map((one) => one.userId), [ann]);
+  // Nobody joins a party that someone they have a block with is in, whoever blocked, invited or not.
+  makeFriends(pg, ann, dan);
+  ok(plaza(pg, ann, 'party.invite', { userId: dan }));
+  const { inviteId } = ok<{ invites: { inviteId: string }[] }>(plaza(pg, dan, 'party.get')).invites[0]!;
+  friendCalls(pg).friendsBlock(ann, 'x', [dan]);
+  assert.equal(plaza<Refused>(pg, dan, 'party.respond', { inviteId, accept: true }).error, 'invite_invalid');
+  pg.run('DELETE FROM game.party_ask WHERE from_user = $1::uuid', [ann]);
+  assert.equal(plaza<Refused>(pg, ann, 'party.invite', { userId: dan }).error, 'not_allowed');
+  assert.equal(plaza<Refused>(pg, dan, 'party.invite', { userId: ann }).error, 'not_allowed', 'the same answer for the one who is blocked');
+}
+
+// ---------------------------------------------------------------- a whole trip of four
+
+{
+  const { ids, id } = trip(4);
+  const [ann, ben, cat, dan] = ids as [string, string, string, string];
+  for (const one of ids) assert.deepEqual(sentTo(pg, one).filter(([code]) => code === 1103), [[1103, 'party_travel']], 'everyone is told, nobody is moved');
+  for (const one of ids) assert.deepEqual(openSessions(one), []);
+  assert.deepEqual(seats(party(ben)), Object.fromEntries(ids.map((one) => [one, 'held'])));
+
+  // Each takes their own seat. The first page to ask makes the room, and everyone gets that one.
+  const sids = ids.map((one) => ok<{ sessionId: string }>(enter(one, id)).sessionId);
+  assert.deepEqual(ids.map(openSessions), sids.map((sid) => [sid]));
+  assert.deepEqual(Object.values(seats(party(ann))), ['entered', 'entered', 'entered', 'entered']);
+  const places = ids.map((one, n) => ok<{ arrival: Arrival }>(arrive(one, sids[n]!)).arrival);
+  const matchId = places[0]!.matchId!;
+  assert.ok(matchId);
+  for (const place of places) {
+    assert.deepEqual([place.state, place.matchId, place.travelId, place.room, place.leaderId], ['ready', matchId, id, 'private', ann]);
+    assert.deepEqual(place.seats.map((seat) => seat.userId).sort(), [...ids].sort());
+  }
+  // Again after a reload, and whatever ids the page sends.
+  assert.deepEqual(arrive(ben, sids[1]!, { travelId: 'x', userId: ann, matchId: 'other', sid: sids[0] }).arrival, places[1]);
+  // The room is for these four.
+  const room = pg.mod.driver(matchId);
+  const [eve] = people(1) as [string];
+  const come = (who: string, sid: string) => plain(room.join([presence(who, 'x', `s-${who.slice(0, 6)}`)], { userId: who, vars: { scope: 'game', game: COOP, sid } })[0]!);
+  assert.equal(come(eve, openGameSession(pg, eve, COOP)).accept, false);
+  assert.equal(come(ann, sids[0]!).accept, true);
+  ok(page(pg, ann, COOP, sids[0]!, 'party.arrived', { travelId: id, ok: true }));
+  assert.equal(seats(party(ben))[ann], 'joined');
+
+  // Dan is kicked with an entered seat: their page is told, and the match does not let them in.
+  ok(set(ann, { kick: dan }));
+  const out = arrive(dan, sids[3]!).arrival!;
+  assert.deepEqual([out.state, out.code, out.matchId], ['ended', 'removed', undefined]);
+  assert.equal(page<Refused>(pg, dan, COOP, sids[3]!, 'party.arrived', { travelId: id, ok: true }).error, 'not_on_travel');
+  assert.equal(enter(dan, id, { confirm: true }).error, 'not_on_travel');
+  assert.equal(come(dan, sids[3]!).accept, false);
+
+  // Cat's page says it could not join: the seat is given up, and the others see why.
+  ok(page(pg, cat, COOP, sids[2]!, 'party.arrived', { travelId: id, ok: false, code: 'match_full' }));
+  assert.equal(seats(party(ann))[cat], 'failed:match_full');
+  assert.equal(come(cat, sids[2]!).accept, false);
+  // A page cannot answer for someone else.
+  assert.equal(page<Refused>(pg, cat, COOP, sids[2]!, 'party.arrived', { travelId: id, ok: true }).error, 'not_on_travel');
+
+  // The leader leaves the party in the middle of the trip. The next one leads, and Ben's seat still counts.
+  ok(plaza(pg, ann, 'party.leave'));
+  assert.equal(party(ben)!.leaderId, ben);
+  assert.deepEqual(arrive(ben, sids[1]!).arrival?.matchId, matchId);
+}
+
+// ---------------------------------------------------------------- portal.enter refuses, and nothing has happened
+
+{
+  const { ids, id } = trip(2);
+  const [ann, ben] = ids as [string, string];
+  const [eve] = people(1) as [string];
+  const mature = pg.mod.global.GameRegistry as { liveIds(): string[]; get(id: string): { mature: boolean } };
+  const adult = mature.liveIds().find((one) => mature.get(one).mature)!;
+  const nothing = (who: string, code: string, body: Record<string, unknown>, ctx = hubCtx(who)): void => {
+    const before = [openSessions(who), tickets(who), seats(party(ann))];
+    newMinute(pg);
+    pg.run('DELETE FROM game.portal_attempt WHERE user_id = $1::uuid', [who]);
+    assert.equal(pg.mod.call<Refused>('portal.enter', ctx, { game: COOP, travel: id, ...body }).error, code);
+    assert.deepEqual([openSessions(who), tickets(who), seats(party(ann))], before, code);
+  };
+  for (const who of [ann, ben, eve]) openGameSession(pg, who, 'nobu');
+
+  nothing(eve, 'not_on_travel', { confirm: true });
+  nothing(ben, 'not_on_travel', { travel: '99999999-9999-4999-8999-999999999999', confirm: true });
+  for (const body of [{ travel: 'x' }, { travel: 7 }, { travel: null }, { confirm: 'yes' }, { ranked: true }]) nothing(ben, 'bad_json', body);
+  nothing(ben, 'travel_wrong_game', { game: 'nobu', confirm: true });
+  nothing(ben, 'mature_required', { game: adult, confirm: true });
+  // Ben is in a game. A missing `confirm` is a no.
+  nothing(ben, 'in_game', {});
+  nothing(ben, 'in_game', { confirm: false });
+  // A login from before a password reset.
+  pg.run("INSERT INTO game.account_identity (user_id, sessions_valid_after) VALUES ($1::uuid, now()) ON CONFLICT (user_id) DO UPDATE SET sessions_valid_after = now()", [ben]);
+  nothing(ben, 'unauthorized', { confirm: true }, { userId: ben, vars: { scope: 'hub', auth_at: '1000' } } as ReturnType<typeof hubCtx>);
+  nothing(ben, 'unauthorized', { confirm: true });
+  pg.run('UPDATE game.account_identity SET sessions_valid_after = NULL WHERE user_id = $1::uuid', [ben]);
+
+  // Yes closes the old game and opens the new one. A second page has to ask.
+  const { sessionId } = ok<{ sessionId: string }>(enter(ben, id, { confirm: true }));
+  assert.deepEqual(openSessions(ben), [sessionId]);
+  nothing(ben, 'already_travelling', {});
+  const again = ok<{ sessionId: string }>(enter(ben, id, { confirm: true })).sessionId;
+  assert.deepEqual(openSessions(ben), [again]);
+  assert.equal(arrive(ben, sessionId).error, 'session_closed', 'the first page is out');
+
+  // The leader calls it off: a held seat is over, and an entered one without a room too.
+  ok(travel(ann, { cancel: true, game: undefined }));
+  const after = (who: string, code: string) => assert.equal(enter(who, id, { confirm: true }).error, code);
+  after(ann, 'travel_closed');
+  after(ben, 'travel_closed');
+  assert.deepEqual(openSessions(ben), [again]);
+}
+
+// A trip that is closed: a held seat is over, an entered one leads back to a room that still runs.
+{
+  const { ids, id } = trip(3);
+  const [ann, ben, cat] = ids as [string, string, string];
+  const sid = ok<{ sessionId: string }>(enter(ben, id)).sessionId;
+  const { matchId } = ok<{ arrival: Arrival }>(arrive(ben, sid)).arrival;
+  ok(travel(ann, { cancel: true, game: undefined }));
+  assert.equal(enter(cat, id).error, 'travel_closed');
+  assert.equal(party(ben)!.travel!.travelId, id, 'offered as "Rejoin"');
+  assert.equal(party(cat)!.travel, null);
+  const back = ok<{ sessionId: string }>(enter(ben, id, { confirm: true })).sessionId;
+  assert.deepEqual([arrive(ben, back).arrival!.state, arrive(ben, back).arrival!.matchId], ['ready', matchId]);
+  nk.matches.get(matchId!)!.ended = true;
+  assert.equal(enter(ben, id, { confirm: true }).error, 'travel_closed');
+  assert.equal(party(ben)!.travel, null);
+}
+
+// ---------------------------------------------------------------- who can come
+
+{
+  const [ann, ben, cat, eve] = people(4) as [string, string, string, string];
+  makeParty(pg, [ann, ben, cat]);
+  pg.run("UPDATE game.party_member SET seen_at = now() - interval '200 seconds' WHERE user_id = $1::uuid", [cat]);
+  // Someone the leader named and who cannot come. The leader learns who, and only Cat learns why.
+  assert.deepEqual(plain(travel(ann, { members: [ben, cat] })), { error: 'members_unavailable', message: 'members_unavailable', userIds: [cat] });
+  assert.deepEqual([party(ann)!.blocked, party(ben)!.blocked, party(cat)!.blocked], [undefined, undefined, { game: COOP, code: 'away' }]);
+  assert.deepEqual((travel(ann, { members: [eve] }) as { userIds?: string[] }).userIds, [eve]);
+  // With nobody named, those who can come go, and nobody has to.
+  pg.run("UPDATE game.party_member SET seen_at = now() - interval '200 seconds' WHERE user_id = $1::uuid", [cat]);
+  assert.deepEqual(Object.keys(seats(travel(ann).party)).sort(), [ann, ben].sort());
+  // "Stay here" gives the seat up.
+  const { travelId } = party(ben)!.travel!;
+  ok(plaza(pg, ben, 'party.stay', { travelId }));
+  assert.equal(seats(party(ann))[ben], 'declined');
+  assert.equal(enter(ben, travelId).error, 'travel_closed');
+}
+
+// A room needs the page's version to be the server's. The seat says why, until a page with the right one comes.
+{
+  const { ids, id } = trip(2);
+  const [ann, ben] = ids as [string, string];
+  const sid = ok<{ sessionId: string }>(enter(ann, id)).sessionId;
+  const rooms = nk.matches.size;
+  assert.deepEqual(plain(arrive(ann, sid, { versions: { ...versions, protocol: '0' } })), { error: 'version_mismatch', message: 'version_mismatch', want: versions });
+  assert.equal(seats(party(ben))[ann], 'entered:version_mismatch');
+  assert.equal(nk.matches.size, rooms, 'no room for a page that cannot join it');
+  assert.equal(arrive(ann, sid).arrival!.state, 'ready');
+  assert.equal(seats(party(ben))[ann], 'entered');
+}
+
+// The room cannot be made: the page hears it, the claim is free, and the next try works.
+{
+  const { ids, id } = trip(2);
+  const sid = ok<{ sessionId: string }>(enter(ids[0]!, id)).sessionId;
+  const real = nk.matchCreate;
+  nk.matchCreate = () => { throw new Error('no room'); };
+  assert.equal(arrive(ids[0]!, sid).error, 'room_failed');
+  assert.equal(seats(party(ids[1]!))[ids[0]!], 'entered:room_failed');
+  nk.matchCreate = real;
+  assert.equal(arrive(ids[0]!, sid).arrival!.state, 'ready');
+}
+
+// With Coop Battle's own switch off, and in a game without rooms, everyone plays their own run.
+{
+  pg.run("UPDATE game.server_flags SET state = 'off' WHERE key = 'party_coop_battle'");
+  for (const key of [...nk.localcache.keys()]) if (/flag/i.test(key)) nk.localcache.delete(key);
+  const { ids, id } = trip(2);
+  const sid = ok<{ sessionId: string }>(enter(ids[0]!, id)).sessionId;
+  assert.deepEqual([arrive(ids[0]!, sid).arrival!.state, arrive(ids[0]!, sid).arrival!.room], ['solo', 'none']);
+}
+
+// An account that is deleted in a trip: gone from the party, the seat and the room, and safe to repeat.
+{
+  socialOn(pg);
+  const { ids, id } = trip(3);
+  const [ann, ben, cat] = ids as [string, string, string];
+  const sid = ok<{ sessionId: string }>(enter(ben, id)).sessionId;
+  const { matchId } = ok<{ arrival: Arrival }>(arrive(ben, sid)).arrival;
+  const erase = (pg.mod.global.HubParty as { erase(nk: unknown, logger: unknown, userId: string): void }).erase;
+  erase(nk, pg.mod.logger, ann);
+  erase(nk, pg.mod.logger, ann);
+  assert.deepEqual(party(ben)!.members.map((one) => one.userId), [ben, cat]);
+  assert.equal(party(ben)!.leaderId, ben);
+  assert.deepEqual(nk.signals.filter((one) => one.matchId === matchId).map((one) => one.data), [`drop:${ann}`]);
+  for (const table of ['party_member', 'party_seat', 'social_prefs']) assert.equal(pg.run(`SELECT 1 AS x FROM game.${table} WHERE user_id = $1::uuid`, [ann]).length, 0, table);
+}
+
+// Nobody loses a party because the hub was away: a boot counts as a sign of life.
+{
+  const [ann, ben] = people(2) as [string, string];
+  makeParty(pg, [ann, ben]);
+  pg.run("UPDATE game.party_member SET seen_at = now() - interval '1 hour'");
+  const next = pg.reload();
+  assert.deepEqual(ok<{ party: PartyView }>(next.call('party.get', hubCtx(ann))).party.members.map((one) => [one.userId, one.state]), [[ann, 'here'], [ben, 'here']]);
+}
+
+pg.audit();
+console.log('parties and trips on Postgres ok');

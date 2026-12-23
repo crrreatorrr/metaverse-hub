@@ -55,6 +55,8 @@ import { isTouchFirst } from '@metaverse/hub-sdk/touch';
 import { loadInvertLook, lookVertical, saveInvertLook } from './look-settings';
 import { GAME_LIST, LAST_GAME_KEY, MATURE_OK_KEY, MATURE_QUESTION, gameInfo, needsMatureConfirm, parseLastGame, relicOfGame } from '../game-list';
 import { createHudGuide } from '../guide/hud';
+import { createSocialScreens } from '../social/social';
+import { tripFields, type PartyLaunch } from '../social/types';
 import { escAction } from './escape';
 import { isMetaKey, isShortcut } from './plaza-keys';
 import { ONBOARDING_SEEN_KEY, onboardingFinished, onboardingStep, type OnboardingState } from '../guide/onboarding';
@@ -528,6 +530,33 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     exchangeTickets,
   });
 
+  // Friends, parties and the party's trip (src/social). Quiet until the hub lists the features.
+  const social = createSocialScreens({
+    app,
+    hud: hudRoot instanceof HTMLElement ? hudRoot : document.body,
+    chat,
+    confirm: guide.confirm,
+    launch(trip) {
+      const game = gameInfo(trip.game);
+      const page = pageFor(trip.game);
+      if (!game || !page || traveling) return Promise.resolve(new HubSdkError('game_unavailable', 'No page to open'));
+      return travel(game, page, false, trip);
+    },
+    busy: () => gate.isOpen() || traveling || guide.confirmOpen,
+    clearScreen() {
+      menu.hide();
+      setAccountOpen(false);
+      closeOverlays();
+      if (guide.helpOpen) guide.toggleHelp(false);
+      if (chat.open) chat.hide();
+      keys.clear();
+      releasePointer();
+    },
+    releasePointer,
+    padFocus,
+    usingPad: () => usingPad,
+  });
+
   // Wallet tab (plan B1). Both calls use the hub session; the server decides every amount.
   const exchangeKeys = createExchangeKeys(() => crypto.randomUUID());
 
@@ -647,6 +676,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
    * menu must not buy a pet.
    */
   function closeOverlays(): void {
+    social.closePanel();
     // The shelf steps back to the talk panel, which closes next.
     for (let i = 0; i < 6 && content.overlayOpen?.(); i += 1) {
       content.handleKey?.(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape' }));
@@ -655,6 +685,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
 
   /** Esc: close what is on top, or open the menu. */
   function escape(typing: boolean): void {
+    if (social.back()) return;
     const action = escAction({ menuOpen: menu.open, accountOpen: accountPanel()?.hidden === false, helpOpen: guide.helpOpen, typing });
     if (action === 'close-menu') menu.hide();
     else if (action === 'close-account') setAccountOpen(false);
@@ -684,6 +715,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       guide.confirmKey(event);
       return;
     }
+    if (social.handleKey(event)) return;
     // A realm overlay (the cabinet picker, Sprotel) owns it while it is open, but never a key meant
     // for the menu or typed into a field.
     if (!menu.open && !isTypingTarget(event.target) && content.handleKey?.(event)) return;
@@ -1024,7 +1056,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   }
 
   function controlsBlocked(): boolean {
-    return gate.isOpen() || traveling || menu.open || chat.open || guide.confirmOpen || Boolean(content.overlayOpen?.()) || isTypingTarget(document.activeElement);
+    return gate.isOpen() || traveling || menu.open || chat.open || social.panelOpen || guide.confirmOpen || Boolean(content.overlayOpen?.()) || isTypingTarget(document.activeElement);
   }
 
   /** What the pad's A and the touch Use button would use now. */
@@ -1108,6 +1140,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       else if (frame.pressed(PAD.B)) guide.answer(false);
       return NO_PAD_MOVE;
     }
+    if (social.pad(frame)) return NO_PAD_MOVE;
 
     // The Account panel and the menu come before a realm overlay: they are drawn over it.
     const account = accountPanel();
@@ -1433,7 +1466,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   const ENTER_FADE_MS = 400;
   const PORTAL_ERROR_MS = 5000;
 
-  async function travel(portal: { id: GameId; label: string; color: string }, page: string, matureConfirmed = false): Promise<void> {
+  /** `trip`: a seat on the party's trip. Then a refusal is the answer, and the social screens show it. */
+  async function travel(portal: { id: GameId; label: string; color: string }, page: string, matureConfirmed = false, trip?: PartyLaunch): Promise<unknown> {
     traveling = true;
     hubAudio.travelStart();
     if (chat.open) chat.hide();
@@ -1450,12 +1484,12 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         // and nothing else refreshes it while the socket stays up.
         return session.client.rpc<PortalEnterResult>(
           'portal.enter',
-          { game: portal.id, ranked: false },
+          { game: portal.id, ranked: false, ...tripFields(trip) },
           { token: await plazaToken(session) },
         );
       })(), LAUNCH_TIMEOUT_MS);
       // The timer may have fired and cleared the wipe while this was still resolving.
-      if (!traveling) return;
+      if (!traveling) return null;
       if (matureConfirmed) {
         matureOk = true;
         writeStored('local', MATURE_OK_KEY, '1');
@@ -1471,14 +1505,17 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         });
       }
       window.location.assign(portalUrl(page, entered.ticket, graphicsTier().id));
+      return null;
     } catch (error) {
       traveling = false;
       hubAudio.travelFailed();
       wipe.classList.remove('on');
+      if (trip) return error;
       portalError = launchErrorText(error, portal.label);
       portalErrorAt = performance.now();
       hint.textContent = portalError;
       console.error(error);
+      return error;
     }
   }
 
@@ -1613,6 +1650,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         username,
         freshToken: () => plazaToken(session),
       };
+      openSocial(session, profile);
       showTripCard(session, profile);
       await content.onSession?.(session);
       bindAccount(session);
@@ -1662,6 +1700,22 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         },
         () => undefined,
       );
+  }
+
+  let partyKnown: Promise<void> = Promise.resolve();
+
+  /** Friends and the party of this player. Does nothing on a hub that lists neither. */
+  function openSocial(session: HubSession, profile: ProfileResult): void {
+    partyKnown = social.open({
+      userId: session.userId,
+      username: session.username,
+      profile,
+      rpc: async (id, body) => session.client.rpc(id, body, { token: await plazaToken(session) }),
+      signIn() {
+        signOut(!session.username);
+        window.location.reload();
+      },
+    });
   }
 
   function setGuest(userId: string, username: string | null = null): void {
@@ -1720,6 +1774,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       signOutButton.textContent = session.username ? 'Sign out' : 'Sign up or log in';
       signOutButton.addEventListener('click', () => {
         // A guest goes on to sign up, which turns this guest into the account: same player, same look.
+        social.close();
         signOut(!session.username);
         window.location.reload();
       });
@@ -1773,6 +1828,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           chat.detach();
           chatChannel = null;
           chatRoom = '';
+          openSocial(session, profile);
           void startPlaza(session);
           code.hidden = true;
         } catch (error) {
@@ -1887,6 +1943,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       plazaRetry = null;
     }
     try {
+      await partyKnown;
       plaza = await connectPlaza({
         realm: definition.id,
         serverUrl: '',
@@ -1894,9 +1951,12 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         getToken: () => plazaToken(session),
         onStatus: showPlazaStatus,
         onShard: (info) => {
+          social.placed(info.matchId);
           void joinShardChat(session, info.room);
         },
+        prefer: () => social.leaderShard(),
       });
+      social.connected(plaza.realtime);
       plazaRetries = 0;
       void joinShardChat(session, plaza.room);
       plaza.profile({ character: look.character, staff: look.staff, pet: activePet, name: look.name });

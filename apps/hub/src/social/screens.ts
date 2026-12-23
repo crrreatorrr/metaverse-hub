@@ -1,0 +1,55 @@
+import type { GameId, HubSocial, PartyInvite, PartyMember, PartyView, SocialPrefs } from '@metaverse/hub-sdk';
+import type { Invites } from './invites';
+import type { People } from './people';
+
+export type Tab = 'friends' | 'party' | 'settings';
+
+/** A player as the plaza knows them. `line`: the chat line their name was picked from, for a report. */
+export interface Someone {
+  userId: string;
+  name: string;
+  line?: { messageId: string; channelId: string };
+}
+
+export type View =
+  | { at: 'main' }
+  | { at: 'person'; who: Someone }
+  | { at: 'report'; who: Someone }
+  | { at: 'travel' }
+  /** Who goes: the party is too big for the game, or somebody cannot come. */
+  | { at: 'pick'; game: GameId; seats: number; chosen: ReadonlySet<string>; cannot: ReadonlySet<string> };
+
+/** What the parts of the panel share. */
+export interface Screens {
+  readonly me: string;
+  readonly guest: boolean;
+  readonly social: HubSocial;
+  /** Null when the hub has no friends. */
+  readonly people: People | null;
+  /** Null when the hub has no parties. */
+  readonly invites: Invites | null;
+  readonly party: PartyView | null;
+  readonly prefs: SocialPrefs | null;
+  now(): number;
+  gameName(id: GameId): string;
+  show(view: View): void;
+  /** Runs one request. While it is out, `pending(key)` is true and the same key does nothing. `here`: texts for this place. */
+  act(key: string, run: () => Promise<string | void>, here?: Record<string, string>): void;
+  pending(key: string): boolean;
+  confirm(question: string, detail: string, yes: string, no: string): Promise<boolean>;
+  signIn(): void;
+  close(): void;
+  /** Invited less than a minute ago: the hub takes no second one yet (§4.1). */
+  justInvited(userId: string): boolean;
+  noteInvited(userId: string): void;
+  setPrefs(prefs: SocialPrefs): void;
+  /** The own seat waits, or has been used on another page. */
+  step(party: PartyView): 'go' | 'rejoin' | null;
+  go(): void;
+  rejoin(): void;
+  stay(): void;
+  answer(invite: PartyInvite, accept: boolean): void;
+}
+
+export const memberOf = (party: PartyView | null, userId: string): PartyMember | undefined => party?.members.find((member) => member.userId === userId);
+export const leads = (c: Pick<Screens, 'party' | 'me'>): boolean => c.party?.leaderId === c.me;

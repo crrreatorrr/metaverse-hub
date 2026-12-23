@@ -171,6 +171,41 @@ async function blockedPersonCannotTell(): Promise<void> {
     return [pushes, list, await codeOf(bob.party.invite('ann')), await codeOf(bob.friends.add({ userId: 'ann' })), await bob.friends.list()];
   }
   assert.deepEqual(await lost('block'), await lost('remove'));
+
+  // Bob asked while he was blocked. Ann unblocks him and asks him herself: his next request is a yes.
+  const hub = createMockHub({ player: { id: 'ann', name: 'Ann' } });
+  const ann = hub.plaza('ann').social;
+  const bob = hub.plaza('bob').social;
+  await ann.friends.block('bob');
+  await bob.friends.add({ userId: 'ann' });
+  await ann.friends.unblock('bob');
+  await ann.friends.add({ userId: 'bob' });
+  await bob.friends.add({ userId: 'ann' });
+  assert.deepEqual((await bob.friends.list()).map((f) => f.state), [0]);
+}
+
+/** The leader learns who cannot come, and only that member why. Also when the trip does not start. */
+async function whoCannotCome(): Promise<void> {
+  const { hub, at } = await partyOf('ann', 'bob', 'cat');
+  hub.advance(151_000);
+  await hub.plaza('ann').rpc('social.beat', {});
+  await hub.plaza('bob').rpc('social.beat', {});
+  const refused = await at('ann').party.travel('nobu', { members: ['bob', 'cat'] }).catch((error: HubSdkError) => error);
+  assert.ok(refused instanceof HubSdkError);
+  assert.deepEqual([refused.code, refused.details?.userIds], ['members_unavailable', ['cat']]);
+  assert.deepEqual((await at('cat').party.get())?.blocked, { game: 'nobu', code: 'away' });
+  assert.equal((await at('ann').party.get())?.blocked, undefined);
+  assert.equal((await at('bob').party.get())?.blocked, undefined);
+}
+
+/** Direct chat is closed on the live hub, so a game must not find it open here. */
+async function noDirectChat(): Promise<void> {
+  const hub = createMockHub({ player: { id: 'ann', name: 'Ann' } });
+  hub.player('ann').befriend('bob');
+  const socket = hub.realtime.connect({ userId: 'ann' });
+  await socket.connect();
+  assert.equal(await codeOf(socket.joinChat({ direct: 'bob' })), 'not_allowed');
+  socket.disconnect();
 }
 
 async function invites(): Promise<void> {
@@ -668,6 +703,8 @@ async function crossedAnswers(): Promise<void> {
 
 await friends();
 await blockedPersonCannotTell();
+await whoCannotCome();
+await noDirectChat();
 await invites();
 await travelTogether();
 await kicked();

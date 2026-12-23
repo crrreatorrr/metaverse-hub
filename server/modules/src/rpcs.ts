@@ -508,6 +508,9 @@ namespace HubRpc {
       if (!HubGate.checkGate(nk, userId, sessionGates[g]).ok) return fail(HubGate.GATE_LOCKED, HubGate.GATE_LOCKED);
     }
     if (body.ranked !== undefined && typeof body.ranked !== "boolean") return fail("bad_json", "ranked must be boolean");
+    // With `travel` the player takes their seat in a party's trip (party_travel.ts).
+    var trip = body.travel === undefined ? null : PartyTravel.ask(nk, logger, userId, game, body);
+    if (trip && trip.error) return fail(trip.error, trip.error);
     var rate = queryJson(nk, "SELECT game.claim_portal_rate($1::uuid)::text AS result", [userId]);
     if (rate.error) return fail("rate_limited", "Too many portal entries. Try again in a minute.");
     var ranked = flag(body, "ranked");
@@ -515,12 +518,31 @@ namespace HubRpc {
     var effects = HubEffects.resolve(game, relics, ranked);
     var sessionId = nk.uuidv4();
     var ticketJti = nk.uuidv4();
+    if (trip) {
+      // Everything that can fail comes before the one transaction of the entry.
+      ensureHubCustomId(nk, userId);
+      var tripTicket = randomTicket(nk);
+      var serverTime = serverNowMs(nk);
+      var entered = PartyTravel.enter({ nk: nk, logger: logger }, trip, {
+        userId: userId,
+        game: game,
+        sessionId: sessionId,
+        effects: effects,
+        jti: ticketJti,
+        ticketHash: nk.sha256Hash(tripTicket),
+        loginAt: HubIdentity.loginAt(ctx),
+      });
+      if (entered.error) return fail(String(entered.error), String(entered.error));
+      logger.info("portal enter " + game + " user " + userId + " with a party");
+      return ok({ ticket: tripTicket, sessionId: sessionId, expiresAt: Number(entered.exp), serverTime: serverTime });
+    }
     var opened = queryJson(
       nk,
       "SELECT game.open_portal($1::uuid, $2::uuid, $3::text, $4::boolean, $5::jsonb, $6::uuid)::text AS result",
       [userId, sessionId, game, ranked, JSON.stringify(effects), ticketJti],
     );
     if (opened.error) return fail(String(opened.error), String(opened.error));
+    SocialPresence.sessionOpened(nk, userId);
     var exp = Number(opened.exp);
     ensureHubCustomId(nk, userId);
     var ticket = randomTicket(nk);
@@ -777,6 +799,7 @@ namespace HubRpc {
       "UPDATE game.game_session SET state = 'closed' WHERE session_id = $1::uuid AND user_id = $2::uuid AND state = 'open'",
       [session.sid, session.userId],
     );
+    SocialPresence.sessionClosed(nk, session.userId, session.sid);
     return ok({ ok: true });
   }
 

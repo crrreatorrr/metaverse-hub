@@ -71,10 +71,13 @@ const send = (ctx: object, text: unknown) => mod.rtBefore('ChannelMessageSend', 
   assert.ok(join({ userId: A, vars: null }, 'hub.42'));
   assert.throws(() => join(HUB, 'pb.trade'), /room_not_allowed/);
   assert.throws(() => join({ userId: A, vars: { scope: 'game', game: 'nobu', sid: B } }, 'hub.1'), /room_not_allowed/);
-  assert.throws(() => join({ userId: A, vars: { scope: 'game', game: 'nobu', sid: B } }, B, 2), /room_not_allowed/);
-  assert.ok(join(HUB, B, 2), 'hub DMs allowed');
-  mod.nk.friends.set(B, { friends: [{ user: { userId: A, username: 'a' }, state: 3 }] });
-  assert.throws(() => join(HUB, B, 2), /chat_blocked/);
+  // Direct chat is closed for everyone, friends included.
+  mod.nk.friends.set(A, { friends: [{ user: { userId: B, username: 'b' }, state: 0 }] });
+  for (const ctx of [HUB, { userId: A, vars: null }, { userId: A, vars: { scope: 'game', game: 'nobu', sid: B } }]) {
+    assert.throws(() => join(ctx, B, 2), /not_allowed/);
+    assert.throws(() => join(ctx, 'not an id', 2), /not_allowed/);
+  }
+  mod.nk.friends.clear();
   assert.ok(join(HUB, 'group-id', 3));
 }
 

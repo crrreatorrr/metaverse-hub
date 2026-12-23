@@ -1,0 +1,269 @@
+// Friends, blocks, reports and status through the RPCs, on Postgres (docs/contracts/social-travel.md §4.2,
+// §4.3, §5.1 to §5.3). social_samples.test.ts has one case per answer; this file has what needs a story.
+import assert from 'node:assert/strict';
+import { plain } from '../unit/harness';
+import { freshPg, openGameSession } from './rig';
+import { friendCalls, makeFriends, newMinute, ok, page, person, plaza, sentTo, socialOn } from './social_kit';
+
+interface Row { userId: string; username: string; online: boolean; state: number; place?: { where: string; game?: string; joinable: boolean } }
+const pg = freshPg('social');
+socialOn(pg);
+const cache = pg.mod.nk.localcache;
+const HOUR = 3_600_000;
+const list = (me: string): Row[] => ok<{ friends: Row[] }>(plaza(pg, me, 'friends.list')).friends;
+const row = (me: string, other: string): Row | undefined => list(me).find((one) => one.userId === other);
+const edges = (a: string, b: string): string[] =>
+  pg.run('SELECT source_id::text AS f, state FROM user_edge WHERE (source_id, destination_id) IN (($1::uuid, $2::uuid), ($2::uuid, $1::uuid))', [a, b]).map((one) => `${one.f === a ? 'a' : 'b'}${one.state}`).sort();
+const add = (me: string, userId: string) => plaza(pg, me, 'friends.add', { userId });
+
+// ---------------------------------------------------------------- requests
+
+// Asking and accepting. Nakama gets the clean name and an empty metadata object, or it throws.
+{
+  const [ann, ben] = [person(pg, '<b>ann</b>\u202e'), person(pg, 'ben')];
+  assert.deepEqual(add(ann, ben), { state: 1 });
+  const call = pg.mod.nk.friendCalls.at(-1)! as { call: string; username: string; metadata?: unknown };
+  assert.deepEqual(plain([call.call, call.metadata]), ['add', {}]);
+  assert.equal(call.username, 'bannb');
+  assert.deepEqual([row(ann, ben)?.state, row(ben, ann)?.state], [1, 2]);
+  assert.equal(row(ben, ann)!.username, 'bannb');
+  assert.deepEqual(add(ann, ben), { state: 1 }, 'asking twice writes nothing');
+  assert.equal(pg.mod.nk.friendCalls.at(-1), call);
+  assert.deepEqual(add(ben, ann), { state: 0 });
+  assert.deepEqual([row(ann, ben)?.state, row(ben, ann)?.state], [0, 0]);
+  assert.deepEqual(row(ann, ben)?.place, { where: 'offline', joinable: false });
+}
+
+// A throw from Nakama undoes the row, so the player can try again at once.
+{
+  const [ann, ben] = [person(pg, 'throw_ann'), person(pg, 'throw_ben')];
+  const nk = friendCalls(pg);
+  const real = nk.friendsAdd;
+  nk.friendsAdd = () => { throw new Error('nakama is away'); };
+  assert.equal((add(ann, ben) as { error?: string }).error, 'rpc_failed');
+  nk.friendsAdd = real;
+  assert.equal(pg.run('SELECT 1 AS x FROM game.friend_ask WHERE from_user = $1::uuid', [ann]).length, 0);
+  assert.deepEqual(add(ann, ben), { state: 1 });
+}
+
+// A muted player asks nobody new, and still answers who asked them.
+{
+  const [ann, ben, cat] = [person(pg, 'mute_ann'), person(pg, 'mute_ben'), person(pg, 'mute_cat')];
+  add(ben, ann);
+  pg.run("INSERT INTO game.chat_mute (user_id, until) VALUES ($1::uuid, now() + interval '1 hour')", [ann]);
+  cache.delete(`mute:${ann}`);
+  assert.equal((add(ann, cat) as { error?: string }).error, 'muted');
+  assert.deepEqual(add(ann, ben), { state: 0 });
+}
+
+// Asking again after a "no" waits for 24 hours. Ten new requests an hour.
+{
+  const [ann, ben] = [person(pg, 'again_ann'), person(pg, 'again_ben')];
+  add(ann, ben);
+  ok(plaza(pg, ben, 'friends.remove', { userId: ann }));
+  const no = add(ann, ben) as { error?: string; retryAt?: number };
+  assert.equal(no.error, 'rate_limited');
+  assert.ok(Math.abs(no.retryAt! - Date.now() - 24 * HOUR) < 60_000);
+  for (let n = 1; n < 10; n += 1) assert.deepEqual(add(ann, person(pg, `ten_${n}`)), { state: 1 });
+  assert.equal((add(ann, person(pg, 'eleventh')) as { error?: string }).error, 'rate_limited');
+}
+
+// ---------------------------------------------------------------- blocks
+
+// A blocked sender sees what an ignored sender sees: from add, list and remove, from add after remove, in the
+// order of the list, and in what is sent to them.
+{
+  const views = ['blocks', 'ignores'].map((how) => {
+    const [me, other, before, after] = [person(pg, `${how}_me`), person(pg, `${how}_other`), person(pg, `${how}_x`), person(pg, `${how}_y`)];
+    if (how === 'blocks') ok(plaza(pg, other, 'friends.block', { userId: me }));
+    const short = (id: string) => (id === other ? 'other' : id === before ? 'before' : 'after');
+    const seen: unknown[] = [add(me, before), add(me, other), add(me, after), add(me, other)];
+    seen.push(list(me).map((one) => [short(one.userId), one.state, one.online, one.place]));
+    seen.push(plaza(pg, me, 'friends.remove', { userId: other }), list(me).map((one) => short(one.userId)));
+    const later = add(me, other) as { error?: string; retryAt?: number };
+    seen.push([later.error, Math.round((later.retryAt! - Date.now()) / HOUR)], plaza(pg, me, 'friends.remove', { userId: other }));
+    seen.push(sentTo(pg, me));
+    // The other person knows nothing of a request that was blocked.
+    assert.equal(list(other).filter((one) => one.state === 2).length, 0);
+    return seen;
+  });
+  assert.deepEqual(views[0], views[1]);
+}
+
+// Someone who is blocked hears what someone who was removed or declined hears.
+for (const start of ['friends', 'a waiting request']) {
+  const heard = ['block', 'remove'].map((how) => {
+    const [me, other] = [person(pg, `${how}_${start.length}_a`), person(pg, `${how}_${start.length}_b`)];
+    if (start === 'friends') makeFriends(pg, me, other);
+    else ok(add(me, other));
+    sentTo(pg, me);
+    ok(plaza(pg, other, `friends.${how}`, { userId: me }));
+    const heardOf = sentTo(pg, me).map(([code, subject]) => [code, subject.replace(`${how}_`, '')]);
+    return [heardOf, list(me).length, (add(me, other) as { error?: string }).error];
+  });
+  assert.deepEqual(heard[0], heard[1], start);
+}
+
+// Removing never lifts a block, and blocking removes the blocker's own request too.
+{
+  const [ann, ben] = [person(pg, 'lift_ann'), person(pg, 'lift_ben')];
+  add(ann, ben);
+  ok(plaza(pg, ann, 'friends.block', { userId: ben }));
+  assert.deepEqual(edges(ann, ben), ['a3']);
+  assert.equal(plaza<{ error?: string }>(pg, ann, 'friends.remove', { userId: ben }).error, 'not_found');
+  assert.deepEqual(edges(ann, ben), ['a3']);
+  assert.equal((add(ann, ben) as { error?: string }).error, 'blocked_by_you');
+  // Both block. One of them unblocks: the other block stays.
+  ok(plaza(pg, ben, 'friends.block', { userId: ann }));
+  assert.deepEqual(edges(ann, ben), ['a3', 'b3']);
+  ok(plaza(pg, ann, 'friends.unblock', { userId: ben }));
+  assert.deepEqual(edges(ann, ben), ['b3']);
+  assert.equal(plaza<{ error?: string }>(pg, ann, 'friends.unblock', { userId: ben }).error, 'not_found');
+}
+
+// A block that lands between the check and Nakama's call: the sender sees a waiting request all the same.
+{
+  const [ann, ben] = [person(pg, 'race_ann'), person(pg, 'race_ben')];
+  const nk = friendCalls(pg);
+  const real = nk.friendsAdd;
+  nk.friendsAdd = (...args) => {
+    nk.friendsBlock(ben, 'x', [ann]);
+    real(...args);
+  };
+  assert.deepEqual(add(ann, ben), { state: 1 });
+  nk.friendsAdd = real;
+  assert.equal(row(ann, ben)?.state, 1);
+  assert.equal(row(ben, ann)?.state, 3);
+}
+
+// From a game's page: a stranger's request can go, a friend cannot, and nobody is unblocked.
+{
+  const [ann, ben, cat] = [person(pg, 'page_ann'), person(pg, 'page_ben'), person(pg, 'page_cat')];
+  makeFriends(pg, ann, ben);
+  add(cat, ann);
+  const sid = openGameSession(pg, ann, 'nobu');
+  const from = (rpc: string, userId: string) => page<{ error?: string }>(pg, ann, 'nobu', sid, rpc, { userId });
+  assert.equal(from('friends.remove', ben).error, 'wrong_scope');
+  assert.deepEqual(edges(ann, ben), ['a0', 'b0']);
+  assert.deepEqual(from('friends.remove', cat), { ok: true });
+  assert.deepEqual(from('friends.block', ben), { ok: true });
+  assert.equal(from('friends.unblock', ben).error, 'wrong_scope');
+}
+
+// ---------------------------------------------------------------- reports
+
+{
+  const [ann, ben] = [person(pg, 'report_ann'), person(pg, 'report_ben')];
+  const sid = openGameSession(pg, ann, 'nobu');
+  const last = () => pg.run('SELECT target::text AS target, channel_id, message_id, text, reason FROM game.chat_report ORDER BY id DESC LIMIT 1')[0]!;
+  ok(plaza(pg, ann, 'social.report', { userId: ben, reason: 'spam', text: 'x'.repeat(600), channelId: 'c'.repeat(200), messageId: 'm'.repeat(80), origin: 'game:forged:' }));
+  assert.deepEqual(last(), { target: ben, channel_id: `plaza:${'c'.repeat(122)}`, message_id: 'm'.repeat(64), text: 'x'.repeat(512), reason: 'spam' });
+  ok(page(pg, ann, 'nobu', sid, 'social.report', { userId: ben, reason: 'cheating', game: 'sproto-fighter' }));
+  assert.equal(last().channel_id, 'game:nobu:');
+}
+
+// ---------------------------------------------------------------- where players are
+
+const age = (key: string, seconds: number): void => {
+  const beat = JSON.parse(String(cache.get(key))) as { at: number };
+  cache.set(key, JSON.stringify({ ...beat, at: beat.at - seconds * 1000 }));
+};
+{
+  const [ann, ben] = [person(pg, 'where_ann'), person(pg, 'where_ben')];
+  makeFriends(pg, ann, ben);
+  const place = () => {
+    newMinute(pg);
+    const one = row(ann, ben)!;
+    assert.equal(one.online, one.place!.where !== 'offline');
+    return [one.place!.where, one.place!.game].filter(Boolean).join(' ');
+  };
+  assert.equal(place(), 'offline');
+
+  // The plaza, for 150 seconds after the last beat.
+  ok(plaza(pg, ben, 'social.beat', { shard: 'match.1' }));
+  assert.equal(place(), 'plaza');
+  age(`soc:h:${ben}`, 151);
+  assert.equal(place(), 'offline');
+
+  // A game hides a plaza tab that is still open, and the game is the session's.
+  ok(plaza(pg, ben, 'social.beat'));
+  const nobu = openGameSession(pg, ben, 'nobu');
+  ok(page(pg, ben, 'nobu', nobu, 'social.beat', { game: 'sproto-fighter' }));
+  assert.equal(place(), 'game nobu');
+
+  // Hidden from friends, too.
+  ok(plaza(pg, ben, 'social.prefs', { set: { presence: 'nobody' } }));
+  assert.equal(place(), 'offline');
+  ok(plaza(pg, ben, 'social.prefs', { set: { presence: 'everyone' } }));
+  assert.equal(place(), 'game nobu');
+
+  // The next game. The first page closes its session late: that must not clear the new game's entry.
+  const fighter = openGameSession(pg, ben, 'sproto-fighter');
+  ok(page(pg, ben, 'sproto-fighter', fighter, 'social.beat'));
+  page(pg, ben, 'nobu', nobu, 'session.close');
+  assert.equal(place(), 'game sproto-fighter');
+  // The old page is told that it is over, and its beat does not count.
+  assert.equal(page<{ error?: string }>(pg, ben, 'nobu', nobu, 'social.beat').error, 'session_closed');
+  assert.equal(place(), 'game sproto-fighter');
+  ok(page(pg, ben, 'sproto-fighter', fighter, 'session.close'));
+  assert.equal(place(), 'plaza', 'the tab in the plaza is still there');
+
+  // A game from before the heartbeat: a socket, and a session whose ticket was used.
+  age(`soc:h:${ben}`, 151);
+  const old = openGameSession(pg, ben, 'nobu');
+  assert.equal(place(), 'offline', 'a session alone is no proof');
+  pg.mod.nk.connect(ben, '99999999-9999-4999-8999-999999999999');
+  assert.equal(place(), 'game nobu');
+  pg.run('UPDATE game.game_session SET ticket_redeemed_at = NULL WHERE session_id = $1::uuid', [old]);
+  assert.equal(place(), 'offline');
+  pg.mod.nk.streams.clear();
+
+  // A block ends it for both.
+  ok(plaza(pg, ben, 'social.beat'));
+  ok(plaza(pg, ann, 'friends.block', { userId: ben }));
+  newMinute(pg);
+  assert.equal(row(ann, ben)?.place, undefined);
+  assert.equal(row(ben, ann), undefined);
+}
+
+// An 18+ game has no name for someone who has not said they are 18.
+{
+  const [ann, ben] = [person(pg, 'adult_ann'), person(pg, 'adult_ben')];
+  makeFriends(pg, ann, ben);
+  const mature = (pg.mod.global.GameRegistry as { liveIds(): string[]; get(id: string): { mature: boolean } });
+  const game = mature.liveIds().find((id) => mature.get(id).mature)!;
+  ok(page(pg, ben, game, openGameSession(pg, ben, game), 'social.beat'));
+  assert.deepEqual(row(ann, ben)!.place, { where: 'game', joinable: false });
+  pg.run('INSERT INTO game.account_identity (user_id, mature_ok_at) VALUES ($1::uuid, now())', [ann]);
+  assert.deepEqual(row(ann, ben)!.place, { where: 'game', game, joinable: false });
+}
+
+// Signed out everywhere, or a new password: offline at once, and nothing of the old page is left.
+{
+  const [ann, ben] = [person(pg, 'out_ann'), person(pg, 'out_ben')];
+  makeFriends(pg, ann, ben);
+  ok(plaza(pg, ben, 'social.beat'));
+  ok(page(pg, ben, 'nobu', openGameSession(pg, ben, 'nobu'), 'social.beat'));
+  (pg.mod.global.SocialPresence as { clear(nk: unknown, userId: string): void }).clear(pg.mod.nk, ben);
+  assert.equal(row(ann, ben)!.place!.where, 'offline');
+  assert.deepEqual([...cache.keys()].filter((key) => key.includes(ben) && /^soc:([hgb]|open):/.test(key)), []);
+}
+
+// A beat of someone without a party needs no SQL once it is known. What changes it is told.
+{
+  const [ann, ben] = [person(pg, 'beat_ann'), person(pg, 'beat_ben')];
+  const beat = () => { newMinute(pg); return ok<{ requests: number; invites: number; rev: number }>(plaza(pg, ann, 'social.beat')); };
+  assert.equal(beat().requests, 0);
+  const sql = pg.mod.nk.sqlQuery as (...args: unknown[]) => unknown;
+  let asked: string[] = [];
+  (pg.mod.nk as { sqlQuery: unknown }).sqlQuery = (...args: unknown[]) => { asked.push(String(args[0])); return sql(...args); };
+  beat();
+  (pg.mod.nk as { sqlQuery: unknown }).sqlQuery = sql;
+  asked = asked.filter((one) => !/server_flags/.test(one));
+  assert.deepEqual(asked, []);
+  add(ben, ann);
+  assert.equal(beat().requests, 1);
+}
+
+pg.audit();
+console.log('friends and status on Postgres ok');

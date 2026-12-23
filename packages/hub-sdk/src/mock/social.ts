@@ -175,13 +175,14 @@ function createServer(hub: MockHubCore) {
   function addFriend(me: string, other: string): FriendState {
     const mine = person(me);
     if (mine.friends.has(other)) return 0;
-    if (mine.sent.has(other) || mine.hidden.has(other)) return 1;
+    // Their request comes before one of the caller's that a block swallowed earlier.
     if (person(other).sent.has(me)) {
       if (mine.friends.size + mine.sent.size + mine.hidden.size >= FRIENDS_MAX) throw refuse('friends_full');
       befriend(me, other);
       friendsChanged(me, other);
       return 0;
     }
+    if (mine.sent.has(other) || mine.hidden.has(other)) return 1;
     if (mine.blocks.has(other)) throw refuse('blocked_by_you');
 
     const now = hub.now();
@@ -525,7 +526,13 @@ function createServer(hub: MockHubCore) {
     const asked = named ? new Set<string>([me, ...named]) : new Set(party.members.map((member) => member.id));
     const can = party.members.filter((member) => asked.has(member.id) && (member.id === me || here(member))).map((member) => member.id);
     const cannot = [...asked].filter((id) => !can.includes(id));
-    if (named && cannot.length) throw refuse('members_unavailable', undefined, { userIds: cannot });
+    if (named && cannot.length) {
+      // The leader learns who, never why. The reason is in that member's own view.
+      const away = party.members.filter((member) => cannot.includes(member.id) && member.blocked?.game !== game);
+      for (const member of away) member.blocked = { game, code: 'away' };
+      if (away.length) changed(party);
+      throw refuse('members_unavailable', undefined, { userIds: cannot });
+    }
     if (can.length > room.seats) throw refuse('party_too_large', undefined, { seats: room.seats, size: can.length });
     if (can.length < room.min) throw refuse('party_too_small', undefined, { min: room.min });
 

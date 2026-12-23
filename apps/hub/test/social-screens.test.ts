@@ -1,0 +1,891 @@
+// Friends, parties and travelling together in the plaza (apps/hub/src/social), against the SDK's own mock
+// hub. Two to four plaza pages run side by side, each with a small page of its own: `document` is
+// whichever page the running code belongs to. The clock only moves when a test moves it.
+import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { registerHooks } from 'node:module';
+import type { GameId, SocialTimers } from '@metaverse/hub-sdk';
+import { createMockHub, type MockHub, type MockHubOptions } from '@metaverse/hub-sdk/mock';
+import type { SocialHost } from '../src/social/types';
+
+// Node cannot load the stylesheet that the module imports.
+registerHooks({
+  load: (url, context, next) => (url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context)),
+});
+
+// ---------- A small page
+
+type Listener = (event: Record<string, unknown>) => void;
+
+class Target {
+  private readonly heard = new Map<string, Set<Listener>>();
+  addEventListener(type: string, run: Listener): void {
+    if (!this.heard.has(type)) this.heard.set(type, new Set());
+    this.heard.get(type)!.add(run);
+  }
+  removeEventListener(type: string, run: Listener): void {
+    this.heard.get(type)?.delete(run);
+  }
+  emit(type: string, event: Record<string, unknown> = {}): void {
+    for (const run of [...(this.heard.get(type) ?? [])]) run({ type, target: this, preventDefault() {}, ...event });
+  }
+  get listening(): number {
+    return [...this.heard.values()].reduce((sum, all) => sum + all.size, 0);
+  }
+}
+
+class El extends Target {
+  childNodes: El[] = [];
+  parentNode: El | null = null;
+  className = '';
+  id = '';
+  hidden = false;
+  value = '';
+  type = '';
+  tabIndex = 0;
+  scrollTop = 0;
+  readonly dataset: Record<string, string> = {};
+  readonly style = { setProperty() {} };
+  private words = '';
+  private readonly attributes = new Map<string, string>();
+  readonly classList = {
+    add: (...names: string[]) => void (this.className = [...new Set([...this.classes, ...names])].join(' ')),
+    remove: (...names: string[]) => void (this.className = this.classes.filter((name) => !names.includes(name)).join(' ')),
+    toggle: (name: string, on: boolean) => (on ? this.classList.add(name) : this.classList.remove(name)),
+    contains: (name: string) => this.classes.includes(name),
+  };
+  constructor(readonly tagName: string, readonly page: Page) {
+    super();
+  }
+  private get classes(): string[] {
+    return this.className.split(/\s+/).filter(Boolean);
+  }
+  get children(): El[] { return this.childNodes; }
+  get parentElement(): El | null { return this.parentNode; }
+  get nextSibling(): El | null {
+    const all = this.parentNode?.childNodes ?? [];
+    return all[all.indexOf(this) + 1] ?? null;
+  }
+  get isConnected(): boolean {
+    return this === this.page.app || (this.parentNode?.isConnected ?? false);
+  }
+  get textContent(): string {
+    return this.words + this.childNodes.map((child) => child.textContent).join('');
+  }
+  set textContent(text: string) {
+    this.replaceChildren();
+    this.words = text;
+  }
+  set innerHTML(_: string) {
+    throw new Error('The social screens never write HTML');
+  }
+  setAttribute(name: string, value: string): void { this.attributes.set(name, value); }
+  getAttribute(name: string): string | null { return this.attributes.get(name) ?? null; }
+  contains(node: El | null): boolean {
+    for (let at = node; at; at = at.parentNode) if (at === this) return true;
+    return false;
+  }
+  insertBefore(node: El, next: El | null): void {
+    node.remove();
+    node.parentNode = this;
+    this.childNodes.splice(next ? this.childNodes.indexOf(next) : this.childNodes.length, 0, node);
+  }
+  append(...nodes: El[]): void { for (const node of nodes) this.insertBefore(node, null); }
+  prepend(...nodes: El[]): void { for (const node of nodes.reverse()) this.insertBefore(node, this.childNodes[0] ?? null); }
+  remove(): void {
+    if (!this.parentNode) return;
+    // As in a browser: what leaves the page loses the focus.
+    if (this.contains(this.page.document.activeElement)) this.page.document.activeElement = null;
+    this.parentNode.childNodes = this.parentNode.childNodes.filter((child) => child !== this);
+    this.parentNode = null;
+  }
+  replaceChildren(...nodes: El[]): void {
+    this.words = '';
+    for (const child of [...this.childNodes]) child.remove();
+    this.append(...nodes);
+  }
+  all(match: (node: El) => boolean): El[] {
+    return this.childNodes.flatMap((child) => [...(match(child) ? [child] : []), ...child.all(match)]);
+  }
+  querySelectorAll(selector: string): El[] {
+    if (selector === '[data-key]') return this.all((node) => node.dataset.key !== undefined);
+    return this.all((node) => (selector.startsWith('#') ? node.id === selector.slice(1) : node.classList.contains(selector.slice(1))));
+  }
+  querySelector(selector: string): El | null { return this.querySelectorAll(selector)[0] ?? null; }
+  focus(): void { if (this.isConnected) this.page.document.activeElement = this; }
+  blur(): void { if (this.page.document.activeElement === this) this.page.document.activeElement = null; }
+  get shown(): boolean { return this.isConnected && !this.hidden && (this === this.page.app || this.parentNode!.shown); }
+}
+
+class PageDocument extends Target {
+  activeElement: El | null = null;
+  visibilityState = 'visible';
+  constructor(private readonly page: () => Page) { super(); }
+  createElement(tag: string): El {
+    this.page().made += 1;
+    return new El(tag, this.page());
+  }
+}
+
+class Page {
+  made = 0;
+  readonly window = new Target();
+  readonly document: PageDocument = new PageDocument(() => this);
+  readonly app: El = new El('div', this);
+  readonly hud: El = new El('div', this);
+  constructor() {
+    const actions = new El('div', this);
+    const account = new El('button', this);
+    const foot = new El('footer', this);
+    account.id = 'account-toggle';
+    foot.className = 'menu-foot';
+    actions.append(account);
+    this.hud.append(actions);
+    this.app.append(this.hud, foot);
+  }
+}
+
+const inPage = new AsyncLocalStorage<Page>();
+const global = (name: string, get: () => unknown): void => void Object.defineProperty(globalThis, name, { configurable: true, get });
+global('document', () => inPage.getStore()!.document);
+global('window', () => inPage.getStore()!.window);
+global('HTMLElement', () => El);
+
+const { createSocialScreens } = await import('../src/social/social');
+const { tripFields } = await import('../src/social/types');
+const { PAD } = await import('../src/core/gamepad');
+
+// ---------- Time
+
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 6; i += 1) await new Promise((done) => setImmediate(done));
+};
+
+function handClock() {
+  interface Timer { at: number; run: () => void }
+  let now = 1_800_000_000_000;
+  let timers: Timer[] = [];
+  const clock = {
+    now: () => now,
+    pending: () => timers.length,
+    timers: {
+      now: () => now,
+      set(run: () => void, ms: number): Timer {
+        const timer = { at: now + ms, run: AsyncLocalStorage.bind(run) };
+        timers.push(timer);
+        return timer;
+      },
+      clear: (timer: unknown) => void (timers = timers.filter((one) => one !== timer)),
+    } satisfies SocialTimers,
+    async pass(ms: number): Promise<void> {
+      const end = now + ms;
+      for (;;) {
+        await settle();
+        const next = timers.filter((timer) => timer.at <= end).sort((a, b) => a.at - b.at)[0];
+        if (!next) break;
+        clock.timers.clear(next);
+        now = Math.max(now, next.at);
+        next.run();
+      }
+      now = end;
+      await settle();
+    },
+  };
+  return clock;
+}
+
+// ---------- A plaza with players
+
+const COOP: GameId = 'sproto-coop-battle';
+const FIGHTER: GameId = 'sproto-fighter';
+const SOLO: GameId = 'hpos10i';
+const ADULT: GameId = 'peoples-bitcoin';
+
+interface Tab {
+  page: Page;
+  screens: ReturnType<typeof createSocialScreens>;
+  /** What `portal.enter` was asked, by this tab. */
+  launches: { game: string; travel?: string; confirm?: boolean }[];
+  /** The tab is on its way to this game. */
+  left: string | null;
+  said: string[];
+  asked: { question: string; detail: string }[];
+  /** The answer to the next yes / no question. */
+  yes: boolean;
+  signIns: number;
+  busy: boolean;
+  blocked: ReadonlySet<string>;
+  press: Parameters<SocialHost['chat']['onSpeaker']>[0];
+  /** Runs in this page. */
+  do<T>(run: () => T): T;
+  buttons(root?: El): string[];
+  has(words: string): boolean;
+  click(words: string): Promise<void>;
+  key(code: string, target?: El | null): boolean;
+  look(visible: boolean): Promise<void>;
+  text(name: string): string;
+  shown(name: string): boolean;
+}
+
+function world(options: MockHubOptions = {}) {
+  const clock = handClock();
+  const hub: MockHub = createMockHub({ player: { id: 'ann', name: 'Ann' }, ...options, now: clock.now });
+  for (const id of ['bob', 'cat', 'dan']) hub.player(id).name = id[0]!.toUpperCase() + id.slice(1);
+
+  async function tab(id: string, more: { visible?: boolean; shard?: string; place?: boolean } = {}): Promise<Tab> {
+    const page = new Page();
+    if (more.visible === false) page.document.visibilityState = 'hidden';
+    const plaza = hub.plaza(id);
+    const inside = <T>(run: () => T): T => inPage.run(page, run);
+    const one: Tab = {
+      page, launches: [], left: null, said: [], asked: [], yes: true, signIns: 0, busy: false, blocked: new Set(), press: null,
+      screens: null as never,
+      do: inside,
+      buttons: (root = page.app) => root.all((node) => (node.tagName === 'button') && node.shown).map((node) => node.textContent.replace(/Esc$/, '')),
+      has: (words) => one.buttons().includes(words),
+      async click(words) {
+        const found = page.app.all((node) => node.tagName === 'button' && node.shown && (node.textContent.replace(/Esc$/, '') === words || node.getAttribute('aria-label') === words));
+        assert.ok(found.length > 0, `no button "${words}" in: ${one.buttons().join(' | ')}`);
+        inside(() => {
+          found[0]!.focus();
+          if (found[0]!.type === 'submit') found[0]!.parentNode!.emit('submit');
+          else found[0]!.emit('click');
+        });
+        await settle();
+        await hub.realtime.flush();
+        await settle();
+      },
+      key: (code, target = page.document.activeElement) => inside(() => one.screens.handleKey({ code, key: code, repeat: false, target, preventDefault() {} } as unknown as KeyboardEvent)),
+      async look(visible) {
+        page.document.visibilityState = visible ? 'visible' : 'hidden';
+        inside(() => page.document.emit('visibilitychange'));
+        await settle();
+      },
+      text: (name) => page.app.querySelectorAll(`.${name}`).filter((node) => node.shown).map((node) => node.textContent).join(' / '),
+      shown: (name) => page.app.querySelectorAll(`.${name}`).some((node) => node.shown),
+    };
+    one.screens = inside(() => createSocialScreens({
+      app: page.app as never,
+      hud: page.hud as never,
+      chat: {
+        setBlocked: (ids) => { one.blocked = ids; },
+        onSpeaker: (run) => { one.press = run; },
+        system: (words) => { one.said.push(words); },
+      },
+      async confirm(question, detail) {
+        one.asked.push({ question, detail });
+        return one.yes;
+      },
+      // As shell.ts does it, up to the page's address.
+      async launch(trip) {
+        const body = { game: trip.game, ranked: false, ...tripFields(trip) };
+        one.launches.push(body);
+        try {
+          await plaza.rpc('portal.enter', body);
+          one.left = trip.game;
+          return null;
+        } catch (error) {
+          return error;
+        }
+      },
+      busy: () => one.busy,
+      clearScreen() {},
+      releasePointer() {},
+      padFocus: { move() {}, activate() {}, clear() {} },
+      usingPad: () => false,
+      timers: clock.timers,
+    }));
+    const profile = await plaza.rpc<object>('profile.get');
+    const player = hub.player(id);
+    const socket = hub.realtime.connect({ userId: id });
+    await socket.connect();
+    const opened = inside(() => one.screens.open({
+      userId: id,
+      username: player.guest ? null : player.name,
+      profile,
+      rpc: (rpc, body) => plaza.rpc(rpc, body),
+      signIn: () => { one.signIns += 1; },
+    }));
+    await settle();
+    await opened;
+    if (more.place !== false) {
+      inside(() => {
+        one.screens.placed(more.shard ?? `shard-${id}`);
+        one.screens.connected({ onNotification: (cb) => socket.onNotification((note) => inside(() => cb(note))) });
+      });
+    }
+    await settle();
+    return one;
+  }
+
+  async function pass(ms: number): Promise<void> {
+    for (let left = ms; left > 0; left -= 1000) {
+      await clock.pass(Math.min(1000, left));
+      hub.advance(0);
+      await hub.realtime.flush();
+      await settle();
+    }
+  }
+
+  return { hub, clock, tab, pass };
+}
+
+/** These players in one party, the first of them its leader, on their own pages. */
+async function party(ids: string[], options: MockHubOptions = {}) {
+  const w = world(options);
+  const pages: Tab[] = [];
+  for (const id of ids) pages.push(await w.tab(id));
+  for (const [i, id] of ids.entries()) {
+    if (i === 0) continue;
+    w.hub.player(ids[0]).befriend(id);
+    await w.hub.plaza(ids[0]).social.party.invite(id);
+    await w.hub.realtime.flush();
+    await settle();
+    await pages[i]!.click('Accept');
+  }
+  await w.hub.realtime.flush();
+  await settle();
+  const start = async (game: GameId, members?: string[]): Promise<string> => {
+    const view = await w.hub.plaza(ids[0]).social.party.travel(game, members ? { members } : undefined);
+    await w.hub.realtime.flush();
+    await settle();
+    return view.travel!.travelId;
+  };
+  const seat = async (id: string): Promise<string | undefined> => (await w.hub.plaza(ids[0]).social.party.get())?.travel?.seats.find((one) => one.userId === id)?.state;
+  return { ...w, pages, start, seat };
+}
+
+// ---------- Features off (§4): no element, no call, no timer
+
+for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
+  const w = world({ features });
+  const ann = await w.tab('ann');
+  await w.pass(120_000);
+  assert.deepEqual(w.hub.calls().map((call) => call.rpc), ['profile.get'], 'the hub hears nothing about friends');
+  assert.equal(ann.page.made, 0, 'no element is made');
+  assert.equal(w.clock.pending(), 0, 'no heartbeat');
+  assert.equal(ann.page.document.listening + ann.page.window.listening, 0);
+  assert.equal(ann.press, null, 'names in the chat do nothing');
+  assert.deepEqual([ann.key('KeyP'), ann.key('Escape'), ann.screens.panelOpen, ann.screens.leaderShard()], [false, false, false, undefined]);
+}
+{
+  // Friends without parties: nothing about parties is shown or asked.
+  const w = world({ features: ['friends.v1'] });
+  w.hub.player('ann').befriend('bob');
+  const ann = await w.tab('ann');
+  await ann.click('Friends and party');
+  assert.ok(ann.has('Settings') && !ann.has('Party') && !ann.has('Invite'));
+  assert.equal(w.hub.calls().filter((call) => call.rpc.startsWith('party.')).length, 0);
+  // Parties without friends: no friends call, so no heartbeat either.
+  const v = world({ features: ['party.v1'] });
+  const bob = await v.tab('bob');
+  await v.pass(60_000);
+  await bob.click('Party');
+  assert.match(bob.text('social-body'), /not in a party/);
+  assert.equal(v.hub.calls().filter((call) => /^(friends|social)\./.test(call.rpc)).length, 0);
+}
+
+// ---------- The heartbeat: at the join, again when the shard changes, over at sign-out
+
+{
+  const w = world();
+  const ann = await w.tab('ann', { place: false });
+  const beats = (): unknown[] => w.hub.calls('social.beat').map((call) => call.body.shard);
+  await w.pass(50_000);
+  assert.deepEqual(beats(), [], 'not before the plaza has a place for the player');
+  ann.do(() => ann.screens.placed('m-1'));
+  await settle();
+  assert.deepEqual(beats(), ['m-1']);
+  await w.pass(45_000);
+  assert.deepEqual(beats(), ['m-1', 'm-1']);
+  ann.do(() => ann.screens.placed('m-2'));
+  await settle();
+  assert.deepEqual(beats(), ['m-1', 'm-1', 'm-2'], 'the new shard is told at once');
+  ann.do(() => ann.screens.close());
+  await w.pass(200_000);
+  assert.equal(beats().length, 3, 'signed out: silent');
+  assert.equal(ann.page.app.querySelectorAll('.social-panel').length + ann.page.app.querySelectorAll('.social-btn').length, 0);
+  assert.equal(ann.page.document.listening + ann.page.window.listening, 0);
+}
+
+// ---------- Friends: ask, accept, remove, block, report, settings
+
+{
+  const w = world();
+  const ann = await w.tab('ann');
+  const bob = await w.tab('bob');
+  await ann.click('Friends and party');
+  await w.pass(1000);
+  const field = ann.page.app.querySelector('.social-field')!;
+  field.value = 'Nobody';
+  await ann.click('Add');
+  assert.match(ann.text('social-note'), /No player has that name/);
+  assert.equal(field.value, 'Nobody', 'a name with a mistake can be corrected');
+  field.value = ' Bob ';
+  await ann.click('Add');
+  assert.equal(ann.text('social-note'), 'Request sent to Bob.');
+  assert.equal(field.value, '');
+
+  // A name that is code stays a name.
+  w.hub.player('eve').name = '<img src=x onerror=alert(1)>';
+  await w.hub.plaza('eve').social.friends.add({ userId: 'bob' });
+  await w.pass(35_000);
+  assert.equal(bob.text('social-badge'), '2', 'the button counts the requests');
+  await bob.click('Friends and party, 2 new');
+  await w.pass(6000);
+  assert.ok(bob.text('social-body').includes('<img src=x onerror=alert(1)>'));
+  await bob.click('Say no: <img src=x onerror=alert(1)>');
+  await bob.click('Accept: Ann');
+  assert.equal(bob.text('social-note'), 'You and Ann are friends now.');
+  await w.pass(6000);
+  assert.match(ann.text('social-body'), /Friends \(1\)BobIn the plaza/);
+  assert.match(bob.text('social-body'), /AnnIn the plaza/);
+
+  // One read on opening, and then every 30 seconds.
+  const reads = (): number => w.hub.calls('friends.list').filter((call) => call.userId === 'ann').length;
+  const before = reads();
+  await w.pass(90_000);
+  assert.equal(reads() - before, 3);
+
+  // A player from the chat: ask, block, report.
+  await ann.click('Close');
+  ann.do(() => ann.press!('cat', 'Cat', { messageId: 'm7', channelId: 'hub.1' }));
+  assert.deepEqual(['Add friend', 'Block', 'Report'].map((words) => ann.has(words)), [true, true, true]);
+  await ann.click('Report: Cat');
+  await ann.click('Send report');
+  assert.equal(ann.text('social-note'), 'Pick a reason first.');
+  assert.equal(w.hub.calls('social.report').length, 0);
+  await ann.click('Spam');
+  ann.page.app.querySelector('.social-story')!.value = ' sells things ';
+  await ann.click('Send report');
+  assert.equal(ann.text('social-note'), 'Report sent.', 'and nothing more is promised');
+  assert.deepEqual(w.hub.calls('social.report')[0]!.body, { userId: 'cat', reason: 'spam', text: 'sells things', messageId: 'm7', channelId: 'hub.1' });
+  await ann.click('Block: Cat');
+  assert.deepEqual([...ann.blocked], ['cat'], 'the chat hears of the block at once');
+  assert.ok(!ann.asked.at(-1)!.detail.includes('party'), 'no party is shared');
+  await ann.click('Unblock: Cat');
+  assert.equal(ann.blocked.size, 0);
+
+  // Esc goes back one step, then closes. The plaza gets no other key meanwhile.
+  assert.equal(ann.key('KeyW'), true);
+  assert.equal(ann.key('Escape'), true);
+  assert.ok(ann.screens.panelOpen);
+  ann.key('Escape');
+  assert.equal(ann.screens.panelOpen, false);
+  assert.deepEqual([ann.key('KeyW'), ann.key('Escape')], [false, false]);
+  assert.equal(ann.key('KeyP'), true, 'P opens it');
+
+  // Settings.
+  await ann.click('Settings');
+  await settle();
+  assert.match(ann.text('social-body'), /People in your party always see where you are/);
+  assert.equal(ann.buttons().filter((words) => words === 'Nobody').length, 2, 'direct messages do not exist yet, so they are not asked about');
+  await ann.click('Nobody');
+  assert.deepEqual(w.hub.calls('social.prefs').at(-1)!.body, { set: { presence: 'nobody' } });
+  await w.pass(31_000);
+  await bob.click('Friends');
+  assert.match(bob.text('social-body'), /AnnOffline/);
+}
+{
+  // The blocks of the account hide lines from the first moment on, before the panel was ever open.
+  const w = world();
+  w.hub.player('ann');
+  await w.hub.plaza('ann').social.friends.block('bob');
+  const ann = await w.tab('ann');
+  await w.pass(1000);
+  assert.deepEqual([...ann.blocked], ['bob']);
+}
+
+// ---------- A guest: says why, and shows the way
+
+{
+  const w = world({ player: { id: 'ann', name: 'Ann', guest: true } });
+  const ann = await w.tab('ann');
+  await ann.click('Friends and party');
+  assert.match(ann.text('social-body'), /Sign up to add friends and play in a party/);
+  await ann.click('Sign up or log in');
+  assert.equal(ann.signIns, 1);
+  await w.pass(100_000);
+  assert.equal(w.hub.calls('social.beat').length <= 1, true, 'going to the login stops the heartbeat');
+  await ann.click('Party');
+  assert.ok(ann.has('Sign up or log in'));
+  ann.do(() => ann.press!('bob', 'Bob', null));
+  assert.deepEqual(['Add friend', 'Block', 'Report'].map((words) => ann.has(words)), [false, true, true]);
+  assert.equal(w.hub.calls().filter((call) => call.rpc.startsWith('party.')).length, 0);
+}
+
+// ---------- Invite → accept → travel → the banner → portal.enter
+
+{
+  const w = world();
+  w.hub.player('ann').befriend('bob');
+  const ann = await w.tab('ann', { shard: 'where-ann-is' });
+  const bob = await w.tab('bob');
+  await ann.click('Friends and party');
+  await ann.click('Party');
+  await w.pass(1000);
+  await ann.click('Invite: Bob');
+  assert.equal(ann.text('social-note'), 'Invite sent to Bob.');
+  assert.ok(ann.has('Invited'), 'no second invite within the minute');
+  await ann.click('Invited: Bob');
+  assert.equal(w.hub.calls('party.invite').length, 1);
+
+  assert.match(bob.text('invite-card'), /Ann invites you to a party/);
+  assert.ok(!bob.shown('social-panel'), 'the invite is a card, not a screen');
+  assert.deepEqual([bob.key('KeyW'), bob.key('Enter')], [false, false], 'and it takes no key');
+  await bob.click('Accept');
+  assert.ok(!bob.shown('invite-card'));
+  assert.equal(bob.asked.length, 0, 'nobody is asked who has no party to lose');
+  assert.match(bob.text('party-bar'), /Party 2\/6★AnnIn the plaza.*BobIn the plaza/);
+  assert.equal(bob.screens.leaderShard(), 'where-ann-is');
+  assert.equal(ann.screens.leaderShard(), undefined, 'the leader goes where they were');
+
+  await ann.click('Travel');
+  await ann.click('Go to Sproto Coop Battle');
+  assert.ok(!ann.screens.panelOpen, 'the panel makes room for the banner');
+  for (const one of [ann, bob]) {
+    assert.match(one.text('trip-card'), /Going to Sproto Coop Battle with your party3Get ready!Stay here/);
+    assert.equal(one.page.app.contains(one.page.document.activeElement), true, 'the next Tab reaches the button');
+  }
+  await w.pass(2000);
+  assert.match(bob.text('trip-seconds'), /1/);
+  assert.equal(bob.launches.length, 0, 'three seconds, not two');
+  await w.pass(1000);
+  const travel = w.hub.calls('portal.enter')[0]!.body.travel;
+  for (const one of [ann, bob]) {
+    assert.deepEqual(one.launches, [{ game: COOP, ranked: false, travel }], 'the automatic launch sends no confirm');
+    assert.equal(one.left, COOP);
+    assert.ok(!one.shown('trip-card'));
+  }
+}
+{
+  // On the leader's page, the seats of the others move on.
+  const { hub, pages: [ann], start, pass } = await party(['ann', 'bob', 'cat']);
+  await start(COOP, ['bob']);
+  await ann!.click('Stay here');
+  await ann!.click('Your party: 3 of 6. Open the party screen');
+  const of = (name: string): string => ann!.page.app.querySelectorAll('.social-row').find((row) => row.shown && row.textContent.includes(name))!.textContent;
+  assert.match(of('Bob'), /Getting ready/);
+  assert.match(of('Cat'), /not on this trip/);
+  assert.match(of('Ann'), /You {2}· {2}Stays here/);
+  await pass(3000);
+  await hub.realtime.flush();
+  assert.match(of('Bob'), /Loading/);
+}
+
+// ---------- Stay here: a button, Esc, or Y on a controller
+
+for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
+  const { pages: [, bob], start, seat, pass, hub } = await party(['ann', 'bob']);
+  await start(COOP);
+  if (how === 'button') await bob!.click('Stay here');
+  if (how === 'Escape') assert.equal(bob!.key('Escape'), true);
+  if (how === 'pad') {
+    const frame = (button: number) => ({ nav: null, pressed: (one: number) => one === button });
+    assert.equal(bob!.do(() => bob!.screens.pad(frame(PAD.B))), false, 'B is for running');
+    assert.equal(bob!.do(() => bob!.screens.pad(frame(PAD.Y))), true);
+  }
+  if (how === 'lost mouse') assert.equal(bob!.do(() => bob!.screens.back()), true);
+  await settle();
+  assert.equal(await seat('bob'), 'declined', how);
+  await pass(10_000);
+  assert.equal(bob!.launches.length, 0);
+  assert.equal(hub.calls('party.stay').length, 1);
+  assert.ok(bob!.shown('party-bar'), 'staying is not leaving the party');
+}
+
+// ---------- Kick, leave, block
+
+{
+  const { pages: [ann, bob], start, pass } = await party(['ann', 'bob']);
+  await start(COOP);
+  await ann!.click('Stay here');
+  await ann!.click('Your party: 2 of 6. Open the party screen');
+  await ann!.click('More about Bob');
+  await ann!.click('Remove from party: Bob');
+  assert.equal(ann!.asked.at(-1)!.question, 'Remove Bob?');
+  assert.ok(!bob!.shown('trip-card') && !bob!.shown('party-bar'));
+  assert.ok(bob!.said.includes('You are not in the party any more.'));
+  await pass(5000);
+  assert.equal(bob!.launches.length, 0, 'a kicked member is not taken along');
+}
+{
+  // Whoever blocks a member hears first who leaves (§5.1).
+  const { pages: [ann, bob] } = await party(['ann', 'bob', 'cat']);
+  bob!.do(() => bob!.press!('ann', 'Ann', null));
+  bob!.yes = false;
+  await bob!.click('Block: Ann');
+  assert.match(bob!.asked.at(-1)!.detail, /You will leave your party/);
+  assert.ok(bob!.shown('party-bar'), 'no: nothing happens');
+  ann!.do(() => ann!.press!('bob', 'Bob', null));
+  await ann!.click('Block: Bob');
+  assert.match(ann!.asked.at(-1)!.detail, /Bob will leave your party/);
+  assert.ok(!bob!.shown('party-bar'));
+  assert.match(ann!.text('party-head'), /2\/6/);
+}
+{
+  // Hand over the lead, open the party, join it as a friend.
+  const { hub, tab, pass, pages: [ann, bob] } = await party(['ann', 'bob']);
+  await ann!.click('Your party: 2 of 6. Open the party screen');
+  await ann!.click('My friends');
+  hub.player('dan').befriend('ann');
+  const dan = await tab('dan');
+  await dan.click('Friends and party');
+  await pass(1000);
+  await dan.click('Join party: Ann');
+  assert.match(dan.text('party-head'), /3\/6/);
+  await ann!.click('More about Bob');
+  await ann!.click('Make leader: Bob');
+  assert.ok(bob!.has('Travel') && !ann!.has('Travel'), 'only the leader picks the game');
+  await dan.click('Party');
+  await dan.click('Leave the party');
+  assert.ok(!dan.shown('party-bar'));
+  assert.ok(!dan.said.includes('You are not in the party any more.'), 'they know: they did it');
+}
+{
+  // Accepting while in a party asks first. "Not now" is told to the hub.
+  const { hub, pages: [, bob] } = await party(['ann', 'bob']);
+  hub.player('dan').befriend('bob');
+  await hub.plaza('dan').social.party.invite('bob');
+  await hub.realtime.flush();
+  await settle();
+  bob!.yes = false;
+  await bob!.click('Accept');
+  assert.equal(bob!.asked.at(-1)!.question, 'Leave your party?');
+  assert.ok(bob!.shown('invite-card'), 'the invite is still there');
+  assert.equal(hub.calls('party.respond').length, 1);
+  await bob!.click('Not now');
+  assert.ok(!bob!.shown('invite-card'));
+  assert.deepEqual(hub.calls('party.respond').at(-1)!.body, { inviteId: 'invite-2', accept: false });
+}
+{
+  // An invite that ran out goes away by itself, and one the hub no longer knows says so.
+  const w = world();
+  w.hub.player('ann').befriend('bob');
+  const bob = await w.tab('bob');
+  await w.hub.plaza('ann').social.party.invite('bob');
+  await w.hub.realtime.flush();
+  await settle();
+  w.hub.fail('party.respond', { error: 'invite_invalid' });
+  await bob.click('Accept');
+  assert.ok(!bob.shown('invite-card'));
+  assert.ok(bob.said.includes('This invite is not open any more.'));
+  await w.pass(61_000);
+  await w.hub.plaza('ann').social.party.invite('bob');
+  await w.hub.realtime.flush();
+  await settle();
+  assert.ok(bob.shown('invite-card'));
+  await w.pass(10 * 60_000);
+  assert.ok(!bob.shown('invite-card'));
+}
+
+// ---------- Two tabs, a hidden tab, a tab that is busy
+
+{
+  const { pages: [, bob], start, tab, pass } = await party(['ann', 'bob']);
+  await bob!.look(false);
+  const second = await tab('bob');
+  const travel = await start(COOP);
+  await pass(3000);
+  assert.equal(bob!.launches.length, 0, 'the hidden tab waits');
+  assert.deepEqual(second.launches, [{ game: COOP, ranked: false, travel }], 'the visible one goes');
+  assert.ok(!bob!.shown('trip-card'), 'the seat is taken: no banner is left behind');
+  await bob!.look(true);
+  await pass(5000);
+  assert.equal(bob!.launches.length, 0, 'looking at the first tab later does not end the run in the second');
+  assert.ok(bob!.has('Rejoin'));
+}
+{
+  // Hidden for a while: three whole seconds from the moment the player is back.
+  const { pages: [, bob], start, pass } = await party(['ann', 'bob']);
+  await start(COOP);
+  await pass(2000);
+  await bob!.look(false);
+  await pass(60_000);
+  assert.equal(bob!.launches.length, 0);
+  await bob!.look(true);
+  await pass(2000);
+  assert.equal(bob!.launches.length, 0);
+  assert.ok(bob!.shown('trip-card'));
+  await pass(1000);
+  assert.equal(bob!.left, COOP);
+}
+{
+  // Hidden while the leader called it off: nothing starts, and the page says why.
+  const { hub, pages: [ann, bob], start, pass } = await party(['ann', 'bob']);
+  await start(COOP);
+  await ann!.click('Stay here');
+  await bob!.look(false);
+  await ann!.click('Your party: 2 of 6. Open the party screen');
+  await ann!.click('Call it off');
+  await bob!.look(true);
+  await pass(5000);
+  assert.equal(bob!.launches.length, 0);
+  assert.ok(bob!.said.includes('The trip was called off.'));
+  assert.equal(hub.calls('portal.enter').length, 0);
+}
+{
+  // The login screen, a launch or a question is up: the countdown waits for it.
+  const { pages: [, bob], start, pass } = await party(['ann', 'bob']);
+  bob!.busy = true;
+  await start(COOP);
+  await pass(20_000);
+  assert.equal(bob!.launches.length, 0);
+  bob!.busy = false;
+  await pass(3000);
+  assert.equal(bob!.launches.length, 1);
+}
+
+// ---------- A seat that waits when the plaza opens
+
+{
+  const { pages: [, bob], start, tab, pass } = await party(['ann', 'bob']);
+  bob!.do(() => bob!.screens.close());
+  await start(COOP);
+  const again = await tab('bob');
+  assert.match(again.text('trip-card'), /Going to Sproto Coop Battle/);
+  await pass(3000);
+  assert.equal(again.left, COOP);
+}
+
+// ---------- 18+
+
+{
+  const { hub, pages: [, bob], start, seat, pass } = await party(['ann', 'bob', 'cat']);
+  hub.player('ann').matureOk = true;
+  await start(ADULT);
+  assert.match(bob!.text('trip-card'), /18 or older/);
+  await pass(30_000);
+  assert.equal(bob!.launches.length, 0, 'nobody is moved to an 18+ game without a yes');
+  await bob!.click('Stay here');
+  assert.equal(await seat('bob'), 'declined');
+}
+{
+  // Yes: stored on the account first, then the trip.
+  const { hub, pages: [, bob], start, pass } = await party(['ann', 'bob']);
+  await start(ADULT);
+  await bob!.click('I am 18 or older');
+  assert.deepEqual(hub.calls('account.mature_set').map((call) => [call.userId, call.body]), [['bob', { ok: true }]]);
+  assert.equal(bob!.left, ADULT);
+  assert.equal(bob!.launches[0]!.confirm, undefined);
+  await pass(1000);
+}
+{
+  // The hub cannot store the answer: the player cannot go, and is told so.
+  const { hub, pages: [, bob], start, seat } = await party(['ann', 'bob']);
+  for (const how of [{ error: 'unsupported' }, { error: 'rpc_failed', status: 404 }]) {
+    hub.fail('account.mature_set', how);
+    await start(ADULT);
+    await bob!.click('I am 18 or older');
+    assert.match(bob!.text('trip-card'), /You cannot go to this game yet/);
+    assert.equal(bob!.launches.length, 0);
+    await bob!.click('Stay here');
+    assert.equal(await seat('bob'), 'declined');
+  }
+}
+
+// ---------- Every refusal of portal.enter (§5.6)
+
+const refusals: [code: string, text: RegExp, yes: string, then: (tab: Tab, calls: number) => void | Promise<void>][] = [
+  ['unauthorized', /log in again/, 'Log in', (tab) => assert.equal(tab.signIns, 1)],
+  ['not_on_travel', /not on this trip any more/, 'Show my party', (tab) => assert.ok(tab.shown('social-panel') && tab.has('Leave the party'))],
+  ['travel_wrong_game', /somewhere else now/, 'Show my party', (tab) => assert.ok(tab.shown('social-panel'))],
+  ['travel_closed', /trip is over/, 'OK', (tab) => assert.ok(!tab.shown('trip-card'))],
+  ['already_travelling', /already on this trip/, 'Rejoin', (tab) => assert.equal(tab.launches.at(-1)!.confirm, true)],
+  ['in_game', /game open in another window/, 'Leave your game and join', (tab) => assert.equal(tab.launches.at(-1)!.confirm, true)],
+  ['GATE_LOCKED', /still locked for you/, 'Stay here', (tab) => assert.ok(!tab.shown('trip-card'))],
+  ['rate_limited', /Not so fast/, 'Try again', (tab) => assert.equal(tab.launches.at(-1)!.confirm, undefined)],
+  ['unsupported', /switched off/, 'OK', (tab) => assert.ok(!tab.shown('trip-card'))],
+  ['something_new', /did not work/, 'Try again', (tab) => assert.equal(tab.launches.length, 2)],
+];
+for (const [code, text, yes, then] of refusals) {
+  const { hub, pages: [, bob], start, pass } = await party(['ann', 'bob']);
+  await start(COOP);
+  hub.fail('portal.enter', { error: code });
+  // Ann's page is not part of this.
+  hub.fail('portal.enter', { error: code });
+  await pass(3000);
+  assert.match(bob!.text('trip-card'), text, code);
+  assert.ok(!bob!.text('trip-card').includes(code), 'a code never reaches the player');
+  assert.deepEqual(bob!.launches.map((one) => one.confirm), [undefined]);
+  await pass(20_000);
+  assert.equal(bob!.launches.length, 1, `${code}: nothing tries again by itself`);
+  await bob!.click(yes);
+  await then(bob!, bob!.launches.length);
+}
+{
+  // The server's own 18+ refusal, for a page that thought the account had said yes.
+  const { hub, pages: [, bob], start, pass } = await party(['ann', 'bob']);
+  await start(COOP);
+  hub.fail('portal.enter', { error: 'mature_required' }, 2);
+  await pass(3000);
+  assert.match(bob!.text('trip-card'), /18 or older. Do you want to go/);
+  await bob!.click('I am 18 or older');
+  assert.equal(bob!.left, COOP, 'asks, then tries again');
+}
+{
+  // "Not now" to a seat that another page uses must not take it away there.
+  const { hub, pages: [, bob], start, pass, seat } = await party(['ann', 'bob']);
+  const travel = await start(COOP);
+  hub.page(COOP, { hash: await hub.enter(COOP, { player: 'bob', travel }), device: 'bob' });
+  await hub.realtime.flush();
+  await settle();
+  assert.ok(bob!.has('Rejoin'), 'the seat was taken on another page');
+  await pass(4000);
+  assert.equal(bob!.launches.length, 0);
+  assert.equal(await seat('bob'), 'entered');
+  await bob!.click('Rejoin');
+  assert.deepEqual(bob!.launches, [{ game: COOP, ranked: false, travel, confirm: true }]);
+}
+
+// ---------- Who goes, and what is said about it
+
+{
+  const { hub, pages: [ann, bob, cat], pass } = await party(['ann', 'bob', 'cat']);
+  await ann!.click('Travel');
+  await ann!.click('Go to Sproto Fighter');
+  assert.equal(ann!.text('social-title'), 'Who goes?');
+  assert.match(ann!.text('social-body'), /room for 2. Pick one friend/);
+  assert.match(ann!.text('social-note'), /Only 2 can play this together/);
+  assert.ok(ann!.has('Go with 1 friend'), 'as many as fit are picked already');
+  await ann!.click('Cat comes along');
+  await ann!.click('Go with 1 friend');
+  assert.deepEqual(hub.calls('party.travel').at(-1)!.body, { game: FIGHTER, members: ['cat'] });
+  assert.ok(cat!.shown('trip-card') && !bob!.shown('trip-card'));
+  await pass(1000);
+}
+{
+  // Somebody cannot come, a game is closed, the party is too small: each in words, and codes stay away.
+  const { hub, pages: [ann] } = await party(['ann', 'bob', 'cat']);
+  await ann!.click('Travel');
+  for (const [failure, text] of [
+    [{ error: 'game_unavailable', code: 'closed_for_now' }, /closed right now/],
+    [{ error: 'party_too_small', min: 4 }, /at least 4 players/],
+    [{ error: 'maintenance' }, /being updated/],
+    [{ error: 'brand_new_code' }, /did not work/],
+    [{ error: 'members_unavailable', userIds: ['bob'] }, /cannot come/],
+  ] as const) {
+    hub.fail('party.travel', failure);
+    await ann!.click('Go to Sproto Coop Battle');
+    assert.match(ann!.text('social-note'), text);
+  }
+  assert.match(ann!.text('social-body'), /BobCannot come right now.*CatComes with you/);
+}
+{
+  // Left out of the trip: only that player sees why.
+  const { hub, pages: [ann, bob], pass, start } = await party(['ann', 'bob', 'cat']);
+  bob!.do(() => bob!.screens.close());
+  await pass(160_000);
+  await start(COOP);
+  await ann!.click('Stay here');
+  const back = await hub.plaza('bob').social.party.get();
+  assert.equal(back?.blocked?.code, 'away');
+}
+{
+  // A game without a room for parties.
+  const { pages: [, bob], start } = await party(['ann', 'bob']);
+  await start(SOLO);
+  assert.match(bob!.text('trip-card'), /Everyone plays their own run/);
+}
+
+console.log('social screens OK');

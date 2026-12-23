@@ -1,0 +1,328 @@
+// Friends, blocks, reports and social settings (docs/contracts/social-travel.md §4.2, §4.3, §5.1, §5.2).
+//
+// Friends and blocks are Nakama's own rows (user_edge), and these RPCs are the only way to them: main.ts
+// refuses Nakama's friend calls. game.friend_ask adds what Nakama does not keep: who asked whom and
+// when, and the requests that someone sent to a person who had blocked them.
+HubFeatures.add("friends.v1", "social_friends");
+
+namespace HubFriends {
+  var FRIENDS_MAX = 200;
+  var BLOCKS_MAX = 500;
+  var RECEIVED_SHOWN = 100;
+  var LISTS_CACHE_S = 30;
+  var REASONS = ["harassment", "hate", "sexual", "spam", "cheating", "name", "other"];
+  var REPORT_TEXT = 512;
+  var REPORT_CHANNEL = 128;
+  var REPORT_MESSAGE = 64;
+  var PREFS: { [key: string]: string[] } = {
+    presence: ["everyone", "friends", "nobody"],
+    invites: ["friends", "nobody"],
+    dms: ["friends", "nobody"],
+  };
+
+  /** user_edge.state of the caller's own row. */
+  var FRIEND = 0;
+  var ASKED = 1;
+  var ASKED_ME = 2;
+  var BLOCKED = 3;
+
+  function edge(nk: nkruntime.Nakama, me: string, other: string): number | null {
+    var rows = nk.sqlQuery("SELECT state FROM user_edge WHERE source_id = $1::uuid AND destination_id = $2::uuid", [me, other]);
+    return rows && rows.length ? Number(rows[0].state) : null;
+  }
+
+  function exists(nk: nkruntime.Nakama, id: string): boolean {
+    if (!id) return false;
+    var rows = nk.sqlQuery("SELECT 1 AS found FROM users WHERE id = $1::uuid", [id]);
+    return !!(rows && rows.length);
+  }
+
+  /** The name Nakama stores in its own notifications. */
+  function nameOf(nk: nkruntime.Nakama, id: string): string {
+    return SocialPresence.names(nk, [id])[id];
+  }
+
+  function changed(nk: nkruntime.Nakama, logger: nkruntime.Logger, ids: string[]): void {
+    SocialPresence.forget(nk, ids);
+    for (var i = 0; i < ids.length; i++) {
+      nk.localcacheDelete("soc:f:" + ids[i]);
+      nk.localcacheDelete("soc:x:" + ids[i]);
+      SocialPresence.push(nk, logger, ids[i], 1104, "friends_changed", {});
+    }
+  }
+
+  // ---------------------------------------------------------------- friends.list
+
+  export var list = SocialCall.serve({ rpc: "friends.list", flag: "social_friends", scope: "any", limit: 12 }, function (call) {
+    var state = call.body.state;
+    if (state !== undefined && state !== FRIEND && state !== ASKED && state !== ASKED_ME && state !== BLOCKED) throw SocialCall.refuse("bad_json");
+    var nk = call.nk;
+    var me = call.who.userId;
+    // A hidden request looks like any other that waits (§5.1), also in its place: Nakama's position is
+    // the time in nanoseconds.
+    var rows = nk.sqlQuery(
+      "SELECT e.id::text AS id, e.state, u.username, COALESCE(p.presence, 'friends') AS presence FROM ("
+        + "(SELECT destination_id AS id, 0 AS state, position FROM user_edge WHERE source_id = $1::uuid AND state = 0 ORDER BY position DESC LIMIT " + String(FRIENDS_MAX) + ")"
+        + " UNION ALL (SELECT destination_id, 1, position FROM user_edge WHERE source_id = $1::uuid AND state = 1 ORDER BY position DESC LIMIT " + String(FRIENDS_MAX) + ")"
+        + " UNION ALL (SELECT a.to_user, 1, (extract(epoch FROM a.asked_at) * 1000000000)::bigint FROM game.friend_ask a WHERE a.from_user = $1::uuid AND a.hidden"
+        + " AND NOT EXISTS (SELECT 1 FROM user_edge x WHERE x.source_id = $1::uuid AND x.destination_id = a.to_user))"
+        + " UNION ALL (SELECT destination_id, 2, position FROM user_edge WHERE source_id = $1::uuid AND state = 2 ORDER BY position DESC LIMIT " + String(RECEIVED_SHOWN) + ")"
+        + " UNION ALL (SELECT destination_id, 3, position FROM user_edge WHERE source_id = $1::uuid AND state = 3 ORDER BY position DESC LIMIT " + String(BLOCKS_MAX) + ")"
+        + ") e JOIN users u ON u.id = e.id LEFT JOIN game.social_prefs p ON p.user_id = e.id"
+        + " WHERE $2::integer < 0 OR e.state = $2::integer ORDER BY e.state, e.position DESC, e.id",
+      [me, state === undefined ? -1 : state],
+    ) || [];
+
+    var friends: string[] = [];
+    var shown: string[] = [];
+    for (var i = 0; i < rows.length; i++) {
+      if (Number(rows[i].state) !== FRIEND) continue;
+      friends.push(String(rows[i].id));
+      if (rows[i].presence !== "nobody") shown.push(String(rows[i].id));
+    }
+    var places = shown.length ? SocialPresence.places(nk, shown, SocialPresence.matureOk(nk, call.logger, me)) : {};
+    var open = friends.length ? HubParty.joinable(call, friends) : {};
+    var out: SocialCall.Json[] = [];
+    for (var r = 0; r < rows.length; r++) {
+      var id = String(rows[r].id);
+      var row: SocialCall.Json = { userId: id, username: SocialPresence.shown(rows[r].username), online: false, state: Number(rows[r].state) };
+      if (row.state === FRIEND) {
+        var at = places[id] || { where: "offline" };
+        row.online = at.where !== "offline";
+        var place: SocialCall.Json = { where: at.where, joinable: open[id] === true };
+        if (at.game) place.game = at.game;
+        row.place = place;
+      }
+      out.push(row);
+    }
+    return { friends: out };
+  });
+
+  // ---------------------------------------------------------------- friends.add
+
+  export var add = SocialCall.serve({ rpc: "friends.add", flag: "social_friends", scope: "any", limit: 30 }, function (call) {
+    var nk = call.nk;
+    var me = call.who.userId;
+    var username = call.body.username;
+    if ((call.body.userId === undefined) === (username === undefined)) throw SocialCall.refuse("bad_json");
+    if (username !== undefined && call.who.scope !== "hub") throw SocialCall.refuse("wrong_scope");
+    SocialCall.signedIn(call);
+    var other = "";
+    if (username === undefined) other = SocialCall.idIn(call.body, "userId");
+    else {
+      if (typeof username !== "string") throw SocialCall.refuse("bad_json");
+      var found = nk.sqlQuery("SELECT id::text AS id FROM users WHERE username = $1", [username]);
+      other = found && found.length ? String(found[0].id) : "";
+    }
+    if (other === me) throw SocialCall.refuse("self");
+    if (!exists(nk, other) || HubChat.isGuest(nk, call.logger, other)) throw SocialCall.refuse("not_found");
+    // A muted player asks nobody new, but still answers the people who asked them.
+    if (HubChat.mutedUntil(nk, call.logger, me) > Date.now() && edge(nk, me, other) !== ASKED_ME) throw SocialCall.refuse("muted");
+    return { state: ask(nk, call.logger, me, other, false) };
+  });
+
+  /** Sends or accepts a request. 0: they are friends now. 1: it waits. Throws a refusal. */
+  function ask(nk: nkruntime.Nakama, logger: nkruntime.Logger, me: string, other: string, moved: boolean): number {
+    var claim = SocialCall.check(
+      SocialCall.sql(nk, "SELECT game.friend_ask_claim($1::uuid, $2::uuid, $3::boolean)::text AS result", [me, other, moved]) || {},
+    );
+    if (claim.state === "friends") return FRIEND;
+    if (claim.state === "waiting") return ASKED;
+    if (claim.state === "new" && claim.hidden === true) {
+      changed(nk, logger, [me]);
+      return ASKED;
+    }
+    try {
+      // Nakama throws without the last argument.
+      nk.friendsAdd(me, nameOf(nk, me), [other], null, {});
+    } catch (e) {
+      if (claim.state === "new") nk.sqlExec("SELECT game.friend_ask_undo($1::uuid, $2::uuid)", [me, other]);
+      throw e;
+    }
+    var now = edge(nk, me, other);
+    if (now === null) {
+      // They blocked the caller in between, and Nakama said nothing. The caller must not notice either.
+      nk.sqlExec(
+        "INSERT INTO game.friend_ask (from_user, to_user, hidden) VALUES ($1::uuid, $2::uuid, true) ON CONFLICT (from_user, to_user) DO UPDATE SET hidden = true",
+        [me, other],
+      );
+      changed(nk, logger, [me]);
+      return ASKED;
+    }
+    changed(nk, logger, [me, other]);
+    return now === FRIEND ? FRIEND : ASKED;
+  }
+
+  // ---------------------------------------------------------------- friends.remove, block, unblock
+
+  export var remove = SocialCall.serve({ rpc: "friends.remove", flag: "social_friends", scope: "any", limit: 30, windowMs: SocialCall.HOUR_MS }, function (call) {
+    var nk = call.nk;
+    var me = call.who.userId;
+    var other = SocialCall.idIn(call.body, "userId");
+    var state = other ? edge(nk, me, other) : null;
+    // Nakama's delete would also lift a block.
+    if (state === BLOCKED) throw SocialCall.refuse("not_found");
+    if (state === null) {
+      var hidden = other
+        ? nk.sqlQuery("UPDATE game.friend_ask SET hidden = false WHERE from_user = $1::uuid AND to_user = $2::uuid AND hidden RETURNING 1 AS found", [me, other])
+        : [];
+      if (!hidden || !hidden.length) throw SocialCall.refuse("not_found");
+      changed(nk, call.logger, [me]);
+      return { ok: true };
+    }
+    // A broken game page must not be able to empty a friends list.
+    if (state === FRIEND && call.who.scope !== "hub") throw SocialCall.refuse("wrong_scope");
+    nk.friendsDelete(me, nameOf(nk, me), [other]);
+    changed(nk, call.logger, [me, other]);
+    return { ok: true };
+  });
+
+  export var block = SocialCall.serve({ rpc: "friends.block", flag: "social_friends", scope: "any", limit: 30, windowMs: SocialCall.HOUR_MS }, function (call) {
+    var nk = call.nk;
+    var me = call.who.userId;
+    var other = SocialCall.idIn(call.body, "userId");
+    if (other === me) throw SocialCall.refuse("self");
+    if (!exists(nk, other)) throw SocialCall.refuse("not_found");
+    var state = edge(nk, me, other);
+    if (state !== BLOCKED) {
+      var blocks = nk.sqlQuery("SELECT count(*)::integer AS n FROM user_edge WHERE source_id = $1::uuid AND state = 3", [me]);
+      if (blocks && blocks.length && Number(blocks[0].n) >= BLOCKS_MAX) throw SocialCall.refuse("blocks_full");
+    }
+    var name = nameOf(nk, me);
+    var knew = state !== null && state !== BLOCKED;
+    // First a removal: a block alone sends the other person nothing, and they could tell the two apart.
+    if (knew) nk.friendsDelete(me, name, [other]);
+    nk.sqlExec("UPDATE game.friend_ask SET hidden = false WHERE from_user = $1::uuid AND to_user = $2::uuid AND hidden", [me, other]);
+    nk.friendsBlock(me, name, [other]);
+    // Last: from here on nobody can join past the block, and whoever did before is taken out.
+    HubParty.settle(call, SocialCall.sql(nk, "SELECT game.party_block($1::uuid, $2::uuid)::text AS result", [me, other]) || {});
+    SocialPresence.forget(nk, [me, other]);
+    nk.localcacheDelete("soc:x:" + other);
+    changed(nk, call.logger, knew ? [me, other] : [me]);
+    return { ok: true };
+  });
+
+  export var unblock = SocialCall.serve({ rpc: "friends.unblock", flag: "social_friends", scope: "hub", limit: 30, windowMs: SocialCall.HOUR_MS }, function (call) {
+    var other = SocialCall.idIn(call.body, "userId");
+    if (!other || edge(call.nk, call.who.userId, other) !== BLOCKED) throw SocialCall.refuse("not_found");
+    call.nk.friendsDelete(call.who.userId, nameOf(call.nk, call.who.userId), [other]);
+    call.nk.localcacheDelete("soc:x:" + other);
+    changed(call.nk, call.logger, [call.who.userId]);
+    return { ok: true };
+  });
+
+  // ---------------------------------------------------------------- social.prefs
+
+  export var prefs = SocialCall.serve({ rpc: "social.prefs", flag: "social_friends", scope: "any", limit: 30 }, function (call) {
+    var set = call.body.set;
+    if (set !== undefined) {
+      if (call.who.scope !== "hub") throw SocialCall.refuse("wrong_scope");
+      if (!set || typeof set !== "object" || Object.prototype.toString.call(set) === "[object Array]") throw SocialCall.refuse("bad_json");
+      var patch = set as SocialCall.Json;
+      for (var key in patch) {
+        if (!Object.prototype.hasOwnProperty.call(PREFS, key) || PREFS[key].indexOf(String(patch[key])) < 0) throw SocialCall.refuse("bad_json");
+      }
+      call.nk.sqlExec(
+        "INSERT INTO game.social_prefs AS p (user_id, presence, invites, dms)"
+          + " VALUES ($1::uuid, COALESCE($2::text, 'friends'), COALESCE($3::text, 'friends'), COALESCE($4::text, 'friends'))"
+          + " ON CONFLICT (user_id) DO UPDATE SET presence = COALESCE($2::text, p.presence), invites = COALESCE($3::text, p.invites),"
+          + " dms = COALESCE($4::text, p.dms), updated_at = now()",
+        [call.who.userId, patch.presence || null, patch.invites || null, patch.dms || null],
+      );
+    }
+    var rows = call.nk.sqlQuery("SELECT presence, invites, dms FROM game.social_prefs WHERE user_id = $1::uuid", [call.who.userId]);
+    if (!rows || !rows.length) return { presence: "friends", invites: "friends", dms: "friends" };
+    return { presence: rows[0].presence, invites: rows[0].invites, dms: rows[0].dms };
+  });
+
+  // ---------------------------------------------------------------- social.report
+
+  export interface Report {
+    from: string;
+    target: string;
+    reason: string;
+    /** "plaza:", "party:<id>" or "game:<game>:". The server says where, never the page. */
+    origin: string;
+    text?: unknown;
+    channelId?: unknown;
+    messageId?: unknown;
+  }
+
+  /** Stores a report. Shares its hourly limit with chat.report. Throws a refusal. */
+  export function report(nk: nkruntime.Nakama, logger: nkruntime.Logger, input: Report): void {
+    var cut = function (value: unknown, max: number): string {
+      return typeof value === "string" ? value.slice(0, max) : "";
+    };
+    if (input.target === input.from || !exists(nk, input.target)) throw SocialCall.refuse("bad_target");
+    if (REASONS.indexOf(input.reason) < 0) throw SocialCall.refuse("bad_reason");
+    if (!HubRealtimeRpc.allow(nk, "chatreport:" + input.from, HubRealtimeRpc.REPORTS_PER_HOUR, SocialCall.HOUR_MS, Date.now())) {
+      throw SocialCall.refuse("rate_limited");
+    }
+    nk.sqlExec(
+      "INSERT INTO game.chat_report (reporter, target, channel_id, message_id, text, reason) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6)",
+      [input.from, input.target, (input.origin + cut(input.channelId, REPORT_CHANNEL)).slice(0, REPORT_CHANNEL), cut(input.messageId, REPORT_MESSAGE), cut(input.text, REPORT_TEXT), input.reason],
+    );
+    logger.info("social report " + input.from + " -> " + input.target);
+  }
+
+  export var reportRpc = SocialCall.serve({ rpc: "social.report", flag: "social_friends", scope: "any", limit: 30 }, function (call) {
+    var target = SocialCall.isId(call.body.userId) ? call.body.userId.toLowerCase() : "";
+    var origin = call.who.scope === "game" ? "game:" + call.who.game + ":" : "plaza:";
+    if (!call.body.channelId && target) {
+      var shared = call.nk.sqlQuery(
+        "SELECT a.party_id::text AS id FROM game.party_member a JOIN game.party_member b USING (party_id) WHERE a.user_id = $1::uuid AND b.user_id = $2::uuid",
+        [call.who.userId, target],
+      );
+      if (shared && shared.length) origin = "party:" + String(shared[0].id);
+    }
+    report(call.nk, call.logger, {
+      from: call.who.userId,
+      target: target,
+      reason: typeof call.body.reason === "string" ? call.body.reason : "",
+      origin: origin,
+      text: call.body.text,
+      channelId: call.body.channelId,
+      messageId: call.body.messageId,
+    });
+    return { ok: true };
+  });
+
+  // ---------------------------------------------------------------- for a game's own server code (§10)
+
+  function cachedIds(nk: nkruntime.Nakama, key: string, sql: string, userId: string): string[] {
+    var hit = nk.localcacheGet(key + userId);
+    if (typeof hit === "string" && hit) return JSON.parse(hit) as string[];
+    var ids: string[] = [];
+    var rows = nk.sqlQuery(sql, [userId]) || [];
+    for (var i = 0; i < rows.length; i++) ids.push(String(rows[i].id));
+    nk.localcachePut(key + userId, JSON.stringify(ids), LISTS_CACHE_S);
+    return ids;
+  }
+
+  export function friendIds(nk: nkruntime.Nakama, userId: string): string[] {
+    return cachedIds(nk, "soc:f:", "SELECT destination_id::text AS id FROM user_edge WHERE source_id = $1::uuid AND state = 0", userId);
+  }
+
+  /** Blocked by this player, or blocking them. Throws when it cannot be read: then nobody gets through. */
+  export function blockedIds(nk: nkruntime.Nakama, userId: string): string[] {
+    return cachedIds(
+      nk,
+      "soc:x:",
+      "SELECT destination_id::text AS id FROM user_edge WHERE source_id = $1::uuid AND state = 3"
+        + " UNION SELECT source_id::text FROM user_edge WHERE destination_id = $1::uuid AND state = 3",
+      userId,
+    );
+  }
+
+  /** One friend request for a name from The People's Bitcoin's old list: its own allowance, once per account. */
+  export function askMoved(nk: nkruntime.Nakama, logger: nkruntime.Logger, from: string, to: string): number {
+    return ask(nk, logger, from, to, true);
+  }
+
+  // ---------------------------------------------------------------- Nakama's own calls (§9)
+
+  /** Before-hook of every Nakama call that this area replaces. */
+  export function closed(): never {
+    throw { message: "social_rpc_only", code: 7 };
+  }
+}
