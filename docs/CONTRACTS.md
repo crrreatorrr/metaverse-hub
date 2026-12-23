@@ -216,7 +216,7 @@ Some lists stay handwritten because they hold more than ids: Relic amounts, art 
 
 ### In the database
 
-`game.game_ref` (`id`, `wallet`) and `game.board_ref` (`id`) hold the ids the database accepts. Foreign keys, `game.claim_play_lease` and the two wallet functions check against them, so a new game with no Relic and no reward rules needs **no migration**.
+`game.game_ref` (`id`, `wallet`) and `game.board_ref` (`id`) hold the ids the database accepts. Foreign keys, `game.claim_play_lease` and the two wallet functions check against them, so a new game with no Relic, Tickets or items needs **no migration**. Any other game needs one for its rules (step 4 below).
 
 - `0090_game_ref` fills both tables with every id the old lists accepted.
 - At each boot, after the migrations, the server adds ids its registry has and the tables lack, and turns a wallet on. It never deletes a row or turns a wallet off, so an older server that starts later removes nothing.
