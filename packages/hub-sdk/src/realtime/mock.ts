@@ -37,8 +37,11 @@ export interface MockRealtimeServer {
   /** Default: groups tickets with equal stringProperties.game into minCount and creates a relay match. Return a matchId to use an authoritative one. */
   onMatchmakerMatched(fn: (entries: MockMatchmakerEntry[]) => string | null | void): void;
   registerRpc(id: string, fn: (ctx: { userId: string }, body: unknown) => unknown): void;
-  /** Sends a notification to every open socket of this user (0.17.0). Not stored: with no socket it is lost. */
-  notify(userId: string, notification: { code: number; subject: string; content?: Record<string, unknown> }): void;
+  /**
+   * Sends a notification to every open socket of this user (0.17.0). Not stored: with no socket it is lost.
+   * Optional, so a server that a game wrote for 0.16.1 still fits. `createMockRealtimeServer()` always has it.
+   */
+  notify?(userId: string, notification: { code: number; subject: string; content?: Record<string, unknown> }): void;
   /** Rooms accepted by joinChat; default all. Mirrors the server allowlist. */
   allowRooms(pattern: RegExp): void;
   /** Runs loop() of authoritative mock matches. */
@@ -436,6 +439,11 @@ export function createMockRealtimeServer(options?: MockRealtimeServerOptions): M
       const result = fn({ userId: conn.presence.userId }, input);
       push(conn, { cid, rpc: { id, payload: typeof result === 'string' ? result : JSON.stringify(result ?? {}) } });
     } catch (error) {
+      // The hub behind this socket does not have it: Nakama's own words.
+      if (error instanceof HubSdkError && error.status === 404) {
+        errorReply(conn, cid, 6, `RPC function not found: ${id}`);
+        return;
+      }
       const message = error instanceof HubSdkError ? error.code : error instanceof Error ? error.message : String(error);
       errorReply(conn, cid, 7, `Error: ${message} at mockRpc (mock)`);
     }

@@ -134,8 +134,15 @@ function equip(ctx: MockCtx, body: Record<string, unknown>): EquipResponse {
   return yes(next);
 }
 
+/** The pets of `profile.get`. Never filtered: players own and see them today (items-rewards.md §2.5). */
+export function pets(ctx: MockCtx): { owned: string[]; active: string | null } {
+  const owned = ctx.player.items.filter((id) => DEFS.get(id)?.type === 'pet').sort();
+  const { pet } = plazaPet(ctx);
+  return { owned, active: pet !== null && owned.includes(pet) ? pet : null };
+}
+
 /** The plaza's pet picker, which the hub had before 0.17.0. */
-function setHubPet(ctx: MockCtx, body: Record<string, unknown>): object {
+export function setHubPet(ctx: MockCtx, body: Record<string, unknown>): object {
   requireHub(ctx);
   const { pet, seq } = body;
   if ((body.v !== undefined && body.v !== 1) || (pet !== null && (typeof pet !== 'string' || !pet))) throw refuse('bad_json');
@@ -180,12 +187,23 @@ function grant(ctx: MockCtx, event: MockEvent): string[] {
   return granted.sort();
 }
 
-function bossTickets(ctx: MockCtx, event: MockEvent): number {
+/** The row of `bossesPaid` for this win, or null when it is no story boss. */
+function bossRow(ctx: MockCtx, { eventId, data }: Pick<MockEvent, 'eventId' | 'data'>): string | null {
   const rule = ctx.game ? BOSSES[ctx.game] : undefined;
-  const boss = event.data.boss;
-  if (rule?.event !== event.eventId || typeof boss !== 'string' || !rule.ids.includes(boss)) return 0;
+  if (rule?.event !== eventId || typeof data.boss !== 'string' || !rule.ids.includes(data.boss)) return null;
+  return `${today(ctx)}\n${ctx.game}\n${data.boss}`;
+}
+
+/** A Ticket cap refused the 20 Tickets, so this boss can still pay today. */
+export function bossNotPaid(ctx: MockCtx, event: Pick<MockEvent, 'eventId' | 'data'>): void {
+  const paid = bossRow(ctx, event);
+  if (paid) state(ctx).bossesPaid.delete(paid);
+}
+
+function bossTickets(ctx: MockCtx, event: MockEvent): number {
   const { bossesPaid } = state(ctx);
-  const paid = `${today(ctx)}\n${ctx.game}\n${boss}`;
+  const paid = bossRow(ctx, event);
+  if (!paid) return 0;
   if (bossesPaid.has(paid)) return 0;
   bossesPaid.add(paid);
   return BOSS_TICKETS;
@@ -194,7 +212,7 @@ function bossTickets(ctx: MockCtx, event: MockEvent): number {
 /** The catalog, what an account owns, goals and what is worn. */
 export const itemsArea: MockArea = {
   name: 'items',
-  rpcs: { 'items.v1': { 'inventory.get': inventoryGet, 'loadout.equip': equip, 'loadout.set_hub': setHubPet } },
+  rpcs: { 'items.v1': { 'inventory.get': inventoryGet, 'loadout.equip': equip } },
   profile: (ctx) => (ctx.hub.has('items.v1') ? { worn: shown(ctx) } : {}),
   onEvent: (ctx, event) => ({ items: grant(ctx, event), tickets: bossTickets(ctx, event) }),
 };

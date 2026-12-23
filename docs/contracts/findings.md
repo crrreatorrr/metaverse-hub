@@ -152,3 +152,30 @@ Page: [registry-sdk-touch.md](registry-sdk-touch.md)
 | platform-fit-16 | holdButton had no way to accept the mouse | In `hub-touch`: packages/hub-sdk/src/touch/buttons.ts; contract §8.2 |
 | platform-fit-17 | Re-vendoring Fighter leaves the old SDK source, which later downgrades it | §7.1 step 4 |
 | platform-fit-18 | Wrong facts: `t` first, Bar tabs as score boards, missed lists | `t` anywhere: 8.4. Tabs and lists applied by `hub-registry`: `menu.boardTab`, server/modules/src/leaderboard.ts, docs/CONTRACTS.md §4 |
+
+## Second round: the agreed contracts against the server code
+
+Four reviewers who had not written the contracts then checked them against the server, with the SQL on a real Postgres and the log-in, friends and travel rules on a real Nakama 3.41. They found 2 blockers, 17 important and 21 minor points. All are applied.
+
+| Finding | What was wrong | Where it went |
+|---|---|---|
+| review-identity-1 | **Blocker.** A stolen session could unlink the email, then claim the account as a guest's | sign-in §4.4, §4.5 |
+| review-identity-2 | **Blocker.** A login made while `recovery.redeem` was halfway survived a reset | sign-in §4.4, §8 |
+| review-identity-3 | A guest named like the victim's email could receive the reset mail | sign-in §8 |
+| review-identity-4 | Nakama's logout misses a token made in the same second | sign-in §4.2 |
+| review-identity-5 to 8 | Mail limit after an outage; a second mail with a dead link; a new session called `signed_out`; a lost answer that looked like a failed reset | sign-in §3.2, §4.2, §4.6, §8 |
+| review-items-1 | A revoke that ran before the goal blocked nothing | items §3.3 |
+| review-items-2 | Nothing showed worn items to other players | items §6.4 |
+| review-items-3 | `loadout.equip` named 18+ items to an account that had not said yes | items §2.5, §9.2 |
+| review-items-4 | The plaza shows 18+ pets and Relics to everyone. Kept as today, and now said plainly | items §2.5, §16: the owner decides |
+| review-items-5 to 10 | Generator rule for pets; boot order; two tabs equipping; the Gavel catch-up; the default pet; the server key | items §2.2, §2.4, §4.7, §5.4, §6.3, §12 |
+| review-social-1 | A missing `confirm` closed a running game | social §6.4 |
+| review-social-2 | A `joined` seat survived a kick and a block | social §5.5, §5.6, §6.3, §7.1 |
+| review-social-3 | A run of over 30 minutes on SDK 0.16.1 could be closed without a click | social §5.6, §6.4, §8 |
+| review-social-4 | Nakama never calls the JavaScript hook for friends of friends | social §9, §14 |
+| review-social-5 | A blocked person could tell | social §5.1, §9 |
+| review-social-6 to 9 | Resumed Coop rooms without a roster; the clean-up without a lock; the leader past the Racer roster; who leads when a leader leaves | social §5.4, §6.7, §7, §7.1 |
+| review-platform-1 | Another site's ticket still logged the player in when its link was written unusually | `ticket.ts`, `live.ts`; sign-in §2.3 |
+| review-platform-2 to 4 | Two new tables would fail `test:dup`; two sessions sent to the same line; `hub-inventory` could not start when the map said | [phase-2-files.md](phase-2-files.md) |
+| review-platform-5, 6 | The mock's exchange and score answers differed from the hub's | `mock/core.ts`, `contract/core.json` |
+| review-platform-7 to 13 | Tickets in the mock; missing files and tests in the map; a new required member on a mock type | `mock/hub.ts`, `realtime/mock.ts`, [phase-2-files.md](phase-2-files.md) |

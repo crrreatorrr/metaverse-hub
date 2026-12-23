@@ -248,6 +248,7 @@ A browser can never make them, here or on the live hub. The live hub enforces it
 - For tests and local play. A game's published build never contains it.
 - There is one mock server. An area does not write a second one.
 - `createMockRealtimeServer` stays exported, and the contract mock uses it. The standalone mode of `createHubSdk()`, for a game opened outside the hub, stays too.
+- The standalone mode still exchanges as it did in 0.16.1: when the request is larger than the Verse left today, it exchanges the part that fits. The hub and `createMockHub()` refuse all of it with `verse_cap` and take nothing. Test an "exchange all" button on `createMockHub()`.
 
 It does not copy flags, rate limits, chat moderation, a game's own match code or real sockets. A test that passes here shows that the game is right about the contract, not that the server is. That is what the samples are for.
 
@@ -285,6 +286,13 @@ It does not copy flags, rate limits, chat moderation, a game's own match code or
 ```
 
 A file cannot name an id the server makes up. A flow that needs one goes in the area's own tests.
+
+**How a case runs,** the same in both places:
+
+- The player has one game session at a time. A call in the same game goes on in it, closed or not. A call in another game enters that game through the portal first, which closes the session before it.
+- With `"as": "guest"` in the case or in one of its steps, the player is a guest in the whole case.
+- `null` in an answer also matches a field that is not there: an SDK reads both the same way.
+- A list must match item by item.
 
 **Every case runs twice.**
 

@@ -5,6 +5,7 @@
 //   node scripts/build-sdk-iife.mjs --write   # refresh packages/hub-sdk/SOURCE.pin.json
 //   node scripts/build-sdk-iife.mjs --check   # rebuild and compare the pin
 //   node scripts/build-sdk-iife.mjs --out <file>
+//   node scripts/build-sdk-iife.mjs --mock-out <file>   # hub-mock.iife.js, for tests and local play. Not pinned
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -67,7 +68,27 @@ export function writeIife(outFile) {
   if (/NAKAMA_HTTP_KEY\s*=\s*['"][^'"]+['"]/.test(text) || /http[_-]?key\s*[:=]\s*['"][A-Za-z0-9]{8,}['"]/i.test(text)) {
     throw new Error('IIFE contains an HTTP key');
   }
+  if (/function createMockHub\b/.test(text)) throw new Error('IIFE contains the mock hub');
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+/** The mock hub as a script of its own, loaded after hub-sdk.iife.js. A game's published build never has it. */
+export function writeMockIife(outFile) {
+  mkdirSync(dirname(outFile), { recursive: true });
+  buildSync({
+    entryPoints: [join(sdkRoot, 'src/entry/mock.ts')],
+    bundle: true,
+    format: 'iife',
+    globalName: 'HubSDKMock',
+    platform: 'browser',
+    target: 'es2022',
+    outfile: outFile,
+    legalComments: 'eof',
+    charset: 'utf8',
+    banner: {
+      js: `/*! @metaverse/hub-sdk/mock ${pkg.version} IIFE global HubSDKMock. For tests and local play only. */`,
+    },
+  });
 }
 
 export function pinDocument(iifeSha256) {
@@ -90,6 +111,7 @@ function fail(message) {
 
 const args = process.argv.slice(2);
 const outFlag = args.indexOf('--out');
+const mockFlag = args.indexOf('--mock-out');
 const check = args.includes('--check');
 const write = args.includes('--write');
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
@@ -122,4 +144,10 @@ if (isMain && (outFlag >= 0 || check || write)) {
     console.log(`sdk iife pin ok ${next.version} ${hash}`);
   }
   if (outFlag >= 0 && !check && !write) console.log(hash);
+}
+
+if (isMain && mockFlag >= 0) {
+  const mockFile = args[mockFlag + 1];
+  if (!mockFile || mockFile.startsWith('--')) fail('missing --mock-out path');
+  writeMockIife(resolve(mockFile));
 }

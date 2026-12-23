@@ -1,6 +1,6 @@
 import { HubSdkError, bodyStatus, errorDetails, timeoutError } from '../errors';
 import type { HubSdk } from '../types';
-import { createFriendsStub } from './friends';
+import { createFriends } from './friends';
 import {
   bytesToBase64,
   base64ToBytes,
@@ -1009,7 +1009,7 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
 
     onNotification: (cb) => notificationEvents.on(cb),
     onError: (cb) => errorEvents.on(cb),
-    friends: createFriendsStub(),
+    friends: createFriends((id, body) => api.rpc(id, body)),
   };
 
   return api;

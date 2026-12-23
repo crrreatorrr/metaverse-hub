@@ -273,10 +273,15 @@ export function createSocial(options: SocialOptions): HubSocial {
   /** The newest request whose answer was taken. */
   let taken = 0;
 
-  /** Takes a party out of an answer. A request sent earlier may be answered later: its news is old. */
+  /** Takes a party out of an answer. A request sent earlier may be answered later, so its news can be old. */
   function take(party: PartyView | null, request: number): void {
-    const old = party && current?.partyId === party.partyId ? party.rev < current.rev : request < taken;
-    if (old) return;
+    if (party && current?.partyId === party.partyId) {
+      if (party.rev < current.rev) return;
+    } else if (request < taken) {
+      // Two answers crossed, and only one of them is still true: ask once more.
+      if (party || current) void readSoon();
+      return;
+    }
     taken = Math.max(taken, request);
     if (JSON.stringify(party) === JSON.stringify(current)) return;
     current = party;

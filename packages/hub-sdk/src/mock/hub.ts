@@ -86,6 +86,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
   let counters = new Map<string, number>();
   let accounts = new Map<string, Account>();
   let sessions: MockSession[] = [];
+  let usedTickets = new Set<string>();
   let tokens = new Map<string, Token>();
   let refreshTokens = new Map<string, Token>();
   let states = new Map<string, unknown>();
@@ -160,6 +161,12 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
 
   const playerOf = (id: string = mainId): MockPlayer => account(id).player;
 
+  function end(session: MockSession): void {
+    if (session.closedAt !== null) return;
+    session.closedAt = now();
+    for (const area of areas) area.onSessionClosed?.(core, session);
+  }
+
   const core: MockHubCore = {
     get realtime() {
       return realtime;
@@ -167,15 +174,15 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     now,
     nextId,
     has: (feature) => features.includes(feature),
-    find: (id) => accounts.get(id)?.player ?? null,
+    // The main player is there from the start: others can find them before a test has named them.
+    find: (id) => (id === mainId ? account(id) : accounts.get(id))?.player ?? null,
     owned: (id) => account(id).owned,
-    players: () => [...accounts.values()].map((a) => a.player),
+    players: () => [account(mainId), ...accounts.values()].map((a) => a.player).filter((player, i, all) => all.indexOf(player) === i),
     openSession: (userId) => sessions.find((s) => s.userId === userId && s.closedAt === null) ?? null,
     sessions: (userId) => sessions.filter((s) => s.userId === userId),
     closeSession(session) {
-      if (session.closedAt !== null) return;
-      session.closedAt = now();
-      for (const area of areas) area.onSessionClosed?.(core, session);
+      usedTickets.add(session.ticket);
+      end(session);
     },
     revokeTokens(userId, scope) {
       const { revoked } = account(userId);
@@ -183,7 +190,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
       if (scope !== 'game') revoked.hub = upTo;
       if (scope !== 'hub') revoked.game = upTo;
     },
-    notify: (userId, notification) => realtime.notify(userId, notification),
+    notify: (userId, notification) => realtime.notify?.(userId, notification),
     state<T>(area: string, make: () => T): T {
       if (!states.has(area)) states.set(area, make());
       return states.get(area) as T;
@@ -213,7 +220,8 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
   const host: CoreHost = {
     openPortal(ctx, request) {
       for (const area of areas) area.beforePortal?.(ctx, request);
-      for (const session of sessions) if (session.userId === ctx.player.id) core.closeSession(session);
+      // As on the hub, a ticket that is still out stays good after this: see `authenticateCustom`.
+      for (const session of sessions) if (session.userId === ctx.player.id) end(session);
       const session: MockSession = {
         sid: nextId('sid'),
         userId: ctx.player.id,
@@ -321,8 +329,12 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
       return request('authenticateCustom', '', { id, ...vars }, () => {
         const session = sessions.find((s) => `t:${s.ticket}` === id);
         // Used, expired, unknown and wrong-game tickets all get the same answer, as from Nakama.
-        if (!session || session.redeemedAt !== null || session.ticketUntil <= now() || session.closedAt !== null || session.game !== vars?.game) throw unauthenticated();
-        session.redeemedAt = now();
+        if (!session || usedTickets.has(session.ticket) || session.ticketUntil <= now()) throw unauthenticated();
+        // The hub uses the ticket up before it compares the game.
+        usedTickets.add(session.ticket);
+        if (session.game !== vars?.game) throw unauthenticated();
+        // A newer portal may have closed the session. The login still works, and the first change gets `session_closed`.
+        if (session.closedAt === null) session.redeemedAt = now();
         return { ...issue(session.userId, session), userId: session.userId };
       });
     },
@@ -450,6 +462,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
       counters = new Map();
       accounts = new Map();
       sessions = [];
+      usedTickets = new Set();
       tokens = new Map();
       refreshTokens = new Map();
       states = new Map();
