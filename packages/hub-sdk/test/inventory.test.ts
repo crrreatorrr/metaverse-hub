@@ -230,8 +230,10 @@ async function reportedCap(): Promise<void> {
     assert.equal(browser.length, 10);
     for (const [i, rule] of browser.entries()) {
       const { sdk } = await enter(hub, rule.game);
-      assert.deepEqual((await sdk.reportEvent(rule.event, rule.match, `item-${i}`)).granted_items, [rule.itemId]);
-      assert.deepEqual((await sdk.reportEvent(rule.event, rule.match, `again-${i}`)).granted_items, [], 'an owned item does not use up the cap');
+      // Duel's page sends the length of the fight too, and the hub refuses a boss win without it.
+      const data = { ...rule.match, elapsed: 60 };
+      assert.deepEqual((await sdk.reportEvent(rule.event, data, `item-${i}`)).granted_items, [rule.itemId]);
+      assert.deepEqual((await sdk.reportEvent(rule.event, data, `again-${i}`)).granted_items, [], 'an owned item does not use up the cap');
     }
     const { sdk } = await enter(hub, 'nobu');
     const test = async (on: HubSdk, n: number, key: string) => (await on.reportEvent('test.goal', { n }, key)).granted_items;
