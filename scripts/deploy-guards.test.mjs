@@ -125,6 +125,12 @@ const leaked = distCase({ 'bundle.js': `key=${plain.keys.NAKAMA_HTTP_KEY}` }, pl
 assert.notEqual(leaked.status, 0);
 assert.match(leaked.stderr, /NAKAMA_HTTP_KEY/);
 
+// A game built on the SDK's mock hub is not published. deploy-game.sh runs this check before it copies.
+const [, mockHub] = /MOCK_HUB_URL = '([^']+)'/.exec(readFileSync(join(root, 'packages/hub-sdk/src/mock/hub.ts'), 'utf8'));
+const mocked = distCase({ 'app.js': `const hub="${mockHub}"` }, plain.text);
+assert.notEqual(mocked.status, 0);
+assert.match(mocked.stderr, /app\.js: MOCK_HUB/);
+
 function drain(hard, args = [], http = 200, curlExit = 0) {
   const { keys, text } = validEnv();
   const box = deployTree(text);

@@ -1,8 +1,8 @@
-// What keeps unreleased SDK source and the mock hub away from players: the guard in vendor-sdk.mjs, and
-// check-prod-bundle.mjs on a game's build.
+// What keeps unreleased SDK source and the mock hub away from players: the guard on every script that
+// writes a copy of the SDK, and check-prod-bundle.mjs on a game's build.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +33,20 @@ try {
     assert.deepEqual(readdirSync(join(tmp, 'game/vendor/hub-sdk')), ['dist']);
     assert.equal(readFileSync(join(vendored, 'index.js'), 'utf8'), 'the copy the game has');
     assert.match(pin.version, /-/, 'unreleased source has a pre-release version');
+
+    // The other ways to a copy: one file, and a tarball.
+    const copy = join(tmp, 'copy/hub.js');
+    for (const [name, ...args] of [['build-sdk-iife.mjs', '--out', copy], ['build-touch-iife.mjs', '--out', copy], ['build-sdk-iife.mjs', '--pack']]) {
+      const refused = script(name, ...args);
+      assert.equal(refused.status, 1, `${name} ${args[0]}`);
+      assert.ok(refused.stderr.includes(releaseProblem()) && refused.stderr.includes('--unreleased'), refused.stderr);
+      assert.equal(existsSync(copy), false);
+      if (args[0] === '--pack') continue;
+      const asked = script(name, ...args, '--unreleased');
+      assert.equal(asked.status, 0, asked.stderr);
+      rmSync(copy);
+    }
+    assert.equal(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts['pack:sdk'], 'node scripts/build-sdk-iife.mjs --pack');
   }
 
   // --- A game's published folder never has the mock hub, whatever the game loads and however it is built. ---
