@@ -271,7 +271,10 @@ export interface FakeNakama {
   storage: Map<string, { value: Record<string, unknown>; version: string; permissionRead: number; permissionWrite: number }>;
   accounts: Map<string, Record<string, unknown>>;
   notifications: { userId: string; subject: string; content: unknown; code: number }[];
+  /** Nakama's user_edge by source id. States: 0 friend, 1 request sent, 2 request received, 3 blocked. */
   friends: Map<string, { friends: { user: { userId: string; username: string }; state: number }[] }>;
+  /** Open sockets by user id: streamCount({ mode: 0, subject }) counts them. */
+  sockets: Map<string, { sessionId: string; username: string }[]>;
   matches: Map<string, FakeMatch>;
   signals: { matchId: string; data: string }[];
   /** Real Nakama lists a new match only ~1 s after matchCreate; set > 0 to emulate it. */
@@ -413,6 +416,34 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
 
   const fakeMatches = new Map<string, FakeMatch>();
   let storageVersion = 0;
+  const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  const edgeState = (from: string, to: string): number | null =>
+    nk.friends.get(from)?.friends.find((f) => f.user.userId === to)?.state ?? null;
+  const setEdge = (from: string, to: string, state: number | null): void => {
+    const row = nk.friends.get(from) ?? { friends: [] };
+    const at = row.friends.findIndex((f) => f.user.userId === to);
+    const account = nk.accounts.get(to) as { user?: { username?: string } } | undefined;
+    if (state === null) {
+      if (at >= 0) row.friends.splice(at, 1);
+    } else if (at >= 0) {
+      row.friends[at]!.state = state;
+    } else {
+      row.friends.push({ user: { userId: to, username: account?.user?.username ?? `user_${to.slice(0, 6)}` }, state });
+    }
+    nk.friends.set(from, row);
+  };
+  /** The argument checks the three friend calls share. Returns each id once. */
+  const friendCall = (userId: string, username: string, ids: string[], usernames: string[] | null | undefined, self: string): string[] => {
+    if (typeof userId !== 'string' || !UUID.test(userId)) throw new Error('TypeError: expects user ID to be a valid identifier');
+    if (typeof username !== 'string' || username === '') throw new Error('TypeError: expects a username string');
+    if (usernames !== undefined && usernames !== null && usernames.length) throw new Error('this fake takes ids, not usernames');
+    if (!Array.isArray(ids) || !ids.length) throw new Error('TypeError: no valid ID or username was provided');
+    for (const id of ids) {
+      if (typeof id !== 'string' || !UUID.test(id)) throw new Error(`TypeError: invalid user id: ${String(id)}`);
+      if (id === userId) throw new Error(`TypeError: ${self}`);
+    }
+    return [...new Set(ids)];
+  };
   const nk: FakeNakama = {
     sqlCalls: [],
     onSql(pattern, ans) {
@@ -423,6 +454,7 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
     accounts: new Map(),
     notifications: [],
     friends: new Map(),
+    sockets: new Map(),
     matches: fakeMatches,
     signals: [],
     listLagMs: 0,
@@ -482,6 +514,51 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
     friendsList(userId: string, _limit?: number, state?: number | null) {
       const list = nk.friends.get(userId) ?? { friends: [] };
       return { friends: list.friends.filter((f) => state === undefined || state === null || f.state === state) };
+    },
+    // The three friend calls change nk.friends on both sides as core_friend.go of Nakama 3.41 does, and
+    // add its notifications (-2, -3, -9). They take ids only. Like the real ones they say nothing when
+    // a call changes nothing: an unknown account, a request to someone who blocked the caller.
+    friendsAdd(userId: string, username: string, ids: string[], usernames?: string[] | null, metadata?: unknown) {
+      const to = friendCall(userId, username, ids, usernames, 'cannot add self as friend');
+      if (metadata === null || typeof metadata !== 'object' || Array.isArray(metadata)) throw new Error('TypeError: invalid metadata: must be an object');
+      for (const id of to) {
+        const mine = edgeState(userId, id);
+        const theirs = edgeState(id, userId);
+        if (mine === 2 && theirs === 1) {
+          setEdge(userId, id, 0);
+          setEdge(id, userId, 0);
+          nk.notifications.push({ userId: id, subject: `${username} accepted your friend request`, content: { username }, code: -3 });
+        } else if (mine === null && theirs === null && nk.accounts.has(id)) {
+          setEdge(userId, id, 1);
+          setEdge(id, userId, 2);
+          nk.notifications.push({ userId: id, subject: `${username} wants to add you as a friend`, content: { username }, code: -2 });
+        }
+      }
+    },
+    friendsDelete(userId: string, username: string, ids: string[], usernames?: string[] | null) {
+      for (const id of friendCall(userId, username, ids, usernames, 'cannot delete self')) {
+        const mine = edgeState(userId, id);
+        const theirs = edgeState(id, userId);
+        // Also removes the caller's own block, but never the other person's.
+        setEdge(userId, id, null);
+        if (theirs !== 3) setEdge(id, userId, null);
+        if (mine !== null && theirs !== null && theirs !== 3) {
+          nk.notifications.push({ userId: id, subject: `${username} removed you as a friend`, content: { username }, code: -9 });
+        }
+      }
+    },
+    friendsBlock(userId: string, username: string, ids: string[], usernames?: string[] | null) {
+      for (const id of friendCall(userId, username, ids, usernames, 'cannot block self')) {
+        if (edgeState(userId, id) === null && !nk.accounts.has(id)) continue;
+        setEdge(userId, id, 3);
+        if (edgeState(id, userId) !== 3) setEdge(id, userId, null); // no notification
+      }
+    },
+    streamCount(stream: { mode?: unknown; subject?: unknown }) {
+      if (!stream || typeof stream !== 'object') throw new Error('TypeError: expects a stream object');
+      if (!Number.isInteger(stream.mode)) throw new Error('TypeError: stream mode must be a number');
+      if (typeof stream.subject !== 'string' || !UUID.test(stream.subject)) throw new Error('TypeError: stream subject must be a valid identifier');
+      return stream.mode === 0 ? (nk.sockets.get(stream.subject) ?? []).length : 0;
     },
     storageRead(keys: { collection: string; key: string; userId: string }[]) {
       const out: unknown[] = [];

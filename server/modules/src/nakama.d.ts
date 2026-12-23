@@ -157,6 +157,17 @@ declare namespace nkruntime {
     stringToBinary(str: string): ArrayBuffer;
     notificationSend(userId: string, subject: string, content: { [key: string]: unknown }, code: number, senderId?: string | null, persistent?: boolean): void;
     friendsList(userId: string, limit?: number, state?: number | null, cursor?: string): FriendList;
+    /**
+     * Sends or accepts a request. Says nothing when the other person blocked the caller. `username` goes
+     * into the notification Nakama stores. `metadata` must be an object ({}), or the call throws.
+     */
+    friendsAdd(userId: string, username: string, ids: string[], usernames: string[] | null, metadata: { [key: string]: unknown }): void;
+    /** Removes a friend, cancels or declines a request, and also undoes the caller's own block. */
+    friendsDelete(userId: string, username: string, ids: string[], usernames?: string[] | null): void;
+    /** Blocks. Removes the other person's row without a notification. */
+    friendsBlock(userId: string, username: string, ids: string[], usernames?: string[] | null): void;
+    /** Presences on a stream. { mode: 0, subject: userId } has one for each open socket of that account. */
+    streamCount(stream: { mode: number; subject?: string; subcontext?: string; label?: string }): number;
   }
 
   interface Initializer {
@@ -193,6 +204,14 @@ declare namespace nkruntime {
     registerBeforeDeleteAccount(fn: BeforeHook): void;
     registerBeforeUpdateAccount(fn: BeforeHook): void;
     registerAfterLinkEmail(fn: AfterHook): void;
+    registerBeforeAddFriends(fn: BeforeHook): void;
+    registerBeforeBlockFriends(fn: BeforeHook): void;
+    registerBeforeDeleteFriends(fn: BeforeHook): void;
+    registerBeforeListFriends(fn: BeforeHook): void;
+    registerBeforeImportFacebookFriends(fn: BeforeHook): void;
+    registerBeforeImportSteamFriends(fn: BeforeHook): void;
+    registerBeforeGetUsers(fn: BeforeHook): void;
+    registerBeforeGetAccount(fn: BeforeHook): void;
   }
 
   type RpcFunction = (ctx: Context, logger: Logger, nk: Nakama, payload: string) => string;
