@@ -117,7 +117,8 @@ async function serverCall(name: string, body: Record<string, unknown>, who: Who)
     return { status: 200, body: { error: 'rpc_failed', status: 500, message: error instanceof Error ? error.message : String(error) } };
   }
   if (typeof answer.error === 'string' && answer.message === undefined) answer.message = answer.error;
-  return { status: 200, body: answer as RpcBody };
+  // Through JSON, as over HTTP: arrays made inside the module's VM are not deepStrictEqual to ours.
+  return { status: 200, body: JSON.parse(JSON.stringify(answer)) as RpcBody };
 }
 
 export async function call(name: string, body: object, token?: string): Promise<RpcResult> {
