@@ -887,6 +887,10 @@ The migration is additive: do not register it with `breaksOlder`.
 - `derived_item_owned` reads `item_from_relic` and the Relic rows of `item_def`, not a list.
 - `duplicate_item_grant` becomes: the sum of `delta` over `grant_item`, `purchase` and `admin_revoke` equals `qty` for each owned item. Counting `grant_item` rows would report a revoke that was undone.
 - `item_lost` is new: an item whose ledger rows add up to 1 or more, and that the account does not own. Accounts that are no longer in `users` are left out. An `admin_revoke` row written by hand before 0092 counts as +1, so look for those first (§3.1).
+- `item_over_max` is new: more of an item than its `max_qty`, also when the ledger agrees with the amount.
+- `item_regranted` is new: a `grant_item` row with an `event_type` that came after an `admin_revoke` row of the same account and item. The operator who returns an item writes no `event_type`.
+- On a database from before 0092 the audit does the old checks, and says which new ones it leaves out.
+- `pg/item_audit.test.ts` breaks each of them once and expects the audit to fail.
 
 **Unit and game tests**
 

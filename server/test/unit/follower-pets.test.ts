@@ -82,6 +82,33 @@ assert.equal(catalog.pets.length, 24);
 assert.equal(catalog.pets.find(pet => pet.id === 'pet_nobu')!.relic, 'cones_tip');
 assert.deepEqual(catalog.pets.filter(pet => pet.ticketsPrice !== 0).map(pet => [pet.id, pet.ticketsPrice, pet.relic]), [['pet_pepe_bull', 10, '']], 'only the bull is priced');
 
+// Each Relic pet needs its own Relic, in the profile and for equipping it. A row in item_owned alone unlocks
+// none of them. HubPets and the shared catalog each have a list of which pet comes with which Relic: the same one.
+{
+  const FREE = ['pet_condor', 'pet_gorilla', 'pet_starter'];
+  const pairs = (plain((mod.global.ItemCatalog as { PAIRS: unknown }).PAIRS) as { item: string; relic: string }[]).filter((one) => one.item.startsWith('pet_'));
+  assert.equal(pairs.length, 9);
+  for (const relic of new Set(pairs.map((one) => one.relic))) {
+    const expected = [...pairs.filter((one) => one.relic === relic).map((one) => one.item), ...FREE].sort();
+    for (const { item: pet } of pairs.filter((one) => one.relic === relic)) {
+      const server = loadModule();
+      let claimed = false;
+      server.nk.onSql(/FROM game.item_owned WHERE user_id/, () => [{ result: JSON.stringify(pairs.map((one) => one.item)) }]);
+      server.nk.onSql(/FROM game.relic_claim WHERE user_id/, () => [{ result: JSON.stringify(claimed ? [relic] : []) }]);
+      server.nk.onSql(/AT TIME ZONE/, () => [{ result: '2026-01-01T00:00:00Z' }]);
+      const { profilePets } = server.global.HubPets as { profilePets(nk: unknown, user: string): { owned: string[]; active: string | null } };
+      const profile = () => plain(profilePets(server.nk, userId));
+      const deploy = () => server.call<{ ok: boolean; reason?: string }>('loadout.set_hub', ctx, { pet, seq: 1 });
+      assert.deepEqual(profile(), { owned: FREE, active: 'pet_starter' }, `${pet}: a stored row unlocks nothing`);
+      assert.equal(deploy().reason, 'not_owned', pet);
+      claimed = true;
+      assert.deepEqual(profile(), { owned: expected, active: 'pet_starter' }, relic);
+      assert.equal(deploy().ok, true, pet);
+      assert.deepEqual(profile(), { owned: expected, active: pet });
+    }
+  }
+}
+
 // Sprotel's shelf: pets.store lists it, pets.buy pays with Tickets (SQL is game.buy_pet_tickets, covered on Postgres).
 {
   interface Shelf { items: { id: string; name: string; price: number; owned: boolean }[]; tickets: number; buyingEnabled: boolean }

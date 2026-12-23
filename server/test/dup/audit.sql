@@ -234,34 +234,95 @@ BEGIN
     END LOOP;
   END IF;
 
-  -- Item grants (0030_m6_item_grants, 0092_hub_inventory).
-  IF to_regclass('game.item_owned') IS NOT NULL AND to_regclass('game.item_def') IS NOT NULL THEN
+  -- Item grants (0030_m6_item_grants, docs/m6-server-prep.md "Audit").
+  IF to_regclass('game.item_owned') IS NOT NULL THEN
+    FOR r IN EXECUTE $q$
+      SELECT 'item_owned_without_ledger'::text AS kind,
+             o.user_id::text AS subject,
+             o.item_id || ' ref=' || COALESCE(o.ref_id::text, 'null') AS detail
+      FROM game.item_owned o
+      WHERE o.ref_id IS NULL
+         OR NOT EXISTS (
+           SELECT 1 FROM game.item_ledger l
+           WHERE l.user_id = o.user_id
+             AND l.item_id = o.item_id
+             AND l.ref_id = o.ref_id
+             AND l.op IN ('grant_item', 'purchase')
+         )
+    $q$
+    LOOP
+      n := n + 1;
+      msg := msg || r.kind || '|' || r.subject || '|' || r.detail || E'\n';
+    END LOOP;
+  END IF;
+
+  -- The same, before 0092_hub_inventory: no catalog, no amounts.
+  IF to_regclass('game.item_owned') IS NOT NULL AND to_regclass('game.item_def') IS NULL THEN
+    RAISE NOTICE 'audit: no game.item_def, so not checked: item_over_max, item_regranted, item_lost';
     FOR r IN EXECUTE $q$
       SELECT kind, subject, detail FROM (
-        SELECT 'item_owned_without_ledger'::text AS kind,
-               o.user_id::text AS subject,
-               o.item_id || ' ref=' || COALESCE(o.ref_id::text, 'null') AS detail
-        FROM game.item_owned o
-        WHERE o.ref_id IS NULL
-           OR NOT EXISTS (
-             SELECT 1 FROM game.item_ledger l
-             WHERE l.user_id = o.user_id
-               AND l.item_id = o.item_id
-               AND l.ref_id = o.ref_id
-               AND l.op IN ('grant_item', 'purchase')
-           )
+        SELECT 'duplicate_item_grant'::text AS kind,
+               user_id::text AS subject,
+               item_id || ' x' || count(*)::text AS detail
+        FROM game.item_ledger
+        WHERE op = 'grant_item'
+        GROUP BY user_id, item_id
+        HAVING count(*) > 1
 
+        UNION ALL
+        SELECT 'derived_item_owned',
+               user_id::text,
+               item_id
+        FROM game.item_owned
+        WHERE item_id IN ('pet_speed_sproto', 'pet_nobu', 'pet_duelist_sproto',
+                          'pet_fighter', 'pet_mecha', 'pet_president',
+                          'pet_wizard', 'pet_runner', 'pet_soldier',
+                          'hpos10i_core', 'genesis_shard', 'cones_tip', 'tinubu_crown',
+                          'tidebreaker_belt', 'breakwater_coin',
+                          'marina_anchor', 'dragon_scale')
+      ) items
+    $q$
+    LOOP
+      n := n + 1;
+      msg := msg || r.kind || '|' || r.subject || '|' || r.detail || E'\n';
+    END LOOP;
+  END IF;
+
+  -- Since 0092_hub_inventory an item has an amount, and an operator can take it back.
+  IF to_regclass('game.item_def') IS NOT NULL THEN
+    FOR r IN EXECUTE $q$
+      SELECT kind, subject, detail FROM (
         -- What was granted, bought and taken back adds up to what is owned. A second grant of an item that
         -- an operator took back and returned is fine; one too many is not.
-        UNION ALL
-        SELECT 'duplicate_item_grant',
-               o.user_id::text,
-               o.item_id || ' qty=' || o.qty || ' ledger=' || COALESCE(sum(l.delta), 0)::text
+        SELECT 'duplicate_item_grant'::text AS kind,
+               o.user_id::text AS subject,
+               o.item_id || ' qty=' || o.qty || ' ledger=' || COALESCE(sum(l.delta), 0)::text AS detail
         FROM game.item_owned o
         LEFT JOIN game.item_ledger l ON l.user_id = o.user_id AND l.item_id = o.item_id
           AND l.op IN ('grant_item', 'purchase', 'admin_revoke')
         GROUP BY o.user_id, o.item_id, o.qty
         HAVING o.qty <> COALESCE(sum(l.delta), 0)
+
+        -- And it is never more than one account may have, also when the ledger agrees.
+        UNION ALL
+        SELECT 'item_over_max',
+               o.user_id::text,
+               o.item_id || ' qty=' || o.qty || ' max=' || d.max_qty
+        FROM game.item_owned o
+        JOIN game.item_def d ON d.item_id = o.item_id
+        WHERE o.qty > d.max_qty
+
+        -- No rule gives an item again after an operator took it. The operator who returns it writes no event_type.
+        UNION ALL
+        SELECT 'item_regranted',
+               g.user_id::text,
+               g.item_id || ' event=' || g.event_type || ' seq=' || g.seq
+        FROM game.item_ledger g
+        WHERE g.op = 'grant_item' AND g.event_type IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM game.item_ledger v
+            WHERE v.user_id = g.user_id AND v.item_id = g.item_id AND v.op = 'admin_revoke' AND v.seq < g.seq
+          )
 
         -- And what was granted is still owned. Deleting an account removes its items and keeps the ledger.
         UNION ALL
