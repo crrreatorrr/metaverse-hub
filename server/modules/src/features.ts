@@ -8,6 +8,7 @@
 
 namespace HubFeatures {
   var NAME_RE = /^[a-z][a-z0-9_]*\.v[0-9]+$/;
+  var FLAG_RE = /^[a-z][a-z0-9_]*$/;
   var added: { name: string; flag: string }[] = [];
 
   /** At the top level of the area's file. `flag` is a game.server_flags key. */
@@ -16,6 +17,8 @@ namespace HubFeatures {
     for (var i = 0; i < added.length; i++) {
       if (added[i].name === name) throw new Error("feature added twice " + name);
     }
+    // A flag that is not set yet (its line has not run) must not turn into "listed for everyone".
+    if (arguments.length > 1 && !FLAG_RE.test(String(flag || ""))) throw new Error("bad flag for feature " + name);
     added.push({ name: name, flag: flag || "" });
   }
 

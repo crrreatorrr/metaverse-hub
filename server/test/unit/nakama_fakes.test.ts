@@ -10,7 +10,13 @@ const S1 = '33333333-3333-4333-8333-333333333333';
 const S2 = '44444444-4444-4444-8444-444444444444';
 
 type Fn = (...args: unknown[]) => unknown;
-const load = () => loadModule({ noInit: true });
+/** A module whose two players have accounts. */
+const load = () => {
+  const mod = loadModule({ noInit: true });
+  for (const [userId, username] of [[A, 'ann'], [B, 'bob']] as const) mod.nk.accounts.set(userId, { user: { userId, username } });
+  return mod;
+};
+const jwt = (claims: unknown) => ['{"alg":"HS256"}', JSON.stringify(claims), 'signature'].map((part) => Buffer.from(part, 'utf8').toString('base64url')).join('.');
 const nkOf = (mod: LoadedModule) => mod.nk as unknown as Record<string, Fn>;
 const state = (mod: LoadedModule, from: string, to: string) => mod.nk.friends.get(from)?.friends.find((f) => f.user.userId === to)?.state;
 const codes = (mod: LoadedModule, user: string) => mod.nk.notifications.filter((n) => n.userId === user).map((n) => n.code);
@@ -19,19 +25,27 @@ const codes = (mod: LoadedModule, user: string) => mod.nk.notifications.filter((
 {
   const mod = load();
   const nk = nkOf(mod);
+  const own = jwt({ uid: A });
   nk.sessionLogout!(A);
-  nk.sessionLogout!(A, 'token', 'refresh');
-  assert.deepEqual(mod.nk.logouts, [{ userId: A, token: '', refreshToken: '' }, { userId: A, token: 'token', refreshToken: 'refresh' }]);
+  nk.sessionLogout!(A, own, own);
+  assert.deepEqual(mod.nk.logouts, [{ userId: A, token: '', refreshToken: '' }, { userId: A, token: own, refreshToken: own }]);
+  // Nakama reads the token: junk and somebody else's are both refused, and nobody is logged out.
+  assert.throws(() => nk.sessionLogout!(A, 'junk'), /session token invalid/);
+  assert.throws(() => nk.sessionLogout!(A, jwt({ uid: B })), /session token invalid/);
+  assert.throws(() => nk.sessionLogout!(A, own, 'junk'), /refresh token invalid/);
+  assert.equal(mod.nk.logouts.length, 2);
   assert.throws(() => nk.sessionLogout!('nobody'), /valid user id/);
   assert.throws(() => nk.sessionLogout!(A, null), /token to be a string/, 'null is not undefined there');
 
+  // The server tracks a socket in its owner's own stream as hidden (socket_ws.go).
   mod.nk.connect(A, S1);
-  mod.nk.connect(A, S2, { hidden: true });
+  mod.nk.connect(A, S2, { hidden: false });
   const stream = { mode: 0, subject: A };
   const seen = nk.streamUserList!(stream) as { userId: string; sessionId: string; nodeId: string; hidden: boolean }[];
-  assert.deepEqual(seen.map((p) => [p.userId, p.sessionId, p.nodeId, p.hidden]), [[A, S1, 'nakama', false], [A, S2, 'nakama', true]]);
-  assert.equal((nk.streamUserList!(stream, false) as unknown[]).length, 1);
-  assert.equal((nk.streamUserList!(stream, true, false) as unknown[]).length, 1);
+  assert.deepEqual(seen.map((p) => [p.userId, p.sessionId, p.nodeId, p.hidden]), [[A, S1, 'nakama', true], [A, S2, 'nakama', false]]);
+  const ids = (...flags: boolean[]) => (nk.streamUserList!(stream, ...flags) as { sessionId: string }[]).map((p) => p.sessionId);
+  assert.deepEqual(ids(false), [S2], 'includeHidden false: a real socket is not in the list');
+  assert.deepEqual(ids(true, false), [S1]);
   assert.equal(nk.streamCount!(stream), 2);
   assert.equal(nk.streamCount!({ mode: 0, subject: B }), 0);
   assert.equal(nk.streamCount!({ mode: 1, subject: A }), 0, 'the mode is part of the stream');
@@ -113,20 +127,41 @@ const codes = (mod: LoadedModule, user: string) => mod.nk.notifications.filter((
   assert.deepEqual(codes(mod, A), []);
 }
 
+// ---- friends: accounts that do not exist
+{
+  const mod = load();
+  const nk = nkOf(mod);
+  const gone = '99999999-9999-4999-8999-999999999999';
+  nk.friendsAdd!(A, 'ann', [gone], [], {});
+  nk.friendsBlock!(A, 'ann', [gone]);
+  assert.deepEqual([state(mod, A, gone), state(mod, gone, A)], [undefined, undefined], 'no row, and no error either');
+  assert.deepEqual(codes(mod, gone), []);
+  nk.friendsAdd!(A, 'ann', [], ['bob', 'nobody'], {});
+  assert.equal(state(mod, A, B), 1, 'an unknown name is skipped beside a known one');
+  for (const call of ['friendsAdd', 'friendsDelete', 'friendsBlock']) assert.throws(() => nk[call]!(A, 'ann', [], ['nobody'], {}), /no valid ID/, 'but not alone');
+}
+
 // ---- friends: what the server refuses
 {
   const mod = load();
   const nk = nkOf(mod);
   assert.throws(() => nk.friendsAdd!(A, 'ann', [B], []), /metadata/, 'the fifth argument must be an object');
   assert.throws(() => nk.friendsAdd!(A, 'ann', [B], [], null), /metadata/);
+  assert.throws(() => nk.friendsAdd!(A, 'ann', [B], [], []), /metadata/, 'an array is not an object there');
   assert.equal(state(mod, A, B), undefined);
   for (const call of ['friendsAdd', 'friendsDelete', 'friendsBlock']) {
     assert.throws(() => nk[call]!(A, '', [B], [], {}), /username/);
     assert.throws(() => nk[call]!(A, 'ann', [A], [], {}), /self/);
     assert.throws(() => nk[call]!(A, 'ann', ['bob'], [], {}), /invalid user id/);
+    assert.throws(() => nk[call]!(A, 'ann', ['00000000-0000-0000-0000-000000000000'], [], {}), /invalid user id/);
     assert.throws(() => nk[call]!('ann', 'ann', [B], [], {}), /valid identifier/);
     assert.throws(() => nk[call]!(A, 'ann', [], [], {}), /no valid ID/);
   }
+  // Without either list, removing and blocking do nothing, but asking is an error.
+  nk.friendsDelete!(A, 'ann');
+  nk.friendsBlock!(A, 'ann', null, null);
+  assert.throws(() => nk.friendsAdd!(A, 'ann', undefined, undefined, {}), /no valid ID/);
+  assert.deepEqual(mod.nk.friendCalls, []);
 }
 
 console.log('nakama_fakes: ok');

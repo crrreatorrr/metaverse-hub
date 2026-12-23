@@ -301,7 +301,7 @@ export interface FakeNakama {
   friendCalls: FriendCall[];
   /** Presences by stream, for streamUserList and streamCount. */
   streams: Map<string, FakeStreamPresence[]>;
-  /** Opens a socket for the user: a presence on their stream of mode 0. */
+  /** Opens a socket for the user: a presence on their stream of mode 0, hidden unless told otherwise, as Nakama tracks it. */
   connect(userId: string, sessionId: string, opts?: { hidden?: boolean }): void;
   logouts: { userId: string; token: string; refreshToken: string }[];
   disconnects: { sessionId: string; reason: number | null }[];
@@ -470,7 +470,8 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
     executionMode: 'rpc',
   });
 
-  // ---- friends, as in Nakama's core_friend.go. Any user id counts as an existing account.
+  // ---- friends, as in Nakama's core_friend.go. An account exists when it is in nk.accounts; asking or
+  // blocking any other id does nothing and is no error.
   const nameOf = (userId: string) => (nk.accounts.get(userId) as { user?: { username?: string } } | undefined)?.user?.username ?? `user_${userId.slice(0, 6)}`;
   const edge = (from: string, to: string) => nk.friends.get(from)?.friends.find((f) => f.user.userId === to)?.state;
   const setEdge = (from: string, to: string, state: number | null) => {
@@ -488,7 +489,7 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
     };
     const wanted = list(ids);
     for (const id of wanted) {
-      needUuid(id, `invalid user id: ${id}`);
+      if (needUuid(id, `invalid user id: ${id}`) === '00000000-0000-0000-0000-000000000000') throw new TypeError(`invalid user id: ${id}`);
       if (id === from) throw new TypeError(`cannot ${call} self`);
     }
     const names = list(usernames);
@@ -496,11 +497,21 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
       if (!name) throw new TypeError(`username to ${call} must not be empty`);
       if (name === username) throw new TypeError(`cannot ${call} self`);
     }
-    if (wanted.length + names.length === 0) throw new TypeError('no valid ID or username was provided');
-    if (call === 'add' && (metadata === null || typeof metadata !== 'object')) throw new TypeError('invalid metadata: must be an object');
+    // Without either list, removing and blocking return at once. Asking does not.
+    if (call !== 'add' && (ids ?? null) === null && (usernames ?? null) === null) return [];
+    const byName = new Map([...nk.accounts].map(([id, account]) => [(account as { user?: { username?: string } }).user?.username, id]));
+    const known = names.map((name) => byName.get(name)).filter((id): id is string => id !== undefined);
+    if (wanted.length + known.length === 0) throw new TypeError('no valid ID or username was provided');
+    if (call === 'add' && Object.prototype.toString.call(metadata) !== '[object Object]') throw new TypeError('invalid metadata: must be an object');
     nk.friendCalls.push({ call, userId: from, username, ids: wanted, usernames: names, ...(call === 'add' ? { metadata } : {}) });
-    const known = names.length ? (nk.usersGetUsername as (n: string[]) => { userId: string }[])(names).map((u) => u.userId) : [];
     return [...new Set([...wanted, ...known])];
+  };
+  const tokenUser = (token: string): unknown => {
+    try {
+      return (JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString('utf8')) as { uid?: unknown }).uid;
+    } catch {
+      return undefined;
+    }
   };
   /** A notification Nakama stores by itself, without nk.notificationSend. */
   const ownNotice = (to: string, code: number, subject: string, username: string) => {
@@ -523,7 +534,7 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
     streams: new Map(),
     connect(userId, sessionId, o) {
       const key = streamKey({ mode: 0, subject: userId });
-      const row = { userId, sessionId: needUuid(sessionId, 'expects a valid session id'), nodeId: 'nakama', hidden: !!o?.hidden, persistence: false, username: nameOf(userId), status: '', reason: 0 };
+      const row = { userId, sessionId: needUuid(sessionId, 'expects a valid session id'), nodeId: 'nakama', hidden: o?.hidden ?? true, persistence: false, username: nameOf(userId), status: '', reason: 0 };
       nk.streams.set(key, [...(nk.streams.get(key) ?? []), row]);
     },
     logouts: [],
@@ -604,6 +615,10 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
       const id = needUuid(userId, 'expects a valid user id');
       if (token !== undefined && typeof token !== 'string') throw new TypeError('expects token to be a string');
       if (refreshToken !== undefined && typeof refreshToken !== 'string') throw new TypeError('expects refresh token to be a string');
+      // Nakama reads a token that is given; the signature is all it checks beyond this.
+      for (const [kind, text] of [['session', token], ['refresh', refreshToken]] as const) {
+        if (text && tokenUser(text) !== id) throw new TypeError(`failed to logout: ${kind} token invalid`);
+      }
       nk.logouts.push({ userId: id, token: token ?? '', refreshToken: refreshToken ?? '' });
     },
     sessionDisconnect(sessionId: string, reason?: number | null) {
@@ -633,7 +648,7 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
           setEdge(userId, to, 0);
           setEdge(to, userId, 0);
           ownNotice(to, -3, `${username} accepted your friend request`, username);
-        } else if (mine === undefined && theirs === undefined) {
+        } else if (mine === undefined && theirs === undefined && nk.accounts.has(to)) {
           setEdge(userId, to, 1);
           setEdge(to, userId, 2);
           ownNotice(to, -2, `${username} wants to add you as a friend`, username);
@@ -650,6 +665,7 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
     },
     friendsBlock(userId: string, username: string, ids?: unknown, usernames?: unknown) {
       for (const to of friendCall('block', userId, username, ids, usernames)) {
+        if (edge(userId, to) === undefined && !nk.accounts.has(to)) continue;
         setEdge(userId, to, 3);
         if (edge(to, userId) !== 3) setEdge(to, userId, null);
       }
