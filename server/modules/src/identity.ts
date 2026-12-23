@@ -9,9 +9,13 @@
 //
 // Lock order: portal:<user>, then event:<user>, then economy:<user>, then rows. Nothing that holds a row
 // or one of the later two may ask for portal:.
+//
+// lock_timeout as in 0090 (games/hub_game_ref.ts says why). Here the wait would be for game.game_ref, which
+// progress_import refers to.
 HubSchema.register({
   id: "0091_hub_identity",
   statements: [
+    "SET LOCAL lock_timeout = '10s'",
     `CREATE TABLE IF NOT EXISTS game.account_identity (
   user_id uuid PRIMARY KEY,
   mature_ok_at timestamptz,
@@ -294,6 +298,7 @@ BEGIN
   RETURN true;
 END;
 $fn$`,
+    "SET LOCAL lock_timeout = DEFAULT",
   ],
 });
 
