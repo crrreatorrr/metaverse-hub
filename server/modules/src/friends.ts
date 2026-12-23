@@ -111,7 +111,10 @@ namespace HubFriends {
     if (username === undefined) other = SocialCall.idIn(call.body, "userId");
     else {
       if (typeof username !== "string") throw SocialCall.refuse("bad_json");
-      var found = nk.sqlQuery("SELECT id::text AS id FROM users WHERE username = $1", [username]);
+      // Longer than any name, or with a character no name has: PostgreSQL would throw.
+      if (username.length > 128 || username.indexOf("\u0000") >= 0) throw SocialCall.refuse("not_found");
+      // Encoded, because Nakama writes the arguments of a failed query into its log, and people type their email here.
+      var found = nk.sqlQuery("SELECT id::text AS id FROM users WHERE username = convert_from(decode($1::text, 'hex'), 'UTF8')", [nk.base16Encode(username)]);
       other = found && found.length ? String(found[0].id) : "";
     }
     if (other === me) throw SocialCall.refuse("self");

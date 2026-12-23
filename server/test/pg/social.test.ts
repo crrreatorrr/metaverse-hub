@@ -35,6 +35,19 @@ const add = (me: string, userId: string) => plaza(pg, me, 'friends.add', { userI
   assert.deepEqual(row(ann, ben)?.place, { where: 'offline', joinable: false });
 }
 
+// By name, from the plaza only. What was typed can be an email, so it is in no argument of a query in clear.
+{
+  const [ann, ben] = [person(pg, 'name_ann'), person(pg, 'Zoë_名前')];
+  const byName = (username: string) => plaza<{ error?: string; state?: number }>(pg, ann, 'friends.add', { username });
+  const from = pg.mod.nk.sqlCalls.length;
+  assert.deepEqual(byName('Zoë_名前'), { state: 1 });
+  assert.deepEqual([row(ann, ben)?.state, row(ben, ann)?.state], [1, 2]);
+  for (const nobody of ['zoë_名前', 'ann@example.test', '', 'a\u0000b', 'x'.repeat(129), "'"]) assert.equal(byName(nobody).error, 'not_found', nobody);
+  const typed = pg.mod.nk.sqlCalls.slice(from).flatMap((one) => one.args.map(String));
+  assert.deepEqual(typed.filter((arg) => /名前|@example/.test(arg)), []);
+  assert.equal(page<{ error?: string }>(pg, ann, 'nobu', openGameSession(pg, ann, 'nobu'), 'friends.add', { username: 'Zoë_名前' }).error, 'wrong_scope');
+}
+
 // A throw from Nakama undoes the row, so the player can try again at once.
 {
   const [ann, ben] = [person(pg, 'throw_ann'), person(pg, 'throw_ben')];
