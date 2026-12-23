@@ -349,7 +349,7 @@ A seat is **live** when it is `joined`, or `held` before `enter_by`, or `entered
 
 | Refusal | When | The page |
 |---|---|---|
-| `unauthorized` | the login is from before a password reset ([sign-in-import.md §4.3](sign-in-import.md#43-the-cutoff)) | asks the player to log in |
+| `unauthorized` | the login is from before a password reset ([sign-in-import.md §4.3](sign-in-import.md#43-the-cutoff)) | tries to renew the login first, as every portal does. Renewed: "Try again". Over: loads again with the log-in form. Not known: asks the player to log in |
 | `mature_required` | the game is `mature` and the account has no `matureOk`. With `travel` this holds even while the flag `portal_mature_gate` is off | asks, then tries again |
 | `not_on_travel` | no seat, or removed from the party | goes back to the party view |
 | `travel_wrong_game` | `game` is not the trip's game | the same |
