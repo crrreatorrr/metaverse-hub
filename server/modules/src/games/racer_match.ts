@@ -27,6 +27,7 @@
 //   finishes within 15 minutes all close.
 // - A room holds one of twelve storage slots from before it is created until it closes, so the
 //   node limit holds even while a new room is not yet listed.
+// - The winner of a race against another signed-in player gets an item, the Racing Stripes (awardStripes).
 //
 // Every message goes to an explicit list of presences. Nothing is broadcast with an empty list,
 // which Nakama would send to the whole match.
@@ -238,6 +239,8 @@ namespace RacerMatch {
     lobbySince: number;
     /** The loop the race finished on, or 0. */
     finishedLoop: number;
+    /** The accounts that drove their own kart STRIPES_AFTER_S into the race. Null until then. */
+    drivers: string[] | null;
     /** Messages with nobody to send them to, or from a socket that is not the account's current one. */
     dropped: number;
     hostErrors: number;
@@ -364,6 +367,7 @@ namespace RacerMatch {
       emptyLoops: 0,
       lobbySince: 0,
       finishedLoop: 0,
+      drivers: null,
       dropped: 0,
       hostErrors: 0,
       samples: [],
@@ -541,8 +545,49 @@ namespace RacerMatch {
     return out;
   }
 
+  /** Seconds of the race clock, start countdown included, after which a player counts as an opponent. */
+  var STRIPES_AFTER_S = 30;
+
+  /** Who drives their own kart right now. An opponent who leaves later still counts, a computer driver never does. */
+  function driversNow(room: Room): string[] {
+    var out: string[] = [];
+    var seats = room.host.seats;
+    for (var i = 0; i < seats.length; i++) {
+      var owner = seats[i].owner;
+      if (owner && seats[i].human && seats[i].connected) out.push(owner);
+    }
+    return out;
+  }
+
+  /**
+   * The Racing Stripes for the winner (items contract, section 5.4): a signed-in player who drove their own
+   * kart over the line first, in a race with at least one other signed-in player. Never throws.
+   */
+  function awardStripes(nk: nkruntime.Nakama, logger: nkruntime.Logger, room: Room, matchId: string): void {
+    try {
+      var standings = room.host.results ? room.host.results.standings : [];
+      var winner = "";
+      for (var i = 0; i < standings.length; i++) {
+        var row = standings[i];
+        if (row.place !== 1 || !row.human || row.finishUs === null) continue;
+        var seats = room.host.seats;
+        for (var s = 0; s < seats.length; s++) if (seats[s].id === row.seat) winner = seats[s].owner || "";
+      }
+      if (!winner || HubChat.isGuest(nk, logger, winner)) return;
+      var drivers = room.drivers || [];
+      for (var d = 0; d < drivers.length; d++) {
+        if (drivers[d] === winner || HubChat.isGuest(nk, logger, drivers[d])) continue;
+        HubInventory.award(nk, logger, { userId: winner, game: RacerProto.GAME_ID }, "srv.racer.race_won", { online: true },
+          "srv:racer_racing_stripes:" + nk.sha256Hash(matchId).slice(0, 16));
+        return;
+      }
+    } catch (e) {
+      logger.error("sproto_racer stripes failed " + matchId + " " + String(e).slice(0, 200));
+    }
+  }
+
   /** The timers the host does not have. Returns the reason the match should end, or "". */
-  function clocks(state: State, room: Room, logger: nkruntime.Logger, matchId: string): string {
+  function clocks(nk: nkruntime.Nakama, state: State, room: Room, logger: nkruntime.Logger, matchId: string): string {
     var rate = RacerProto.TICK_RATE;
     for (var id in room.joining) {
       if (Object.prototype.hasOwnProperty.call(room.joining, id) && room.loops > room.joining[id]) delete room.joining[id];
@@ -565,10 +610,12 @@ namespace RacerMatch {
         room.finishedLoop = room.loops;
         var results = room.host.results;
         logger.info("sproto_racer finished " + matchId + " tick " + (results ? results.tick : -1) + " hash " + (results ? results.hash : ""));
+        awardStripes(nk, logger, room, matchId);
       }
       if (room.loops - room.finishedLoop > RacerProto.LINGER_S * rate) return "finished";
       return "";
     }
+    if (!room.drivers && room.host.raceTick >= STRIPES_AFTER_S * rate) room.drivers = driversNow(room);
     if (room.emptyLoops > RacerProto.ABANDON_S * rate) return "abandoned";
     // The host ends a race 25 s after the first kart finishes. If no kart ever does, this does.
     if (room.host.raceTick > RacerProto.MAX_RACE_S * rate) return "race_timeout";
@@ -721,7 +768,7 @@ namespace RacerMatch {
           room.host.receive(sender.userId, message.opCode, data);
         }
         room.host.tick();
-        var over = clocks(state, room, logger, matchId);
+        var over = clocks(nk, state, room, logger, matchId);
         if (over) {
           if (over !== "finished") logger.info("sproto_racer closed " + matchId + " " + over);
           endMatch(d, state, room, over);

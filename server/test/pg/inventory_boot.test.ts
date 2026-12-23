@@ -23,8 +23,8 @@ assert.deepEqual(counts(), full);
 
 // What an operator set stays: a rule that is switched off, and one that is held. Everything else follows the bundle.
 {
-  pg.run("UPDATE game.item_rule SET enabled = false WHERE item_id = 'arc_the_remote'");
-  pg.run("UPDATE game.item_rule SET grant_hold = true WHERE item_id = 'pet_scrapjaw'");
+  pg.run("UPDATE game.item_rule SET enabled = false WHERE item_id IN ('arc_the_remote', 'pb_gavel')");
+  pg.run("UPDATE game.item_rule SET grant_hold = true WHERE item_id IN ('pet_scrapjaw', 'pb_gavel')");
   pg.run("UPDATE game.item_rule SET trust = 'reported', match = '{\"x\":1}' WHERE item_id = 'pb_gavel'");
   pg.run("UPDATE game.item_def SET display_name = 'Old name' WHERE item_id = 'pb_gavel'");
   pg.run("INSERT INTO game.item_def (item_id, display_name, item_type) VALUES ('from_later', 'Later', 'trophy')");
@@ -32,7 +32,7 @@ assert.deepEqual(counts(), full);
   assert.ok(boot.logger.lines.some((line) => /item catalog \w+: wrote 1 items, 0 pairs, 1 rules/.test(line.message)), JSON.stringify(boot.logger.lines.filter((line) => /item/.test(line.message))));
   assert.deepEqual(plain(pg.run("SELECT item_id, enabled, grant_hold, trust, match::text AS m FROM game.item_rule WHERE item_id IN ('arc_the_remote', 'pet_scrapjaw', 'pb_gavel') ORDER BY 1")), [
     { item_id: 'arc_the_remote', enabled: 'f', grant_hold: 'f', trust: 'reported', m: '{"complete": true}' },
-    { item_id: 'pb_gavel', enabled: 't', grant_hold: 'f', trust: 'verified', m: '{"questId": "quest_way_out"}' },
+    { item_id: 'pb_gavel', enabled: 'f', grant_hold: 't', trust: 'verified', m: '{"questId": "quest_way_out"}' }, // corrected, and still off
     { item_id: 'pet_scrapjaw', enabled: 't', grant_hold: 't', trust: 'reported', m: '{"boss": "scrapjaw", "godMode": false}' },
   ]);
   assert.notEqual(pg.run("SELECT display_name AS n FROM game.item_def WHERE item_id = 'pb_gavel'")[0]!.n, 'Old name');

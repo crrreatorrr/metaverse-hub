@@ -55,7 +55,17 @@ pg.run('DROP TABLE IF EXISTS game.account_identity CASCADE');
   assert.equal(JSON.parse(stored(user)[0]!.slots!).trail, null);
   assert.equal(stored(user)[0]!.seq, '2001');
   await Promise.all(Array.from({ length: 5 }, () => send('outfit', 'duel_warlock_robe', 2002)));
-  assert.deepEqual(stored(user).map((row) => [JSON.parse(row.slots!), row.seq]), [[{ trail: null, outfit: 'duel_warlock_robe' }, '2002']]);
+  assert.deepEqual(stored(user).map((row) => [JSON.parse(row.slots!) as unknown, row.seq]), [[{ trail: null, outfit: 'duel_warlock_robe' }, '2002']]);
+  // The later choice is written but not committed yet when the older one arrives: it waits, and is refused.
+  const slow = pg.runAsync("SELECT r::text FROM (SELECT game.equip_item($1::uuid, NULL, 'nobu', 'trail', 'hpos_speed_trail', 3001) AS r OFFSET 0) q, LATERAL (SELECT pg_sleep(1.5) WHERE q.r IS NOT NULL) s", [user]);
+  await new Promise((done) => setTimeout(done, 700));
+  const older = await pg.runAsync("SELECT game.equip_item($1::uuid, NULL, 'nobu', 'trail', NULL, 3000)::text AS r", [user]);
+  await slow;
+  assert.equal((JSON.parse(older[0]!.r!) as Equip).reason, 'stale_seq');
+  assert.deepEqual(pg.run("SELECT slots->>'trail' AS trail, seq FROM game.loadout WHERE user_id = $1::uuid AND target = 'nobu'", [user]).map((row) => [row.trail, row.seq]), [['hpos_speed_trail', '3001']]);
+  // Only what the account owns can be worn, and a refusal changes nothing.
+  const refused = equip(user, 'hub', 'title', 'fighter_duelist_title', 2003);
+  assert.deepEqual([refused.ok, refused.reason, refused.seq], [false, 'not_owned', 2002]);
   // A repeat writes nothing and tells nobody.
   const at = pg.run('SELECT updated_at AS t FROM game.loadout WHERE user_id = $1::uuid', [user])[0]!.t;
   mod.nk.signals.length = 0;

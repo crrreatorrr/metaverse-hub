@@ -121,7 +121,7 @@ function play(m: ReturnType<typeof started>['m'], ticks: number, activeSeat1 = t
 
 // A full clear on level 1: 20 Tickets and the Coin for each account, once, through the single-player calls.
 {
-  const { m, earns, events } = started(1);
+  const { mod, m, earns, events } = started(1);
   play(m, 120);
   m.loop([
     { sender: P(1), opCode: OP.HASH, data: { tick: 60, hash: 'abc' } },
@@ -147,6 +147,8 @@ function play(m: ReturnType<typeof started>['m'], ticks: number, activeSeat1 = t
     assert.equal(args[3], 'arcade.boss_defeated');
     assert.equal(args[4], JSON.stringify({ boss: 'bront' }));
   }
+  // The match only relays inputs, so the event stays `reported`: it never reaches a rule that needs the server's word.
+  assert.equal(mod.nk.sqlCalls.filter((c) => c.sql.includes('SELECT game.apply_server_event(')).length, 0);
   // A repeated RESULT pays nothing more.
   m.loop([{ sender: P(1), opCode: OP.RESULT, data: { status: 'clear', level: 1, tick: 120, god: false } }]);
   assert.equal(earns.length, 2);
