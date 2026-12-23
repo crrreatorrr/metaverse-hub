@@ -15,14 +15,23 @@ function typeOf(value) {
   return typeof value;
 }
 
+/** Whether `value` has the branch's type and does not contradict its constants ("status"). */
+function fits(value, branch) {
+  if (branch.type && branch.type !== typeOf(value)) return false;
+  return Object.entries(branch.properties ?? {}).every(([key, item]) => !('const' in item) || !Object.hasOwn(value, key) || value[key] === item.const);
+}
+
 /** Problems with `value` against `schema`, as "path: message" lines. */
 function problems(value, schema, root, path) {
   for (const key of Object.keys(schema)) if (!KEYWORDS.has(key)) throw new Error(`games.schema.json: unsupported keyword ${key}`);
-  if (schema.$ref) return problems(value, root.definitions[schema.$ref.replace('#/definitions/', '')], root, path);
+  const resolve = (part) => (part.$ref ? root.definitions[part.$ref.replace('#/definitions/', '')] : part);
+  if (schema.$ref) return problems(value, resolve(schema), root, path);
   if (schema.oneOf) {
-    // Report the branch that fits best, so a bad colour does not read as "not a retired game".
-    const branches = schema.oneOf.map((branch) => problems(value, branch, root, path));
-    return branches.reduce((best, next) => (next.length < best.length ? next : best));
+    // Report the branch the value is meant for, so a bad colour does not read as "not a retired game".
+    const branches = schema.oneOf.map(resolve);
+    const meant = branches.filter((branch) => fits(value, branch));
+    const found = (meant.length ? meant : branches).map((branch) => problems(value, branch, root, path));
+    return found.reduce((best, next) => (next.length < best.length ? next : best));
   }
   const out = [];
   if (schema.type && typeOf(value) !== schema.type) return [`${path}: expected ${schema.type}, got ${typeOf(value)}`];
@@ -42,27 +51,29 @@ function problems(value, schema, root, path) {
 }
 
 /** Names a game may not take: the hub's own session surface, page paths and feedback prefix. */
-const RESERVED_IDS = ['hub', 'v2', 'ws', 'shared-assets', 'play', 'realm', 'admin', 'world', 'assets'];
+const RESERVED_IDS = ['shared-assets', 'play', 'realm', 'admin', 'world', 'assets'];
+/** The Caddyfile sends every path that starts with one of these elsewhere, `/hub-racer/` too. */
+const RESERVED_START = /^(hub|v2|ws)/;
 
 function crossChecks(games) {
   const out = [];
   const live = games.filter((game) => game.status === 'live');
-  const unique = (label, values) => {
-    const seen = new Set();
-    for (const value of values) {
-      if (seen.has(value)) out.push(`${label} ${value} is used twice`);
-      seen.add(value);
+  const unique = (field, uses) => {
+    const owner = new Map();
+    for (const [id, value] of uses) {
+      if (owner.has(value)) out.push(`${id}: ${field} ${value} is already used by ${owner.get(value)}`);
+      else owner.set(value, id);
     }
   };
-  unique('id', games.map((game) => game.id));
-  unique('slug', live.map((game) => game.slug));
-  unique('feedbackPrefix', ['HUB', ...live.map((game) => game.feedbackPrefix)]);
-  unique('relic', games.flatMap((game) => game.relic ?? []));
-  unique('board', ['meta', ...games.flatMap((game) => game.boards.map((board) => board.id))]);
-  unique('menu.order', live.map((game) => game.menu.order));
-  unique('online.match', live.flatMap((game) => game.online?.match ?? []));
+  unique('id', games.map((game) => [game.id, game.id]));
+  unique('slug', live.map((game) => [game.id, game.slug]));
+  unique('feedbackPrefix', [['the hub', 'HUB'], ...live.map((game) => [game.id, game.feedbackPrefix])]);
+  unique('relic', games.filter((game) => game.relic).map((game) => [game.id, game.relic]));
+  unique('board', [['the hub', 'meta'], ...games.flatMap((game) => game.boards.map((board) => [game.id, board.id]))]);
+  unique('menu.order', live.map((game) => [game.id, game.menu.order]));
+  unique('online.match', live.filter((game) => game.online).map((game) => [game.id, game.online.match]));
   for (const game of games) {
-    if (RESERVED_IDS.includes(game.id) || RESERVED_IDS.includes(game.slug)) out.push(`${game.id}: id or slug is reserved by the hub`);
+    if ([game.id, game.slug ?? game.id].some((name) => RESERVED_IDS.includes(name) || RESERVED_START.test(name))) out.push(`${game.id}: id or slug is reserved by the hub`);
     if (game.status === 'retired' && game.wallet && !game.name) out.push(`${game.id}: a retired game with a wallet needs a name`);
   }
   for (const game of live) {

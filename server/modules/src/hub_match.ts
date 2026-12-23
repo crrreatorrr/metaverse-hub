@@ -54,7 +54,6 @@ namespace HubMatch {
   export var MAX_V_STEP_CM = 300;
   export var SPAWN = [0, 178, 4200];
 
-  var GAMES: { [id: string]: boolean } = { hpos10i: true, nobu: true, "peoples-bitcoin": true, sproto: true, "sproto-fighter": true, "sproto-arcade": true, "sproto-coop-battle": true, "sproto-open-world": true, "sproto-racer": true };
   var RELIC_ORDER = ["hpos10i_core", "genesis_shard", "cones_tip", "tinubu_crown", "tidebreaker_belt", "breakwater_coin", "marina_anchor", "dragon_scale"];
   var ID = /^[a-z0-9_-]{1,32}$/;
   /**
@@ -545,7 +544,7 @@ namespace HubMatch {
       } else if (m.opCode === OP_TRAVEL) {
         var travel = parseJson(messageText(nk, m.data), 64) as { game?: unknown } | null;
         if (!travel || typeof travel.game !== "string") continue;
-        var game = travel.game === "" || GAMES[travel.game] ? travel.game : p.game;
+        var game = travel.game === "" || GameRegistry.isLive(travel.game) ? travel.game : p.game;
         if (game !== p.game) {
           p.game = game;
           rosterUpd[String(slot)] = true;

@@ -5,6 +5,7 @@ import { pbShopRow } from './pbShop';
 import { EMPTY_SAVE, encodeSave } from './save';
 import { NO_SESSION_EARN, createLiveHubSdk } from './live';
 import { createNakamaClient, LOCAL_NAKAMA } from './nakama';
+import { BOARD_ORDER } from './registry.gen';
 import { getOrCreateDeviceId, readNumber, writeNumber } from './storage';
 import { readTicketParam, stripTicketParam, verifyMockTicket, type TicketClaims } from './ticket';
 import {
@@ -17,7 +18,6 @@ import {
   canonicalGameId,
   isBoardId,
   isRelicId,
-  type BoardId,
   type ExchangeResult,
   type GameId,
   type HubSdk,
@@ -41,14 +41,6 @@ interface MockSession {
   ticketJti: string;
   effects: Record<string, number | boolean | string>;
 }
-
-const BOARD_MODE: Record<BoardId, 'asc-best' | 'desc-set' | 'desc-incr'> = {
-  hpos10i_act_time: 'asc-best',
-  nobu_trial_time: 'asc-best',
-  pb_total_xp: 'desc-set',
-  sproto_wins: 'desc-incr',
-  meta: 'desc-set',
-};
 
 function isNobuVariant(value: string): value is keyof typeof NOBU_TRIAL_FLOOR_MS {
   return Object.prototype.hasOwnProperty.call(NOBU_TRIAL_FLOOR_MS, value);
@@ -360,7 +352,8 @@ function createMockHubSdk(env: HubSdkEnv): HubSdk {
       if (!active) return;
       // Same rules as the server's HubBoards.submit (Contract C13).
       const metaObj = (meta && typeof meta === 'object' ? meta : {}) as Record<string, unknown>;
-      if (boardId === 'meta' || boardId === 'sproto_wins') return { accepted: false, reason: 'server_board' };
+      // Only the server writes meta and counts wins.
+      if (boardId === 'meta' || BOARD_ORDER[boardId] === 'incr') return { accepted: false, reason: 'server_board' };
       if (!active.ranked && (active.game === 'hpos10i' || active.game === 'sproto')) return { accepted: false, reason: 'unranked' };
       if (metaObj.godMode === true) return { accepted: false, reason: 'god_mode' };
       let variant = '';
@@ -374,15 +367,13 @@ function createMockHubSdk(env: HubSdkEnv): HubSdk {
       const storageKey = `hub:score:${active.playerId}:${boardId}${variant ? `:${variant}` : ''}`;
       const previous = readNumber(resolved.local, storageKey);
       const hasPrevious = resolved.local.getItem(storageKey) !== null;
-      const mode = BOARD_MODE[boardId];
+      const best = BOARD_ORDER[boardId] === 'asc';
       const whole = Math.round(value);
-      let next = whole;
-      if (mode === 'asc-best') next = hasPrevious ? Math.min(previous, whole) : whole;
-      if (mode === 'desc-incr') next = previous + whole;
+      const next = best && hasPrevious ? Math.min(previous, whole) : whole;
       const posted = !hasPrevious || next !== previous;
       writeNumber(resolved.local, storageKey, next);
       if (posted) resolved.local.setItem(`${storageKey}:meta`, stable(metaObj));
-      return { accepted: true, posted, value: next, order: mode === 'asc-best' ? 'asc' : 'desc' };
+      return { accepted: true, posted, value: next, order: best ? 'asc' : 'desc' };
     },
 
     getSession(): HubSessionInfo | null {
@@ -397,7 +388,7 @@ function createMockHubSdk(env: HubSdkEnv): HubSdk {
     async getLeaderboard(boardId, opts): Promise<LeaderboardTop> {
       if (!isBoardId(boardId)) throw new HubSdkError('bad_board', `Unknown board "${boardId}"`);
       const variant = opts?.variant ?? '';
-      const order = BOARD_MODE[boardId] === 'asc-best' ? 'asc' : 'desc';
+      const order = BOARD_ORDER[boardId] === 'asc' ? 'asc' : 'desc';
       if (!active) return { boardId, variant, order, rows: [], me: null };
       if (boardId === 'nobu_trial_time' && !isNobuVariant(variant)) throw new HubSdkError('bad_variant', 'Unknown level');
       const raw = resolved.local.getItem(`hub:score:${active.playerId}:${boardId}${variant ? `:${variant}` : ''}`);

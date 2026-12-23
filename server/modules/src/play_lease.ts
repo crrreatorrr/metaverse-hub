@@ -15,7 +15,6 @@ namespace HubLease {
   export var SESSION_SUPERSEDED_SUBJECT = "session_superseded";
 
   var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  var GAMES: { [id: string]: boolean } = { hpos10i: true, nobu: true, "peoples-bitcoin": true, sproto: true, "sproto-fighter": true, "sproto-arcade": true, "sproto-coop-battle": true, "sproto-open-world": true, "sproto-racer": true, vcoin: true };
 
   export interface LeaseError {
     error: "session_superseded" | "unauthorized";
@@ -90,7 +89,7 @@ namespace HubLease {
   function expectedSurface(ctx: nkruntime.Context): string | null {
     var vars = ctx.vars || {};
     if (vars.scope === "game") {
-      if (!vars.game || !GAMES[vars.game]) return null;
+      if (!vars.game || !GameRegistry.hasSessions(vars.game)) return null;
       return vars.game;
     }
     return "hub";
@@ -221,7 +220,8 @@ namespace HubLease {
 
 // Statements from server/modules/migrations/play_lease.sql, surfaces widened to every game id.
 // Applied: never edit. 0077_sproto_open_world (games/sproto_open_world.ts) adds sproto-open-world.
-// 0081_sproto_racer (games/sproto_racer.ts) adds sproto-racer. The 0074 statements stay as applied.
+// 0081_sproto_racer (games/sproto_racer.ts) adds sproto-racer. 0090_game_ref (games/hub_game_ref.ts)
+// replaces the lists with game.game_ref. The 0074 statements stay as applied.
 HubSchema.register({
   id: "0074_play_lease",
   statements: [

@@ -255,10 +255,13 @@ export function render(registry, read) {
     throw new Error(`registry/games.json dropped or changed something permanent:\n  ${lost.join('\n  ')}\nStored rows and live links use these. Retire a game with "status": "retired" instead.`);
   }
   const lines = [...recorded, ...facts.filter((line) => !recorded.includes(line))];
-  for (const kind of ['slug', 'feedback', 'board', 'relic']) {
-    const values = lines.filter((line) => line.startsWith(`${kind} `)).map((line) => line.split(' ')[2]);
-    const taken = values.find((value, i) => values.indexOf(value) !== i);
-    if (taken) throw new Error(`registry/games.json: ${kind} ${taken} already belongs to another game (registry/permanent.txt)`);
+  // `#from=` accepts an id or a slug, so a retired game's slug is no other game's id either.
+  const owner = new Map();
+  for (const line of lines) {
+    const [kind, id, value = id] = line.split(' ');
+    const key = `${kind === 'slug' ? 'id' : kind} ${value}`;
+    if (owner.has(key) && owner.get(key) !== id) throw new Error(`registry/games.json: ${id}: ${kind} ${value} already belongs to ${owner.get(key)} (registry/permanent.txt)`);
+    owner.set(key, id);
   }
   out['registry/permanent.txt'] = `# Ids and names that stored rows and live links depend on. \`npm run registry\` adds lines; nothing removes them.\n${lines.join('\n')}\n`;
   return out;

@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { defineConfig, type Plugin, type UserConfig } from 'vite';
 import { feedbackWorkerDev } from './feedback-worker-dev.ts';
 import { nakamaServerKeyFromEnv } from './server-key.ts';
+import { LIVE_GAMES } from './src/registry.gen.ts';
 import { gamePageSlug, sendUnfetchedGame } from './unfetched-game.ts';
 
 const nakama = 'http://127.0.0.1:7350';
@@ -14,22 +15,10 @@ const proxy = {
 
 /**
  * Real game web builds, pulled by `npm run fetch:games` into public/play/<slug>/
- * (gitignored). Slugs match GAME_URLS in src/games.ts; every game there needs a row
- * here, or its portal URL `/play/<slug>/` 404s in dev (apps/hub/test/vite-config.test.ts).
+ * (gitignored), one folder per game in src/registry.gen.ts.
  * Served same-origin so the `#t=` ticket and the /v2 proxy work as they will on play.<domain>.
  */
 const PLAY_ROOT = resolve(__dirname, 'public/play');
-const PLAY_GAMES = [
-  { slug: 'hpos10i', env: 'VITE_GAME_URL_HPOS10I' },
-  { slug: 'nobu', env: 'VITE_GAME_URL_NOBU' },
-  { slug: 'peoples-bitcoin', env: 'VITE_GAME_URL_PEOPLES_BITCOIN' },
-  { slug: 'sproto-duel', env: 'VITE_GAME_URL_SPROTO_DUEL' },
-  { slug: 'sproto-fighter', env: 'VITE_GAME_URL_SPROTO_FIGHTER' },
-  { slug: 'sproto-arcade', env: 'VITE_GAME_URL_SPROTO_ARCADE' },
-  { slug: 'sproto-coop-battle', env: 'VITE_GAME_URL_SPROTO_COOP_BATTLE' },
-  { slug: 'sproto-open-world', env: 'VITE_GAME_URL_SPROTO_OPEN_WORLD' },
-  { slug: 'sproto-racer', env: 'VITE_GAME_URL_SPROTO_RACER' },
-] as const;
 
 function fetchedBuild(slug: string): boolean {
   return existsSync(resolve(PLAY_ROOT, slug, 'index.html'));
@@ -43,7 +32,7 @@ function rewritePlay(url: string): string {
   const queryAt = url.indexOf('?');
   const path = queryAt === -1 ? url : url.slice(0, queryAt);
   const query = queryAt === -1 ? '' : url.slice(queryAt);
-  for (const { slug } of PLAY_GAMES) {
+  for (const { slug } of LIVE_GAMES) {
     const base = `/play/${slug}`;
     if (path !== base && !path.startsWith(`${base}/`)) continue;
     if (fetchedBuild(slug)) return path === base || path === `${base}/` ? `${base}/index.html${query}` : url;
@@ -60,7 +49,7 @@ function rewritePlay(url: string): string {
  * Production builds keep play.<domain>.
  */
 function preferFetchedBuilds(): void {
-  for (const { slug, env } of PLAY_GAMES) {
+  for (const { slug, env } of LIVE_GAMES) {
     if (process.env[env] === undefined && fetchedBuild(slug)) process.env[env] = `/play/${slug}/`;
   }
 }
@@ -71,7 +60,7 @@ function dropFetchedBuilds(): Plugin {
       name: 'drop-fetched-builds',
       apply: 'build',
       closeBundle() {
-        for (const { slug } of PLAY_GAMES) rmSync(resolve(__dirname, 'dist/play', slug), { recursive: true, force: true });
+        for (const { slug } of LIVE_GAMES) rmSync(resolve(__dirname, 'dist/play', slug), { recursive: true, force: true });
       },
     };
   }
@@ -112,7 +101,7 @@ function unfetchedGames(): Plugin {
     name: 'unfetched-games',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        const slug = gamePageSlug(req.url ?? '', PLAY_GAMES.map((game) => game.slug));
+        const slug = gamePageSlug(req.url ?? '', LIVE_GAMES.map((game) => game.slug));
         if (slug && slug !== 'sproto-duel' && !fetchedBuild(slug)) sendUnfetchedGame(res, slug);
         else next();
       });

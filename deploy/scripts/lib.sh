@@ -5,6 +5,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   exit 1
 fi
 
+# shellcheck source=games.gen.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/games.gen.sh"
+
 deploy_dir() {
   cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd
 }
@@ -40,14 +43,17 @@ read_env() {
 }
 
 assert_game_id() {
-  case "$1" in
-    hpos10i|nobu|peoples-bitcoin|sproto-duel|sproto-fighter|sproto-arcade|sproto-coop-battle|sproto-open-world|sproto-racer) ;;
-    *)
-      echo "unknown game id: $1" >&2
-      echo "expected hpos10i, nobu, peoples-bitcoin, sproto-duel, sproto-fighter, sproto-arcade, sproto-coop-battle, sproto-open-world, or sproto-racer" >&2
-      return 1
-      ;;
-  esac
+  local slug list
+  for slug in "${GAME_SLUGS[@]}"; do
+    if [ "$slug" = "$1" ]; then
+      return 0
+    fi
+  done
+  list="$(printf '%s, ' "${GAME_SLUGS[@]}")"
+  list="${list%, }"
+  echo "unknown game id: $1" >&2
+  echo "expected ${list%, *}, or ${list##*, }" >&2
+  return 1
 }
 
 precompress_tree() {

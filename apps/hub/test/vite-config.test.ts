@@ -56,18 +56,12 @@ assert.doesNotMatch(config, /process\.env\.VITE_NAKAMA_SERVER_KEY/, 'vite_config
 
 console.log('vite config server key guard ok');
 
-// Every portal slug needs a dev row, or `/play/<slug>/#t=` 404s instead of opening the fetched
-// build. A missing row left that portal doing nothing in dev.
-{
-  const { GAME_URLS } = await import('../src/games');
-  const block = config.match(/const PLAY_GAMES = \[([\s\S]*?)\] as const;/);
-  assert.ok(block, 'vite_config_has_play_games');
-  const rows = [...block[1]!.matchAll(/slug:\s*'([^']+)',\s*env:\s*'([^']+)'/g)].map(m => ({ slug: m[1], env: m[2] }));
-  for (const game of GAME_URLS) {
-    assert.deepEqual(rows.find(row => row.slug === game.slug), { slug: game.slug, env: game.env }, `play_games_serves_${game.slug}`);
-  }
-  console.log('vite config play routes ok');
-}
+// The dev server takes its games from the registry, like the portals. A game it did not know had
+// `/play/<slug>/#t=` 404 instead of opening the fetched build.
+assert.match(config, /import \{ LIVE_GAMES \} from '\.\/src\/registry\.gen\.ts';/, 'vite_config_reads_the_registry');
+assert.match(config, /for \(const \{ slug, env \} of LIVE_GAMES\)/, 'fetched_builds_of_every_game');
+assert.doesNotMatch(config, /VITE_GAME_URL_[A-Z]/, 'vite_config_has_no_list_of_its_own');
+console.log('vite config play routes ok');
 
 // HUB-37: a portal to a game with no fetched build answers with the command to run, not a blank 404.
 {

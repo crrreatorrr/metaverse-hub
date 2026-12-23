@@ -1,6 +1,4 @@
 namespace HubRpc {
-  // vcoin is the coming-soon arcade session. It is not an alias of sproto-arcade.
-  var GAMES: { [id: string]: boolean } = { hpos10i: true, nobu: true, "peoples-bitcoin": true, sproto: true, "sproto-fighter": true, "sproto-arcade": true, vcoin: true, "sproto-coop-battle": true, "sproto-open-world": true, "sproto-racer": true };
   var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
   export function fail(code: string, message: string): string {
@@ -281,7 +279,7 @@ namespace HubRpc {
   function requireGame(ctx: nkruntime.Context): { userId: string; game: string; sid: string; ranked: boolean } {
     var userId = requireUser(ctx);
     var vars = ctx.vars || {};
-    if (vars.scope !== "game" || !vars.game || !vars.sid || !GAMES[vars.game] || !UUID.test(vars.sid)) {
+    if (vars.scope !== "game" || !vars.game || !vars.sid || !GameRegistry.hasSessions(vars.game) || !UUID.test(vars.sid)) {
       throw new Error("not_game_session");
     }
     return { userId: userId, game: vars.game, sid: vars.sid, ranked: vars.ranked === "1" };
@@ -461,7 +459,7 @@ namespace HubRpc {
       verseEarned: wallet.earned || [],
     };
     var profileGame = ctx.vars && ctx.vars.game ? ctx.vars.game : "";
-    if (scopeOf(ctx) === "game" && GAMES[profileGame]) {
+    if (scopeOf(ctx) === "game" && GameRegistry.hasSessions(profileGame)) {
       profileBody.ticketsCapLeft = ticketsRoom(nk, userId, profileGame);
       var sid = ctx.vars && ctx.vars.sid ? ctx.vars.sid : "";
       profileBody.effects = sessionEffects(nk, userId, sid);
@@ -500,7 +498,7 @@ namespace HubRpc {
     sweepExpiredTickets(nk);
     var body = parse(payload);
     var game = text(body, "game");
-    if (!GAMES[game]) return fail("bad_game", "Unknown game");
+    if (!GameRegistry.hasSessions(game)) return fail("bad_game", "Unknown game");
     // A session gate for this game id must pass. Games with no such row are unchanged.
     // The client answer is GATE_LOCKED only: checkGate's missing list is not sent.
     var sessionGates = HubGate.sessionGateIds(nk, game);
@@ -606,7 +604,7 @@ namespace HubRpc {
    * Used by server-settled co-op clears so their Relic follows the single-player path exactly.
    */
   export function grantEvent(nk: nkruntime.Nakama, logger: nkruntime.Logger, who: { userId: string; sid: string; game: string }, eventId: string, data: { [key: string]: unknown }, key: string): { [key: string]: unknown } {
-    if (!who || !UUID.test(who.userId || "") || !UUID.test(who.sid || "") || !GAMES[who.game]) return { error: "not_game_session" };
+    if (!who || !UUID.test(who.userId || "") || !UUID.test(who.sid || "") || !GameRegistry.hasSessions(who.game)) return { error: "not_game_session" };
     if (!eventId || eventId.length > 80 || !key || key.length > 80) return { error: "bad_event" };
     var reqHash = nk.sha256Hash("session.event\n" + stable({ eventId: eventId, data: data }));
     var result = queryJson(
@@ -880,11 +878,11 @@ namespace HubRpc {
   }
 
   /**
-   * The eight Ticket wallets, in the Wallet tab's order. vcoin, sproto-open-world and sproto-racer have none.
+   * Every Ticket wallet, in the Wallet tab's order (registry/games.json: `wallet`).
    * sproto-shooter has no game sessions now. Its wallet stays so the Tickets players hold there can still become Verse
    * here and pay for pets (game.buy_pet_tickets draws from it too).
    */
-  export var WALLET_GAMES: string[] = ["hpos10i", "nobu", "peoples-bitcoin", "sproto", "sproto-fighter", "sproto-arcade", "sproto-shooter", "sproto-coop-battle"];
+  export var WALLET_GAMES: string[] = GameRegistry.walletIds();
   export var VERSE_DAILY_CAP = 50;
   export var TICKETS_PER_VERSE = 10;
 
@@ -1245,7 +1243,7 @@ namespace HubRpc {
     var burnedGame = String(rows[0].game || "");
     var userId = String(rows[0].user_id || "");
     var sessionId = String(rows[0].session_id || "");
-    if (burnedGame !== game || !GAMES[burnedGame] || !UUID.test(userId) || !UUID.test(sessionId)) unauthenticated();
+    if (burnedGame !== game || !GameRegistry.hasSessions(burnedGame) || !UUID.test(userId) || !UUID.test(sessionId)) unauthenticated();
     nk.sqlExec(
       "UPDATE game.game_session SET ticket_redeemed_at = now() WHERE session_id = $1::uuid AND user_id = $2::uuid AND game_id = $3 AND state = 'open' AND ticket_redeemed_at IS NULL",
       [sessionId, userId, burnedGame],

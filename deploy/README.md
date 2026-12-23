@@ -83,7 +83,7 @@ On the server:
 /var/backups/metaverse/             local pg_dump files, mode 600
 /etc/caddy/Caddyfile
 /etc/caddy/cloudflare-proxies.caddy trusted proxy ranges, rewritten weekly
-/etc/caddy/metaverse.env            DOMAIN and the nine COOP toggles, no secrets
+/etc/caddy/metaverse.env            DOMAIN and the COOP toggles, no secrets
 /etc/caddy/certs/origin.pem
 /etc/caddy/certs/origin.key         mode 600
 ```
@@ -137,22 +137,14 @@ On the server:
 5. Deploy the hub and each game. Build the hub with `VITE_NAKAMA_SERVER_KEY` set to this server's `NAKAMA_SERVER_KEY`; the build refuses an empty key. On the build machine, before the upload:
 
    ```bash
-   deploy/scripts/check-dist-secrets.sh dist/hub dist/hpos10i dist/nobu dist/peoples-bitcoin dist/sproto-duel dist/sproto-fighter dist/sproto-arcade dist/sproto-coop-battle dist/sproto-open-world dist/sproto-racer
+   deploy/scripts/check-dist-secrets.sh dist/*   # dist/hub and one dist/<slug> per game
    ```
 
    `rsync` the complete trees to the VPS, including the hub’s `realm-pages.txt` and every listed realm page, then publish only when authorized. `deploy-hub.sh` and `deploy-game.sh` run the same check again and refuse the swap when it fails.
 
    ```bash
    /opt/metaverse/deploy/scripts/deploy-hub.sh /tmp/hub-dist
-   /opt/metaverse/deploy/scripts/deploy-game.sh hpos10i /tmp/hpos10i
-   /opt/metaverse/deploy/scripts/deploy-game.sh nobu /tmp/nobu
-   /opt/metaverse/deploy/scripts/deploy-game.sh peoples-bitcoin /tmp/peoples-bitcoin
-   /opt/metaverse/deploy/scripts/deploy-game.sh sproto-duel /tmp/sproto-duel
-   /opt/metaverse/deploy/scripts/deploy-game.sh sproto-fighter /tmp/sproto-fighter
-   /opt/metaverse/deploy/scripts/deploy-game.sh sproto-arcade /tmp/sproto-arcade
-   /opt/metaverse/deploy/scripts/deploy-game.sh sproto-coop-battle /tmp/sproto-coop-battle
-   /opt/metaverse/deploy/scripts/deploy-game.sh sproto-open-world /tmp/sproto-open-world
-   /opt/metaverse/deploy/scripts/deploy-game.sh sproto-racer /tmp/sproto-racer
+   /opt/metaverse/deploy/scripts/deploy-game.sh <slug> /tmp/<slug>   # once per game, slugs as in the table above
    ```
 
    Precompression uses `gzip -9` and `brotli -q 11`. The HPOS10I wasm can take a few minutes.
@@ -227,7 +219,7 @@ Caddy's `precompressed` serves a sibling `.br` or `.gz` and sets `Content-Type: 
 
 ## COOP / COEP
 
-Off for every game unless `GAME_COOP_<ID>=1` in `deploy/.env`. The names are `GAME_COOP_HPOS10I`, `GAME_COOP_NOBU`, `GAME_COOP_PEOPLES_BITCOIN`, `GAME_COOP_SPROTO_DUEL`, `GAME_COOP_SPROTO_FIGHTER`, `GAME_COOP_SPROTO_ARCADE`, `GAME_COOP_SPROTO_COOP_BATTLE`, `GAME_COOP_SPROTO_OPEN_WORLD`, and `GAME_COOP_SPROTO_RACER`. `1` sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on that game only. Then re-run `deploy/scripts/install-caddy.sh`. Turn it on only for a build that needs `SharedArrayBuffer`, and only when that build's assets are same-origin. A cross-origin script or font will fail once COEP is on.
+Off for every game unless `GAME_COOP_<SLUG>=1` in `deploy/.env`. The names are in `.env.example`. `1` sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on that game only. Then re-run `deploy/scripts/install-caddy.sh`. Turn it on only for a build that needs `SharedArrayBuffer`, and only when that build's assets are same-origin. A cross-origin script or font will fail once COEP is on.
 
 ## Firewall
 

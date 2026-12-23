@@ -46,10 +46,8 @@ assert.ok(WALLET_RATE_LINE.includes('10 Tickets = 1 Verse') && WALLET_RATE_LINE.
 // Eight rows, the server's list and order: every SDK game id but Open World and Racer (no Tickets),
 // and the Sproto Shooter wallet.
 {
-  const rpcs = readFileSync(new URL('../../../server/modules/src/rpcs.ts', import.meta.url), 'utf8');
-  const match = /WALLET_GAMES: string\[\] = \[([^\]]*)\]/.exec(rpcs);
-  assert.ok(match);
-  const server = [...match[1]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const games = readFileSync(new URL('../../../server/modules/src/game_registry.gen.ts', import.meta.url), 'utf8');
+  const server = [...games.matchAll(/\{ id: "([^"]+)", live: \w+, wallet: true,/g)].map((m) => m[1]);
   assert.deepEqual(WALLET_GAMES.map((game) => game.id), server);
   assert.deepEqual([...WALLET_GAMES.map((game) => game.id)].sort(), [...GAME_IDS.filter((id) => id !== 'sproto-open-world' && id !== 'sproto-racer'), 'sproto-shooter'].sort());
   assert.equal(WALLET_GAMES.length, 8);
