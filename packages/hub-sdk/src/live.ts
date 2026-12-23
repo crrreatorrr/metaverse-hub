@@ -783,7 +783,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     if (waitMs > LONGEST_RETRY_MS || typeof setTimeout !== 'function') return;
     resendTimer = setTimeout(() => {
       resendTimer = null;
-      if (active === session && !live.isOver()) void drain(session.game).catch((error: unknown) => warnRow('waiting rewards were not sent', error));
+      if (active === session && !live.isOver()) void drain(session.game, true).catch((error: unknown) => warnRow('waiting rewards were not sent', error));
     }, Math.max(0, waitMs) + 1000);
     (resendTimer as { unref?: () => void }).unref?.();
   }
@@ -925,11 +925,12 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
    *
    * A row on this session's own token that comes back dead means the session is over, and no more
    * rows go out on that token. A hub that can say why (0.17.0) is asked, and the session stays for
-   * the cloud saves. An older one cannot: the session is dropped (standalone, cache cleared).
+   * the cloud saves. An older one cannot: `init` drops the session (standalone, cache cleared).
+   * `midVisit`, from the timer, the game is already playing on it, so it stays there too.
    *
    * Returns the latest `retryAt` of this session's rows that were too early (`too_soon`), or 0.
    */
-  async function drain(game: GameId): Promise<number> {
+  async function drain(game: GameId, midVisit = false): Promise<number> {
     let retryAt = 0;
     await adoptLegacyWrites(box);
     let rows: OutboxRecord[];
@@ -965,8 +966,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         if (own && session && row.token === session.token && deadSession(error)) {
           deadToken = session.token;
           if (active === session && !(await live.explain()) && active === session) {
-            dropActive();
-            live.end('closed', false);
+            if (!midVisit) dropActive();
+            live.end('closed', midVisit);
           }
           continue;
         }

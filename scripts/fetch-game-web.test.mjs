@@ -1,9 +1,9 @@
 // Which cloned game repos are built, and which are served as committed static files.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { GAMES, findBuildOutput, planClone } from './fetch-game-web.mjs';
+import { GAMES, findBuildOutput, installFromDir, planClone } from './fetch-game-web.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'fetch-game-web-test-'));
 function repo(name, files) {
@@ -44,6 +44,16 @@ try {
   const stale = repo('out-stale', { 'dist/index.html': page });
   utimesSync(join(stale, 'dist/index.html'), new Date(0), new Date(0));
   assert.equal(findBuildOutput(stale, since), null);
+
+  // A build with the SDK's mock hub in it is not installed, and the build already there stays.
+  const mockHub = "const hub='https://hub.test/';";
+  const dest = join(root, 'play', 'nobu');
+  installFromDir(repo('build-1', { 'index.html': page, 'assets/game.js': 'const build=1;' }), dest);
+  assert.throws(() => installFromDir(repo('build-2', { 'index.html': page, 'assets/game.js': 'const build=2;', 'assets/mock.js': mockHub }), dest), /The mock hub is in .*mock\.js/);
+  assert.equal(readFileSync(join(dest, 'assets/game.js'), 'utf8'), 'const build=1;');
+  assert.equal(existsSync(join(dest, 'assets/mock.js')), false);
+  // A repo served from its root has the vendored SDK on disk, the mock included. No page loads it.
+  installFromDir(repo('root', { 'index.html': page, 'vendor/hub-sdk/dist/mock/hub.js': mockHub }), dest, { source: true });
 
   assert.equal(GAMES['sproto-coop-battle'].repo, 'crrreatorrr/Sproto-Coop-Battle.');
   assert.equal(GAMES['sproto-coop-battle'].entry, 'cabinet');

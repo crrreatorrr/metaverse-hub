@@ -4,9 +4,14 @@
 //
 //   node scripts/build-sdk-iife.mjs --write   # refresh packages/hub-sdk/SOURCE.pin.json
 //   node scripts/build-sdk-iife.mjs --check   # rebuild and compare the pin
-//   node scripts/build-sdk-iife.mjs --out <file>
+//   node scripts/build-sdk-iife.mjs --out <file> [--unreleased]
+//   node scripts/build-sdk-iife.mjs --pack [--unreleased]   # npm run pack:sdk: a tarball a game can install
 //   node scripts/build-sdk-iife.mjs --release # this source is the release package.json names: record it in RELEASED.json
 //   node scripts/build-sdk-iife.mjs --mock-out <file>   # hub-mock.iife.js, for tests and local play. Not pinned
+//
+// Like vendor-sdk.mjs, --out and --pack refuse source that is not the last release (RELEASED.json), because a
+// game could keep the copy. --unreleased is for tests and local play.
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -52,6 +57,12 @@ export function releaseProblem(now = releaseRecord(), released = JSON.parse(read
   if (now.version !== released.version) return `SDK ${now.version} is not released yet: packages/hub-sdk/RELEASED.json says ${released.version}.`;
   if (now.sources !== released.sources) return `packages/hub-sdk/src has changed since SDK ${released.version}. A copy of it would carry the wrong version.`;
   return null;
+}
+
+/** For the scripts that write a copy a game could keep: stops, unless this is the release or `args` has `--unreleased`. */
+export function requireReleased(args) {
+  const problem = args.includes('--unreleased') ? null : releaseProblem();
+  if (problem) fail(`${problem}\nNothing was written. For tests and local play, add --unreleased.`);
 }
 
 export function writeIife(outFile) {
@@ -133,11 +144,12 @@ const check = args.includes('--check');
 const write = args.includes('--write');
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 
+if (isMain && (outFlag >= 0 || args.includes('--pack'))) requireReleased(args);
+
 if (isMain && (outFlag >= 0 || check || write)) {
-  const outFile = outFlag >= 0
-    ? resolve(args[outFlag + 1] ?? '')
-    : join(tmpdir(), `hub-sdk-iife-${process.pid}.js`);
-  if (!outFile) fail('missing --out path');
+  const named = args[outFlag + 1];
+  if (outFlag >= 0 && (!named || named.startsWith('--'))) fail('missing --out path');
+  const outFile = outFlag >= 0 ? resolve(named) : join(tmpdir(), `hub-sdk-iife-${process.pid}.js`);
   const hash = writeIife(outFile);
   const next = pinDocument(hash);
   if (write) {
@@ -161,6 +173,10 @@ if (isMain && (outFlag >= 0 || check || write)) {
     console.log(`sdk iife pin ok ${next.version} ${hash}`);
   }
   if (outFlag >= 0 && !check && !write) console.log(hash);
+}
+
+if (isMain && args.includes('--pack')) {
+  execFileSync('npm', ['pack', '-w', pkg.name], { cwd: repoRoot, stdio: 'inherit' });
 }
 
 if (isMain && args.includes('--release')) {

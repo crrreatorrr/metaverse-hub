@@ -17,7 +17,7 @@
     "test:rt": "tsx server/test/rt/realtime.test.ts",
     "test:pg": "tsx server/test/pg/run.ts",
     "load:plaza": "tsx scripts/load/plaza-bots.ts",
-    "pack:sdk": "npm pack -w @metaverse/hub-sdk",
+    "pack:sdk": "node scripts/build-sdk-iife.mjs --pack",
     "vendor:sdk": "node scripts/vendor-sdk.mjs",
     "registry": "node scripts/build-registry.mjs --write && node scripts/build-sdk-iife.mjs --write",
     "registry:check": "node scripts/build-registry.mjs --check",
