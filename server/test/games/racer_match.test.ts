@@ -649,8 +649,7 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
 // winner drove over the line and another signed-in player drove for 30 s in all. The vendored host runs
 // every race here. Nobody drives three laps: the test puts the karts just before the line.
 {
-  interface Seat { id: number; human: boolean; connected: boolean }
-  interface Host { phase: string; raceTick: number; seats: Seat[]; world: { track: { length: number }; state: { actors: { kart: { s: number; speed: number } }[] } } }
+  interface Host { phase: string; raceTick: number; world: { track: { length: number }; state: { actors: { kart: { s: number; speed: number } }[] } } }
   const awards = (mod: LoadedModule) => mod.nk.sqlCalls.filter((c) => c.sql.includes('SELECT game.award_event('));
 
   /** A race that just started, `who` on seats 0, 1, … `guests` have no email on their account. */
@@ -666,13 +665,9 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
     const sim = mod.global.RacerSim as { createMatchHost(options: object): Host; api(): { controlsToIntentFrame(tick: number, controls: object): object; encodeIntentFrame(frame: object, out: Uint8Array, at: number): void } };
     const make = sim.createMatchHost;
     let host: Host | null = null;
-    /** Seats of players who went silent. A newer host gives their karts to the computer after 3 s; here it is at once. */
+    sim.createMatchHost = (options) => (host = make(options));
+    /** Seats of players who do not steer. They do send something else, which is not driving. */
     const silent = new Set<number>();
-    sim.createMatchHost = (options) => {
-      const real = make(options);
-      host = Object.create(real, { seats: { get: () => real.seats.map((seat) => (silent.has(seat.id) ? { ...seat, human: false } : seat)) } }) as Host;
-      return host;
-    };
     const made = mod.call<{ matchId: string; code: string }>('racer.room_create', session(who[0]!), { courseId: 'track01' });
     const m = mod.driver(made.matchId);
     const sent = tap(m);
@@ -688,13 +683,13 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
     /** One tick. Twice a second everyone who is not silent sends what they steer: nothing, but they are there. */
     const step = (): void => {
       const { raceTick } = host!;
-      assert.ok(m.loop(raceTick % 30 ? [] : here.flatMap((sender, seat) => {
-        if (silent.has(seat)) return [];
+      assert.ok(m.loop(raceTick % 30 ? [] : here.map((sender, seat) => {
+        if (silent.has(seat)) return { sender, opCode: OP.READY, data: { ready: true } };
         const bytes = new RealmBytes(14);
         bytes[0] = seat;
         bytes[1] = 1;
         sim.api().encodeIntentFrame(sim.api().controlsToIntentFrame(raceTick + 2, { throttle: 0, steer: 0 }), bytes, 2);
-        return [{ sender, opCode: OP.INPUT, data: new Uint8Array(bytes) }];
+        return { sender, opCode: OP.INPUT, data: new Uint8Array(bytes) };
       })));
     };
     const until = (raceTick: number) => { while (host!.raceTick < raceTick) step(); };
@@ -741,13 +736,14 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
     assert.equal(run.finish(0).human, true);
     assert.equal(awards(run.mod).length, count, `opponent gone at race tick ${leaves}`);
   }
-  // An opponent needs 30 s at the wheel, at any time of the race. The time the computer drove for a silent player does not count.
+  // An opponent needs 30 s at the wheel, at any time of the race. It ends 3 s (180 ticks) after the last INPUT.
   for (const [label, who, silences, count] of [
     ['a phone that locks near the end', [A, B], [[1, 2400, 9999]], 1],
     ['away at the 30 s mark, and back', [A, B], [[1, 1700, 1900]], 1],
-    ['under 30 s, in two parts', [A, B], [[1, 1500, 2400]], 0],
-    ['never at the wheel', [A, B], [[1, 180, 9999]], 0],
-    ['two who drove 20 s each', [A, B, C], [[1, 1200, 9999], [2, 0, 1300]], 0],
+    ['under 30 s, in two parts', [A, B], [[1, 1300, 2400]], 0],
+    ['never steers', [A, B], [[1, 0, 9999]], 0],
+    ['stops after 10 s', [A, B], [[1, 600, 9999]], 0],
+    ['two who drove about 20 s each', [A, B, C], [[1, 1200, 9999], [2, 0, 1300]], 0],
   ] as const) {
     const run = race([...who]);
     for (let tick = 0; tick < 2500; tick += 1) {

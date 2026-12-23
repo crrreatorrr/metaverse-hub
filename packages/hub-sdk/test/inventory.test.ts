@@ -402,6 +402,25 @@ async function changesOfOneAccount(): Promise<void> {
   void wear('second');
   await settle();
   assert.deepEqual(calls.slice(3).map((call) => call.seq), [5_001], 'an old answer does not count for the next player');
+
+  // The same for a read that was on its way.
+  client.forget();
+  const read = client.get();
+  client.forget();
+  const row = { target: 'nobu', slots: {}, seq: 9_000, updatedAt: 0 };
+  answers[4]!({ ok: true, v: 1, catalogVersion: 'a', catalog: [], items: [], worn: { hub: { ...row, target: 'hub' }, game: row }, serverTime: 5_000 });
+  await read;
+  void wear('third');
+  await settle();
+  assert.equal(calls[5]!.seq, 5_000);
+}
+
+/** What a game adds to a goal goes along, and cannot change what the rule asks for. */
+async function factsOfAGoal(): Promise<void> {
+  const hub = newHub();
+  const { sdk, init } = await enter(hub, 'sproto-arcade');
+  assert.deepEqual(await reportGoal(sdk, init, 'arcade.campaign_complete', { parts: 3, complete: false }), ['arc_the_remote']);
+  assert.deepEqual(events(hub)[0]!.data, { parts: 3, complete: true });
 }
 
 /** "You earned X": once per item, from the catalog, a little after the match. */
@@ -453,6 +472,49 @@ async function earnedNews(): Promise<void> {
     await third.done;
     assert.deepEqual(third.shown, []);
 
+    // A Relic from long ago is in the inventory, and not in init.items. It is no news.
+    const veteran = signedIn();
+    veteran.player().give('tidebreaker_belt');
+    const duel = await enter(veteran, 'sproto-fighter');
+    assert.equal(duel.init.items!.includes('tidebreaker_belt'), false);
+    const won = watch(duel);
+    await pass(2_000);
+    veteran.player().give('fighter_duelist_title');
+    await pass(4_000);
+    await won.done;
+    assert.deepEqual(won.shown, ['You earned Duelist. Use it in the plaza.']);
+
+    // One item is there after 2 s and the next after 5 s. What comes with a Relic is not said on its own.
+    const lucky = signedIn();
+    const champion = await enter(lucky, 'sproto-fighter');
+    const two = watch(champion);
+    lucky.player().give('tidebreaker_belt');
+    await pass(2_000);
+    assert.deepEqual(two.shown, ['You earned Tidebreaker Belt.']);
+    lucky.player().give('fighter_duelist_title');
+    await pass(4_000);
+    await two.done;
+    assert.deepEqual(two.shown, ['You earned Tidebreaker Belt.', 'You earned Duelist. Use it in the plaza.']);
+
+    // A game that fails to draw one line still gets the others the next time.
+    const clumsy = signedIn();
+    const board = await enter(clumsy, 'sproto-fighter');
+    clumsy.player().give('tidebreaker_belt');
+    clumsy.player().give('fighter_duelist_title');
+    const said: string[] = [];
+    const drops = announceEarned(board.sdk, board.init, ({ def }) => {
+      said.push(def.id);
+      throw new Error('no place for it');
+    });
+    drops.catch(() => undefined);
+    await pass(2_000);
+    await assert.rejects(drops, /no place for it/);
+    const rest = announceEarned(board.sdk, board.init, ({ def }) => said.push(def.id));
+    await pass(2_000);
+    await pass(4_000);
+    await rest;
+    assert.deepEqual(said.sort(), ['fighter_duelist_title', 'tidebreaker_belt']);
+
     // Two finished matches close together say it once.
     const twice = signedIn();
     const fighter = await enter(twice, 'sproto-fighter');
@@ -467,6 +529,7 @@ async function earnedNews(): Promise<void> {
     const guests = newHub({ player: { guest: true } });
     const dog = await enter(guests, 'nobu');
     const granted = await reportGoal(dog.sdk, dog.init, 'nobu.kennel_complete');
+    guests.player().give('cones_tip');
     const goal = watch(dog, granted);
     await pass(0);
     await goal.done;
@@ -507,7 +570,12 @@ async function earnedNews(): Promise<void> {
       const ann = await enter(shared, 'sproto-racer');
       shared.player().give('racer_racing_stripes');
       let tell: (state: { status: 'none' }) => void = () => assert.fail('it listens');
-      const swapped = { ...ann.sdk, onSessionState: (listener: typeof tell) => ((tell = listener), () => undefined), getInventory: async () => {
+      let listening = 0;
+      const swapped = { ...ann.sdk, onSessionState: (listener: typeof tell) => {
+        tell = listener;
+        listening += 1;
+        return () => { listening -= 1; };
+      }, getInventory: async () => {
         const answer = await ann.sdk.getInventory!();
         if (during === 'the answer') tell({ status: 'none' });
         return answer;
@@ -516,7 +584,7 @@ async function earnedNews(): Promise<void> {
       if (during === 'the wait') tell({ status: 'none' });
       await pass(2_000);
       await news.done;
-      assert.deepEqual([news.shown, reads(shared)], [[], during === 'the wait' ? 0 : 1], during);
+      assert.deepEqual([news.shown, reads(shared), listening], [[], during === 'the wait' ? 0 : 1, 0], during);
     }
   } finally {
     mock.timers.reset();
@@ -713,6 +781,7 @@ await equipTwoSlotsAtOnce();
 await equipFromTwoTabs();
 await catalogOncePerVersion();
 await changesOfOneAccount();
+await factsOfAGoal();
 await earnedNews();
 await plazaLookInGames();
 await matureItems();

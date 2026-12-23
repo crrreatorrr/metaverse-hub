@@ -517,11 +517,11 @@ When the hub is older than this migration, step 3 answers with an empty list. Th
 
 **Racing Stripes**, `games/racer_match.ts`:
 
-- On every race tick, count one for the owner of every seat that is `human` and `connected`. The clock includes the start countdown.
+- On every race tick, count one for the owner of every seat that is `human` and `connected`, when that player sent an `INPUT` in the last 3 s. The clock includes the start countdown.
 - In `clocks()`, in the block that runs once when the race has finished (it needs `nk` as a new argument): take the standing with place 1. Award its seat's owner when it is `human`, `finishUs` is not null, the owner is signed in, and at least one **other** signed-in account has 1,800 ticks (30 s) or more.
 - Hold the `RESULT` message until this has run, in the same loop. A game that reads the inventory on `RESULT` then finds the item.
 
-An opponent counts after 30 s at the wheel, at any time of the race. So a phone that locks near the end, or a player who leaves then, does not take the win away. The computer drives the kart of a player who left or sent nothing for 3 s; that time does not count, so an account that only joins is no opponent. Computer drivers never count. `racer_online` is off, so nobody can earn the Stripes until the owner turns it on.
+An opponent counts after 30 s at the wheel, at any time of the race. So a phone that locks near the end, or a player who leaves then, does not take the win away. Time after they left, or after 3 s without an `INPUT`, does not count, so an account that only joins is no opponent. A newer race host also gives such a kart to the computer. The rule does not need that host. Computer drivers never count. `racer_online` is off, so nobody can earn the Stripes until the owner turns it on.
 
 **The Gavel**, live: the existing quest report from the People's Bitcoin world matches the new rule. No change.
 
@@ -774,9 +774,10 @@ Types: `packages/hub-sdk/src/inventory.ts` (sub-path `./inventory`) and `src/typ
 | A match or a stage is over: `announceEarned(sdk, init, show)` | Asks for the inventory 2 and 6 seconds later, because the hub's server may grant the item after the page has the result. Shows the items of this game that are new. Nothing for a guest: a guest wins no verified item |
 | After a goal: `announceEarned(sdk, init, show, await reportGoal(…))` | Asks at once, for these items only. For guests too, because a guest does get them |
 
-- **Once:** an item in `init.items`, or shown before in this page, is not shown again. So it is once per account, on every device, with nothing stored on the device. A player who leaves within the 6 seconds does not see the line; the item is in the plaza's Items page.
+- **Once:** what `init` listed (items and Relics), or what was shown before in this page, is not shown again. So it is once per account, with nothing stored on the device. Only two pages that are open at the same time both show it. A player who leaves within the 6 seconds does not see the line; the item is in the plaza's Items page.
 - It does nothing offline, without a session, on a hub without `items.v1`, and when the session ends or another player comes while it waits. An error of the hub never reaches the game.
-- A Relic and the items that come with it are items too. A game with its own Relic message skips `def.type === 'relic'`.
+- A Relic is an item too. A game with its own Relic message skips `def.type === 'relic'`. The items that come with a Relic are never announced on their own.
+- After a match it needs `init.account`, to know that this is no guest. That field comes with `hub-identity`; until then nothing is shown.
 
 The server names the features with `HubFeatures.add("items.v1")` and `HubFeatures.add("rewards.v1")` in `inventory.ts`. Neither has a flag; a single reward is switched off on its rule.
 

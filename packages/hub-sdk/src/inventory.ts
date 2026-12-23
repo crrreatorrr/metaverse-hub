@@ -191,11 +191,11 @@ const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
  *   page has the result. It asks the hub 2 and 6 seconds later. Guests win no such item, so it does nothing for them.
  * - After `reportGoal`, pass what that resolved with. It asks at once, for these items only.
  *
- * It does nothing offline, without a session, or on a hub without `items.v1`, and never rejects because of the hub.
+ * What comes with a Relic is not announced, only the Relic. It does nothing offline, without a session, or on a hub without `items.v1`, and never rejects because of the hub.
  */
 export async function announceEarned(
   sdk: Pick<HubSdk, 'supports' | 'getInventory' | 'onSessionState'>,
-  init: Pick<InitResult, 'playerId' | 'items' | 'account'>,
+  init: Pick<InitResult, 'playerId' | 'items' | 'relics' | 'otherRelics' | 'account'>,
   show: (item: EarnedItem) => void,
   granted?: readonly string[],
 ): Promise<void> {
@@ -204,7 +204,8 @@ export async function announceEarned(
   known.set(sdk, players);
   const old = players.get(init.playerId) ?? new Set<string>();
   players.set(init.playerId, old);
-  for (const id of init.items) old.add(id);
+  // `init.items` leaves Relics out; the inventory has them.
+  for (const id of [...init.items, ...init.relics, ...(init.otherRelics ?? [])]) old.add(id);
 
   /** The session ended, or another player may be next: what the hub answers now is not about this one. */
   let over = false;
@@ -222,10 +223,14 @@ export async function announceEarned(
       if (!inventory) continue;
       const { defs, items, targetNames, worn } = inventory;
       const fromHere = (def: ItemDef): boolean => (granted ? granted.includes(def.id) : def.sourceGame === worn.game?.target);
-      const news = items.flatMap(({ id }) => defs.get(id) ?? []).filter((def) => fromHere(def) && !old.has(def.id));
-      for (const def of news) old.add(def.id);
-      for (const def of news) show({ def, text: earnedText(def, targetNames) });
-      if (news.length || ![...defs.values()].some((def) => def.status === 'live' && fromHere(def) && !old.has(def.id))) return;
+      for (const { id, from } of items) {
+        const def = defs.get(id);
+        if (!def || !fromHere(def) || old.has(id)) continue;
+        old.add(id);
+        if (from !== 'derived') show({ def, text: earnedText(def, targetNames) });
+      }
+      // Nothing is left to win here.
+      if (![...defs.values()].some((def) => def.status === 'live' && fromHere(def) && !old.has(def.id))) return;
     }
   } finally {
     off?.();

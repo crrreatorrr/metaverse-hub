@@ -579,6 +579,37 @@ async function main(): Promise<void> {
     await settle();
     await w.open();
     assert.equal(said().length, 1);
+    // The same for one that came while another place was on screen.
+    w.close();
+    await w.open();
+    assert.deepEqual(said(), []);
+    w.hold.on = true;
+    w.hub.fail('loadout.equip', { error: 'rate_limited' });
+    w.chip('Trail', 'Speed Trail').dispatch('click');
+    await settle();
+    await w.target('HPOS10I');
+    w.hold.on = false;
+    for (const go of w.hold.queue.splice(0)) go();
+    await settle();
+    assert.deepEqual(said(), []);
+    w.close();
+    await w.open();
+    await w.target('Plaza');
+    assert.equal(said().length, 1);
+  }
+  // The item is gone, and with it the only slot it fits: the message stands at the top.
+  {
+    let gone = false;
+    const w = await world({ give: ['racer_racing_stripes'], answer: (answer) => { if (gone) answer.items = answer.items.filter((item) => item.id !== 'racer_racing_stripes'); } });
+    await w.open();
+    await w.target('HPOS10I');
+    gone = true;
+    w.hub.fail('loadout.equip', 'timeout');
+    w.chip('Feet', 'Racing Stripes').dispatch('click');
+    await settle();
+    assert.equal(targets(w).includes('HPOS10I'), false);
+    const top = w.root.children.find((node) => node.classList.contains('items-notice'))!;
+    assert.deepEqual([top.hidden, top.textContent], [false, 'The hub did not answer, so this change may not be saved.']);
   }
 
   // ---------- Quick taps, and answers in the wrong order

@@ -49,8 +49,8 @@ export interface ItemsStore {
   reset(access: ItemsAccess): void;
   /** The Items tab was opened: read the inventory, unless the copy is new. */
   open(): void;
-  /** The tab was left: what was said has been read. A refusal that comes later is there at the next `open`. */
-  close(): void;
+  /** Drops what was on screen when the tab was left. The rest is still there at the next `open`. */
+  close(seen: (notice: ItemsNotice) => boolean): void;
   retry(): void;
   /** Wear an item, or null to take off what is there. The last tap on a slot wins. */
   equip(input: EquipInput): void;
@@ -235,8 +235,8 @@ export function createItemsStore(client: ItemsClient, now: () => number = Date.n
     open() {
       if (access.supported && now() - readAt >= REOPEN_MS) read();
     },
-    close() {
-      notices = [];
+    close(seen) {
+      notices = notices.filter((one) => !seen(one));
     },
     retry() {
       if (access.supported && settled === started) read();
@@ -642,6 +642,10 @@ export function createItemsPanel(options: ItemsPanelOptions): ItemsPanel {
     });
   }
 
+  /** Is the slot of this message anywhere on the page? Then the message stands there, and else at the top. */
+  const hasPlace = (view: PanelView | null, one: ItemsNotice): boolean =>
+    view?.targets.some(({ id, slots }) => id === one.target && slots.some(({ slot }) => slot === one.slot)) === true;
+
   function paint(): void {
     if (account !== store.access) {
       account = store.access;
@@ -659,7 +663,7 @@ export function createItemsPanel(options: ItemsPanelOptions): ItemsPanel {
     if (problem) say(status, loading ? 'Trying again…' : view ? `${problem} This is the last copy.` : `${problem} Your items could not be loaded.`);
     else say(status, view ? '' : 'Loading your items…');
     retry.hidden = !problem;
-    say(notice, store.notices.find((one) => !view?.targets.some(({ id, slots }) => id === one.target && slots.some(({ slot }) => slot === one.slot)))?.text ?? '');
+    say(notice, store.notices.find((one) => !hasPlace(view, one))?.text ?? '');
 
     if (!view) {
       for (const host of [wear, owned, earn]) build(host, null, () => []);
@@ -679,7 +683,8 @@ export function createItemsPanel(options: ItemsPanelOptions): ItemsPanel {
       if (next === visible) return;
       visible = next;
       if (!next) {
-        store.close();
+        const view = describeItems(store, pet, games);
+        store.close((one) => one.target === target || !hasPlace(view, one));
         return;
       }
       store.open();

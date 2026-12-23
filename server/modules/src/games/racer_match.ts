@@ -239,6 +239,8 @@ namespace RacerMatch {
     lobbySince: number;
     /** The loop the race finished on, or 0. */
     finishedLoop: number;
+    /** The loop each account last sent an INPUT in. */
+    heard: { [userId: string]: number };
     /** How many race ticks each account has driven its own kart. */
     driven: { [userId: string]: number };
     /** The RESULT message, from the tick that ends the race until the award has run. */
@@ -369,6 +371,7 @@ namespace RacerMatch {
       emptyLoops: 0,
       lobbySince: 0,
       finishedLoop: 0,
+      heard: {},
       driven: {},
       result: null,
       dropped: 0,
@@ -552,16 +555,21 @@ namespace RacerMatch {
 
   /** Seconds a player must have driven, start countdown included, to count as an opponent. */
   var STRIPES_AFTER_S = 30;
+  /** A player who sent no INPUT for this long is not driving. A phone that is locked sends none. */
+  var SILENT_AFTER_S = 3;
+  /** NET_OP.INPUT of the vendored host. A page in the foreground sends it all the time, also with nothing pressed. */
+  var OP_INPUT = 5;
 
   /**
-   * One race tick for everyone who drives their own kart. The host gives the kart of a player who left or went
-   * silent to the computer; that time does not count, and the time before and after it does.
+   * One race tick for everyone who drives their own kart. The time while a player is gone or silent does not
+   * count, and the time before and after it does.
    */
   function countDriving(room: Room): void {
     var seats = room.host.seats;
     for (var i = 0; i < seats.length; i++) {
       var owner = seats[i].owner;
-      if (owner && seats[i].human && seats[i].connected) room.driven[owner] = (room.driven[owner] || 0) + 1;
+      if (!owner || !seats[i].human || !seats[i].connected || !room.heard[owner]) continue;
+      if (room.loops - room.heard[owner] <= SILENT_AFTER_S * RacerProto.TICK_RATE) room.driven[owner] = (room.driven[owner] || 0) + 1;
     }
   }
 
@@ -770,6 +778,7 @@ namespace RacerMatch {
             room.dropped += 1;
             continue;
           }
+          if (message.opCode === OP_INPUT) room.heard[sender.userId] = room.loops;
           var data = message.opCode === RacerProto.OP_HELLO ? helloOf(nk, room, sender.userId, message.data) : RacerProto.bytesOf(message.data);
           // A player back after the finish gets RESULT with the welcome back: the vendored host
           // sends it (match-host.js, Sproto-Racer bd45b0f), so the shell no longer does.
