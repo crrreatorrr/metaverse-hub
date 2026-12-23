@@ -31,7 +31,7 @@
     "fetch:sproto-racer": "node scripts/fetch-game-web.mjs sproto-racer",
     "build:sdk-iife": "node scripts/build-sdk-iife.mjs --write",
     "check:sdk-iife": "node scripts/build-sdk-iife.mjs --check",
-    "test:contracts": "tsx packages/hub-sdk/test/contract.test.ts && tsx packages/hub-sdk/test/mock-hub.test.ts && tsx packages/hub-sdk/test/visit.test.ts && tsx packages/hub-sdk/test/session-state.test.ts && tsx packages/hub-sdk/test/progress-import.test.ts && tsx packages/hub-sdk/test/inventory.test.ts && tsx packages/hub-sdk/test/social.test.ts && tsx packages/hub-sdk/test/outbox-0.16.test.ts && npm run test:sample-game",
+    "test:contracts": "tsx packages/hub-sdk/test/contract.test.ts && tsx packages/hub-sdk/test/mock-hub.test.ts && tsx packages/hub-sdk/test/visit.test.ts && tsx packages/hub-sdk/test/session-state.test.ts && tsx packages/hub-sdk/test/progress-import.test.ts && tsx packages/hub-sdk/test/inventory.test.ts && tsx packages/hub-sdk/test/social.test.ts && tsx packages/hub-sdk/test/outbox-0.16.test.ts && node scripts/sdk-release.test.mjs && npm run test:sample-game",
     "test:sample-game": "tsc -p packages/hub-sdk/examples/sample-game/tsconfig.json && tsx packages/hub-sdk/examples/sample-game/game.test.ts",
     "posttest": "npm run test:contracts",
     "preview": "npm run preview -w @metaverse/hub",

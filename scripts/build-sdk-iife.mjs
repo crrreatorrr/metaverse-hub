@@ -5,6 +5,7 @@
 //   node scripts/build-sdk-iife.mjs --write   # refresh packages/hub-sdk/SOURCE.pin.json
 //   node scripts/build-sdk-iife.mjs --check   # rebuild and compare the pin
 //   node scripts/build-sdk-iife.mjs --out <file>
+//   node scripts/build-sdk-iife.mjs --release # this source is the release package.json names: record it in RELEASED.json
 //   node scripts/build-sdk-iife.mjs --mock-out <file>   # hub-mock.iife.js, for tests and local play. Not pinned
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -16,6 +17,7 @@ import { buildSync } from 'esbuild';
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sdkRoot = join(repoRoot, 'packages/hub-sdk');
 const pinPath = join(sdkRoot, 'SOURCE.pin.json');
+const releasedPath = join(sdkRoot, 'RELEASED.json');
 const pkg = JSON.parse(readFileSync(join(sdkRoot, 'package.json'), 'utf8'));
 const esbuildPkg = JSON.parse(readFileSync(join(repoRoot, 'node_modules/esbuild/package.json'), 'utf8'));
 
@@ -36,6 +38,19 @@ export function sourceHashes() {
     hashes[rel] = createHash('sha256').update(readFileSync(file)).digest('hex');
   }
   return hashes;
+}
+
+/** What the last SDK release was built from. `sources` is one hash over every file in src/. */
+function releaseRecord() {
+  return { version: pkg.version, sources: createHash('sha256').update(JSON.stringify(sourceHashes())).digest('hex') };
+}
+
+/** Why a game may not vendor `now`, or null when it is the release. Main holds unreleased source most of the time. */
+export function releaseProblem(now = releaseRecord(), released = JSON.parse(readFileSync(releasedPath, 'utf8'))) {
+  if (now.version.includes('-')) return `SDK ${now.version} is not released yet. The last release is ${released.version}.`;
+  if (now.version !== released.version) return `SDK ${now.version} is not released yet: packages/hub-sdk/RELEASED.json says ${released.version}.`;
+  if (now.sources !== released.sources) return `packages/hub-sdk/src has changed since SDK ${released.version}. A copy of it would carry the wrong version.`;
+  return null;
 }
 
 export function writeIife(outFile) {
@@ -144,6 +159,12 @@ if (isMain && (outFlag >= 0 || check || write)) {
     console.log(`sdk iife pin ok ${next.version} ${hash}`);
   }
   if (outFlag >= 0 && !check && !write) console.log(hash);
+}
+
+if (isMain && args.includes('--release')) {
+  if (pkg.version.includes('-')) fail(`${pkg.version} is a pre-release: set the version in packages/hub-sdk/package.json first`);
+  writeFileSync(releasedPath, `${JSON.stringify(releaseRecord(), null, 2)}\n`);
+  console.log(`wrote ${releasedPath}`);
 }
 
 if (isMain && mockFlag >= 0) {

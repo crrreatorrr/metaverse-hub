@@ -83,6 +83,13 @@ const REFUSED = { kind: 'refused', reason: 'origin' };
     ['localhost: the hub is unknown, nothing is refused', { hubUrl: '/hub/', host: local, referrer: 'http://localhost:5174/' }, UNVERIFIED],
     ['localhost, its own page', { hubUrl: '/hub/', host: local, referrer: `http://${local}/hub/` }, UNVERIFIED],
     ['localhost, with the hub named', { hubUrl: 'http://localhost:5174/', host: local, referrer: 'http://localhost:5174/' }, VERIFIED],
+    ['localhost, and the plaza is on another port than the game says', { hubUrl: 'http://localhost:5173/', host: 'localhost:4000', referrer: 'http://localhost:5174/' }, UNVERIFIED],
+    ['localhost, and the plaza was opened by its number', { hubUrl: 'http://localhost:5174/', host: local, referrer: 'http://127.0.0.1:5174/' }, UNVERIFIED],
+    ['localhost under a name, and by its IPv6 number', { hubUrl: 'https://hub.test/', host: 'nobu.localhost:8080', referrer: 'http://[::1]:5173/' }, UNVERIFIED],
+    ['another site, from localhost', { hubUrl: 'http://localhost:5174/', host: local, referrer: 'https://evil.example/' }, REFUSED],
+    ['a site that only begins like localhost', { hubUrl: 'http://localhost:5174/', host: local, referrer: 'https://localhost.evil.example/' }, REFUSED],
+    ['a local page is no hub for a real one', { referrer: 'http://localhost:5174/' }, REFUSED],
+    ['nor by its number', { referrer: 'http://127.0.0.1/' }, REFUSED],
     ['the hub on the same host as the game', { hubUrl: `http://${local}/hub/`, host: local, referrer: `http://${local}/hub/` }, VERIFIED],
   ];
   for (const [name, at, start] of rows) {

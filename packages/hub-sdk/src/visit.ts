@@ -119,12 +119,19 @@ function hubHostOf(hubUrl: string | undefined, pageHost: string): string | null 
   return hostOf(hubUrl) ?? (pageHost.startsWith('play.') ? pageHost.slice('play.'.length) : null);
 }
 
+/** A page on the developer's own machine, on any port. No player's page has such a host. */
+function isLocalHost(host: string): boolean {
+  return /^(localhost|[a-z0-9.-]+\.localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host);
+}
+
 /** Is a ticket from a page at `referrer` ours? Null: it came from another site. */
 function ticketOrigin(referrer: string, pageHost: string, hubHost: string | null): { verified: boolean } | null {
   const from = hostOf(referrer);
   if (!from) return { verified: false };
   if (hubHost && from === hubHost) return { verified: true };
   if (!hubHost || from === pageHost) return { verified: false };
+  // Local play: the plaza and the game run on two ports, or one is opened as 127.0.0.1.
+  if (isLocalHost(pageHost) && isLocalHost(from)) return { verified: false };
   return null;
 }
 
