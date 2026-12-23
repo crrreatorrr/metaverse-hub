@@ -315,8 +315,9 @@ function beforeUnlinkEmail(ctx: nkruntime.Context, logger: nkruntime.Logger, nk:
   return HubRpc.beforeEmailChange(ctx, logger, nk, data);
 }
 
-function beforeDeleteAccount(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, data: { [key: string]: unknown }): { [key: string]: unknown } {
-  return HubIdentity.beforeDeleteAccount(ctx, logger, nk, data);
+/** Nakama has no data for this hook and ignores its answer. */
+function beforeDeleteAccount(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama): void {
+  HubIdentity.beforeDeleteAccount(ctx, logger, nk);
 }
 
 function afterDeleteAccount(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama): void {

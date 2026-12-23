@@ -87,12 +87,13 @@ const body = { id: DEVICE, email: 'pat@example.com', password: 'correct horse' }
 for (const name of HOOKS) {
   const mod = load();
   const run = (who: CtxInput) => plain(mod.before(`register${name}`, who, { ...body }));
+  const through = name === 'BeforeDeleteAccount' ? undefined : body; // Nakama ignores that one's answer.
   mod.nk.accounts.set(USER, { user: { userId: USER, username: 'guest_1' }, devices: [{ id: DEVICE }] });
-  assert.deepEqual(run(hub), body, `${name}: a guest may`);
+  assert.deepEqual(run(hub), through, `${name}: a guest may`);
   assert.deepEqual(asked(mod, LOGIN_OK)[0], [USER, LOGIN], name);
   mod.nk.accounts.set(USER, { user: { userId: USER, username: 'pat' }, email: 'pat@example.com', devices: [] });
   if (GUESTS_ONLY.includes(name)) assert.throws(() => run(hub), { message: 'account_claimed', code: 3 }, name);
-  else assert.deepEqual(run(hub), body, `${name}: so may an account with an email`);
+  else assert.deepEqual(run(hub), through, `${name}: so may an account with an email`);
   revoked(mod);
   assert.throws(() => run(hub), { message: 'unauthenticated', code: 16 }, `${name} with a login from before a reset`);
   assert.throws(() => run(game), { message: 'not_hub_session', code: 3 }, `${name}: the scope comes first`);

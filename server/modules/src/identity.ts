@@ -686,13 +686,12 @@ namespace HubIdentity {
   // ---------------------------------------------------------------- a deleted account
 
   /** DELETE /v2/account, before Nakama. Only a note: Nakama can still fail, and then nothing was lost. */
-  export function beforeDeleteAccount(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, data: { [key: string]: unknown }): { [key: string]: unknown } {
-    HubRpc.beforeHubLoginChange(ctx, logger, nk, data);
+  export function beforeDeleteAccount(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama): void {
+    HubRpc.beforeHubLoginChange(ctx, logger, nk, {});
     nk.sqlExec(
       "INSERT INTO game.account_erase (user_id) VALUES ($1::uuid) ON CONFLICT (user_id) DO UPDATE SET asked_at = now()",
       [ctx.userId],
     );
-    return data;
   }
 
   function accountExists(nk: nkruntime.Nakama, userId: string): boolean {
