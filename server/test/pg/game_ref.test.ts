@@ -29,7 +29,7 @@ const chain = (...steps: Transform[]): Transform => (source) => steps.reduce((te
 
 const SYNC_CALL = 'GameRef.sync(nk, logger);';
 /** Boot steps that need a later migration. */
-const LATER_STEPS: string[] = [];
+const LATER_STEPS: string[] = ['HubInventory.sync(nk, logger);'];
 const upTo = (last: number): Transform => chain(
   (source) => swap(source, 'MIGRATIONS.concat(REGISTERED)', `MIGRATIONS.concat(REGISTERED).filter(function (m) { return migrationNumber(m.id) <= ${last}; })`),
   ...LATER_STEPS.map((step): Transform => (source) => swap(source, step, '')),
