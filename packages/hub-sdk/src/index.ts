@@ -23,9 +23,12 @@ export type {
   EventResult,
   ExchangeResult,
   GameId,
+  HubAccountView,
   HubGateView,
   HubSdk,
   HubSessionInfo,
+  ImportDecision,
+  ImportStatus,
   InitResult,
   LeaderboardRow,
   LeaderboardTop,
@@ -48,6 +51,7 @@ export type {
   ProgressStoreOptions,
   ProgressSync,
 } from './progress';
+export type { ImportOffer, ProgressImport } from './progressImport';
 export type { HubEventId } from './events';
 export { DEVICE_ID_KEY, getOrCreateDeviceId, memoryKeyValue } from './storage';
 export type { KeyValue } from './storage';
@@ -61,6 +65,11 @@ export {
 export type { MintTicketOptions, TicketClaims } from './ticket';
 export { createHubSdk, installHubSdk } from './createHubSdk';
 export type { HubSdkEnv } from './createHubSdk';
+export { beginHubVisit } from './visit';
+export type { HubVisitEnv, HubVisitStart, SignInOptions } from './visit';
+export { SESSION_ENDED_TEXT } from './sessionState';
+export type { HubSessionState, SessionEndReason } from './sessionState';
+export type { HubFeature } from './features';
 export { HubSdkError } from './errors';
 export type { HubSdkErrorDetails } from './errors';
 export { HUB_OUTBOX_DB, HUB_OUTBOX_DB_SCOPED } from './live';

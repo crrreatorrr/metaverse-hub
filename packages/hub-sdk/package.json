@@ -48,6 +48,16 @@
       "types": "./dist/entry/pb-shop.d.ts",
       "import": "./dist/entry/pb-shop.js",
       "default": "./dist/entry/pb-shop.js"
+    },
+    "./inventory": {
+      "types": "./dist/entry/inventory.d.ts",
+      "import": "./dist/entry/inventory.js",
+      "default": "./dist/entry/inventory.js"
+    },
+    "./social": {
+      "types": "./dist/entry/social.d.ts",
+      "import": "./dist/entry/social.js",
+      "default": "./dist/entry/social.js"
     }
   },
   "scripts": {

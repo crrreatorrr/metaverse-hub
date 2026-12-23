@@ -1,0 +1,459 @@
+# Contract: game registry, SDK 0.17.0, touch
+
+Agreed 2026-12-23. The registry and the touch helpers are built on their own branches; the rest is not built yet, or is being built now:
+
+| Part | State | Built by |
+|---|---|---|
+| Game registry, migration 0090 | built, branch `claude/hub-registry-43daf4`, not merged | `hub-registry` |
+| Touch helpers, the plaza on phones | built, branch `claude/hub-touch-df569c`, not merged; the graphics hint (§8.3) is missing | `hub-touch` |
+| SDK types and functions, contract mock, sample runner | being built with this contract | the integrating session |
+| Server features list | not built | `hub-identity`, Phase 2 |
+| The RPCs behind each feature | not built | `hub-identity`, `hub-inventory`, `hub-social`, Phase 2 |
+| Vendor command, size check, the 0.17.0 release | not built | the integrating session, end of Phase 2 |
+
+Today the SDK is 0.16.1, and all nine games vendor it from hub commit `b67ac08`.
+
+The other contracts are [sign-in-import.md](sign-in-import.md), [items-rewards.md](items-rewards.md) and [social-travel.md](social-travel.md).
+
+## 1. Game registry
+
+`registry/games.json` is the one list of games. [CONTRACTS.md §4](../CONTRACTS.md#the-registry) describes the files, the fields, the commands, and how to add or retire a game. This section is what the other areas may rely on.
+
+### 1.1 Server calls
+
+`GameRegistry` in `server/modules/src/game_registry.ts`:
+
+| Call | Answer | Use it for |
+|---|---|---|
+| `isLive(id)` | live games | party travel, presence, feedback, posting scores |
+| `hasSessions(id)` | live games and `vcoin` | sessions, tickets, events, leases |
+| `walletIds()` | games with a Ticket wallet, retired `sproto-shooter` included | Tickets, the exchange to Verse |
+| `isKnown(id)` | every id, retired ones too | stored rows only |
+| `get(id)` | `{ id, live, wallet, mature, seats, trust, relic, prefix }` or null | the rest |
+| `relicGame(relic)` | the game that grants a Relic, or `""` | |
+| `board(id)` | `{ id, game, live, mode, server, feedsMeta }` or null | |
+
+- Never use `isKnown` to let in a session, ticket, event or lease. It would reopen `sproto-shooter`, whose reward rule is still in the database: one forged event would grant a Relic that was closed on purpose.
+- The literal tests that `sproto-shooter` is refused and that `vcoin` still opens a ticket stay, whatever else reads the registry.
+- `trust` is a ceiling for a game's reward rules, not the trust of each rule. A rule may be lower, never higher. The items contract checks it.
+- `seats` is the most players in one match or world.
+
+### 1.2 `online` is only in the JSON
+
+`online` (`match`, `create`, `join`, `resume`, `flag`) is in `registry/games.json`. Neither `GameRegistry` nor the plaza's `LIVE_GAMES` carries it, and `LIVE_GAMES` has no `seats` either.
+
+A party adapter names its match and RPCs in its own code. A unit test compares them, and its seat count, with the JSON, as `server/test/unit/game_registry.test.ts` compares the JSON with what `InitModule` registers. A game is not required to call `HubGames.register` because it is online: The People's Bitcoin is online without it, and Open World calls it while `online` is null.
+
+### 1.3 Database
+
+`game.game_ref (id, wallet)` and `game.board_ref (id)` hold the ids the database accepts (migration `0090_game_ref`).
+
+- A column that names a game references `game.game_ref (id)`. Do not write a new `CHECK` with a list of games.
+- `GameRef.sync` adds missing ids at boot, after **all** migrations. A migration that writes a row for a new game or board inserts the id first, with `ON CONFLICT DO NOTHING`.
+- If the sync fails, it logs and the server does not start, as with a failed migration.
+- A migration that touches the five foreign keys keeps their names, uses `DROP CONSTRAINT IF EXISTS`, and can run twice. Test suites replay migrations.
+- A new game needs no migration only when it grants no Relic, pays no Tickets and grants no items. Otherwise it needs its rules, and a new Relic also goes into `relic_claim_known` and `relic_claim_pending_known`. If it is missing there, the player's event fails with a server error on every visit and the Relic never arrives.
+
+### 1.4 Names and age ratings, for the owner to confirm
+
+These are today's values. `name` and `mature` can change later without a migration; ids and slugs cannot.
+
+| Id | Name in the hub | What the game calls itself | 18+ in the hub | The game's own notice |
+|---|---|---|---|---|
+| `hpos10i` | HPOS10I | HPOS10I | no | none found |
+| `nobu` | NOBU: Saviour Dog | NOBU: Saviour Dog | no | none found |
+| `peoples-bitcoin` | The People's Bitcoin | The People's Bitcoin | **yes** | "a parody for adults (18+)" |
+| `sproto` | Sproto Duel | Sproto Duel | no | none found |
+| `sproto-fighter` | Sproto Fighter | **Sproto Arena** | no | none found |
+| `sproto-arcade` | Sproto Arcade | Sproto Arcade; its story is "The Long Way Home" | no | none found |
+| `sproto-coop-battle` | Sproto Coop Battle | Sproto Coop Battle | no | none found |
+| `sproto-open-world` | Sproto Open World | Sproto Open World | no | none found |
+| `sproto-racer` | Sproto Racer | **Sproto Racing** | no | none found |
+
+The age field is `mature` everywhere: registry, server, SDK and plaza.
+
+## 2. SDK 0.17.0
+
+One release, at the end of Phase 2. Until then the version stays 0.16.1, Phase 2 work merges to hub `main`, and no game re-vendors.
+
+### 2.1 Rules
+
+1. Never remove or rename an export, field, RPC, error code, storage key or IndexedDB store.
+2. A new `HubSdk` member is optional. A game may have a test double that implements the interface (HPOS10I's `FakeSdk` does), and a required member would break its typecheck.
+3. A new input field is optional. A new answer field is optional and documented as absent from an older server.
+4. An RPC that exists keeps its request and answer. A real change in behaviour gets a new RPC id.
+5. A refusal is a normal answer, `{ "error": "<code>", "message": "…" }`, not an HTTP error.
+6. Each area has its own source file and its own sub-path in `package.json`. The root exports only what Arcade or Coop Battle call, because they load the classic script `dist/hub-sdk.iife.js` (global `HubSDK`), which is built from the root. An area says in its contract what goes there. Coop Battle takes part in party travel, so it needs the party arrival functions.
+7. Nothing from `/touch` or the contract mock is in the root, `/core` or `/realtime`.
+
+Games call new members with `?.`: `if (hub.supports?.('party.v1')) showPartyMenu();`
+
+### 2.2 Old and new together
+
+| | Server before Phase 2 | Server after Phase 2 |
+|---|---|---|
+| **SDK 0.16.1** | as today | Works. It ignores fields it does not know, and puts Relics it does not know in `otherRelics` |
+| **SDK 0.17.0** | Works as 0.16.1. `supports()` is false, so new menus stay hidden | everything |
+
+**Release order:** server, then SDK, then one game per PR, then the plaza features that need the games.
+
+## 3. Feature detection
+
+Types: `packages/hub-sdk/src/features.ts`; `supports` and `InitResult.features` in `src/types.ts`.
+
+| Feature | Added by |
+|---|---|
+| `identity.v1`, `import.v1` | `hub-identity` |
+| `items.v1`, `rewards.v1` | `hub-inventory` |
+| `friends.v1`, `party.v1` | `hub-social` |
+
+### 3.1 Server
+
+`server/modules/src/features.ts`, before the area files in `tsconfig.json`:
+
+```ts
+namespace HubFeatures {
+  /** At the top level of the area's file. `flag` is a game.server_flags key. */
+  export function add(name: string, flag?: string): void;
+  /** In the order they were added, without those whose flag is off for this user. */
+  export function list(nk: nkruntime.Nakama, userId: string, logger: nkruntime.Logger): string[];
+}
+```
+
+- `profile()` in `rpcs.ts` adds `features: HubFeatures.list(nk, userId, logger)` to the `profile.get` answer, for hub and game sessions alike:
+
+  ```json
+  { "playerId": "…", "relics": [], "features": ["identity.v1", "import.v1"] }
+  ```
+
+- `list` asks `Flags.on(nk, flag, userId, logger)` for each feature that has a flag. A flag in state `allowlist` or `percent` is decided per user, so without the user id a chosen tester would never see the feature.
+- Every RPC behind a flagged feature checks the same flag for the same user. The list only hides menus. It is not a permission.
+- A flag that cannot be read counts as off, in the list and in the RPC.
+- With the flag off, an RPC answers `unsupported`. An RPC that can be in the outbox answers `maintenance` instead (§4).
+- A feature is about the server, not the account. A guest gets the same list, and the RPC refuses guests itself.
+
+### 3.2 SDK
+
+| Situation | `supports()` | A method that needs the feature |
+|---|---|---|
+| Before `init`, or standalone | false | what its type says for standalone; most reject with `no_session` |
+| The list was read and has the feature | true | calls the hub |
+| The list was read without the feature, or the server sent no list | false | rejects with `HubSdkError('unsupported')`, without a call |
+| `profile.get` failed during `init` | false | calls `profile.get` once more, then acts as one of the two rows above. If that fails too, it rejects with that error |
+
+- `unsupported` is not retryable, and an unsupported call is never queued.
+- A method whose type says it answers null on an older hub answers null instead of rejecting.
+- The last row matters because the SDK keeps a session when `profile.get` fails. Without the second read, one dropped request would hide a feature for the whole visit, and a player who came with a party would never join its room.
+- After a second read that works, `supports()` answers from it too.
+- The list is read at every `init` and never stored.
+- Never detect a feature by calling it and looking for a 404. A game error can also be a 404.
+
+## 4. The shared outbox
+
+All games are served from `play.<domain>`, so all nine share one browser database. Whichever game opens next sends the rows of the others, with **its** SDK version. A 0.16.1 copy cannot be fixed later by 0.17.0: if it deletes a reward, the reward is gone.
+
+### 4.1 Storage
+
+| | |
+|---|---|
+| Databases | `hub-outbox` (rows from 0.12.0 and older, key `key`) and `hub-outbox-scoped` (key `id`) |
+| Version | **1**, both, for good. A higher one stops 0.16.1 from opening them |
+| Store | `writes` |
+| Row | `{ id?, rpc, body, key, token, gameId }` |
+| `id` | `JSON.stringify([user id from the token, gameId, key])` |
+| Sent as | the RPC `rpc` with the body `{ ...body, key }` on `token` |
+| RPCs in it today | `session.event`, `tickets.earn`, `tickets.exchange`, `tickets.spend`, `tickets.sell` |
+
+0.17.0 queues no other RPC. `HubSdk.rpc()` is never queued. Rewards go through `reportEvent` and `earnTickets`.
+
+### 4.2 What a server answer does to a row
+
+This is `transmit`, `finalRefusal`, `deadSession` and `drain` in `packages/hub-sdk/src/live.ts`. What happens to the row is the same in 0.16.1 and 0.17.0:
+
+| Answer | The row |
+|---|---|
+| success | deleted |
+| `rate_limited`, `too_soon`, `maintenance` | kept |
+| an HTTP error status (404 included), an empty answer, or the hub's `{ "error": "rpc_failed", "status": 500 }` | kept |
+| no answer in time | kept, and the rest wait for the next `init` |
+| `session_closed`, `not_game_session`, `unauthorized` | kept for the player's next session. If `init` sent the row on this page's own session, 0.16.1 **ends that session in this tab**, cloud saves included. 0.17.0 asks the hub why first |
+| **any other code** | **deleted: a final refusal** |
+
+### 4.3 Rules for an RPC that can be queued
+
+They hold for the five above when they get a new refusal, and for any RPC queued later.
+
+1. A refusal that can pass later uses only `rate_limited`, `too_soon` or `maintenance`, or an HTTP error status. A switched-off flag is `maintenance`. A new code such as `busy` or `feature_off` would erase the reward.
+2. A session problem uses only `session_closed`, `not_game_session` or `unauthorized`, and only when the session really is over. Never `session_superseded`: `game.require_lease` raises that code, no queued RPC answers it today, and a 0.16.1 copy would delete the row. If one of them ever checks the play lease, it answers `session_closed`.
+3. A final refusal is a 200 answer with any other code. Never an HTTP error status: that row would be sent again on every visit.
+4. Everything the RPC needs is in `body`. A 0.16.1 copy sends nothing else, and drops other fields when it moves old rows.
+5. The same key with the same body gives the first answer again. The same key with another body is `idempotency_mismatch`.
+6. The answer may reach a page of another game, which shows nothing. Whatever was granted must show in a later read (`profile.get`, the inventory).
+
+## 5. The contract mock
+
+`createMockHub()` from `@metaverse/hub-sdk/mock`. Types: `packages/hub-sdk/src/mock/types.ts`.
+
+It is a fake **server** in memory. The real SDK runs on top of it, so a game's tests get the outbox, token refresh and error handling that players get.
+
+```ts
+const hub = createMockHub();
+const page = hub.page('nobu', { hash: await hub.enter('nobu') });
+const sdk = createHubSdk(page.env);
+await sdk.init('nobu');
+```
+
+### 5.1 Behaviour
+
+| Topic | Rule |
+|---|---|
+| Network | never used |
+| Time | One clock for the hub and the SDK. `page().env` carries it. With `createHubSdk({ client: hub.client })`, pass `now: hub.now` too. `advance(ms)` moves it: sessions end, invites expire |
+| Ids | counted (`sid-1`, `ticket-2`), so the same calls give the same ids |
+| Tokens | shaped like Nakama's, because the SDK reads the player, the expiry and the session from them. No real server accepts one |
+| Lifetimes | ticket 60 s, once; session 6 h; access token 2 h; login 7 days |
+| Same key, same body | the first answer again |
+| Same key, other body | `idempotency_mismatch` |
+| Unknown RPC, or its feature is off | HTTP 404 `rpc_failed`, as on a hub that does not have it |
+| `features: []` | a hub from before 0.17.0: no `features` field, none of the new RPCs |
+| Who is calling | the token's player and game, never the body's |
+
+`fail(rpc, how, times = 1)` makes the next calls fail. `*` means any RPC.
+
+| `how` | What happens |
+|---|---|
+| `timeout` | no answer in time; nothing was applied |
+| `offline` | the request never left; nothing was applied |
+| `lost_answer` | the hub applies the change, then the answer is lost. This is the case that pays a reward twice when a key is wrong |
+| `session_closed` | the hub says the session is over |
+| `{ error, status?, … }` | that refusal, or that HTTP error when `status` is given |
+
+### 5.2 Areas
+
+An area is one `MockArea` in `src/mock/<area>.ts`: `identity.ts`, `items.ts` and `social.ts`. `core.ts` holds the RPCs of today's hub that the SDK calls. An area adds its RPCs under the feature they belong to, its fields to `profile.get`, and its own state through `ctx.hub.state(area, make)`.
+
+`player.give(itemId)` hands over a Relic or an item as the hub's server would. It is the only way to get an item that only the server may grant.
+
+### 5.3 People's Bitcoin Tickets
+
+A browser can never make them, here or on the live hub. The live hub enforces it without a flag from the merge of `claude/p0-pb-server-only` (§11).
+
+- For a `peoples-bitcoin` session, `tickets.earn` and `session.event` answer `server_reason`, and `tickets.spend` and `tickets.sell` answer `server_only`. `tickets.exchange` still works.
+- `MOCK_EARN_RULES` (`src/earnRules.ts`) has no row for that game, for the contract mock and for the standalone mock alike. Nobody adds one.
+
+### 5.4 Where it may be
+
+- Only in the `/mock` sub-path. For Arcade and Coop Battle there is a classic build, `dist/hub-mock.iife.js`, global `HubSDKMock`.
+- For tests and local play. A game's published build never contains it.
+- There is one mock server. An area does not write a second one.
+- `createMockRealtimeServer` stays exported, and the contract mock uses it. The standalone mode of `createHubSdk()`, for a game opened outside the hub, stays too.
+
+It does not copy flags, rate limits, chat moderation, a game's own match code or real sockets. A test that passes here shows that the game is right about the contract, not that the server is. That is what the samples are for.
+
+## 6. Contract samples
+
+`packages/hub-sdk/contract/<area>.json`: `core.json` for today's RPCs, then `identity.json`, `items.json` and `social.json`. Each is an array of cases.
+
+| Field | Meaning |
+|---|---|
+| `name` | what the case shows, in one line |
+| `rpc` | the RPC id |
+| `as` | who calls: `hub` (a plaza login), `game` (a game session), `guest`, or `none` (no token) |
+| `game` | with `as: "game"`: which game's session |
+| `given` | what is true before, below |
+| `steps` | calls made first, in order, by the same player: `{ rpc, as?, game?, request, answer? }` |
+| `request` | the body |
+| `answer` | Listed fields must match. Extra fields are allowed. `"*"` is any value. A refusal is `{ "error": "<code>" }` |
+
+`given` has these keys. An area that needs another one adds it to its own contract.
+
+| Key | Value |
+|---|---|
+| `player` | the caller: any of `name`, `matureOk`, `verse`, `tickets` (`{ "<game>": n }`), `items` (ids, Relics included), `saves` (`{ "<game>": {…} }`) |
+| `others` | more accounts by id: `{ "<id>": { …the same fields, "friend": true } }` |
+
+```json
+{
+  "name": "a browser cannot make People's Bitcoin Tickets",
+  "rpc": "tickets.earn",
+  "as": "game",
+  "game": "peoples-bitcoin",
+  "request": { "reason": "pb_bank", "amount": 5, "key": "k1" },
+  "answer": { "error": "server_reason" }
+}
+```
+
+A file cannot name an id the server makes up. A flow that needs one goes in the area's own tests.
+
+**Every case runs twice.**
+
+1. Against the mock, in `npm test`, now.
+2. Against the real server module, when its session builds the area. Caps, replays, `idempotency_mismatch` and grants are decided in SQL, so these run on the Postgres rig (`server/test/pg/rig.ts`, `npm run test:pg`, CI job `economy-pg`). The harness in `server/test/unit` answers SQL with what the test typed in, so it only suits a case that no SQL decides. What needs Nakama itself (sign-in, sockets) is tested in `npm run test:dup` and `npm run test:rt`.
+
+Each area supplies one function that puts `given` into Postgres. If the mock or the server changes alone, a case fails.
+
+`core.json` must have the refusals of §5.3. They pass on the server once `claude/p0-pb-server-only` is merged.
+
+## 7. Re-vendoring
+
+### 7.1 The command
+
+`scripts/vendor-sdk.mjs` today takes one repo and copies whatever the hub checkout holds. For 0.17.0:
+
+```
+npm run vendor:sdk -- <game-repo>        # as today, with the checks below
+npm run vendor:sdk -- --game <id>        # finds the folder
+npm run vendor:sdk -- --status           # each game: vendored version, hub commit, files intact or not
+npm run vendor:sdk -- --check <repo>     # exit 1 when a vendored file differs from its manifest
+```
+
+Folders come from `gamesDir()` in `scripts/feedback-worker.mjs`, and from an untracked `games.local.json` for a game that lives elsewhere, as Racer does.
+
+It refuses, and changes nothing, when:
+
+- the hub has uncommitted changes, or its commit is not on `origin/main` (`--allow-unmerged` is for trials, and `VENDOR.md` then says so);
+- the classic script it builds does not match `SOURCE.pin.json`;
+- the game is on its default branch, or has uncommitted changes in `vendor/hub-sdk`.
+
+Then it:
+
+1. builds with a fixed working directory, so the hash is the same from any folder;
+2. replaces `dist/`, `README.md`, `package.json`, `SOURCE.pin.json` and the header of `VENDOR.md`, as today;
+3. with `--classic` (Arcade and Coop Battle), also writes `dist/hub-mock.iife.js` and `dist/hub-touch.iife.js`;
+4. if `vendor/hub-sdk/src` exists (Fighter), replaces `src/` and `scripts/copy-third-party.mjs` from the same commit. Otherwise the next `npm run build:hub-sdk` there would rebuild an older `dist` from the old source;
+5. writes `MANIFEST.json`: `{ version, hubSha, iifeSha256, files: { "<path>": "<sha256>" } }`;
+6. runs the game's own `npm run hub-sdk:after`, if it has one, and prints what is left to do by hand.
+
+It never commits or pushes.
+
+### 7.2 What each game pins
+
+Read in each game's `main` on 2026-12-23.
+
+| Game | Loads | Update by hand |
+|---|---|---|
+| HPOS10I | alias `@hub-sdk` | line numbers in `tools/qa/originality_allow.txt` (§7.3) |
+| NOBU | package | `tests/sdk-vendor.test.js`: version, hub commit, content and classic-script hashes, the Relic and game id lists |
+| The People's Bitcoin | package | `tests/sdk-hash.test.ts`: version and three hashes |
+| Sproto Duel | package | nothing |
+| Sproto Fighter | package, plus `src/` | the version in `README.md` (`tests/readme-counts.test.ts` checks it), the notes in `VENDOR.md` |
+| Sproto Arcade | classic script | run its own `tools/vendor-hub-sdk.mjs`, which refreshes the `?v=` keys |
+| Sproto Coop Battle | classic script | version and hash in `scripts/build.mjs` and `tests/hub.test.js`; `docs/coop-hub.md`, `docs/coop-online.md` |
+| Sproto Open World | package | nothing |
+| Sproto Racer | package | version in `src/hub/` comments (`tests/sdk-version-notes.test.js` checks them) and `README.md` |
+
+"Package" means `file:vendor/hub-sdk`. Run `npm install` there so that `package-lock.json` gets the new version.
+
+### 7.3 HPOS10I's word scan
+
+HPOS10I's scan bans the id and name of The People's Bitcoin and allows them only on listed lines. Every release moves those lines.
+
+- **The scan is never relaxed without the owner.** That includes allowing the whole vendored folder.
+- Re-pin moved lines, and review each new one before listing it.
+- To keep new ones few, `registry.gen.ts` holds ids only, one per line, and no names. Other SDK source refers to that game as `SERVER_ONLY_GAME` (`src/earnRules.ts`), in comments too.
+
+### 7.4 Size limits
+
+`scripts/check-sdk-size.mjs`, in `npm test`. These are starting values with room to grow, not measured needs. A PR may raise one and says why.
+
+| What | Today, bytes | Limit |
+|---|---|---|
+| `hub-sdk.iife.js` | 267,527 | 320,000 |
+| the same, gzip level 9 | 62,353 | 75,000 |
+| `entry/touch.js` with its imports | 20,224 (branch) | 24,000 |
+| `hub-touch.iife.js`, minified | not measured | 14,000 |
+| `registry.gen.js` | 1,287 (branch) | 4,000 |
+| vendored folder | 707,089 to 714,607 | 950,000 |
+| the same, Arcade and Coop Battle (two more classic scripts) | | 1,200,000 |
+| the same, Fighter (with `src/`) | 1,068,417 | 1,350,000 |
+
+## 8. Touch and phones
+
+Every game designs its own touch controls. The SDK offers helpers, never a layout. How the plaza works on a phone, and its graphics tiers, are in [touch.md](../touch.md).
+
+### 8.1 Helpers
+
+`@metaverse/hub-sdk/touch`: `trackPointers`, `holdButton`, `secondFingerTap`, `isTouchFirst`, `onInputKind`, `safeAreaInsets`, `onSafeAreaChange`, `rotatePrompt`, `fullscreen`, `keepAwake`. Use is in the SDK README, "Touch (optional)". Types: `packages/hub-sdk/src/touch/`.
+
+It imports nothing from the rest of the SDK and does nothing on import. A game without a bundler loads the classic build, global `HubTouch`.
+
+### 8.2 What the helpers promise
+
+1. Each accepted finger ends exactly once, whatever the order of lift, cancel, lost capture, blur, hidden page, `releaseAll` and `dispose`.
+2. Only `'up'` is a deliberate lift. After any other ending `holdButton` calls `abort`, so an interrupted press fires nothing. Without `abort` it calls `release`.
+3. State is cleared before a callback runs, so a callback may call `releaseAll`.
+4. A press is always a new contact. If the browser dropped an earlier finger without saying so, that finger ends as lost at the next press anywhere on the page. A stuck button works again at once, and a stuck walking stick stops.
+5. Lifts are heard on the window, so they count over a menu and when the element is gone.
+6. A second finger on a held button is ignored only while the first still holds it.
+7. `trackPointers` ignores the mouse unless `mouse: true`. `holdButton` always accepts the mouse's main button.
+8. A feature the browser lacks gives `false`, zeros or `'unsupported'`, never an exception.
+
+The page itself sets `touch-action: none` on what the player holds or drags, and `viewport-fit=cover` for safe areas.
+
+### 8.3 Graphics hint
+
+Games run on another host, so they cannot read the plaza's graphics setting. The plaza passes it in the address.
+
+- When the plaza runs in Low, it adds `g=low` to the fragment of every game page it opens: a portal, a cabinet, a party trip and the way back from sign-in. In High it adds nothing.
+- `portalUrl` in `apps/hub/src/travel.ts` replaces the whole fragment today. It must add to it: `#t=<ticket>&g=low`.
+- `graphicsHint(): 'low' | 'high' | null`, in `/touch`, reads `g` and **leaves it in the address**. A phone that drops the page to free memory and loads it again must still get Low. Any other value is null.
+- It is only a hint. The player's saved choice in the game wins, and each game decides what Low means.
+- A 0.16.1 game ignores it.
+
+### 8.4 Reserved fragment keys
+
+`t`, `state`, `signin`, `from`, `realm`, `reset`, `g` (`RESERVED_HASH_KEYS` in `src/visit.ts`). A game never uses them for itself. `t` may be anywhere in the fragment. Taking the ticket out leaves the other keys. Nothing about a party is in the address.
+
+## 9. When things go wrong
+
+| Case | What must happen |
+|---|---|
+| New SDK, old server | `supports()` is false, new menus are hidden, everything from 0.16.1 works |
+| The server is rolled back during a visit | New calls fail with 404. Queued rewards stay queued |
+| `profile.get` fails once at the start | The session works, and a feature method asks again (§3.2) |
+| A flag is on for a few accounts | Only they get the feature in the list, and only their calls work |
+| A flag is turned off during a visit | The RPC answers `unsupported`, or `maintenance` if it can be queued |
+| A page calls an RPC whose feature is not in its list | The server checks the flag again and refuses |
+| A 0.16.1 game sends a row that a 0.17.0 game queued | It works, and the same key never pays twice |
+| A page sends a reward for The People's Bitcoin | Refused, on the server and in both mocks |
+| Someone adds a list of game ids by hand | Review sends it back to the registry. A new `CHECK` list fails as soon as a game is added |
+| Two branches change the SDK | `SOURCE.pin.json` conflicts. Run `npm run build:sdk-iife`, never merge it by hand. For a registry file, run `npm run registry` |
+| A re-vendor from an unmerged hub | The command refuses |
+| A call or app switch while a finger is down | The finger ends once, not as a lift. Movement stops |
+| Another site opens a game with `g=low` | The game may start in Low. Nothing else changes |
+
+## 10. Tests that prove it
+
+| Test | Shows |
+|---|---|
+| Registry: `scripts/build-registry.test.mjs`, `server/test/unit/game_registry.test.ts`, `game_registration.test.ts`, `server/test/pg/game_ref.test.ts`, `apps/hub/test/registry.test.ts` | on the branch: same bytes twice, today's lists unchanged, `sproto-shooter` refused, 0090 can run twice |
+| SDK, new and old | the pairs of §2.2, with the real 0.16.1 classic build kept as a test file (sha256 `20816f2b…e9d2`), not an imitation |
+| Outbox, both ways | a row written by 0.17.0 is sent by the 0.16.1 copy, and the reverse |
+| Outbox, each answer | after each "kept" answer of §4.2 the 0.16.1 copy still has the row |
+| Types | a class with only the 0.16.1 members still satisfies `HubSdk` |
+| Features | list with a flag off, on, `allowlist` and `percent`; the RPC agrees with the list; one failed `profile.get`, then a feature method that works |
+| Mock | replay, mismatch, `lost_answer` then a retry pays once, unknown RPC, `features: []`, no People's Bitcoin Tickets |
+| Samples | every case on the mock; each area's file on the server when it is built |
+| `entries.test.ts` | the root, `/core` and `/realtime` contain nothing from `/touch` or `src/mock/` |
+| Vendor command | the same hash from any folder, each refusal, `src/` replaced for Fighter, a second run changes nothing |
+| Touch: `packages/hub-sdk/test/touch.test.ts` | on the branch: every way a finger can end, in every order; a press after a silently lost finger |
+| Graphics hint | `g` before and after `t`; read twice; still there after a reload and after the ticket is taken out |
+| Real phones | not done by anyone yet: an iPhone and a mid-range Android phone, ten minutes in the plaza with the Bar, one trip to a game and back |
+
+## 11. Who changes what, and in which order
+
+1. `claude/p0-pb-server-only` merges.
+2. `hub-registry`, on its own, before the Phase 2 sessions branch. It includes migration 0090. Its foreign keys do not scan existing rows, so it does not wait for a timing test on production data.
+3. `hub-touch`, and the SDK types, mock and samples of this contract, in either order.
+4. `hub-identity` (0091), `hub-inventory` (0092), `hub-social` (0093), in that order. The migration runner refuses an id below the highest one already applied. If a later one is ready first, swap the numbers before merging.
+5. The SDK 0.17.0 release, then one re-vendor PR per game, then the plaza features that need the games.
+
+| Files | Owner |
+|---|---|
+| `registry/`, its generator, all generated files, `game_registry.ts`, `games/hub_game_ref.ts` | `hub-registry` |
+| `packages/hub-sdk/src/touch/`, `src/entry/touch.ts`, the plaza's touch and graphics files, `portalUrl` | `hub-touch`. `hub-identity` adds `g=low` to the way back from sign-in |
+| `server/modules/src/features.ts` and the `features` field in `profile()` | `hub-identity`, because it merges first |
+| The SDK's `src/` outside `touch/`, the mock and the samples, as first written; the sample runner, the SDK version, SDK README, vendor command, size check | the integrating session |
+| From then on: `src/mock/<area>.ts`, `contract/<area>.json`, the function that seeds `given`, one `HubFeatures.add` line per feature | the area's session |
+
+When an RPC of a contract has to change, the sample, the mock and the server change in the same PR.
