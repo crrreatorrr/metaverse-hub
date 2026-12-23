@@ -216,12 +216,16 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     return explains();
   }
 
-  /** Rejects unless the hub has `feature`. When `init` could not read the profile, it is read now. Another player may sign in meanwhile: the call is not theirs. */
-  async function need(feature: string): Promise<void> {
+  /**
+   * Sends a call that needs `feature`. When `init` could not read the profile, it is read first. Another player
+   * may sign in meanwhile, and the call is not theirs: so it goes out in the same step as the last check.
+   */
+  async function need<T>(feature: string, send: () => T | Promise<T>): Promise<T> {
     const asked = here();
     if (features === null) await ask();
     if (asked !== here()) throw new HubSdkError('no_session', 'The session of this call is over');
     if (!features?.includes(feature)) throw new HubSdkError('unsupported', `This hub does not have ${feature}`);
+    return send();
   }
 
   const members: LiveMembers = {
@@ -245,8 +249,7 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
 
     async setMatureOk(ok) {
       if (!link.active()) throw new HubSdkError('no_session', 'There is no hub session');
-      await need('identity.v1');
-      const answer = await link.call<{ matureOk?: unknown }>('account.mature_set', { ok });
+      const answer = await need('identity.v1', () => link.call<{ matureOk?: unknown }>('account.mature_set', { ok }));
       const matureOk = answer.matureOk === true;
       if (account) account = { ...account, matureOk };
       return { matureOk };
@@ -255,10 +258,8 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     async importStatus() {
       if (!link.active() || !link.verified()) return null;
       try {
-        await need('import.v1');
-        if (!account || account.guest) return null;
-        const answer = await link.call<{ decision?: unknown; name?: unknown }>('account.import_get', {});
-        if (typeof answer.name !== 'string' || !answer.name) return null;
+        const answer = await need('import.v1', () => (!account || account.guest ? null : link.call<{ decision?: unknown; name?: unknown }>('account.import_get', {})));
+        if (typeof answer?.name !== 'string' || !answer.name) return null;
         return { decision: answer.decision === 'imported' ? 'imported' : null, accountName: answer.name };
       } catch {
         // Cannot tell: the game does not ask, and a later visit can.
@@ -268,20 +269,17 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
 
     async recordImport(decision) {
       if (!link.active()) throw new HubSdkError('no_session', 'There is no hub session');
-      await need('import.v1');
-      await link.call('account.import_decide', { decision });
+      await need('import.v1', () => link.call('account.import_decide', { decision }));
     },
 
     async getInventory() {
       if (!link.active()) return noSessionInventory();
-      await need('items.v1');
-      return inventory.get();
+      return need('items.v1', () => inventory.get());
     },
 
     async equipItem(input) {
       if (!link.active()) return noSessionEquip(input);
-      await need('items.v1');
-      return inventory.equip(input);
+      return need('items.v1', () => inventory.equip(input));
     },
   };
 

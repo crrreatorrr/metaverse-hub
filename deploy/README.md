@@ -272,9 +272,9 @@ scripts/list-deleted-accounts.sh nakama_before_<stamp> <number>
 ```
 
 - `nakama_before_<stamp>` is the name that `restore-postgres.sh` printed just now. Its stamp is not the one of the dump. **After two restores in a row, use the name from the first one.** The second one replaced only the first dump.
-- `<number>` is how many accounts were deleted since the dump, so usually 0. Count the ones you deleted in the Nakama console. The server also accepts a player's own request, but no page of ours sends one.
+- `<number>` is how many accounts were deleted since the dump, so usually 0. Count the ones you deleted in the Nakama console, but not those that joined after the dump: they are not in it. The server also accepts a player's own request, but no page of ours sends one.
 
-The script changes neither database. It shows the name of every account that is in the restored database and not in the replaced one. If there are exactly as many as you said, it writes their ids to `/var/backups/metaverse/deleted.txt`. If not, it says `STOP` and writes nothing: **delete nobody until you know every name.**
+The script changes neither database. It shows the name of every account that is in the restored database and not in the replaced one. If there are exactly as many as you said, and the replaced database was used after the dump, it writes their ids to `/var/backups/metaverse/deleted.txt`. If not, it says `STOP` and writes nothing: **delete nobody until you know every name.**
 
 Then start Nakama. For each id in the file, write the note first, then delete the account in the Nakama console (`127.0.0.1:7351`, Accounts) within a day. The console deletes only Nakama's own rows. The note makes the hourly run remove the rest, at the first portal entry after it is due.
 

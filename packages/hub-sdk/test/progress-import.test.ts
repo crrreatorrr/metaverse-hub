@@ -356,6 +356,39 @@ for (const how of ['the call waits, then init', 'init is under way, then the cal
   assert.deepEqual(hub.calls('account.import_decide').map((sent) => sent.userId), [bob], how);
 }
 
+// The same with both answers in one task: whichever comes first, by however little, Ann's call is sent for Ann or not at all.
+await Promise.all(Array.from({ length: 360 }, async (_, i) => {
+  const hub = createMockHub();
+  hub.player('ann');
+  hub.player('bob');
+  const page = hub.page(GAME, { hash: await hub.enter(GAME, { player: 'ann' }) });
+  const real = page.env.client!;
+  let steps: Record<string, number> = {};
+  const after = async <T>(id: string, answer: Promise<T>): Promise<T> => {
+    const value = await answer;
+    for (let n = steps[id] ?? 0; n > 0; n -= 1) await null;
+    return value;
+  };
+  const sdk = createHubSdk({
+    ...page.env,
+    client: {
+      ...real,
+      authenticateCustom: (...args) => after('login', real.authenticateCustom!(...args)),
+      rpc: <T>(...args: Parameters<typeof real.rpc>) => after(args[0], real.rpc<T>(...args)),
+    },
+  });
+  hub.fail('profile.get', 'offline', 1);
+  const ann = (await sdk.init(GAME)).playerId;
+  page.env.writeHash!(await hub.enter(GAME, { player: 'bob' }));
+  steps = { 'profile.get': i % 30, login: Math.floor(i / 30) };
+  const init = sdk.init(GAME);
+  await null;
+  await sdk.recordImport!('imported').catch(() => undefined);
+  await init;
+  const sent = hub.calls('account.import_decide').map((call) => call.userId);
+  assert.ok(sent.every((player) => player === ann), `Ann ${i % 30} steps late, Bob ${Math.floor(i / 30)}`);
+}));
+
 // --- §5.2: the words. ---
 assert.equal(
   IMPORT_TEXT.question({ accountName: 'kenji', summary: ['3 levels', '12 dogs'] }),
