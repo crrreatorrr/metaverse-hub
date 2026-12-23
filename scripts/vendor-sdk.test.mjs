@@ -1,0 +1,167 @@
+// What `npm run vendor:sdk` puts in a game's repo. The mock hub is there only when somebody asked for it.
+// Needs packages/hub-sdk/dist, which `npm test` builds first.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import { buildSync } from 'esbuild';
+import { checkNoMockHub } from './check-prod-bundle.mjs';
+import { copySdk, gameProblem, hubProblem } from './vendor-sdk.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const tmp = mkdtempSync(join(tmpdir(), 'vendor-sdk-test-'));
+const from = { branch: 'main', sha: 'abc1234' };
+
+/** Every file below `dir`, as relative path → text. */
+function read(dir) {
+  const files = {};
+  const walk = (at) => {
+    for (const name of readdirSync(at).sort()) {
+      const path = join(at, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else files[relative(dir, path)] = readFileSync(path, 'utf8');
+    }
+  };
+  walk(dir);
+  return files;
+}
+
+/** A game that installed the SDK as `file:vendor/hub-sdk`. */
+function game(name, files = {}) {
+  const repo = join(tmp, name);
+  mkdirSync(join(repo, 'node_modules/@metaverse'), { recursive: true });
+  mkdirSync(join(repo, 'vendor/hub-sdk'), { recursive: true });
+  symlinkSync(join(repo, 'vendor/hub-sdk'), join(repo, 'node_modules/@metaverse/hub-sdk'));
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(repo, path, '..'), { recursive: true });
+    writeFileSync(join(repo, path), text);
+  }
+  return repo;
+}
+
+/** What a game's page gets from one path of the package. Fails when a file that path needs was left out. */
+function exportsOf(repo, path) {
+  const { outputFiles } = buildSync({
+    stdin: { contents: `export * from '${path}';`, resolveDir: repo },
+    bundle: true, format: 'iife', globalName: 'sdk', platform: 'browser', write: false,
+  });
+  return Object.keys(runInNewContext(`${outputFiles[0].text};sdk`, { URL, TextEncoder, TextDecoder, setTimeout, clearTimeout }));
+}
+
+/** The files a declaration or script in `files` imports that are not there. */
+function missingImports(files) {
+  const missing = [];
+  for (const [path, text] of Object.entries(files)) {
+    if (!/\.(js|ts)$/.test(path) || /iife|third_party/.test(path)) continue;
+    for (const [, target] of text.matchAll(/\b(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g)) {
+      const at = join(path, '..', target);
+      const ends = path.endsWith('.js') ? ['.js', ''] : ['.d.ts', '.ts', '.js'];
+      if (!ends.some((end) => files[at + end] !== undefined || files[at.replace(/\.js$/, '') + end] !== undefined)) missing.push(`${path} → ${target}`);
+    }
+  }
+  return missing;
+}
+
+const mockFiles = (files) => Object.keys(files).filter((path) => /(^|\/)(mock\/|entry\/mock\.|hub-mock)/.test(path));
+const REALTIME_MOCK = ['createMockRealtimeServer', 'mockLabelMatches'];
+
+try {
+  // --- As always: no mock hub, and every path of the package works. ---
+  const notes = 'Our own notes.\n\n- a list\n';
+  const plain = game('plain', {
+    'vendor/hub-sdk/dist/mock/items.data.js': 'left from an older copy',
+    'vendor/hub-sdk/VENDOR.md': `# Vendored @metaverse/hub-sdk\n\n- sha: old\n\n${notes}`,
+  });
+  const listed = copySdk(plain, from);
+  const files = read(join(plain, 'vendor/hub-sdk'));
+  assert.deepEqual(mockFiles(files), []);
+  assert.deepEqual(Object.keys(files).sort(), [...listed, 'VENDOR.md'].sort(), 'the list it prints is what is there');
+  const code = /function createMockHub\b|https:\/\/hub\.test\//;
+  assert.deepEqual(Object.keys(files).filter((path) => /\.(js|ts)$/.test(path) && code.test(files[path])), []);
+  checkNoMockHub(join(plain, 'vendor/hub-sdk/dist'));
+  assert.deepEqual(missingImports(files), []);
+  const source = JSON.parse(readFileSync(join(root, 'packages/hub-sdk/package.json'), 'utf8'));
+  const { exports } = JSON.parse(files['package.json']);
+  assert.deepEqual(Object.keys(exports), Object.keys(source.exports), 'no path of the package is gone');
+  for (const [path, targets] of Object.entries(exports)) {
+    for (const target of Object.values(targets)) assert.ok(files[target.slice(2)] !== undefined, `${path}: ${target} is there`);
+    assert.ok(exportsOf(plain, `@metaverse/hub-sdk${path.slice(1)}`).length > 0, path);
+  }
+  // Sproto Racer's tests load these two from here since 0.10.0.
+  assert.deepEqual(exportsOf(plain, '@metaverse/hub-sdk/mock').sort(), REALTIME_MOCK);
+  assert.match(files['VENDOR.md'], /^# Vendored @metaverse\/hub-sdk\n\n- repo: /);
+  assert.match(files['VENDOR.md'], /\n- sha: abc1234\n/);
+  assert.ok(files['VENDOR.md'].endsWith(`\n\n${notes}`), 'the notes of the game stay');
+  for (const name of ['hub-sdk.iife.js', 'hub-touch.iife.js']) assert.ok(listed.includes(`dist/${name}`), name);
+  assert.equal(Object.keys(files).some((path) => path.startsWith('src/')), false);
+
+  copySdk(plain, from);
+  assert.deepEqual(read(join(plain, 'vendor/hub-sdk')), files, 'a second run changes nothing');
+
+  // --- With the option: the mock hub too, for bundlers and as a classic script. ---
+  copySdk(plain, { ...from, withMock: true });
+  const mocked = read(join(plain, 'vendor/hub-sdk'));
+  for (const path of ['dist/mock/hub.js', 'dist/mock/hub.d.ts', 'dist/entry/mock.js', 'dist/entry/mock.d.ts', 'dist/hub-mock.iife.js']) assert.ok(mocked[path], path);
+  assert.deepEqual(missingImports(mocked), []);
+  const names = exportsOf(plain, '@metaverse/hub-sdk/mock');
+  for (const name of [...REALTIME_MOCK, 'createMockHub']) assert.ok(names.includes(name), name);
+  assert.equal(JSON.stringify(JSON.parse(mocked['package.json'])), JSON.stringify(source));
+  assert.throws(() => checkNoMockHub(join(plain, 'vendor/hub-sdk/dist')), /The mock hub is in/);
+  copySdk(plain, from);
+  assert.deepEqual(read(join(plain, 'vendor/hub-sdk')), files, 'without the option it is gone again');
+
+  // --- Sproto Fighter keeps the source as well, and builds from it. ---
+  const withSource = game('with-source', {
+    'vendor/hub-sdk/src/index.ts': 'the source of 0.16.1',
+    'vendor/hub-sdk/src/mock/hub.ts': 'left from a copy with the mock',
+    'vendor/hub-sdk/scripts/copy-third-party.mjs': 'old',
+    'vendor/hub-sdk/tsconfig.build.json': 'its own',
+  });
+  copySdk(withSource, from);
+  const built = read(join(withSource, 'vendor/hub-sdk'));
+  assert.deepEqual(mockFiles(built), []);
+  assert.deepEqual(missingImports(built), []);
+  for (const path of ['src/index.ts', 'src/third_party/modern-screenshot.js', 'scripts/copy-third-party.mjs']) {
+    assert.equal(built[path], readFileSync(join(root, 'packages/hub-sdk', path), 'utf8'), path);
+  }
+  assert.equal(built['tsconfig.build.json'], 'its own');
+  copySdk(withSource, { ...from, withMock: true });
+  assert.ok(existsSync(join(withSource, 'vendor/hub-sdk/src/mock/hub.ts')));
+
+  // --- What it refuses. Nothing is written before all of these pass. ---
+  const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { encoding: 'utf8', stdio: 'pipe' });
+  const commit = (dir, path, text) => {
+    mkdirSync(join(dir, path, '..'), { recursive: true });
+    writeFileSync(join(dir, path), text);
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-qm', path);
+  };
+  const origin = join(tmp, 'origin');
+  execFileSync('git', ['init', '-q', '-b', 'main', origin]);
+  commit(origin, 'packages/hub-sdk/src/index.ts', 'one');
+  const hub = join(tmp, 'hub');
+  execFileSync('git', ['clone', '-q', origin, hub]);
+  assert.equal(hubProblem(hub), null);
+  writeFileSync(join(hub, 'packages/hub-sdk/src/index.ts'), 'two');
+  assert.match(hubProblem(hub), /uncommitted changes/);
+  git(hub, 'commit', '-qam', 'two');
+  assert.match(hubProblem(hub), /not on origin\/main/);
+  assert.equal(gameProblem(hub), 'The game is on main. Make a branch there first.');
+  git(hub, 'switch', '-qc', 'sdk');
+  assert.equal(gameProblem(hub), null);
+  commit(hub, 'vendor/hub-sdk/README.md', 'a copy');
+  assert.equal(gameProblem(hub), null);
+  writeFileSync(join(hub, 'vendor/hub-sdk/README.md'), 'changed by hand');
+  assert.match(gameProblem(hub), /uncommitted changes in vendor\/hub-sdk/);
+  assert.equal(gameProblem(plain), null, 'a folder without git');
+
+  // The same classic script from any folder: esbuild writes paths into it.
+  const elsewhere = spawnSync(process.execPath, [join(root, 'scripts/build-sdk-iife.mjs'), '--check'], { cwd: tmp, encoding: 'utf8' });
+  assert.equal(elsewhere.status, 0, elsewhere.stderr);
+} finally {
+  rmSync(tmp, { recursive: true, force: true });
+}
+console.log('vendored sdk ok');

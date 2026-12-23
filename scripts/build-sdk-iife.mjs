@@ -21,7 +21,7 @@ import { buildSync } from 'esbuild';
 import { liveGames } from './registry.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const sdkRoot = join(repoRoot, 'packages/hub-sdk');
+export const sdkRoot = join(repoRoot, 'packages/hub-sdk');
 const pinPath = join(sdkRoot, 'SOURCE.pin.json');
 const releasedPath = join(sdkRoot, 'RELEASED.json');
 const pkg = JSON.parse(readFileSync(join(sdkRoot, 'package.json'), 'utf8'));
@@ -68,6 +68,7 @@ export function requireReleased(args) {
 export function writeIife(outFile) {
   mkdirSync(dirname(outFile), { recursive: true });
   buildSync({
+    absWorkingDir: repoRoot, // esbuild writes paths into the file, relative to this folder
     entryPoints: [join(sdkRoot, 'src/index.ts')],
     bundle: true,
     format: 'iife',
@@ -104,6 +105,7 @@ export function writeIife(outFile) {
 export function writeMockIife(outFile) {
   mkdirSync(dirname(outFile), { recursive: true });
   buildSync({
+    absWorkingDir: repoRoot,
     entryPoints: [join(sdkRoot, 'src/entry/mock.ts')],
     bundle: true,
     format: 'iife',
