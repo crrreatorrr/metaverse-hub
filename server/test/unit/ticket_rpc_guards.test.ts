@@ -1,7 +1,7 @@
 // Ticket QA (2026-12-01): input guards on the client Ticket RPCs.
 // - tickets.earn / tickets.exchange refuse amounts that floor below 1 or overflow ::bigint.
 // - session.event takes bodies up to 64 KB (boss replay logs), not 8 KB.
-// - trust_pb_server_economy: a peoples-bitcoin session cannot earn, spend or sell from the client.
+// - a peoples-bitcoin session can never earn, spend, sell or report an event from the client.
 import assert from 'node:assert/strict';
 import { loadModule } from './harness';
 
@@ -52,22 +52,28 @@ function sqlFor(mod: ReturnType<typeof load>, fn: string) {
   assert.equal(mod.call<{ error?: string }>('session.event', game('sproto'), { eventId: 'sproto.boss_defeated', key: 'e2', data: { log: 'x'.repeat(70000) } }).error, 'bad_json');
 }
 
-// People's Bitcoin: server-only economy behind trust_pb_server_economy.
+// People's Bitcoin: only its server creates or moves its Tickets. No flag row turns that off: not a
+// missing row, not the retired trust_pb_server_economy set to 'off', not one set to 'on'.
+for (const state of ['missing', 'off', 'on']) {
+  const mod = load();
+  if (state !== 'missing') mod.nk.onSql(/FROM game\.server_flags/, () => [{ result: JSON.stringify({ state, allowlist: [], percent: 0 }) }]);
+  const pb = game('peoples-bitcoin');
+  const shop = { game: 'peoples-bitcoin', shop_id: 'shop_terminal', item_id: 'item_rounds', packs: 1 };
+  for (const reason of ['pb_drop', 'pb_bank', 'pb_sell', 'pb_lobby', 'pb_quest']) {
+    assert.equal(mod.call<{ error?: string }>('tickets.earn', pb, { amount: 100, reason, key: `p-${reason}` }).error, 'server_reason', `${reason}, flag ${state}`);
+  }
+  assert.equal(mod.call<{ error?: string }>('tickets.sell', pb, { ...shop, key: 'p-sell' }).error, 'server_only', `sell, flag ${state}`);
+  assert.equal(mod.call<{ error?: string }>('tickets.spend', pb, { ...shop, key: 'p-spend' }).error, 'server_only', `spend, flag ${state}`);
+  assert.equal(mod.call<{ error?: string }>('session.event', pb, { eventId: 'pb.quest_complete', data: { questId: 'quest_tutorial' }, key: 'p-event' }).error, 'server_reason', `event, flag ${state}`);
+  for (const fn of ['earn_tickets', 'sell_tickets', 'spend_tickets', 'apply_event']) assert.equal(sqlFor(mod, fn).length, 0, `${fn} was not reached, flag ${state}`);
+}
 {
-  const off = load();
-  assert.equal(off.call<{ balance?: number }>('tickets.earn', game('peoples-bitcoin'), { amount: 200, reason: 'pb_drop', key: 'p1' }).balance, 20, 'flag off: today\'s behaviour');
-  assert.equal(off.call<{ credited?: number }>('tickets.sell', game('peoples-bitcoin'), { game: 'peoples-bitcoin', shop_id: 'shop_terminal', item_id: 'item_rounds', packs: 1, key: 'p2' }).credited, 2);
-
-  const on = load(['trust_pb_server_economy']);
-  assert.equal(on.call<{ error?: string }>('tickets.earn', game('peoples-bitcoin'), { amount: 200, reason: 'pb_drop', key: 'p3' }).error, 'server_reason');
-  assert.equal(on.call<{ error?: string }>('tickets.sell', game('peoples-bitcoin'), { game: 'peoples-bitcoin', shop_id: 'shop_terminal', item_id: 'item_rounds', packs: 1000, key: 'p4' }).error, 'server_only');
-  assert.equal(on.call<{ error?: string }>('tickets.spend', game('peoples-bitcoin'), { game: 'peoples-bitcoin', shop_id: 'shop_terminal', item_id: 'item_rounds', packs: 1, key: 'p5' }).error, 'server_only');
-  assert.equal(sqlFor(on, 'earn_tickets').length + sqlFor(on, 'sell_tickets').length + sqlFor(on, 'spend_tickets').length, 0);
+  const mod = load();
   // Other games and PB's exchange are untouched.
-  assert.equal(on.call<{ balance?: number }>('tickets.earn', game('nobu'), { amount: 20, reason: 'level_end', key: 'p6' }).balance, 20);
-  assert.equal(on.call<{ verse?: number }>('tickets.exchange', game('peoples-bitcoin'), { tickets: 10, key: 'p7' }).verse, 1);
+  assert.equal(mod.call<{ balance?: number }>('tickets.earn', game('nobu'), { amount: 20, reason: 'level_end', key: 'p6' }).balance, 20);
+  assert.equal(mod.call<{ verse?: number }>('tickets.exchange', game('peoples-bitcoin'), { tickets: 10, key: 'p7' }).verse, 1);
   // The PB world still banks through HubEconomy (the server path).
-  const economy = on.global.HubEconomy as { earn(nk: unknown, who: { userId: string; sid: string; game: string }, amount: number, reason: string, key: string): { error?: string; balance?: number } };
-  assert.equal(economy.earn(on.nk, { userId: U, sid: SID, game: 'peoples-bitcoin' }, 50, 'pb_drop', 'p8').balance, 20);
+  const economy = mod.global.HubEconomy as { earn(nk: unknown, who: { userId: string; sid: string; game: string }, amount: number, reason: string, key: string): { error?: string; balance?: number } };
+  assert.equal(economy.earn(mod.nk, { userId: U, sid: SID, game: 'peoples-bitcoin' }, 50, 'pb_drop', 'p8').balance, 20);
 }
 console.log('ticket rpc guards ok');

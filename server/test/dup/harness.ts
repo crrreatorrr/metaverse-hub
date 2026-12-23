@@ -304,6 +304,9 @@ export async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** How a test sends an RPC: `call` here, or pb_server.ts for People's Bitcoin's own server. */
+export type Sender = (name: string, body: object, token?: string) => Promise<RpcResult>;
+
 export async function call(
   name: string,
   body: object,
@@ -400,12 +403,13 @@ export async function outboxSend(
   body: object,
   token: string,
   opts?: { loseFirst?: boolean },
+  send: Sender = call,
 ): Promise<RpcResult> {
   let lost = false;
   let last = 'no attempt';
   for (let attempt = 0; attempt < 6; attempt += 1) {
     try {
-      const result = await call(name, body, token);
+      const result = await send(name, body, token);
       if (opts?.loseFirst && !lost && result.status < 400 && !result.body.error) {
         lost = true;
         continue;
@@ -593,8 +597,8 @@ export async function killDuringSleep(
   return during;
 }
 
-export async function earn(token: string, amount: number, reason: string, key: string): Promise<RpcResult> {
-  const result = await call('tickets.earn', { amount, reason, key }, token);
+export async function earn(token: string, amount: number, reason: string, key: string, send: Sender = call): Promise<RpcResult> {
+  const result = await send('tickets.earn', { amount, reason, key }, token);
   if (result.body.error || result.status >= 400) {
     throw new Error(`tickets.earn ${result.status} ${JSON.stringify(result.body)}`);
   }
