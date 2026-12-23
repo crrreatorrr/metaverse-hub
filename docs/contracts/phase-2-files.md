@@ -17,7 +17,7 @@ Four sessions build at the same time: `hub-identity`, `hub-inventory`, `hub-soci
 | 7 | SDK 0.17.0, then one re-vendor pull request per game | |
 
 - The migration runner refuses an id below the highest one already applied, so 0091 to 0093 merge and deploy in this order. If a later one is ready first, the two sessions swap numbers in [migration-allocations.md](../migration-allocations.md) before either merges.
-- The three server sessions can all start after step 2. They work at the same time and only merge in order.
+- The three server sessions start after step 3: the SDK types, the mock and the samples they edit arrive with these contracts. `hub-identity` first merges a small pull request with `server/modules/src/features.ts`, its line in `tsconfig.json` and the `features` field in `profile`, because `inventory.ts` and social call `HubFeatures.add`. After that they work at the same time and only merge in order.
 - `hub-social` calls `game.login_ok` from 0091. Until `hub-identity` has merged, it works on a branch that contains 0091.
 
 ## The four shared files
@@ -37,7 +37,7 @@ Four sessions build at the same time: `hub-identity`, `hub-inventory`, `hub-soci
 | `// >>> area: inventory` … `// <<< area: inventory` | `rpcSessionHeartbeat` | `session.heartbeat` |
 | `// >>> area: social` … `// <<< area: social` | the last handler, just above `InitModule` | the `ChannelMessageRemove` hook |
 
-The boot steps go after `SprotoDuel.expireAllHeldAtBoot`, one line each: first inventory's `sync`, then social's reset of `seen_at`.
+The boot steps are one line each, in two places: inventory's `sync` goes right after `SprotoDuel.expireAllHeldAtBoot`, so held wagers are refunded even if it fails, and social's reset of `seen_at` right after `PbWorld.sweepOnlineAtBoot`.
 
 ## Hub SDK
 
@@ -51,7 +51,9 @@ The boot steps go after `SprotoDuel.expireAllHeldAtBoot`, one line each: first i
 | `src/social.ts`, `src/entry/social.ts`, `src/realtime/friends.ts`, `src/mock/social.ts`, `contract/social.json`, `test/social.test.ts` | `hub-social` | |
 | the rest of `src/realtime/` | `hub-social` | |
 | `src/touch/`, `src/entry/touch.ts`, `test/touch.test.ts`, `scripts/build-touch-iife.mjs` | `hub-touch` | |
-| `package.json` (`version`), `README.md`, `scripts/{vendor-sdk,build-sdk-iife}.mjs` | the session that releases 0.17.0 (step 7) | `hub-touch`: its section of the README |
+| `package.json` (`version`), `README.md`, `scripts/{vendor-sdk,build-sdk-iife,check-sdk-size}.mjs`, `games.local.json` | the session that releases 0.17.0 (step 7) | `hub-touch`: its section of the README |
+| `package.json` (`exports`) | `hub-identity` | `hub-touch`: the `./touch` entry, which merges first. `./inventory` and `./social` are already there |
+| `test/entries.test.ts` | `hub-identity` | `hub-touch`: its touch checks, which merge first |
 | `src/registry.gen.ts` | generated from `registry/games.json` | |
 | `SOURCE.pin.json` | generated | On a merge conflict, take either side and run `npm run build:sdk-iife`. Never merge it by hand |
 
@@ -59,14 +61,15 @@ The boot steps go after `SprotoDuel.expireAllHeldAtBoot`, one line each: first i
 
 | File | Owner | Others |
 |---|---|---|
-| `src/rpcs.ts` | `hub-identity`: `profile`, `portalEnter`, `recoveryCreate`, `recoveryRedeem`, `accountClaim`, the log-in, refresh and link hooks | `hub-inventory`: `sessionEvent`, `grantEvent`, `failBody`, `mapError`, and the worn look in `profile`. `hub-social`: the `travel` branch in `portalEnter`, one line after a plain `open_portal`, one line in `sessionClose` |
+| `src/rpcs.ts` | `hub-identity`: `profile`, `portalEnter`, `recoveryCreate`, `recoveryRedeem`, `accountClaim`, the log-in, refresh and link hooks. Its new `profile` fields go right after `profileBody.serverTime` | `hub-inventory`: `sessionEvent`, `grantEvent`, `failBody`, `mapError`, and the worn look in `profile`, right after `profileBody.gates`. `hub-social`: the `travel` branch in `portalEnter`, one line after a plain `open_portal`, one line in `sessionClose` |
 | `src/features.ts` | `hub-identity` creates it | Each `HubFeatures.add` line is in the area's own file, not here |
 | `src/nakama.d.ts` | `hub-identity` | `hub-social`: the friends calls, `streamCount` and its hooks |
 | `tsconfig.json` | `hub-identity` | The others: their own file names. `inventory.ts` goes after `pets.ts`; social's four files go just before `main.ts` |
-| `src/identity.ts` and migration 0091, `src/games/sproto_standalone_auth.ts` | `hub-identity` | `hub-social`: one call in `account.sign_out` |
+| `src/identity.ts` and migration 0091, `src/games/sproto_standalone_auth.ts` | `hub-identity` | `hub-social`: one call each in `account.sign_out` and `account.reset_confirm`, or presence would outlive a password reset |
 | `src/inventory.ts` and migration 0092, `src/item_catalog.gen.ts`, `server/data/items.json`, `scripts/build-items.mjs`, `src/pets.ts`, `src/pet_catalog.ts`, `server/data/follower-pets.json`, `src/item_grant.ts` and `src/loadout.ts` (both removed) | `hub-inventory` | |
 | `src/sproto_duel.ts`, `src/games/{racer_match,pb_world,arcade_coop,stage_relics}.ts` | `hub-inventory`, for its one hook in each | Party rooms for these games come in Phase 4 |
 | `src/friends.ts`, `party.ts`, `party_travel.ts`, `social_presence.ts`, `src/games/hub_social_schema.ts`, `src/chat_guard.ts`, `src/games/coop_match.ts` | `hub-social` | |
+| `src/hub_match.ts` | `hub-inventory`: the worn look in the roster, and its signal | |
 | `src/schema.ts` | nobody | New migrations are registered from the area's own file with `HubSchema.register` |
 | `src/game_registry.ts`, `src/game_registry.gen.ts`, `src/games/hub_game_ref.ts` | `hub-registry` | |
 
@@ -79,14 +82,21 @@ The boot steps go after `SprotoDuel.expireAllHeldAtBoot`, one line each: first i
 | `apps/hub/src/{auth,login,travel,signin,reset}.ts`, the log-in part of `apps/hub/hub/index.html` | `hub-identity` | `hub-touch`: the graphics hint in `portalUrl` (`travel.ts`), which merges first |
 | `apps/hub/src/boot.ts` | `hub-identity` | `hub-touch`: its start-up lines, which merge first |
 | `apps/hub/src/menu.ts` | `hub-inventory` | `hub-touch`: its changes merge first. The items panel is a file of its own, `apps/hub/src/items-panel.ts`, and `menu.ts` only mounts it |
+| `apps/hub/src/net/{plaza,remoteWorld}.ts` | `hub-inventory`: other players' worn look | |
 | `apps/hub/src/social/` | `hub-social` | |
+| `apps/hub/src/remotes.ts`, `apps/hub/vite.config.ts` | `hub-touch` | |
 | `apps/hub/src/chat.ts` | `hub-social`: hiding blocked players | `hub-touch`: its change merges first |
 
 ## Tests, scripts and docs
 
 | File | Owner | Others |
 |---|---|---|
-| `package.json` in the root (the `test` lines) | the last session to merge | Each adds its own test files to the end of the line |
+| `package.json` in the root, the `test` line | `hub-identity`, once: it replaces the list of `apps/hub/test` files with a runner that reads the folder, as `server/test/unit/run.ts` does | Nobody edits this line. It is one line, so two additions always conflict. Tests in `server/test/unit`, `games` and `pg` are found by folder too |
+| `package.json` in the root, `test:contracts` | | The SDK tests of all areas are already in it |
+| `package.json` in the root, `test:rt` | `hub-social`: also runs `server/test/rt/party.test.ts`. Today it runs one file by name | |
+| `server/test/dup/suite.ts` (it calls each file by hand) | `hub-identity`: the call of `dup/identity.ts` | `hub-inventory`: the call of `dup/inventory.ts`, right after `runPets` |
+| `server/test/dup/migrations.ts` | `hub-identity`: splits `POST_PB_TABLES` into one name per line and adds `progress_import` | `hub-inventory`: its own changes. `hub-social`: adds `party_travel`. Both new tables have a `game_id` column, and `test:dup` fails in CI until they are in this list |
+| `server/test/dup/{pets,hub_gate,hold}.ts` | `hub-inventory` | |
 | `server/test/pg/rig.ts` | `hub-social`: a stand-in for Nakama's `user_edge` table | |
 | `server/test/dup/{accounts,standalone}.ts` | `hub-identity`: `auth_at` in the four exact comparisons | |
 | `deploy/Caddyfile`, `deploy/systemd/metaverse-mail.service`, `scripts/mail-worker.mjs`, `scripts/mail/` | `hub-identity` | |
