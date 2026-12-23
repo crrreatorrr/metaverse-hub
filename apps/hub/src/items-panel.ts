@@ -684,7 +684,8 @@ export function createItemsPanel(options: ItemsPanelOptions): ItemsPanel {
       visible = next;
       if (!next) {
         const view = describeItems(store, pet, games);
-        store.close((one) => one.target === target || !hasPlace(view, one));
+        const top = store.notices.find((one) => !hasPlace(view, one));
+        store.close((one) => one === top || (one.target === target && hasPlace(view, one)));
         return;
       }
       store.open();

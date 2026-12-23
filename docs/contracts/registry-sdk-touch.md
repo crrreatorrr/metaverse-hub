@@ -396,8 +396,8 @@ HPOS10I's scan bans the id and name of The People's Bitcoin and allows them only
 
 | What | 0.16.1, bytes | Limit |
 |---|---|---|
-| `hub-sdk.iife.js` | 267,527; now 297,835 | 320,000 |
-| the same, gzip level 9 | 62,131; now 71,123 | 75,000 |
+| `hub-sdk.iife.js` | 267,527; now 297,857 | 320,000 |
+| the same, gzip level 9 | 62,131; now 71,127 | 75,000 |
 | `createHubSdk` alone from `/core`, minified, gzip level 9 | 14,206; now 16,552 | 20,000 |
 | `entry/touch.js` with its imports | new: 20,821 | 24,000 |
 | `hub-touch.iife.js`, minified | new: 7,895 | 14,000 |

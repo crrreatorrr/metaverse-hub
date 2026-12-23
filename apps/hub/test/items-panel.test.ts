@@ -610,6 +610,35 @@ async function main(): Promise<void> {
     assert.equal(targets(w).includes('HPOS10I'), false);
     const top = w.root.children.find((node) => node.classList.contains('items-notice'))!;
     assert.deepEqual([top.hidden, top.textContent], [false, 'The hub did not answer, so this change may not be saved.']);
+    w.close();
+    await w.open();
+    assert.equal(top.hidden, true, 'read once');
+  }
+  // Two such messages: only the first is on screen, so only that one goes when the tab is left.
+  {
+    let gone = false;
+    const w = await world({ give: ['racer_racing_stripes'], answer: (answer) => { if (gone) answer.items = answer.items.filter((item) => item.id !== 'racer_racing_stripes'); } });
+    await w.open();
+    await w.hub.plaza('ann').rpc('loadout.equip', { v: 1, target: 'hpos10i', slot: 'feet', itemId: null, seq: START + 3_600_000 });
+    await w.target('HPOS10I');
+    w.hold.on = true;
+    w.chip('Feet', 'Racing Stripes').dispatch('click');
+    await settle();
+    await w.target('NOBU: Saviour Dog');
+    w.hub.fail('loadout.equip', 'timeout');
+    w.chip('Raft', 'Racing Stripes').dispatch('click');
+    gone = true;
+    w.hold.on = false;
+    for (const go of w.hold.queue.splice(0)) go();
+    await settle();
+    const top = w.root.children.find((node) => node.classList.contains('items-notice'))!;
+    assert.match(top.textContent, /^This was changed on another screen/);
+    w.close();
+    await w.open();
+    assert.deepEqual([top.hidden, top.textContent], [false, 'The hub did not answer, so this change may not be saved.']);
+    w.close();
+    await w.open();
+    assert.equal(top.hidden, true);
   }
 
   // ---------- Quick taps, and answers in the wrong order

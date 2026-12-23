@@ -489,6 +489,24 @@ async function earnedNews(): Promise<void> {
     await won.done;
     assert.deepEqual(won.shown, ['You earned Duelist. Use it in the plaza.']);
 
+    // A Relic this build does not know comes in a list of its own.
+    const other = await enter(veteran, 'sproto-fighter');
+    const listed = watch({ ...other, init: { ...other.init, relics: [], otherRelics: ['tidebreaker_belt'] } });
+    await pass(2_000);
+    await pass(4_000);
+    await listed.done;
+    assert.deepEqual(listed.shown, []);
+
+    // The hub could not read what the player owns, so nobody knows what is new.
+    const unread = signedIn();
+    unread.player().give('racer_racing_stripes');
+    const blind = await enter(unread, 'sproto-racer');
+    const quiet = watch({ ...blind, init: { ...blind.init, items: [] } });
+    await pass(2_000);
+    await pass(4_000);
+    await quiet.done;
+    assert.deepEqual([reads(unread), quiet.shown], [0, []]);
+
     // One item is there after 2 s and the next after 5 s. What comes with a Relic is not said on its own.
     const lucky = signedIn();
     const champion = await enter(lucky, 'sproto-fighter');

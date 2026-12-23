@@ -199,7 +199,8 @@ export async function announceEarned(
   show: (item: EarnedItem) => void,
   granted?: readonly string[],
 ): Promise<void> {
-  if (!init.items || (granted ? !granted.length : init.account?.guest !== false)) return;
+  // Every account has the starters: an empty list says that the hub could not read what is owned, so an old item would look new.
+  if (!init.items || (granted ? !granted.length : !init.items.length || init.account?.guest !== false)) return;
   const players = known.get(sdk) ?? new Map<string, Set<string>>();
   known.set(sdk, players);
   const old = players.get(init.playerId) ?? new Set<string>();

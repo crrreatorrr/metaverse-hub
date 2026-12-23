@@ -123,6 +123,9 @@ const labelOf = (m: MatchDriver) => JSON.parse(m.match.label) as Record<string, 
 }
 
 const on = load('on');
+// The hub and these tests write some opcodes out. A new race bundle that moves one must not pass: the Stripes count INPUT.
+const opcodes = (on.global.RacerSim as { api(): { netInfo(): { op: Record<string, number> } } }).api().netInfo().op;
+for (const [name, code] of Object.entries(OP)) assert.equal(opcodes[name], code, `opcode ${name}`);
 const manifest = plain((on.global.RacerSim as { contentManifest(): { cars: { id: string }[]; drivers: string[] } }).contentManifest());
 const CAR = manifest.cars[0]!.id;
 const DRIVER = manifest.drivers[0]!;
@@ -744,10 +747,12 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
     ['never steers', [A, B], [[1, 0, 9999]], 0],
     ['stops after 10 s', [A, B], [[1, 600, 9999]], 0],
     ['two who drove about 20 s each', [A, B, C], [[1, 1200, 9999], [2, 0, 1300]], 0],
+    ['a poor connection: something every 2.5 s', [A, B], Array.from({ length: 17 }, (_, i) => [1, i * 150 + 1, i * 150 + 150] as const), 1],
   ] as const) {
     const run = race([...who]);
     for (let tick = 0; tick < 2500; tick += 1) {
-      for (const [seat, from, to] of silences) if (tick >= from && tick < to) run.silent.add(seat); else run.silent.delete(seat);
+      run.silent.clear();
+      for (const [seat, from, to] of silences) if (tick >= from && tick < to) run.silent.add(seat);
       run.until(tick + 1);
     }
     assert.equal(run.finish(0).human, true);
