@@ -56,6 +56,8 @@ namespace HubPets {
     { id: "pet_nobu", relic: "cones_tip", live: false, backfill: false, store: false },
     { id: "pet_duelist_sproto", relic: "tinubu_crown", live: false, backfill: false, store: false },
     { id: "pet_sproto_pup", relic: "", live: true, backfill: false, store: false },
+    { id: "pet_kennel_pup", relic: "", live: true, backfill: false, store: false },
+    { id: "pet_scrapjaw", relic: "", live: true, backfill: false, store: false },
   ];
 
   // Missing flag rows default off. This module moves no Tickets: buying is pets.buy (rpcs.ts).
@@ -92,7 +94,7 @@ namespace HubPets {
     }
     var store = 0;
     for (var s = 0; s < PETS.length; s++) if (PETS[s].store) store++;
-    if (PETS.length !== 23 || live !== 7 || backfill !== 2 || relics !== 9 || store !== 3) throw new Error("pet_count");
+    if (PETS.length !== 25 || live !== 9 || backfill !== 2 || relics !== 9 || store !== 3) throw new Error("pet_count");
     var pup = petById("pet_sproto_pup");
     if (!seen["pet_sproto_pup"] || pup.backfill || pup.store || pup.relic || !pup.live) throw new Error("pup_grant");
     var baby = petById("pet_baby_sproto");
@@ -289,6 +291,28 @@ namespace HubPets {
   }
 
   /**
+   * The pet each account chose for the plaza, owned or not, in one storage read. Null: none on purpose.
+   * A missing loadout row means the default pet, as in readHub. The caller checks who owns it.
+   */
+  export function chosenPets(nk: nkruntime.Nakama, userIds: string[]): { [userId: string]: string | null } {
+    var out: { [userId: string]: string | null } = {};
+    var keys: nkruntime.StorageReadRequest[] = [];
+    for (var i = 0; i < userIds.length; i++) {
+      if (!UUID.test(userIds[i])) continue;
+      out[userIds[i]] = DEFAULT_PET;
+      keys.push({ collection: HUB_COLLECTION, key: HUB_KEY, userId: userIds[i] });
+    }
+    if (!keys.length) return out;
+    var stored = nk.storageRead(keys) || [];
+    for (var s = 0; s < stored.length; s++) {
+      var row = stored[s];
+      if (!row || !row.userId) continue;
+      out[row.userId] = petField(row.value && isObject(row.value) ? row.value : {});
+    }
+    return out;
+  }
+
+  /**
    * The active pet of many players in one item_owned query and one storage read, for the plaza
    * match's join. `relicsByUser` is the match's own batched relic_claim read, which covers every
    * Relic a summon needs. Same answer as profilePets(..).active, without the storage snapshot write.
@@ -306,19 +330,10 @@ namespace HubPets {
       if (!row || typeof row.u !== "string" || typeof row.i !== "string") continue;
       (items[row.u] = items[row.u] || {})[row.i] = true;
     }
-    var keys: nkruntime.StorageReadRequest[] = [];
-    for (var k = 0; k < ids.length; k++) keys.push({ collection: HUB_COLLECTION, key: HUB_KEY, userId: ids[k] });
-    var slots: { [userId: string]: string | null } = {};
-    var stored = nk.storageRead(keys) || [];
-    for (var s2 = 0; s2 < stored.length; s2++) {
-      var obj = stored[s2];
-      if (!obj || !obj.userId) continue;
-      slots[obj.userId] = petField(obj.value && isObject(obj.value) ? obj.value : {});
-    }
+    var slots = chosenPets(nk, ids);
     for (var u = 0; u < ids.length; u++) {
       var userId = ids[u];
-      // A missing loadout row means the default pet, as in readHub.
-      var pet = Object.prototype.hasOwnProperty.call(slots, userId) ? slots[userId] : DEFAULT_PET;
+      var pet = slots[userId];
       if (!pet) continue;
       var def = findPet(pet);
       var relics = relicsByUser[userId] || [];

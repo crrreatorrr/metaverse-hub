@@ -654,7 +654,11 @@ interface InventoryGetResponse {
   catalogVersion: string;
   catalog?: ItemDef[];                            // left out when the client has this version
   items: OwnedItem[];                             // each id once
-  worn: { hub: WornRow; game: WornRow | null };   // game: this session's game, null in the plaza
+  worn: {
+    hub: WornRow;
+    game: WornRow | null;                         // this session's game, null in the plaza
+    games?: WornRow[];                            // plaza sessions only: each live game with a row, by id
+  };
   shown: Record<string, string>;                  // slot → item id, §6.3, for this session's target
   serverTime: number;                             // ms
 }
@@ -663,7 +667,8 @@ interface InventoryGetResponse {
 Types: `packages/hub-sdk/src/inventory.ts`.
 
 - `catalogVersion` is the first 16 hex digits of the sha256 of the catalog in the bundle. `catalog` is served from the bundle too.
-- A target that was never changed is `{ target, slots: {}, seq: 0, updatedAt: 0 }`.
+- A target that was never changed is `{ target, slots: {}, seq: 0, updatedAt: 0 }`. In `games` it has no row.
+- `games` is for the items panel, which dresses the account for every game from the plaza. Without it, the panel could not tell after a reload whether a slot of a game was chosen, emptied on purpose, or never touched. The rules of §2.5 apply to its rows too.
 - When an account has an item in two ways, it is listed once, with the first match of this table:
 
 | `from` | Item | `qty` | `acquiredAt` |

@@ -11,7 +11,7 @@
         { "id": "pet_gorilla", "qty": 1, "acquiredAt": null, "from": "starter" },
         { "id": "pet_starter", "qty": 1, "acquiredAt": null, "from": "starter" }
       ],
-      "worn": { "hub": { "target": "hub", "slots": {}, "seq": 0, "updatedAt": 0 }, "game": null },
+      "worn": { "hub": { "target": "hub", "slots": {}, "seq": 0, "updatedAt": 0 }, "game": null, "games": [] },
       "shown": { "pet": "pet_starter" }, "serverTime": "*"
     }
   },
@@ -19,7 +19,28 @@
     "name": "a game's inventory adds what is worn in that game",
     "rpc": "inventory.get", "as": "game", "game": "nobu",
     "request": { "v": 1 },
-    "answer": { "ok": true, "worn": { "hub": { "target": "hub", "seq": 0 }, "game": { "target": "nobu", "slots": {}, "seq": 0, "updatedAt": 0 } }, "shown": {} }
+    "answer": { "ok": true, "worn": { "hub": { "target": "hub", "seq": 0 }, "game": { "target": "nobu", "slots": {}, "seq": 0, "updatedAt": 0 }, "games": null }, "shown": {} }
+  },
+  {
+    "name": "the plaza reads back what is worn in each game, emptied slots too",
+    "rpc": "inventory.get", "as": "hub",
+    "given": { "player": { "items": ["pb_gavel", "arc_the_remote", "hpos_speed_trail"] } },
+    "steps": [
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "sproto", "slot": "bolt", "itemId": "arc_the_remote", "seq": 1000 }, "answer": { "ok": true } },
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "sproto", "slot": "staff_look", "itemId": "pb_gavel", "seq": 1001 }, "answer": { "ok": true } },
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "sproto-racer", "slot": "trail", "itemId": null, "seq": 1000 }, "answer": { "ok": true } },
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "hub", "slot": "trail", "itemId": "hpos_speed_trail", "seq": 1000 }, "answer": { "ok": true } }
+    ],
+    "request": { "v": 1 },
+    "answer": {
+      "worn": {
+        "hub": { "slots": { "trail": "hpos_speed_trail" } }, "game": null,
+        "games": [
+          { "target": "sproto", "slots": { "bolt": "arc_the_remote", "staff_look": null }, "seq": 1001 },
+          { "target": "sproto-racer", "slots": { "trail": null }, "seq": 1000 }
+        ]
+      }
+    }
   },
   {
     "name": "a guest has an inventory too",

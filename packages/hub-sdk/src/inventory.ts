@@ -47,6 +47,15 @@ export interface WornRow {
   updatedAt: number;
 }
 
+/** What an account wears, as this session may read it. */
+export interface Worn {
+  hub: WornRow;
+  /** This session's game. Null in the plaza. */
+  game: WornRow | null;
+  /** Plaza sessions only: one row for each game the account changed something in, for the items panel. */
+  games?: WornRow[];
+}
+
 /** Slot to item id: what others see. */
 export type Look = Record<string, string>;
 
@@ -54,7 +63,7 @@ export interface Inventory {
   catalogVersion: string;
   defs: ReadonlyMap<string, ItemDef>;
   items: OwnedItem[];
-  worn: { hub: WornRow; game: WornRow | null };
+  worn: Worn;
   /** What this session's target shows, after the hub has applied the account-wide looks. */
   shown: Look;
 }
@@ -177,7 +186,7 @@ interface InventoryAnswer {
   catalogVersion: string;
   catalog?: ItemDef[];
   items: OwnedItem[];
-  worn: { hub: WornRow; game: WornRow | null };
+  worn: Worn;
   shown?: unknown;
   serverTime?: number;
 }
@@ -219,6 +228,7 @@ export function createInventoryClient(options: { call<T>(id: string, body: objec
       if (answer.catalogVersion !== version) answer = await ask('');
       note(answer.worn.hub);
       note(answer.worn.game);
+      for (const row of answer.worn.games ?? []) note(row);
       return { catalogVersion: version, defs, items: answer.items, worn: answer.worn, shown: readLook(answer.shown) };
     },
 

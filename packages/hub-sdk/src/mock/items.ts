@@ -65,6 +65,13 @@ function visible(ctx: MockCtx, row: WornRow): WornRow {
   return { ...row, slots: Object.fromEntries(Object.entries(row.slots).filter(([, id]) => id === null || mayShow(ctx, id))) };
 }
 
+/** For the plaza's items panel: the row of each game this account changed something in, by game id. */
+function gameRows(ctx: MockCtx): WornRow[] {
+  const mine = `${ctx.player.id}\n`;
+  const rows = [...state(ctx).worn].filter(([key, row]) => key.startsWith(mine) && row.target !== 'hub').map(([, row]) => visible(ctx, row));
+  return rows.sort((a, b) => (a.target < b.target ? -1 : 1));
+}
+
 /** What this session's target shows: its own choice first, then what is worn in the plaza and fits. */
 function shown(ctx: MockCtx): Look {
   const target = ctx.game ?? 'hub';
@@ -91,7 +98,10 @@ function inventoryGet(ctx: MockCtx, body: Record<string, unknown>): object {
     catalogVersion: CATALOG_VERSION,
     ...(body.catalogVersion === CATALOG_VERSION ? {} : { catalog: CATALOG }),
     items: ownedItems(ctx.hub.owned(ctx.player.id)).filter(({ id }) => mayShow(ctx, id)),
-    worn: { hub: visible(ctx, wornAt(ctx, 'hub')), game: ctx.game ? visible(ctx, wornAt(ctx, ctx.game)) : null },
+    worn: {
+      hub: visible(ctx, wornAt(ctx, 'hub')),
+      ...(ctx.game ? { game: visible(ctx, wornAt(ctx, ctx.game)) } : { game: null, games: gameRows(ctx) }),
+    },
     shown: shown(ctx),
     serverTime: ctx.now,
   };
