@@ -186,6 +186,8 @@ The state changes from the hub's answer. Only when the 6 hours are over and the 
 
 The session is known to be over once `sessionState()` says `ended`. From then on the SDK sends only a key that was sent before, and only while it still has the session, because the hub looks the key up before the session and gives the first answer.
 
+`getTicketBalance` rejects with `session_closed` once the session is gone. 0.16.1 did so for the call that found out, and resolved with 0 Tickets after it. 0.17.0 often knows before any call, so the player would see 0 at once.
+
 A page that **loads** after the login is gone (`signed_out`) plays standalone: rewards answer `no_session` and are not stored, as in 0.16.1. What waited before stays for the player's next session.
 
 A purchase must not happen by itself days later. A game that says "will be sent later" reads `details.queued`. Duel's `stillQueued` follows it.
