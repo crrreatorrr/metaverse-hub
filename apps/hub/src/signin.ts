@@ -1,10 +1,10 @@
 import { type GameId, type PortalEnterResult, type ProfileResult } from '@metaverse/hub-sdk';
-import { AuthError, RETRY_LATER, continueAs, forgetAccount, hubClient, loginRefused, rememberedUsername, resume, saidMature, storeMatureYes, type SignedIn } from './auth';
+import { AuthError, RETRY_LATER, SESSION_ENDED, continueAs, forgetAccount, hubClient, loginRefused, rememberedUsername, resume, saidMature, storeMatureYes, type SignedIn } from './auth';
 import { graphicsTier } from './core/graphics';
 import { SERVER_SILENT_TEXT, launchErrorText } from './core/launch-errors';
 import { MATURE_QUESTION } from './game-list';
 import { gameUrlEnv } from './game-url-env.gen';
-import { gameUrl } from './games';
+import { gameUrl, playDomain } from './games';
 import type { Gate, GateButton, Mode } from './login';
 import { LIVE_GAMES } from './registry.gen';
 import { signInReturnUrl, type SignInRequest } from './travel';
@@ -21,19 +21,10 @@ const GUEST_NOTE = {
   signup: { long: NOTE, short: "This keeps a guest's Relics and Verse." },
   login: { long: NOTE, short: "This does not keep a guest's Relics." },
 };
-const SESSION_ENDED = 'Your session ended. Log in again.';
 
 /** The game's own page, or null: the same answer the plaza's portals get (`pageFor` in core/shell.ts). */
 export function gamePage(id: GameId): string | null {
   return gameUrl(id, { dev: import.meta.env.DEV, playDomain: playDomain(), overrides: gameUrlEnv() });
-}
-
-function playDomain(): string | undefined {
-  const configured = import.meta.env.VITE_PLAY_DOMAIN?.trim();
-  if (configured) return configured;
-  const host = window.location.hostname;
-  if (!host || host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local')) return undefined;
-  return host;
 }
 
 const GUARD_KEY = 'hub:signin:guard';

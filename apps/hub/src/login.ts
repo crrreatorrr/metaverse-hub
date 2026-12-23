@@ -4,6 +4,7 @@ import {
   OFFLINE,
   PASSWORD_MIN,
   PASSWORD_TEXT,
+  SESSION_ENDED,
   USERNAME_RULE,
   chooseGuest,
   guestThisTab,
@@ -14,6 +15,7 @@ import {
   rememberedUsername,
   reopen,
   signUp,
+  takeEndedLogin,
   takeSignedOutNotice,
   type HubEntry,
   type SignedIn,
@@ -617,14 +619,17 @@ function createGate(): Gate {
     }
     // Said once, or not at all: another account may be the remembered one by now.
     const signedOut = takeSignedOutNotice();
+    const ended = takeEndedLogin();
     if (guestThisTab()) {
       enter({ kind: 'guest' }, 'Entering as a guest');
       return;
     }
     const remembered = rememberedUsername();
     if (!remembered) {
-      // Whoever has just signed out has an account.
-      showForm(signedOut ? 'login' : 'signup', signedOut);
+      // Whoever has just signed out has an account. Their name does not stay on the form, also when the login was over by then.
+      if (ended && !signedOut) inputs.username.value = ended;
+      const notice = signedOut || (ended && SESSION_ENDED);
+      showForm(notice ? 'login' : 'signup', notice);
       return;
     }
     inputs.username.value = remembered;
@@ -635,7 +640,7 @@ function createGate(): Gate {
         enterAccount(account, `Welcome back, ${account.username}`);
         return;
       }
-      showForm('login', 'Your session ended. Log in again.');
+      showForm('login', SESSION_ENDED);
     } catch (failure) {
       showForm('login', failure instanceof Error ? failure.message : '');
     }

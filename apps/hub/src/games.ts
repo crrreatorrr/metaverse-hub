@@ -1,3 +1,5 @@
+// The server's tests import this file too, and their settings do not know `import.meta.env`.
+/// <reference types="vite/client" />
 import type { GameId } from '@metaverse/hub-sdk';
 import { LIVE_GAMES, type LiveGame } from './registry.gen';
 
@@ -44,6 +46,16 @@ export function playOrigin(domain: string | undefined): string | null {
   if (!/^[a-z0-9.-]+$/.test(host)) return null;
   if (!host.includes('.') || host.startsWith('.') || host.endsWith('.') || host.includes('..')) return null;
   return `https://play.${host}`;
+}
+
+/** The apex domain this page was served from, for `GameUrlContext`. Undefined on a developer's machine. */
+export function playDomain(): string | undefined {
+  const configured = import.meta.env.VITE_PLAY_DOMAIN?.trim();
+  if (configured) return configured;
+  if (import.meta.env.DEV) return undefined;
+  const host = window.location.hostname;
+  if (!host || host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local')) return undefined;
+  return host;
 }
 
 /** Hub page for this game, or null when the portal should say Coming soon. */
