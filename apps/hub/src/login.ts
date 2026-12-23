@@ -8,6 +8,7 @@ import {
   chooseGuest,
   guestThisTab,
   logIn,
+  lookReadFrom,
   normalizeUsername,
   passwordFits,
   rememberedUsername,
@@ -429,7 +430,7 @@ function createGate(): Gate {
 
   function enterAccount(account: SignedIn, heading: string): void {
     // The plaza behind the form has read the last player's name and look. Load it again without them.
-    if (account.tookOver && rememberedUsername() === account.username) {
+    if (lookReadFrom && lookReadFrom !== account.userId && rememberedUsername() === account.username) {
       showLoading(heading);
       window.location.reload();
       return;

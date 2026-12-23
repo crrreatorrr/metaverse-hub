@@ -91,6 +91,11 @@ function linkFor(identifier: string): string {
   assert.equal(available(), false, 'the worker went away');
   claimMail();
   assert.equal(count(pg, 'SELECT 1 FROM game.account_mail'), 0);
+  assert.equal(available(), true);
+  setFlag(pg, 'password_reset_email', 'off');
+  assert.equal(available(), false, 'a worker alone does not turn it on');
+  assert.equal(ask('visitor').error, 'reset_unavailable');
+  setFlag(pg, 'password_reset_email', 'on');
 }
 
 // ---------------------------------------------------------------- the worker's two calls
@@ -327,6 +332,13 @@ function world(except: string): string {
   assert.deepEqual(plainly(mod.call('account.import_get', ctx, {})), { decision: 'imported', name: 'importer' });
   assert.deepEqual(pg.run('SELECT game_id, decision FROM game.progress_import WHERE user_id = $1::uuid', [user]), [{ game_id: 'nobu', decision: 'imported' }], 'the game of the session, not of the body');
   assert.equal(world('progress_import'), before, 'an import changes nothing else: no Tickets, Relics, items or boards');
+
+  // Once per game and account, so the same account has its first time in the next game.
+  const next = gameCtx(user, 'sproto', openGameSession(pg, user, 'sproto'));
+  assert.deepEqual(plainly(mod.call('account.import_get', next, {})), { decision: null, name: 'importer' });
+  assert.equal(plainly(mod.call<Answer>('account.import_decide', next, { decision: 'imported' })).first, true);
+  assert.deepEqual(plainly(mod.call('account.import_get', ctx, {})), { decision: 'imported', name: 'importer' }, 'the answer for the other game stays');
+  assert.equal(count(pg, 'SELECT 1 FROM game.progress_import WHERE user_id = $1::uuid', [user]), 2);
 }
 
 // ---------------------------------------------------------------- the 18+ gate

@@ -13,8 +13,6 @@ export interface SignedIn {
   token: string;
   userId: string;
   username: string;
-  /** Another player's name and look were in this browser until now. A plaza that is already loading has read them. */
-  tookOver?: boolean;
 }
 
 export interface Guest {
@@ -184,9 +182,10 @@ function nakamaError(status: number, message: string): AuthError {
 export interface LogInOptions {
   /** Aborted when the player goes back to the game: whatever the hub still answers, this browser stays as it is. */
   left?: AbortSignal;
-  /** The account was this tab's guest until a moment ago (`account.claim`). */
-  wasGuest?: boolean;
 }
+
+/** The account that this page's guest has become (`account.claim`), also when the log-in after it failed. */
+let claimedHere = '';
 
 function stopIfLeft(left?: AbortSignal): void {
   if (left?.aborted) throw new AuthError('form', 'Cancelled.');
@@ -197,13 +196,13 @@ function toStored(session: NakamaSession, username: string): Stored {
   return { token: session.token, refreshToken: session.refresh_token, username };
 }
 
-function signedIn(session: NakamaSession, username: string, { left, wasGuest }: LogInOptions): SignedIn {
+function signedIn(session: NakamaSession, username: string, { left }: LogInOptions): SignedIn {
   stopIfLeft(left);
   const stored = toStored(session, username);
   const account = asSignedIn(stored);
-  const tookOver = playAs(account.userId, { wasGuest });
+  playAs(account.userId, { wasGuest: username === claimedHere });
   writeStored(stored);
-  return { ...account, tookOver };
+  return account;
 }
 
 export function normalizeUsername(value: string): string {
@@ -267,6 +266,7 @@ export async function signUp(rawUsername: string, password: string, rawEmail: st
   try {
     await client.rpc('account.claim', { username, email, password }, { token: guestToken });
     claimed = true;
+    claimedHere = username;
   } catch (error) {
     if (!(error instanceof HubSdkError)) throw new AuthError('form', OFFLINE);
     const { code, message } = error;
@@ -298,7 +298,7 @@ export async function signUp(rawUsername: string, password: string, rawEmail: st
     const session = await nakamaPost(`/v2/account/authenticate/email?${query}`, { email, password }, basicAuth(), options.left);
     return signedIn(session, username, options);
   }
-  return logIn(username, password, { ...options, wasGuest: true });
+  return logIn(username, password, options);
 }
 
 /** Enough time left that nothing has to be renewed for a while. */
@@ -371,7 +371,8 @@ export async function reopen(): Promise<SignedIn | null> {
     if (!lasts(stored.token)) throw error instanceof AuthError ? error : new AuthError('form', OFFLINE);
     account = asSignedIn(stored);
   }
-  return account && { ...account, tookOver: playAs(account.userId) };
+  if (account) playAs(account.userId);
+  return account;
 }
 
 /** The ticket of "Continue to <game> as kenji" is here: from now on this tab is kenji's, whoever played in it before. */
@@ -444,6 +445,7 @@ export function chooseGuest(): Guest {
   setOwners({ look: '', tab: GUEST });
   try {
     sessionStorage.setItem(GUEST_KEY, '1');
+    if (localStorage.getItem(LOOK_FOUND_KEY) === null) localStorage.setItem(LOOK_FOUND_KEY, localStorage.getItem(LOOK_KEY) ?? '{}');
   } catch {
     // Still a guest for this page load.
   }
@@ -491,11 +493,14 @@ function forgetTabSessions(): void {
  * display name), the Relics switched off, the deployed pet and the last game. Device settings (sound,
  * controller, camera) stay.
  */
-const PLAYER_KEYS = ['hub.look.v1', 'hub:relics:hidden', 'hub:pet', 'hub:last-game'];
+const LOOK_KEY = 'hub.look.v1';
+const PLAYER_KEYS = [LOOK_KEY, 'hub:relics:hidden', 'hub:pet', 'hub:last-game'];
+/** The look as a guest found it. One that differs by the time they log in is their own work. */
+const LOOK_FOUND_KEY = 'hub:look-found';
 
 function forgetPlayer(): void {
   try {
-    for (const key of [...PLAYER_KEYS, LOOK_OWNER_KEY]) localStorage.removeItem(key);
+    for (const key of [...PLAYER_KEYS, LOOK_OWNER_KEY, LOOK_FOUND_KEY]) localStorage.removeItem(key);
   } catch {
     // Nothing stored.
   }
@@ -533,22 +538,46 @@ function setOwners({ look, tab }: Owners): void {
   }
 }
 
+/** Whose name and look a plaza reads that loads with this page. */
+export const lookReadFrom = owners().look;
+
+/** The look a guest has made here, or null. A name they did not change is still the last player's, and goes. */
+function guestsLook(): string | null {
+  try {
+    const found = localStorage.getItem(LOOK_FOUND_KEY);
+    const now = localStorage.getItem(LOOK_KEY);
+    if (found === null || now === null || now === found) return null;
+    const look = JSON.parse(now) as { name?: string };
+    if (look.name === (JSON.parse(found) as { name?: string }).name) delete look.name;
+    return JSON.stringify(look);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Every way into an account comes through here: log-in, sign-up, the plaza that opens again and "Continue
- * to <game> as kenji". What the browser and the tab hold of somebody else goes. `wasGuest`: a claim has just
- * turned this tab's guest into the account, so what the guest did here is the account's own. True when the
- * look was somebody else's.
+ * to <game> as kenji". What the browser and the tab hold of somebody else goes; the look a guest made here
+ * does not. `wasGuest`: a claim has turned this tab's guest into the account, so the guest's trip is its own.
  */
-function playAs(userId: string, { wasGuest = false, tabOnly = false }: { wasGuest?: boolean; tabOnly?: boolean } = {}): boolean {
+function playAs(userId: string, { wasGuest = false, tabOnly = false }: { wasGuest?: boolean; tabOnly?: boolean } = {}): void {
   const { look, tab } = owners();
-  // A look without an owner is a guest's, and stays.
-  const tookOver = !tabOnly && look !== '' && look !== userId;
-  if (tookOver) forgetPlayer();
-  const own = tab === userId || (wasGuest && (!tab || tab === GUEST));
-  if (!own) forgetTabSessions();
-  setOwners({ look: tabOnly ? '' : userId, tab: userId });
+  if (tab !== userId && !(wasGuest && (!tab || tab === GUEST))) forgetTabSessions();
   forgetGuest();
-  return tookOver;
+  setOwners({ look: '', tab: userId });
+  if (tabOnly) return;
+  try {
+    // A look without an owner is a guest's, and stays.
+    if (look !== '' && look !== userId) {
+      const made = guestsLook();
+      forgetPlayer();
+      if (made) localStorage.setItem(LOOK_KEY, made);
+    }
+    localStorage.removeItem(LOOK_FOUND_KEY);
+  } catch {
+    // Private mode: nothing of the player is stored.
+  }
+  setOwners({ look: userId, tab: userId });
 }
 
 /**

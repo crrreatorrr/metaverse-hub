@@ -8,6 +8,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { account, claims, devices, exists, hasEmail, names, post, type Session } from './accounts.ts';
 import {
   BASE,
@@ -19,7 +20,6 @@ import {
   num,
   psql,
   psqlAsync,
-  signingKey,
   sleep,
   sqlId,
   ticketBalance,
@@ -83,6 +83,14 @@ function refresh(token: string): Promise<Session> {
 
 function redeemTicket(ticket: string, game: string): Promise<Session> {
   return post('/v2/account/authenticate/custom?create=false', { id: `t:${ticket}`, vars: { game } });
+}
+
+/** A key the test stack signs its logins with, from the environment or server/.env as compose reads it. */
+function signingKey(name: 'NAKAMA_SESSION_ENCRYPTION_KEY' | 'NAKAMA_REFRESH_ENCRYPTION_KEY'): string {
+  const inFile = () => new RegExp(`^${name}=(.+)$`, 'm').exec(readFileSync(new URL('../../.env', import.meta.url), 'utf8'))?.[1];
+  const value = process.env[name] || inFile()?.trim();
+  if (!value) throw new Error(`${name} not set; run server/scripts/dev-env.sh`);
+  return value;
 }
 
 /** The same login as a release without `auth_at` made it at `iat`, signed with the test stack's own key. */
@@ -167,10 +175,21 @@ function anyAddress(): string {
   return `10.${part()}.${part()}.${part()}`;
 }
 
-/** A browser that opened the link: a guest and an address of its own, because the limits count both. */
+/** An RPC from an address of its own, as Caddy reports it: the limits on a password reset count per address. */
+async function callFromElsewhere(name: string, body: object, token: string): Promise<RpcResult> {
+  const response = await fetch(`${BASE}/v2/rpc/${name}?unwrap=true`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'X-Forwarded-For': anyAddress() },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+  });
+  return { status: response.status, body: (await response.json()) as RpcResult['body'] };
+}
+
+/** A browser that opened the link: a new guest at an address of its own. */
 async function confirm(link: string, password: string): Promise<RpcResult> {
   const browser = await guest();
-  return call('account.reset_confirm', { token: link, password }, browser.token, { ip: anyAddress() });
+  return callFromElsewhere('account.reset_confirm', { token: link, password }, browser.token);
 }
 
 function assertReset(result: RpcResult, owner: Owner): void {
@@ -441,7 +460,7 @@ async function resets(test: TestFn): Promise<void> {
   await test('identity', 'a reset link comes by mail, works once, and is not a login', async () => {
     const owner = await signUp();
     const browser = await guest();
-    const ask = (identifier: string) => call('account.reset_request', { identifier }, browser.token, { ip: anyAddress() });
+    const ask = (identifier: string) => callFromElsewhere('account.reset_request', { identifier }, browser.token);
     const known = await ask(` ${owner.email.toUpperCase()} `);
     const unknown = await ask(names().email);
     assert.deepEqual(known.body, { accepted: true });
@@ -529,10 +548,13 @@ async function resets(test: TestFn): Promise<void> {
     assert.match(slow, /^\$2a\$16\$/);
     psql(`UPDATE users SET password = convert_to('${slow}', 'UTF8') WHERE id = '${sqlId(owner.userId)}'`);
     let answered = false;
+    const start = psql('SELECT clock_timestamp()');
     const halfway = logIn(owner, OLD_PASSWORD).finally(() => {
       answered = true;
     });
-    await sleep(300);
+    // From here on it holds the old hash, and only compares.
+    await until('the log-in to read the old password', () => num(`SELECT count(*) FROM pg_stat_activity
+      WHERE query LIKE 'SELECT id, %password%FROM users WHERE%' AND query_start > '${start}'`) > 0);
     const answer = await confirm(link, NEW_PASSWORD);
     assert.equal(answered, false, 'the log-in was answered before the reset ended; the test held nothing');
     const fresh = await assertWorks(owner, NEW_PASSWORD);
@@ -972,7 +994,7 @@ async function deletions(test: TestFn): Promise<void> {
   /**
    * A world writes characters with nk.storageWrite, which is one transaction, and storage rows refer to
    * users. The deleted player here was never saved, which is the harder case for the world: their save fails.
-   * Not shown: a single write that has both characters (a trade, or a world that shuts down).
+   * One write with both characters, when a world shuts down, is in unit/identity_world.test.ts.
    */
   await test('identity', "deleting an account in a People's Bitcoin world does not stop others there from being saved", async () => {
     const enter = async () => {
@@ -989,19 +1011,21 @@ async function deletions(test: TestFn): Promise<void> {
       await until('the world to answer', () => (socket.seen.get(101) ?? 0) > 0);
       return { who, socket, matchId: world.matchId };
     };
-    const saved = (who: Guest) => num(`SELECT count(*) FROM storage WHERE collection = 'pb_character' AND user_id = '${sqlId(who.userId)}'`);
+    /** '' while there is no saved character. Each save has a new version. */
+    const saved = (who: Guest) => psql(`SELECT max(version) FROM storage WHERE collection = 'pb_character' AND user_id = '${sqlId(who.userId)}'`);
     const [gone, leaving, staying] = [await enter(), await enter(), await enter()];
     assert.equal(gone.matchId, leaving.matchId);
     assert.equal(gone.matchId, staying.matchId);
-    assert.equal(saved(gone.who) + saved(leaving.who), 0);
 
     assert.equal((await account(gone.who.token, 'DELETE', '/v2/account')).status, 200);
     await until('the deleted player to drop out', () => gone.socket.closed, 3_000);
-    // The world saves a player about 10 s after they left. This one leaves later, so the failing save comes first.
-    await sleep(1_500);
+    // The world saves a player about 10 s after they left, and each of them once a minute besides.
+    const failed = `logout save of ${gone.who.userId} failed`;
+    await until('the save of the deleted player to fail', () => compose(['logs', '--no-log-prefix', '--since', '2m', 'nakama']).includes(failed), 30_000);
+    const version = saved(leaving.who);
     leaving.socket.close();
-    await until('the other player to be saved', () => saved(leaving.who) === 1, 30_000);
-    assert.equal(saved(gone.who), 0);
+    await until('the other player to be saved after that', () => saved(leaving.who) !== version, 30_000);
+    assert.equal(saved(gone.who), '');
 
     // The world itself goes on for the third.
     const before = staying.socket.seen.get(103) ?? 0;
