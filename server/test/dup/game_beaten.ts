@@ -21,6 +21,7 @@ import {
   sqlId,
   waitReady,
 } from './harness.ts';
+import { PB, call as serverCall } from './pb_server.ts';
 
 // PR #27 ships this as 0008 (after #12, #25 and #13). Match the name, not the
 // number, so a renumber before merge does not leave these cases pending forever.
@@ -138,13 +139,17 @@ async function postedGameBeaten(trigger: Trigger): Promise<void> {
   const session = await login(trigger.game);
   const before = economy(session.hub.userId, trigger.game);
   assert.equal(before, '0,0,0,0');
-  for (const payload of payloads(trigger.relicId)) {
+  // A People's Bitcoin client is refused outright, so its server posts the same bodies as well:
+  // the missing rule, not only the refusal, is what grants nothing.
+  const cases = payloads(trigger.relicId).map((payload) => ({ ...payload, send: call }));
+  if (trigger.game === PB) cases.push(...payloads(trigger.relicId).map((payload) => ({ label: `server-${payload.label}`, data: payload.data, send: serverCall })));
+  for (const { send, ...payload } of cases) {
     const key = `gb-${trigger.game}-${payload.label}`;
     const body = { eventId: 'game_beaten', data: payload.data, key };
-    const first = await call('session.event', body, session.gameToken);
+    const first = await send('session.event', body, session.gameToken);
     assert.equal(first.body.granted, undefined, `${payload.label} ${JSON.stringify(first.body)}`);
     assert.equal(economy(session.hub.userId, trigger.game), before, payload.label);
-    const replay = await call('session.event', body, session.gameToken);
+    const replay = await send('session.event', body, session.gameToken);
     assert.equal(replay.body.granted, undefined, `${payload.label} replay ${JSON.stringify(replay.body)}`);
     assert.equal(canonical(replay.body), canonical(first.body), payload.label);
     assert.equal(economy(session.hub.userId, trigger.game), before, `${payload.label} replay`);
@@ -162,7 +167,7 @@ async function realTrigger(trigger: Trigger): Promise<void> {
   const session = await login(trigger.game);
   const width = repeatCount('concurrent');
   const raced = await Promise.all(Array.from({ length: width }, (_, index) => (
-    call('session.event', {
+    serverCall('session.event', {
       eventId: trigger.eventId,
       data: trigger.data,
       key: `relic-race-${index}`,
@@ -187,14 +192,14 @@ async function realTrigger(trigger: Trigger): Promise<void> {
     assert.equal(flag.relic, trigger.relicId);
   }
   const winIndex = held ? 0 : raced.findIndex((item) => item.body.granted === trigger.relicId);
-  const replay = await call('session.event', {
+  const replay = await serverCall('session.event', {
     eventId: trigger.eventId,
     data: trigger.data,
     key: `relic-race-${winIndex}`,
   }, session.gameToken);
   assert.equal(canonical(replay.body), canonical(raced[winIndex]?.body));
   assert.equal(replay.body.granted, held ? undefined : trigger.relicId);
-  const again = await call('session.event', {
+  const again = await serverCall('session.event', {
     eventId: trigger.eventId,
     data: trigger.data,
     key: 'relic-after',

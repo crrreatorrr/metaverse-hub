@@ -18,12 +18,10 @@
  */
 import assert from 'node:assert/strict';
 import {
-  call,
   compose,
   login,
   mints,
   num,
-  outboxSend,
   pendingItems,
   pendingRelics,
   psql,
@@ -35,6 +33,7 @@ import {
   waitReady,
   type RpcBody,
 } from './harness.ts';
+import { call, outboxSend } from './pb_server.ts';
 
 type TestFn = (category: string, name: string, fn: () => Promise<void>) => Promise<void>;
 
