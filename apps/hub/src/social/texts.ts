@@ -142,11 +142,11 @@ export function seatText(state: SeatState, code: string | undefined, solo: boole
   return 'Getting ready';
 }
 
-/** `PartyView.blocked`: why the player was left out of the last trip. */
+/** `PartyView.blocked`: why the player cannot come along. The trip may not have started: the leader can still pick again. */
 export function blockedText(code: string, game: string): string {
-  if (code === 'away') return `Your party went to ${game} while you were away.`;
-  if (code === 'gate_locked') return `You stayed here because ${game} is still locked for you.`;
-  if (code === 'not_open') return `You stayed here because you cannot play ${game} yet.`;
+  if (code === 'away') return `You were away when your party picked ${game}.`;
+  if (code === 'gate_locked') return `${game} is still locked for you, so you cannot come along.`;
+  if (code === 'not_open') return `You cannot play ${game} yet, so you cannot come along.`;
   return `You could not go to ${game} this time.`;
 }
 

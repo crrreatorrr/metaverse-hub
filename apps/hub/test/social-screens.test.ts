@@ -473,6 +473,10 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   ann.key('Escape');
   assert.equal(ann.screens.panelOpen, false);
   assert.deepEqual([ann.key('KeyW'), ann.key('Escape')], [false, false]);
+  // The menu has the same button, for a controller, which cannot reach the top bar.
+  ann.do(() => ann.page.app.querySelector('.social-menu-btn')!.emit('click'));
+  assert.ok(ann.screens.panelOpen);
+  ann.key('Escape');
   assert.equal(ann.key('KeyP'), true, 'P opens it');
 
   // Settings.
@@ -748,6 +752,23 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   assert.equal(again.left, COOP);
 }
 
+{
+  // Before the plaza is joined there is no heartbeat and no socket: the page has to ask by itself, at the
+  // start (the seat, and the leader's instance for the join) and when the player comes back to it.
+  const { hub, pages: [ann, bob], start, tab, pass } = await party(['ann', 'bob']);
+  bob!.do(() => bob!.screens.close());
+  await start(COOP);
+  await ann!.click('Stay here');
+  const early = await tab('bob', { place: false });
+  assert.ok(early.shown('trip-card'), 'the seat is found without any news');
+  assert.equal(early.screens.leaderShard(), 'shard-ann');
+  await early.look(false);
+  await hub.plaza('ann').social.party.cancelTravel();
+  await early.look(true);
+  await pass(5000);
+  assert.equal(early.launches.length, 0, 'called off while the page was hidden and heard nothing');
+}
+
 // ---------- 18+
 
 {
@@ -846,7 +867,6 @@ for (const [code, text, yes, then] of refusals) {
   await ann!.click('Go to Sproto Fighter');
   assert.equal(ann!.text('social-title'), 'Who goes?');
   assert.match(ann!.text('social-body'), /room for 2. Pick one friend/);
-  assert.match(ann!.text('social-note'), /Only 2 can play this together/);
   assert.ok(ann!.has('Go with 1 friend'), 'as many as fit are picked already');
   await ann!.click('Cat comes along');
   await ann!.click('Go with 1 friend');
@@ -880,6 +900,22 @@ for (const [code, text, yes, then] of refusals) {
   await ann!.click('Stay here');
   const back = await hub.plaza('bob').social.party.get();
   assert.equal(back?.blocked?.code, 'away');
+}
+{
+  // The leader names somebody who is away: nothing starts, the leader learns who, and only that
+  // player reads why.
+  const { hub, tab, pages: [, bob, cat], pass } = await party(['ann', 'bob', 'cat']);
+  bob!.do(() => bob!.screens.close());
+  await pass(160_000);
+  const refused = await hub.plaza('ann').social.party.travel(COOP, { members: ['bob', 'cat'] }).then(() => null, (error: { code: string }) => error.code);
+  assert.equal(refused, 'members_unavailable');
+  const own = async (id: string) => (await hub.plaza(id).rpc<{ party: { blocked?: { code: string } } }>('party.get')).party.blocked?.code;
+  assert.deepEqual([await own('bob'), await own('cat'), await own('ann')], ['away', undefined, undefined]);
+  assert.ok(!cat!.text('social-body').includes('You were away'));
+  const again = await tab('bob');
+  await again.click('Your party: 3 of 6. Open the party screen');
+  assert.match(again.text('social-body'), /You were away when your party picked Sproto Coop Battle\./);
+  assert.ok(!cat!.shown('trip-card'), 'no trip was started');
 }
 {
   // A game without a room for parties.

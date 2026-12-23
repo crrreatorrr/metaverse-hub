@@ -540,7 +540,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       const game = gameInfo(trip.game);
       const page = pageFor(trip.game);
       if (!game || !page || traveling) return Promise.resolve(new HubSdkError('game_unavailable', 'No page to open'));
-      return travel(game, page, false, trip);
+      return travel(game, page, false, trip).then((error) => error ?? null);
     },
     busy: () => gate.isOpen() || traveling || guide.confirmOpen,
     clearScreen() {
@@ -556,6 +556,19 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     padFocus,
     usingPad: () => usingPad,
   });
+  /** Settles once the party is known, or after a second: the plaza then asks for the leader's instance. */
+  let partyKnown: Promise<void> = Promise.resolve();
+  const accountButton = document.querySelector<HTMLButtonElement>('#account-signout');
+  accountButton?.addEventListener('click', () => social.close());
+  function openSocial(session: HubSession, profile: ProfileResult): void {
+    partyKnown = social.open({
+      userId: session.userId,
+      username: session.username,
+      profile,
+      rpc: async (id, body) => session.client.rpc(id, body, { token: await plazaToken(session) }),
+      signIn: () => accountButton?.click(),
+    });
+  }
 
   // Wallet tab (plan B1). Both calls use the hub session; the server decides every amount.
   const exchangeKeys = createExchangeKeys(() => crypto.randomUUID());
@@ -1466,7 +1479,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   const ENTER_FADE_MS = 400;
   const PORTAL_ERROR_MS = 5000;
 
-  /** `trip`: a seat on the party's trip. Then a refusal is the answer, and the social screens show it. */
+  /** `trip`: a seat on the party's trip. A refusal is then returned: the social screens have words for it. */
   async function travel(portal: { id: GameId; label: string; color: string }, page: string, matureConfirmed = false, trip?: PartyLaunch): Promise<unknown> {
     traveling = true;
     hubAudio.travelStart();
@@ -1480,16 +1493,17 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       // One timer covers the session and the ticket, so a hung request cannot leave the wipe up.
       const entered = await withTimeout((async () => {
         const session = await boot();
+        if (trip) return session.client.rpc<PortalEnterResult>('portal.enter', { game: portal.id, ranked: false, ...tripFields(trip) }, { token: await plazaToken(session) });
         // The plaza can outlive its 2 h access token (or start with minutes left after a game),
         // and nothing else refreshes it while the socket stays up.
         return session.client.rpc<PortalEnterResult>(
           'portal.enter',
-          { game: portal.id, ranked: false, ...tripFields(trip) },
+          { game: portal.id, ranked: false },
           { token: await plazaToken(session) },
         );
       })(), LAUNCH_TIMEOUT_MS);
       // The timer may have fired and cleared the wipe while this was still resolving.
-      if (!traveling) return null;
+      if (!traveling) return;
       if (matureConfirmed) {
         matureOk = true;
         writeStored('local', MATURE_OK_KEY, '1');
@@ -1505,17 +1519,20 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         });
       }
       window.location.assign(portalUrl(page, entered.ticket, graphicsTier().id));
-      return null;
     } catch (error) {
+      if (trip) {
+        traveling = false;
+        hubAudio.travelFailed();
+        wipe.classList.remove('on');
+        return error;
+      }
       traveling = false;
       hubAudio.travelFailed();
       wipe.classList.remove('on');
-      if (trip) return error;
       portalError = launchErrorText(error, portal.label);
       portalErrorAt = performance.now();
       hint.textContent = portalError;
       console.error(error);
-      return error;
     }
   }
 
@@ -1702,22 +1719,6 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       );
   }
 
-  let partyKnown: Promise<void> = Promise.resolve();
-
-  /** Friends and the party of this player. Does nothing on a hub that lists neither. */
-  function openSocial(session: HubSession, profile: ProfileResult): void {
-    partyKnown = social.open({
-      userId: session.userId,
-      username: session.username,
-      profile,
-      rpc: async (id, body) => session.client.rpc(id, body, { token: await plazaToken(session) }),
-      signIn() {
-        signOut(!session.username);
-        window.location.reload();
-      },
-    });
-  }
-
   function setGuest(userId: string, username: string | null = null): void {
     guestLabel = username ?? `Guest ${userId.slice(0, 4)}`;
     menu.setGuest(guestLabel);
@@ -1774,7 +1775,6 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       signOutButton.textContent = session.username ? 'Sign out' : 'Sign up or log in';
       signOutButton.addEventListener('click', () => {
         // A guest goes on to sign up, which turns this guest into the account: same player, same look.
-        social.close();
         signOut(!session.username);
         window.location.reload();
       });

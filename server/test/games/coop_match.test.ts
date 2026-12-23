@@ -1024,17 +1024,84 @@ function resumed(run: Party, n = 0): Party {
   assert.equal(phaseOf(run), 'playing');
 }
 
-// A drop does nothing to someone who is in the room. It is confirmed all the same.
+// Dropped while in the room: they stay and keep their seat, so the start still waits until they are ready.
 {
   const run = party(2);
   seat(run, 0);
   seat(run, 1);
   assert.equal(dropped(run, 1), true);
-  assert.deepEqual([rosterOf(run), devicesOf(run, 1)], [USERS.slice(0, 2), ['k1']]);
+  assert.deepEqual([rosterOf(run), devicesOf(run, 1)], [[USERS[0]], ['k1']]);
+  hello(run.m, friend(1), ['k1'], { loadouts: { k1: { fighter: 'thesprotowholivedeth' } } });
+  assert.equal(run.m.dispatcher.sent<{ seats: { fighter: number }[] }>(OP.SEATS).at(-1)!.body.seats[1]!.fighter, 25, 'a pick still counts');
   ready(run.m, friend(0));
   assert.equal(phaseOf(run), 'lobby', 'still waits for them');
   ready(run.m, friend(1));
   assert.equal(phaseOf(run), 'playing');
+}
+
+// 23. Kicked while in the lobby, then left it: the match id does not bring them back.
+{
+  const run = party(2);
+  seat(run, 0);
+  seat(run, 1);
+  assert.equal(dropped(run, 1), true);
+  run.m.leave([friend(1)]);
+  assert.deepEqual(plain(come(run, 1, 'b')), REFUSED);
+  ready(run.m, friend(0));
+  assert.equal(phaseOf(run), 'playing', 'and nobody waits for them');
+}
+
+// Dropped while in the room without a seat: HELLO gets none, and the lobby does not wait.
+{
+  const run = party(3);
+  seat(run, 0);
+  assert.equal(come(run, 1).accept, true);
+  seat(run, 2);
+  // Friend 2 is known to the match, but gave the seat back.
+  run.m.loop([{ sender: friend(2), opCode: OP.RELEASE, data: { t: 'release', device: 'k1' } }]);
+  ready(run.m, friend(0));
+  for (const n of [1, 2]) {
+    assert.equal(phaseOf(run), 'lobby');
+    assert.equal(dropped(run, n), true);
+    run.m.dispatcher.clear();
+    hello(run.m, friend(n));
+    assert.deepEqual([lastReject(run), devicesOf(run, n)], ['not_in_roster', []]);
+  }
+  assert.equal(phaseOf(run), 'playing', 'at once');
+  // Leaving mid-run is final, and frees them for another room.
+  run.m.leave([friend(1), friend(2)]);
+  for (const n of [1, 2]) {
+    assert.deepEqual(plain(come(run, n, 'b')), REFUSED);
+    assert.equal(run.mod.call<{ error?: string }>('coop.room_create', game(USERS[n]!), {}).error, undefined);
+  }
+}
+
+// Dropped while playing: they play on, and a lost connection still has its 15 s. The checkpoint has the new roster.
+{
+  const run = party(2);
+  seat(run, 0);
+  seat(run, 1);
+  ready(run.m, friend(0));
+  ready(run.m, friend(1));
+  run.m.ticks(3);
+  assert.equal(dropped(run, 1), true);
+  run.m.loop([]);
+  assert.deepEqual(rosterOf(resumed(run)), [USERS[0]], 'after a crash');
+
+  const live = party(2);
+  seat(live, 0);
+  seat(live, 1);
+  ready(live.m, friend(0));
+  ready(live.m, friend(1));
+  assert.equal(dropped(live, 1), true);
+  live.m.leave([friend(1)]);
+  live.m.ticks(14 * 20);
+  assert.equal(come(live, 1, 'b').accept, true);
+  hello(live.m, friend(1, 'b'));
+  assert.deepEqual(devicesOf(live, 1), ['k1']);
+  live.m.leave([friend(1, 'b')]);
+  live.m.ticks(16 * 20);
+  assert.deepEqual(plain(come(live, 1, 'c')), REFUSED);
 }
 
 // Dropped while disconnected mid-run: the seats wait out the 15 s, then the door is closed.

@@ -741,14 +741,17 @@ namespace CoopMatch {
     account.devices = [];
   }
 
-  /** `drop:<userId>`: this friend is not coming. Someone who is in the room stays, and stays on the roster. */
+  /**
+   * `drop:<userId>`: off the roster at once. Someone who is in the room is not put out and keeps the
+   * seats they hold, but gets no new one after giving them up and cannot come back once they are gone.
+   */
   function dropFriend(d: nkruntime.MatchDispatcher, nk: nkruntime.Nakama, state: State, userId: string): void {
-    if (state.present[userId]) return;
     var left: string[] = [];
     for (var i = 0; i < state.roster.length; i++) if (state.roster[i] !== userId) left.push(state.roster[i]);
     state.roster = left;
     // A crash before the next checkpoint must not bring the old roster back.
     state.forceCheckpoint = true;
+    if (state.present[userId]) return;
     var account = state.accounts[userId];
     // Mid-run its seats wait out the reconnect grace. After that rosterAllows refuses it.
     if (account && account.devices.length && state.phase !== "lobby") return;
@@ -922,11 +925,11 @@ namespace CoopMatch {
     }
     var account = state.accounts[presence.userId];
     var reclaimed = false;
+    if (!rosterAllows(state, presence.userId)) {
+      reject(d, presence, "not_in_roster");
+      return;
+    }
     if (!account) {
-      if (!rosterAllows(state, presence.userId)) {
-        reject(d, presence, "not_in_roster");
-        return;
-      }
       account = { userId: presence.userId, sessionId: presence.sessionId, generation: 1, ready: false, leftTick: -1, devices: [] };
       state.accounts[presence.userId] = account;
     } else if (account.sessionId !== presence.sessionId || generationBehind(state, account)) {
@@ -1867,6 +1870,9 @@ namespace CoopMatch {
           // Nothing is at stake before START, so a player who leaves may make or join another room.
           CoopMm.clearLive(nk, presence.userId, ctx.matchId || "");
           state.lobbyLeftTick = tick;
+        } else if (!rosterAllows(state, presence.userId)) {
+          // Dropped from the party and without a seat to come back to: free for another room.
+          CoopMm.clearLive(nk, presence.userId, ctx.matchId || "");
         }
         if (!account || !account.devices.length) continue;
         if (state.phase === "lobby") {

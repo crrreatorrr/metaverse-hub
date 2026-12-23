@@ -157,7 +157,10 @@ export function travel(c: Screens, game: GameId, members?: readonly string[], se
       const code = codeOf(error);
       if (code === 'party_too_large' && typeof details.seats === 'number') {
         c.show({ at: 'pick', game, seats: details.seats, chosen: new Set((members ?? others).slice(0, Math.max(0, details.seats - 1))), cannot: new Set() });
-      } else if (code === 'members_unavailable' && Array.isArray(details.userIds)) {
+        // The screen itself says how many can go.
+        return;
+      }
+      if (code === 'members_unavailable' && Array.isArray(details.userIds)) {
         const cannot = new Set(details.userIds.filter((id): id is string => typeof id === 'string'));
         c.show({ at: 'pick', game, seats: seats ?? c.party?.max ?? 6, chosen: new Set((members ?? others).filter((id) => !cannot.has(id))), cannot });
       }

@@ -54,7 +54,7 @@ export function createPartyBar(options: PartyBarOptions): PartyBar {
       }
       const nodes: HTMLElement[] = [head, list];
       const step = options.step(party);
-      if (step === 'go') nodes.push(button('Go to the game', options.go, { key: 'step' }));
+      if (step === 'go') nodes.push(button('Join trip', options.go, { key: 'step' }));
       else if (step === 'rejoin') nodes.push(button('Rejoin', options.rejoin, { key: 'step' }));
       else if (party.leaderId === options.me && !travel) nodes.push(button('Travel', options.chooseGame, { key: 'travel', label: 'Travel: pick a game for your party' }));
       redraw(root, nodes);

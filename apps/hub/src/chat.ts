@@ -346,7 +346,7 @@ export function createChat(options: ChatOptions): Chat {
   // The field keeps the focus: without it the box closes before the press is over.
   log.addEventListener('mousedown', (event) => { if (pressed) event.preventDefault(); });
   log.addEventListener('click', (event) => {
-    const line = [...log.children].find((item) => item.contains(event.target as Node));
+    const line = Array.from(log.children).find((item) => item.contains(event.target as Node));
     const from = line && said.get(line);
     if (!from || !pressed) return;
     close(false);
@@ -548,7 +548,7 @@ export function createChat(options: ChatOptions): Chat {
     },
     setBlocked(ids: ReadonlySet<string>) {
       blocked = ids;
-      for (const item of [...log.children] as HTMLElement[]) {
+      for (const item of Array.from(log.children) as HTMLElement[]) {
         const from = said.get(item);
         if (from) item.hidden = ids.has(from.userId);
       }

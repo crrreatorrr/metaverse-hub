@@ -76,6 +76,11 @@
   }
 }
 
+/* The menu's footer has room for three buttons in a row. */
+.menu-foot:has(.social-menu-btn) {
+  flex-wrap: wrap;
+}
+
 /* ---------- Buttons and fields */
 
 .social-do {

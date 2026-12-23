@@ -41,13 +41,13 @@ export function redraw(root: HTMLElement, nodes: readonly Node[]): void {
   const active = document.activeElement as HTMLElement | null;
   const inside = active !== null && active !== root && root.contains(active);
   const key = inside ? active.dataset.key : undefined;
-  for (const child of [...root.childNodes]) if (!nodes.includes(child)) child.remove();
+  for (const child of Array.from(root.childNodes)) if (!nodes.includes(child)) child.remove();
   let next: Node | null = null;
   for (const node of [...nodes].reverse()) {
     if (node.parentNode !== root || node.nextSibling !== next) root.insertBefore(node, next);
     next = node;
   }
   if (!inside || root.contains(active)) return;
-  const again = key === undefined ? undefined : [...root.querySelectorAll<HTMLElement>('[data-key]')].find((node) => node.dataset.key === key);
+  const again = key === undefined ? undefined : Array.from(root.querySelectorAll<HTMLElement>('[data-key]')).find((node) => node.dataset.key === key);
   (again ?? root).focus({ preventScroll: true });
 }
