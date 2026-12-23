@@ -1,0 +1,984 @@
+[
+  {
+    "name": "a new account has no friends",
+    "rpc": "friends.list", "as": "hub",
+    "request": {},
+    "answer": {"friends": []}
+  },
+  {
+    "name": "a friend has a place",
+    "rpc": "friends.list", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}},
+    "request": {},
+    "answer": {"friends": [{"userId": "ann", "username": "Ann", "online": false, "state": 0, "place": {"where": "offline", "joinable": false}}]}
+  },
+  {
+    "name": "a game page reads friends too",
+    "rpc": "friends.list", "as": "game", "game": "nobu",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}},
+    "request": {"state": 0},
+    "answer": {"friends": [{"userId": "ann", "state": 0}]}
+  },
+  {
+    "name": "a request from someone else waits, without their place",
+    "rpc": "friends.list", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "asked": true}}},
+    "request": {"state": 2},
+    "answer": {"friends": [{"userId": "ann", "state": 2, "online": false, "place": null}]}
+  },
+  {
+    "name": "a block is on your own list",
+    "rpc": "friends.list", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "blockedByYou": true}}},
+    "request": {"state": 3},
+    "answer": {"friends": [{"userId": "ann", "state": 3, "place": null}]}
+  },
+  {
+    "name": "someone who blocked you is on no list",
+    "rpc": "friends.list", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "blocksYou": true}}},
+    "request": {},
+    "answer": {"friends": []}
+  },
+  {
+    "name": "there are four lists",
+    "rpc": "friends.list", "as": "hub",
+    "request": {"state": 4},
+    "answer": {"error": "bad_json"}
+  },
+  {
+    "name": "a closed game page reads nothing",
+    "rpc": "friends.list", "as": "game", "game": "nobu",
+    "steps": [
+      {"rpc": "session.close", "request": {}, "answer": {"ok": true}}
+    ],
+    "request": {},
+    "answer": {"error": "session_closed"}
+  },
+  {
+    "name": "no login, no friends",
+    "rpc": "friends.list", "as": "none",
+    "request": {},
+    "answer": {"error": "unauthorized"}
+  },
+  {
+    "name": "a request waits",
+    "rpc": "friends.add", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "request": {"userId": "ann"},
+    "answer": {"state": 1}
+  },
+  {
+    "name": "a request by exact name",
+    "rpc": "friends.add", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "request": {"username": "Ann"},
+    "answer": {"state": 1}
+  },
+  {
+    "name": "there is no search by part of a name",
+    "rpc": "friends.add", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "request": {"username": "An"},
+    "answer": {"error": "not_found"}
+  },
+  {
+    "name": "a game page asks by id",
+    "rpc": "friends.add", "as": "game", "game": "nobu",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "request": {"userId": "ann"},
+    "answer": {"state": 1}
+  },
+  {
+    "name": "a game page cannot look up names",
+    "rpc": "friends.add", "as": "game", "game": "nobu",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "request": {"username": "Ann"},
+    "answer": {"error": "wrong_scope"}
+  },
+  {
+    "name": "asking someone who asked you makes you friends",
+    "rpc": "friends.add", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "asked": true}}},
+    "request": {"userId": "ann"},
+    "answer": {"state": 0}
+  },
+  {
+    "name": "asking a friend changes nothing",
+    "rpc": "friends.add", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}},
+    "request": {"userId": "ann"},
+    "answer": {"state": 0}
+  },
+  {
+    "name": "asking twice is one request",
+    "rpc": "friends.add", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "steps": [
+      {"rpc": "friends.add", "request": {"userId": "ann"}, "answer": {"state": 1}}
+    ],
+    "request": {"userId": "ann"},
+    "answer": {"state": 1}
+  },
+  {
+    "name": "a request taken back: the same person only again after a day",
+    "rpc": "friends.add", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "steps": [
+      {"rpc": "friends.add", "request": {"userId": "ann"}, "answer": {"state": 1}},
+      {"rpc": "friends.remove", "request": {"userId": "ann"}, "answer": {"ok": true}}
+    ],
+    "request": {"userId": "ann"},
+    "answer": {"error": "rate_limited", "retryAt": "*"}
+  },
+  {
+    "name": "a blocked person cannot tell: the request seems sent",
+    "rpc": "friends.add", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "blocksYou": true}}},
+    "request": {"userId": "ann"},
+    "answer": {"state": 1}
+  },
+  {
+    "name": "a blocked person cannot tell: the request seems to wait",
+    "rpc": "friends.list", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "blocksYou": true}}},
+    "steps": [
+      {"rpc": "friends.add", "request": {"userId": "ann"}, "answer": {"state": 1}}
+    ],
+    "request": {"state": 1},
+    "answer": {"friends": [{"userId": "ann", "username": "Ann", "online": false, "state": 1}]}
+  },
+  {
+    "name": "a blocked person cannot tell: the request can be taken back",
+    "rpc": "friends.remove", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "blocksYou": true}}},
+    "steps": [
+      {"rpc": "friends.add", "request": {"userId": "ann"}, "answer": {"state": 1}}
+    ],
+    "request": {"userId": "ann"},
+    "answer": {"ok": true}
+  },
+  {
+    "name": "unblock first",
+    "rpc": "friends.add", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "blockedByYou": true}}},
+    "request": {"userId": "ann"},
+    "answer": {"error": "blocked_by_you"}
+  },
+  {
+    "name": "nobody is their own friend",
+    "rpc": "friends.add", "as": "hub",
+    "request": {"userId": "player-1"},
+    "answer": {"error": "self"}
+  },
+  {
+    "name": "an account that does not exist",
+    "rpc": "friends.add", "as": "hub",
+    "request": {"userId": "nobody"},
+    "answer": {"error": "not_found"}
+  },
+  {
+    "name": "a guest cannot be asked",
+    "rpc": "friends.add", "as": "hub",
+    "given": {"others": {"ann": {"guest": true}}},
+    "request": {"userId": "ann"},
+    "answer": {"error": "not_found"}
+  },
+  {
+    "name": "a guest cannot ask",
+    "rpc": "friends.add", "as": "guest",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "request": {"userId": "ann"},
+    "answer": {"error": "sign_in_required"}
+  },
+  {
+    "name": "a request names one person, one way",
+    "rpc": "friends.add", "as": "hub",
+    "request": {},
+    "answer": {"error": "bad_json"}
+  },
+  {
+    "name": "ten new requests in an hour",
+    "rpc": "friends.add", "as": "hub",
+    "given": {"others": {"p01": {}, "p02": {}, "p03": {}, "p04": {}, "p05": {}, "p06": {}, "p07": {}, "p08": {}, "p09": {}, "p10": {}, "p11": {}}},
+    "steps": [
+      {"rpc": "friends.add", "request": {"userId": "p01"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p02"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p03"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p04"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p05"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p06"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p07"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p08"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p09"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p10"}, "answer": {"state": 1}}
+    ],
+    "request": {"userId": "p11"},
+    "answer": {"error": "rate_limited", "retryAt": "*"}
+  },
+  {
+    "name": "accepting has no hourly limit",
+    "rpc": "friends.add", "as": "hub",
+    "given": {"others": {"p01": {}, "p02": {}, "p03": {}, "p04": {}, "p05": {}, "p06": {}, "p07": {}, "p08": {}, "p09": {}, "p10": {}, "p11": {"asked": true}}},
+    "steps": [
+      {"rpc": "friends.add", "request": {"userId": "p01"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p02"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p03"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p04"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p05"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p06"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p07"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p08"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p09"}, "answer": {"state": 1}},
+      {"rpc": "friends.add", "request": {"userId": "p10"}, "answer": {"state": 1}}
+    ],
+    "request": {"userId": "p11"},
+    "answer": {"state": 0}
+  },
+  {
+    "name": "the plaza removes a friend",
+    "rpc": "friends.remove", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}},
+    "request": {"userId": "ann"},
+    "answer": {"ok": true}
+  },
+  {
+    "name": "a game page cannot remove a friend",
+    "rpc": "friends.remove", "as": "game", "game": "nobu",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}},
+    "request": {"userId": "ann"},
+    "answer": {"error": "wrong_scope"}
+  },
+  {
+    "name": "a game page can decline a request",
+    "rpc": "friends.remove", "as": "game", "game": "nobu",
+    "given": {"others": {"ann": {"name": "Ann", "asked": true}}},
+    "request": {"userId": "ann"},
+    "answer": {"ok": true}
+  },
+  {
+    "name": "removing never unblocks",
+    "rpc": "friends.remove", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "blockedByYou": true}}},
+    "request": {"userId": "ann"},
+    "answer": {"error": "not_found"}
+  },
+  {
+    "name": "nothing to remove",
+    "rpc": "friends.remove", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "request": {"userId": "ann"},
+    "answer": {"error": "not_found"}
+  },
+  {
+    "name": "a block ends the friendship",
+    "rpc": "friends.block", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}},
+    "request": {"userId": "ann"},
+    "answer": {"ok": true}
+  },
+  {
+    "name": "after a block only the block is left",
+    "rpc": "friends.list", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}},
+    "steps": [
+      {"rpc": "friends.block", "request": {"userId": "ann"}, "answer": {"ok": true}}
+    ],
+    "request": {},
+    "answer": {"friends": [{"userId": "ann", "state": 3}]}
+  },
+  {
+    "name": "a guest can block",
+    "rpc": "friends.block", "as": "guest",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "request": {"userId": "ann"},
+    "answer": {"ok": true}
+  },
+  {
+    "name": "a game page can block",
+    "rpc": "friends.block", "as": "game", "game": "nobu",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "request": {"userId": "ann"},
+    "answer": {"ok": true}
+  },
+  {
+    "name": "nobody blocks themselves",
+    "rpc": "friends.block", "as": "hub",
+    "request": {"userId": "player-1"},
+    "answer": {"error": "self"}
+  },
+  {
+    "name": "blocking an account that does not exist",
+    "rpc": "friends.block", "as": "hub",
+    "request": {"userId": "nobody"},
+    "answer": {"error": "not_found"}
+  },
+  {
+    "name": "the leader blocks a member, who is out of the party",
+    "rpc": "party.get", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "friends.block", "request": {"userId": "ann"}, "answer": {"ok": true}}
+    ],
+    "request": {},
+    "answer": {"party": {"members": [{"userId": "player-1"}]}}
+  },
+  {
+    "name": "a member blocks the leader and is out of the party",
+    "rpc": "party.get", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "ann", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "friends.block", "request": {"userId": "ann"}, "answer": {"ok": true}}
+    ],
+    "request": {},
+    "answer": {"party": null}
+  },
+  {
+    "name": "unblocking does not bring the friendship back",
+    "rpc": "friends.list", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "blockedByYou": true}}},
+    "steps": [
+      {"rpc": "friends.unblock", "request": {"userId": "ann"}, "answer": {"ok": true}}
+    ],
+    "request": {},
+    "answer": {"friends": []}
+  },
+  {
+    "name": "only the plaza unblocks",
+    "rpc": "friends.unblock", "as": "game", "game": "nobu",
+    "given": {"others": {"ann": {"name": "Ann", "blockedByYou": true}}},
+    "request": {"userId": "ann"},
+    "answer": {"error": "wrong_scope"}
+  },
+  {
+    "name": "nothing to unblock",
+    "rpc": "friends.unblock", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "request": {"userId": "ann"},
+    "answer": {"error": "not_found"}
+  },
+  {
+    "name": "a beat with nothing new",
+    "rpc": "social.beat", "as": "hub",
+    "request": {},
+    "answer": {"rev": 0, "party": null, "invites": 0, "requests": 0, "nextMs": 45000}
+  },
+  {
+    "name": "a beat counts the requests that wait",
+    "rpc": "social.beat", "as": "game", "game": "nobu",
+    "given": {"others": {"ann": {"name": "Ann", "asked": true}}},
+    "request": {},
+    "answer": {"requests": 1}
+  },
+  {
+    "name": "a beat brings the party",
+    "rpc": "social.beat", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "request": {"shard": "hub-1"},
+    "answer": {"rev": "*", "party": {"leaderId": "player-1", "leaderShard": "hub-1", "members": [{"userId": "player-1", "where": "plaza"}, {"userId": "ann", "where": "offline"}]}}
+  },
+  {
+    "name": "a game page is in its own game, whatever the body says",
+    "rpc": "party.get", "as": "game", "game": "nobu",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "social.beat", "request": {"game": "sproto"}, "answer": {"nextMs": 45000}}
+    ],
+    "request": {},
+    "answer": {"party": {"members": [{"userId": "player-1", "where": "game", "game": "nobu"}, {"userId": "ann"}]}}
+  },
+  {
+    "name": "a closed game page sends no beat",
+    "rpc": "social.beat", "as": "game", "game": "nobu",
+    "steps": [
+      {"rpc": "session.close", "request": {}, "answer": {"ok": true}}
+    ],
+    "request": {},
+    "answer": {"error": "session_closed"}
+  },
+  {
+    "name": "no login, no beat",
+    "rpc": "social.beat", "as": "none",
+    "request": {},
+    "answer": {"error": "unauthorized"}
+  },
+  {
+    "name": "the settings of a new account",
+    "rpc": "social.prefs", "as": "hub",
+    "request": {},
+    "answer": {"presence": "friends", "invites": "friends", "dms": "friends"}
+  },
+  {
+    "name": "the plaza changes one setting",
+    "rpc": "social.prefs", "as": "hub",
+    "request": {"set": {"invites": "nobody"}},
+    "answer": {"presence": "friends", "invites": "nobody", "dms": "friends"}
+  },
+  {
+    "name": "a game page reads the settings",
+    "rpc": "social.prefs", "as": "game", "game": "nobu",
+    "request": {},
+    "answer": {"presence": "friends"}
+  },
+  {
+    "name": "a game page cannot change them",
+    "rpc": "social.prefs", "as": "game", "game": "nobu",
+    "request": {"set": {"presence": "nobody"}},
+    "answer": {"error": "wrong_scope"}
+  },
+  {
+    "name": "strangers can never invite",
+    "rpc": "social.prefs", "as": "hub",
+    "request": {"set": {"invites": "everyone"}},
+    "answer": {"error": "bad_json"}
+  },
+  {
+    "name": "a report",
+    "rpc": "social.report", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "request": {"userId": "ann", "reason": "name"},
+    "answer": {"ok": true}
+  },
+  {
+    "name": "a guest reports from a game",
+    "rpc": "social.report", "as": "game", "game": "nobu",
+    "given": {"player": {"guest": true}, "others": {"ann": {"name": "Ann"}}},
+    "request": {"userId": "ann", "reason": "spam", "text": "the same link again and again"},
+    "answer": {"ok": true}
+  },
+  {
+    "name": "a report needs a person",
+    "rpc": "social.report", "as": "hub",
+    "request": {"userId": "nobody", "reason": "spam"},
+    "answer": {"error": "bad_target"}
+  },
+  {
+    "name": "a report needs a known reason",
+    "rpc": "social.report", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "request": {"userId": "ann", "reason": "boring"},
+    "answer": {"error": "bad_reason"}
+  },
+  {
+    "name": "no party and no invites",
+    "rpc": "party.get", "as": "hub",
+    "request": {},
+    "answer": {"party": null, "invites": []}
+  },
+  {
+    "name": "a party",
+    "rpc": "party.get", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "ann", "members": ["ann", "player-1"]}},
+    "request": {},
+    "answer": {"party": {"partyId": "*", "rev": "*", "leaderId": "ann", "open": "invite", "max": 6, "members": [{"userId": "ann", "name": "Ann", "leader": true, "state": "here", "where": "offline"}, {"userId": "player-1", "leader": false}], "travel": null}, "invites": []}
+  },
+  {
+    "name": "a closed game page reads no party",
+    "rpc": "party.get", "as": "game", "game": "nobu",
+    "steps": [
+      {"rpc": "session.close", "request": {}, "answer": {"ok": true}}
+    ],
+    "request": {},
+    "answer": {"error": "session_closed"}
+  },
+  {
+    "name": "an invite",
+    "rpc": "party.invite", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}},
+    "request": {"userId": "ann"},
+    "answer": {"sent": true}
+  },
+  {
+    "name": "the first invite makes a party",
+    "rpc": "party.get", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}},
+    "steps": [
+      {"rpc": "party.invite", "request": {"userId": "ann"}, "answer": {"sent": true}}
+    ],
+    "request": {},
+    "answer": {"party": {"leaderId": "player-1", "members": [{"userId": "player-1"}]}}
+  },
+  {
+    "name": "inviting someone who is in the party already",
+    "rpc": "party.invite", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "request": {"userId": "ann"},
+    "answer": {"sent": true}
+  },
+  {
+    "name": "the same person once a minute",
+    "rpc": "party.invite", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}},
+    "steps": [
+      {"rpc": "party.invite", "request": {"userId": "ann"}, "answer": {"sent": true}}
+    ],
+    "request": {"userId": "ann"},
+    "answer": {"error": "rate_limited", "retryAt": "*"}
+  },
+  {
+    "name": "only friends can be invited",
+    "rpc": "party.invite", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "request": {"userId": "ann"},
+    "answer": {"error": "not_allowed"}
+  },
+  {
+    "name": "someone who blocked you gets the same answer",
+    "rpc": "party.invite", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "blocksYou": true}}},
+    "request": {"userId": "ann"},
+    "answer": {"error": "not_allowed"}
+  },
+  {
+    "name": "only the leader invites",
+    "rpc": "party.invite", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}, "bob": {"friend": true}}, "party": {"leader": "ann", "members": ["player-1", "ann"]}},
+    "request": {"userId": "bob"},
+    "answer": {"error": "not_leader"}
+  },
+  {
+    "name": "a party has six places",
+    "rpc": "party.invite", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}, "bob": {"friend": true}, "p2": {}, "p3": {}, "p4": {}, "p5": {}}, "party": {"leader": "player-1", "members": ["player-1", "ann", "p2", "p3", "p4", "p5"]}},
+    "request": {"userId": "bob"},
+    "answer": {"error": "party_full"}
+  },
+  {
+    "name": "a guest cannot invite",
+    "rpc": "party.invite", "as": "guest",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "request": {"userId": "ann"},
+    "answer": {"error": "sign_in_required"}
+  },
+  {
+    "name": "a game page cannot invite",
+    "rpc": "party.invite", "as": "game", "game": "nobu",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}},
+    "request": {"userId": "ann"},
+    "answer": {"error": "wrong_scope"}
+  },
+  {
+    "name": "an invite that does not exist",
+    "rpc": "party.respond", "as": "hub",
+    "request": {"inviteId": "11111111-1111-4111-8111-111111111111", "accept": true},
+    "answer": {"error": "invite_invalid"}
+  },
+  {
+    "name": "a guest cannot accept",
+    "rpc": "party.respond", "as": "guest",
+    "request": {"inviteId": "11111111-1111-4111-8111-111111111111", "accept": true},
+    "answer": {"error": "sign_in_required"}
+  },
+  {
+    "name": "an answer is yes or no",
+    "rpc": "party.respond", "as": "hub",
+    "request": {"inviteId": "11111111-1111-4111-8111-111111111111"},
+    "answer": {"error": "bad_json"}
+  },
+  {
+    "name": "joining a friend's open party",
+    "rpc": "party.join", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "ann", "members": ["ann"], "open": "friends"}},
+    "request": {"friendId": "ann"},
+    "answer": {"party": {"leaderId": "ann", "open": "friends", "members": [{"userId": "ann"}, {"userId": "player-1"}]}}
+  },
+  {
+    "name": "a party that is not open",
+    "rpc": "party.join", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "ann", "members": ["ann"]}},
+    "request": {"friendId": "ann"},
+    "answer": {"error": "invite_invalid"}
+  },
+  {
+    "name": "a friend without a party",
+    "rpc": "party.join", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}},
+    "request": {"friendId": "ann"},
+    "answer": {"error": "invite_invalid"}
+  },
+  {
+    "name": "the leader must be a friend too",
+    "rpc": "party.join", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}, "bob": {}}, "party": {"leader": "bob", "members": ["bob", "ann"], "open": "friends"}},
+    "request": {"friendId": "ann"},
+    "answer": {"error": "invite_invalid"}
+  },
+  {
+    "name": "a block with any member keeps you out",
+    "rpc": "party.join", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}, "bob": {"blocksYou": true}}, "party": {"leader": "ann", "members": ["ann", "bob"], "open": "friends"}},
+    "request": {"friendId": "ann"},
+    "answer": {"error": "invite_invalid"}
+  },
+  {
+    "name": "an open party that is full",
+    "rpc": "party.join", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}, "p2": {}, "p3": {}, "p4": {}, "p5": {}, "p6": {}}, "party": {"leader": "ann", "members": ["ann", "p2", "p3", "p4", "p5", "p6"], "open": "friends"}},
+    "request": {"friendId": "ann"},
+    "answer": {"error": "party_full"}
+  },
+  {
+    "name": "a guest cannot join",
+    "rpc": "party.join", "as": "guest",
+    "given": {"others": {"ann": {"name": "Ann"}}},
+    "request": {"friendId": "ann"},
+    "answer": {"error": "sign_in_required"}
+  },
+  {
+    "name": "a game page cannot join",
+    "rpc": "party.join", "as": "game", "game": "nobu",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}},
+    "request": {"friendId": "ann"},
+    "answer": {"error": "wrong_scope"}
+  },
+  {
+    "name": "leaving",
+    "rpc": "party.leave", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "request": {},
+    "answer": {"ok": true}
+  },
+  {
+    "name": "leaving without a party",
+    "rpc": "party.leave", "as": "hub",
+    "request": {},
+    "answer": {"ok": true}
+  },
+  {
+    "name": "after leaving there is no party",
+    "rpc": "party.get", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "party.leave", "request": {}, "answer": {"ok": true}}
+    ],
+    "request": {},
+    "answer": {"party": null}
+  },
+  {
+    "name": "the leader kicks a member",
+    "rpc": "party.set", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "request": {"kick": "ann"},
+    "answer": {"party": {"members": [{"userId": "player-1"}]}}
+  },
+  {
+    "name": "the leader hands over",
+    "rpc": "party.set", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "request": {"leader": "ann"},
+    "answer": {"party": {"leaderId": "ann"}}
+  },
+  {
+    "name": "the leader opens the party to friends",
+    "rpc": "party.set", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "request": {"open": "friends"},
+    "answer": {"party": {"open": "friends"}}
+  },
+  {
+    "name": "a change needs a party",
+    "rpc": "party.set", "as": "hub",
+    "request": {"open": "friends"},
+    "answer": {"error": "not_in_party"}
+  },
+  {
+    "name": "only the leader changes a party",
+    "rpc": "party.set", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "ann", "members": ["player-1", "ann"]}},
+    "request": {"kick": "ann"},
+    "answer": {"error": "not_leader"}
+  },
+  {
+    "name": "one change at a time",
+    "rpc": "party.set", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "request": {"kick": "ann", "open": "friends"},
+    "answer": {"error": "bad_json"}
+  },
+  {
+    "name": "a game page cannot change a party",
+    "rpc": "party.set", "as": "game", "game": "nobu",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "request": {"open": "friends"},
+    "answer": {"error": "wrong_scope"}
+  },
+  {
+    "name": "a trip to a game with rooms",
+    "rpc": "party.travel", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "request": {"game": "sproto-coop-battle"},
+    "answer": {"party": {"travel": {"travelId": "*", "game": "sproto-coop-battle", "room": "private", "enterBy": "*", "seats": [{"userId": "player-1", "state": "held"}, {"userId": "ann", "state": "held"}]}}}
+  },
+  {
+    "name": "a trip to a game without rooms",
+    "rpc": "party.travel", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "request": {"game": "nobu"},
+    "answer": {"party": {"travel": {"game": "nobu", "room": "none", "seats": [{"userId": "player-1", "state": "held"}, {"userId": "ann", "state": "held"}]}}}
+  },
+  {
+    "name": "the leader goes with the people they name",
+    "rpc": "party.travel", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}, "bob": {}}, "party": {"leader": "player-1", "members": ["player-1", "ann", "bob"]}},
+    "request": {"game": "sproto-coop-battle", "members": ["ann"]},
+    "answer": {"party": {"travel": {"seats": [{"userId": "player-1", "state": "held"}, {"userId": "ann", "state": "held"}]}}}
+  },
+  {
+    "name": "cancelling a trip",
+    "rpc": "party.travel", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "party.travel", "request": {"game": "sproto-coop-battle"}}
+    ],
+    "request": {"cancel": true},
+    "answer": {"party": {"travel": null}}
+  },
+  {
+    "name": "a trip needs a party",
+    "rpc": "party.travel", "as": "hub",
+    "request": {"game": "sproto-coop-battle"},
+    "answer": {"error": "not_in_party"}
+  },
+  {
+    "name": "only the leader starts a trip",
+    "rpc": "party.travel", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "ann", "members": ["player-1", "ann"]}},
+    "request": {"game": "sproto-coop-battle"},
+    "answer": {"error": "not_leader"}
+  },
+  {
+    "name": "a game that does not exist",
+    "rpc": "party.travel", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "request": {"game": "no-such-game"},
+    "answer": {"error": "bad_game"}
+  },
+  {
+    "name": "an option the game does not know",
+    "rpc": "party.travel", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "request": {"game": "sproto-coop-battle", "options": {"gold": 1}},
+    "answer": {"error": "bad_options"}
+  },
+  {
+    "name": "five people and four places",
+    "rpc": "party.travel", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}, "p2": {}, "p3": {}, "p4": {}}, "party": {"leader": "player-1", "members": ["player-1", "ann", "p2", "p3", "p4"]}},
+    "request": {"game": "sproto-coop-battle"},
+    "answer": {"error": "party_too_large", "seats": 4, "size": 5}
+  },
+  {
+    "name": "someone who is not in the party",
+    "rpc": "party.travel", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}, "bob": {}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "request": {"game": "sproto-coop-battle", "members": ["ann", "bob"]},
+    "answer": {"error": "members_unavailable", "userIds": ["bob"]}
+  },
+  {
+    "name": "a game page cannot start a trip",
+    "rpc": "party.travel", "as": "game", "game": "nobu",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "request": {"game": "sproto-coop-battle"},
+    "answer": {"error": "wrong_scope"}
+  },
+  {
+    "name": "no seat to give up",
+    "rpc": "party.stay", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "request": {"travelId": "22222222-2222-4222-8222-222222222222"},
+    "answer": {"error": "not_on_travel"}
+  },
+  {
+    "name": "a visit without a party",
+    "rpc": "party.arrival", "as": "game", "game": "sproto-coop-battle",
+    "request": {},
+    "answer": {"arrival": null}
+  },
+  {
+    "name": "the plaza does not arrive",
+    "rpc": "party.arrival", "as": "hub",
+    "request": {},
+    "answer": {"error": "wrong_scope"}
+  },
+  {
+    "name": "a closed game page does not arrive",
+    "rpc": "party.arrival", "as": "game", "game": "sproto-coop-battle",
+    "steps": [
+      {"rpc": "session.close", "request": {}, "answer": {"ok": true}}
+    ],
+    "request": {},
+    "answer": {"error": "session_closed"}
+  },
+  {
+    "name": "nothing to report",
+    "rpc": "party.arrived", "as": "game", "game": "sproto-coop-battle",
+    "request": {"travelId": "22222222-2222-4222-8222-222222222222", "ok": true},
+    "answer": {"error": "not_on_travel"}
+  },
+  {
+    "name": "the plaza reports no arrival",
+    "rpc": "party.arrived", "as": "hub",
+    "request": {"travelId": "22222222-2222-4222-8222-222222222222", "ok": true},
+    "answer": {"error": "wrong_scope"}
+  },
+  {
+    "name": "a trip that does not exist opens no game",
+    "rpc": "portal.enter", "as": "hub",
+    "request": {"game": "sproto-coop-battle", "travel": "22222222-2222-4222-8222-222222222222"},
+    "answer": {"error": "not_on_travel"}
+  },
+  {
+    "name": "a trip is never ranked",
+    "rpc": "portal.enter", "as": "hub",
+    "request": {"game": "sproto-coop-battle", "travel": "22222222-2222-4222-8222-222222222222", "ranked": true},
+    "answer": {"error": "bad_json"}
+  },
+  {
+    "name": "after a refused trip the open game goes on",
+    "rpc": "session.close", "as": "game", "game": "nobu",
+    "steps": [
+      {"rpc": "friends.list", "request": {}, "answer": {"friends": []}},
+      {"rpc": "portal.enter", "as": "hub", "request": {"game": "sproto-coop-battle", "travel": "22222222-2222-4222-8222-222222222222"}, "answer": {"error": "not_on_travel"}},
+      {"rpc": "friends.list", "request": {}, "answer": {"friends": []}}
+    ],
+    "request": {},
+    "answer": {"ok": true}
+  },
+  {
+    "name": "a member enters the trip",
+    "rpc": "portal.enter", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "party.travel", "request": {"game": "sproto-coop-battle"}, "answer": {"party": {"travel": {"travelId": "*"}}}}
+    ],
+    "request": {"game": "sproto-coop-battle", "travel": "travel-1"},
+    "answer": {"ticket": "*", "sessionId": "*", "expiresAt": "*"}
+  },
+  {
+    "name": "a seat that is taken needs a click: no confirm",
+    "rpc": "portal.enter", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "party.travel", "request": {"game": "sproto-coop-battle"}, "answer": {"party": {"travel": {"travelId": "*"}}}},
+      {"rpc": "portal.enter", "request": {"game": "sproto-coop-battle", "travel": "travel-1"}, "answer": {"ticket": "*"}}
+    ],
+    "request": {"game": "sproto-coop-battle", "travel": "travel-1"},
+    "answer": {"error": "already_travelling"}
+  },
+  {
+    "name": "a seat that is taken needs a click: confirm is false",
+    "rpc": "portal.enter", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "party.travel", "request": {"game": "sproto-coop-battle"}, "answer": {"party": {"travel": {"travelId": "*"}}}},
+      {"rpc": "portal.enter", "request": {"game": "sproto-coop-battle", "travel": "travel-1"}, "answer": {"ticket": "*"}}
+    ],
+    "request": {"game": "sproto-coop-battle", "travel": "travel-1", "confirm": false},
+    "answer": {"error": "already_travelling"}
+  },
+  {
+    "name": "a seat that is taken needs a click: confirm is true",
+    "rpc": "portal.enter", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "party.travel", "request": {"game": "sproto-coop-battle"}, "answer": {"party": {"travel": {"travelId": "*"}}}},
+      {"rpc": "portal.enter", "request": {"game": "sproto-coop-battle", "travel": "travel-1"}, "answer": {"ticket": "*"}}
+    ],
+    "request": {"game": "sproto-coop-battle", "travel": "travel-1", "confirm": true},
+    "answer": {"ticket": "*", "sessionId": "*", "expiresAt": "*"}
+  },
+  {
+    "name": "a trip closes no game in use: no confirm",
+    "rpc": "portal.enter", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "party.travel", "request": {"game": "sproto-coop-battle"}, "answer": {"party": {"travel": {"travelId": "*"}}}},
+      {"rpc": "social.beat", "as": "game", "game": "nobu", "request": {}, "answer": {"nextMs": 45000}}
+    ],
+    "request": {"game": "sproto-coop-battle", "travel": "travel-1"},
+    "answer": {"error": "in_game"}
+  },
+  {
+    "name": "a trip closes no game in use: confirm is false",
+    "rpc": "portal.enter", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "party.travel", "request": {"game": "sproto-coop-battle"}, "answer": {"party": {"travel": {"travelId": "*"}}}},
+      {"rpc": "social.beat", "as": "game", "game": "nobu", "request": {}, "answer": {"nextMs": 45000}}
+    ],
+    "request": {"game": "sproto-coop-battle", "travel": "travel-1", "confirm": false},
+    "answer": {"error": "in_game"}
+  },
+  {
+    "name": "a trip closes no game in use: confirm is true",
+    "rpc": "portal.enter", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "party.travel", "request": {"game": "sproto-coop-battle"}, "answer": {"party": {"travel": {"travelId": "*"}}}},
+      {"rpc": "social.beat", "as": "game", "game": "nobu", "request": {}, "answer": {"nextMs": 45000}}
+    ],
+    "request": {"game": "sproto-coop-battle", "travel": "travel-1", "confirm": true},
+    "answer": {"ticket": "*", "sessionId": "*", "expiresAt": "*"}
+  },
+  {
+    "name": "after \"in_game\" the open game goes on",
+    "rpc": "social.beat", "as": "game", "game": "nobu",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "party.travel", "as": "hub", "request": {"game": "sproto-coop-battle"}},
+      {"rpc": "social.beat", "request": {}},
+      {"rpc": "portal.enter", "as": "hub", "request": {"game": "sproto-coop-battle", "travel": "travel-1"}, "answer": {"error": "in_game"}}
+    ],
+    "request": {},
+    "answer": {"party": {"travel": {"seats": [{"userId": "player-1", "state": "held"}, {"userId": "ann", "state": "held"}]}}}
+  },
+  {
+    "name": "a trip leads to its own game only",
+    "rpc": "portal.enter", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "party.travel", "request": {"game": "sproto-coop-battle"}, "answer": {"party": {"travel": {"travelId": "*"}}}}
+    ],
+    "request": {"game": "nobu", "travel": "travel-1"},
+    "answer": {"error": "travel_wrong_game"}
+  },
+  {
+    "name": "staying gives the seat up",
+    "rpc": "portal.enter", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "party.travel", "request": {"game": "sproto-coop-battle"}, "answer": {"party": {"travel": {"travelId": "*"}}}},
+      {"rpc": "party.stay", "request": {"travelId": "travel-1"}, "answer": {"ok": true}}
+    ],
+    "request": {"game": "sproto-coop-battle", "travel": "travel-1", "confirm": true},
+    "answer": {"error": "travel_closed"}
+  },
+  {
+    "name": "a cancelled trip takes nobody",
+    "rpc": "portal.enter", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "party.travel", "request": {"game": "sproto-coop-battle"}, "answer": {"party": {"travel": {"travelId": "*"}}}},
+      {"rpc": "party.travel", "request": {"cancel": true}}
+    ],
+    "request": {"game": "sproto-coop-battle", "travel": "travel-1"},
+    "answer": {"error": "travel_closed"}
+  },
+  {
+    "name": "whoever left the party has no seat",
+    "rpc": "portal.enter", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "party.travel", "request": {"game": "sproto-coop-battle"}, "answer": {"party": {"travel": {"travelId": "*"}}}},
+      {"rpc": "party.leave", "request": {}, "answer": {"ok": true}}
+    ],
+    "request": {"game": "sproto-coop-battle", "travel": "travel-1", "confirm": true},
+    "answer": {"error": "not_on_travel"}
+  },
+  {
+    "name": "confirm is a yes, a no or missing",
+    "rpc": "portal.enter", "as": "hub",
+    "request": { "game": "nobu", "travel": "9f0c3a52-6c1e-4a52-9a55-0d5a5c9f7a11", "confirm": "yes" },
+    "answer": { "error": "bad_json" }
+  }
+]

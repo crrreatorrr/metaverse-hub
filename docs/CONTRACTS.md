@@ -10,6 +10,8 @@ This page indexes what the hub and the nine games depend on each other for. It l
 
 The SDK rows in §2 and the SDK globals in §5 were checked against `main` of the hub and every game repo on 2026-12-08; the rest was last checked on 2026-11-08. When code and this page disagree, the code wins: fix this page in the same PR.
 
+The contracts for accounts, items, friends, parties, SDK 0.17.0 and touch are in [contracts/](contracts/README.md), one page per area. They were agreed on 2026-12-23. Until an area's session has merged, its page describes a plan, not the server.
+
 ## 1. Contracts C1–C14
 
 The numbers come from the frozen "CONTRACT" section of the hub's realtime plan. That plan is not in this repo. [realtime.md](realtime.md) restates the rules without the numbers. The meanings below are taken from the comments that cite them. Every file path is in metaverse-hub unless a repo is named.
@@ -42,11 +44,12 @@ Every game keeps its own vendored copy in `vendor/hub-sdk`, which `VENDOR.md` de
 In this repo:
 
 - `npm run build:sdk-iife` refreshes `packages/hub-sdk/SOURCE.pin.json`. `npm test` runs `build-sdk-iife.mjs --check`.
-- Bump the version in the root `README.md` and `packages/hub-sdk/README.md`.
+- Between releases the version ends in `-dev`, and the vendor script refuses to copy it. How to release is in [registry-sdk-touch.md §7.1](contracts/registry-sdk-touch.md#71-the-command).
+- With a release, bump the version in the root `README.md` and `packages/hub-sdk/README.md`.
 
 Then in each game: `npm run vendor:sdk -- <game-repo>` (`scripts/vendor-sdk.mjs`). It copies `dist/`, the IIFE (`dist/hub-sdk.iife.js`, global `HubSDK`), `README.md`, `package.json` and `SOURCE.pin.json`, and rewrites the header of `VENDOR.md`.
 
-The SDK is at 0.16.1 (`packages/hub-sdk/package.json`). On 2026-12-08 every game's `main` vendored 0.13.0, except Sproto Coop Battle at 0.12.0.
+The last release is 0.16.1 (`packages/hub-sdk/RELEASED.json`). The source is `0.17.0-dev`. On 2026-12-23 every game's `main` vendors 0.16.1, from hub commit `b67ac08`. To copy a release again, use a checkout of its commit: the source on `main` is newer, and the scripts refuse it.
 
 | Game | Extra steps after the vendor script |
 |---|---|
@@ -54,11 +57,11 @@ The SDK is at 0.16.1 (`packages/hub-sdk/package.json`). On 2026-12-08 every game
 | NOBU | none |
 | The People's Bitcoin | `tests/sdk-hash.test.ts` pins the SDK version and a sha256 over the vendored files. Update both. |
 | Sproto Duel | none |
-| Sproto Fighter | Fighter also keeps the SDK source, which the vendor script does not copy. Copy `packages/hub-sdk/src` into `vendor/hub-sdk/src` and `packages/hub-sdk/scripts/copy-third-party.mjs` into `vendor/hub-sdk/scripts/`, then run `npm run build:hub-sdk` in Fighter: it rebuilds the ESM `dist/` from `src/` with Fighter's own `vendor/hub-sdk/tsconfig.build.json` and should leave `dist/` unchanged. Update the notes below the `VENDOR.md` header. |
+| Sproto Fighter | Fighter also keeps the SDK source, which the vendor script does not copy. In a checkout of the released commit, the one `VENDOR.md` names (`b67ac08` for 0.16.1), and never from `main`: copy `packages/hub-sdk/src` into `vendor/hub-sdk/src` and `packages/hub-sdk/scripts/copy-third-party.mjs` into `vendor/hub-sdk/scripts/`, then run `npm run build:hub-sdk` in Fighter: it rebuilds the ESM `dist/` from `src/` with Fighter's own `vendor/hub-sdk/tsconfig.build.json` and should leave `dist/` unchanged. Update the notes below the `VENDOR.md` header. |
 | Sproto Arcade | Run Arcade's own `node tools/vendor-hub-sdk.mjs <path-to-metaverse-hub>`, which runs the vendor script, checks the IIFE `vendor/hub-sdk/dist/hub-sdk.iife.js` (global `HubSDK`) against `SOURCE.pin.json`, rewrites the notes below the `VENDOR.md` header and refreshes the `?v=` script keys. The pages load only the IIFE. |
-| Sproto Coop Battle | The game loads the IIFE (`vendor/hub-sdk/dist/hub-sdk.iife.js`, global `HubSDK`). `scripts/build.mjs` pins the version (0.12.0 today) and the IIFE sha256 and refuses a copy that differs, so update `scripts/build.mjs` and `docs/coop-hub.md` too. |
+| Sproto Coop Battle | The game loads the IIFE (`vendor/hub-sdk/dist/hub-sdk.iife.js`, global `HubSDK`). `scripts/build.mjs` pins the version (0.16.1 today) and the IIFE sha256 and refuses a copy that differs, so update `scripts/build.mjs` and `docs/coop-hub.md` too. |
 | Sproto Open World | Its `vendor/hub-sdk/VENDOR.md`. The game imports only the `/feedback` and `/core` entries. It needs 0.10.0 or later for its own game id. |
-| Sproto Racer | Its `vendor/hub-sdk/VENDOR.md`. The game vendors 0.13.0 today; it needs 0.11.0 or later for its own game id. It uses the session, the cloud save and feedback. `init` reads the account's existing Relics. It grants none of its own. |
+| Sproto Racer | Its `vendor/hub-sdk/VENDOR.md`. The game needs 0.11.0 or later for its own game id. It uses the session, the cloud save and feedback. `init` reads the account's existing Relics. It grants none of its own. |
 
 In-game feedback (`docs/feedback.md`) lives in the SDK from 0.7.0. Each game calls `installFeedback` with its own pause, context and theme adapter; the window, the screenshot and the transport come from the vendored copy.
 
@@ -78,7 +81,7 @@ The SDK keeps `session.event`, `tickets.earn`, `tickets.exchange`, `tickets.spen
 - The caps (`session_ticket_cap`, `daily_ticket_cap`, `verse_cap`) and `insufficient_tickets` are in the last group on purpose: the player is told at once, and the write is not paid later. So are `server_reason` and `server_only`, because only the game's server may make those writes.
 - The rule covers any RPC a later SDK puts in the queue. Flag codes such as `online_off` or `exchange_off` are fine on other RPCs, never on a queued one.
 - Both outbox databases, `hub-outbox` and `hub-outbox-scoped`, stay at version 1. 0.16.1 opens version 1, and a browser refuses that once a newer SDK has raised it.
-- Tests: `queuedWriteCodes` in `packages/hub-sdk/test/sdk-0.16.test.ts` and the last block of `server/test/unit/ticket_rpc_guards.test.ts`.
+- Tests: `packages/hub-sdk/test/outbox-0.16.test.ts`, which runs the real 0.16.1 script, `queuedWriteCodes` in `sdk-0.16.test.ts` for the SDK source, and the last block of `server/test/unit/ticket_rpc_guards.test.ts`.
 
 ### Game simulation changes → rebuild, vendor, pin, check
 
@@ -229,7 +232,7 @@ Some lists stay handwritten because they hold more than ids: Relic amounts, art 
 1. Append it to `registry/games.json`. Use an id and slug you can keep forever.
 2. Run `npm run registry`, and commit `registry/permanent.txt` with the other generated files.
 3. Add what is handwritten: a ring in `apps/hub/src/realms/plaza/config.ts` or cabinet art in the Bar, and dialogue. `npm run typecheck` and `npm test` name what is missing.
-4. If it grants a Relic, pays Tickets or grants items, write one migration with its rules in `game.event_rule` and `game.item_rule`. A new Relic also goes into both CHECKs in that migration (`relic_claim_known`, `relic_claim_pending_known`), into `RELIC_IDS` in the SDK, and into `RELIC_ORDER` and the Relic query in `hub_match.ts`. A unit test names the one that is missing. A game that calls `tickets.earn` also needs its reasons in the SDK mock (`MOCK_EARN_RULES` in `createHubSdk.ts`).
+4. If it grants a Relic, pays Tickets or grants items, write one migration with its rules in `game.event_rule` and `game.item_rule`. A new Relic also goes into both CHECKs in that migration (`relic_claim_known`, `relic_claim_pending_known`), into `RELIC_IDS` in the SDK, and into `RELIC_ORDER` and the Relic query in `hub_match.ts`. A unit test names the one that is missing. A game that calls `tickets.earn` also needs its reasons in the SDK mock (`MOCK_EARN_RULES` in `packages/hub-sdk/src/earnRules.ts`).
 5. If it plays online, add its server code ([realtime.md](realtime.md#adding-a-games-server-code)).
 6. The plaza opens `https://play.<domain>/<slug>/`. Set `VITE_GAME_URL_<SLUG>` in the plaza's build only for a page somewhere else, or empty to show "Coming soon". Set `GAME_COOP_<SLUG>=1` on the server only if the game needs cross-origin isolation.
 7. Bump the SDK, because `GameId` gained an id. Re-vendor it into the new game first; the others can wait, since an older SDK ignores ids it does not know.
@@ -276,11 +279,11 @@ Portal pages are resolved in `apps/hub/src/games.ts`. Ring placement is in `apps
 ## 6. `effects` in `InitResult` (decision, 0.9.0)
 
 `effects` is kept, not removed. `portal.enter` stores `HubEffects.resolve(game, relics, ranked)`
-(`server/modules/src/effects.ts`, compiled and live) on the game session, and `init` returns it:
-the effects of the Relics the player owns, for this game, with gameplay parts dropped in Ranked
-(except People's Bitcoin). What is not live is the M3 loadout (`server/modules/src/loadout.ts`,
-`equip_change`, docs/m3-server-prep.md): it is not compiled, so a player cannot choose which owned
-effect sits in a slot, and every game gets its default slots. Games should keep reading Relics from
+(`server/modules/src/effects.ts`, compiled and live) on the game session, and `init` returns it.
+**Today it is always `{}`.** Effects come only from what a player has put in a slot, and nothing fills
+the slots: the M3 loadout (`server/modules/src/loadout.ts`, `equip_change`, docs/m3-server-prep.md)
+is not compiled. (Until 2026-12-23 this section said that `init` returns the effects of all owned
+Relics. The code does not do that.) Games should keep reading Relics from
 `relics` and owned items from `items`, and treat `effects` as an optional bonus that may be empty;
 no game may require a key in it. Wiring `loadout.ts` is a separate change (it needs its own
 migration and an SDK call); until then `effects` stays exactly as it is.

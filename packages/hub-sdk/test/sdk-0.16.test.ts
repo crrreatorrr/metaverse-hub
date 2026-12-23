@@ -358,9 +358,10 @@ async function mockRefusals(): Promise<void> {
   assert.deepEqual(await sdk.earnTickets(20, 'level_end', 'm1'), { balance: 20, capped: false }, 'a refusal does not use up the key');
   await launch('sproto', 'two');
   await assert.rejects(sdk.earnTickets(20, 'win', 'm2'), isCode('amount_over_rule'));
-  await launch('peoples-bitcoin', 'three');
-  await sdk.earnTickets(190, 'pb_bank', 'm3');
-  await assert.rejects(sdk.earnTickets(20, 'pb_bank', 'm4'), (e: unknown) => e instanceof HubSdkError && e.code === 'session_ticket_cap' && e.capLeft === 10);
+  await launch('sproto-arcade', 'three');
+  for (let clear = 0; clear < 9; clear += 1) await sdk.earnTickets(20, 'arcade_clear', `m3-${clear}`);
+  await sdk.earnTickets(10, 'arcade_clear', 'm3');
+  await assert.rejects(sdk.earnTickets(20, 'arcade_clear', 'm4'), (e: unknown) => e instanceof HubSdkError && e.code === 'session_ticket_cap' && e.capLeft === 10);
   assert.equal((await sdk.getTicketBalance()).balance, 190);
 
   let ran = 0;
@@ -475,17 +476,18 @@ async function lastSaveWithoutStorage(): Promise<void> {
 }
 
 /**
- * docs/CONTRACTS.md, section 2: which answers leave a queued write in the outbox. Games keep their copy of
- * this version, so the server may not answer a refusal that can pass later with any code outside `keeps`.
+ * docs/CONTRACTS.md, section 2: which answers leave a queued write in the outbox. The server may not answer a
+ * refusal that can pass later with any other code. `session_superseded` is the one difference with the copy that
+ * games have: 0.16.1 deletes the row (outbox-0.16.test.ts), from 0.17.0 a reward waits for the next session.
  * The row goes out twice, from its own game and from the next game the player opens, before it can pass.
  */
 async function queuedWriteCodes(): Promise<void> {
   const answered = (code: string, status?: number) => new HubSdkError(code, code, status);
   const keeps = [
-    ...['rate_limited', 'too_soon', 'maintenance', 'session_closed', 'not_game_session', 'unauthorized', 'rpc_failed'].map((code) => answered(code)),
+    ...['rate_limited', 'too_soon', 'maintenance', 'session_closed', 'session_superseded', 'not_game_session', 'unauthorized', 'rpc_failed'].map((code) => answered(code)),
     ...[400, 401, 403, 404, 408, 429, 500, 503].map((status) => answered('rpc_failed', status)),
   ];
-  const deletes = ['amount_over_rule', 'daily_ticket_cap', 'feature_off', 'online_off', 'busy', 'session_superseded'].map((code) => answered(code));
+  const deletes = ['amount_over_rule', 'daily_ticket_cap', 'feature_off', 'online_off', 'busy'].map((code) => answered(code));
   for (const [refusal, kept] of [...keeps.map((e) => [e, true] as const), ...deletes.map((e) => [e, false] as const)]) {
     const name = `${refusal.code} ${refusal.status ?? ''}`.trim();
     await withIndexedDb(new IDBFactory(), async () => {

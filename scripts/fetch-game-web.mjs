@@ -24,6 +24,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statS
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { checkNoMockHub } from './check-prod-bundle.mjs';
 import { liveGames } from './registry.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -112,10 +113,15 @@ function buildClone(cloneDir, gameId) {
   return out;
 }
 
-function installFromDir(src, dest) {
+/**
+ * Puts a build at `dest`. A build with the mock hub in it is refused, and the one already there stays.
+ * `source`: this is a repo root, not a build. Its vendored SDK has the mock on disk, and no page loads it.
+ */
+export function installFromDir(src, dest, { source = false } = {}) {
   if (!existsSync(join(src, 'index.html'))) {
     throw new Error(`No index.html under ${src}`);
   }
+  if (!source) checkNoMockHub(src);
   rmSync(dest, { recursive: true, force: true });
   mkdirSync(dest, { recursive: true });
   cpSync(src, dest, { recursive: true });
@@ -190,7 +196,7 @@ function fetchArtifact(name) {
     return;
   }
   if (plan?.kind === 'static') {
-    installFromDir(join(cloneDir, plan.dir), dest);
+    installFromDir(join(cloneDir, plan.dir), dest, { source: plan.dir === '.' });
     console.log(`Installed ${gameId} from ${plan.dir === '.' ? 'repo root' : plan.dir} at ${dest}`);
     return;
   }

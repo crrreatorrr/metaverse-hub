@@ -92,23 +92,38 @@ export async function verifyMockTicket(token: string): Promise<TicketClaims | nu
   }
 }
 
+/** One `key=value` part of a fragment, or null. */
+export function readHashParam(hash: string, key: string): string | null {
+  return new URLSearchParams(hash.replace(/^#/, '')).get(key);
+}
+
+/**
+ * The fragment without those keys. Everything else stays as it was written, `#level-3` included.
+ * `readHashParam` finds none of them in the result: names are compared as it reads them (`%74` is `t`,
+ * and a `?` before the first one does not count), or a ticket could be read and never removed.
+ */
+export function dropHashParams(hash: string, keys: readonly string[]): string {
+  const named = (part: string, before: '#' | '#&'): boolean => keys.some((key) => readHashParam(before + part, key) !== null);
+  const rest = hash
+    .replace(/^#/, '')
+    .split('&')
+    .filter((part) => part !== '' && !named(part, '#&'));
+  // Only the first part is read without its `?`, and with each one removed the next is first.
+  let first = 0;
+  while (first < rest.length && named(rest[first]!, '#')) first += 1;
+  return first < rest.length ? `#${rest.slice(first).join('&')}` : '';
+}
+
 export function readTicketParam(hash: string): string | null {
-  const raw = hash.startsWith('#') ? hash.slice(1) : hash;
-  if (!raw) return null;
-  return new URLSearchParams(raw).get('t');
+  return readHashParam(hash, 't');
 }
 
 /** Puts `ticket` back into a fragment, next to whatever else it holds. */
 export function withTicketParam(hash: string, ticket: string): string {
-  const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
-  params.set('t', ticket);
-  return `#${params.toString()}`;
+  const rest = dropHashParams(hash, ['t']).slice(1);
+  return `#${rest ? `${rest}&` : ''}t=${encodeURIComponent(ticket)}`;
 }
 
 export function stripTicketParam(hash: string): string {
-  const raw = hash.startsWith('#') ? hash.slice(1) : hash;
-  const params = new URLSearchParams(raw);
-  params.delete('t');
-  const next = params.toString();
-  return next ? `#${next}` : '';
+  return dropHashParams(hash, ['t']);
 }
