@@ -363,13 +363,18 @@ function inputFrom(mod: LoadedModule, seat: number, tick: number, throttle: numb
   const results = sent.filter((s) => s.opCode === OP.RESULT);
   assert.equal(results.length, 1);
   assert.deepEqual(users(results[0]!), [A, B]);
-  const result = JSON.parse(results[0]!.text!) as { tick: number; hash: string; standings: { place: number; seat: number; human: boolean; name: string; finishUs: number | null }[] };
+  const result = JSON.parse(results[0]!.text!) as { tick: number; hash: string; standings: { place: number; seat: number; human: boolean; name: string; finishUs: number | null; raceTicks: number; drivenTicks: number }[] };
   assert.match(result.hash, /^[0-9a-f]{16}$/);
   assert.equal(result.standings.length, 6);
   assert.deepEqual(result.standings.map((s) => s.place), [1, 2, 3, 4, 5, 6]);
   assert.equal(result.standings[0]!.human, false);
   assert.ok(result.standings[0]!.finishUs! > 0);
   assert.deepEqual(result.standings.filter((s) => s.human).map((s) => s.name).sort(), ['alice', 'bob b']);
+  // How much of it each one drove: the computer's karts none, and bob less than alice, who was never away.
+  const [alice, bob] = ['alice', 'bob b'].map((name) => result.standings.find((s) => s.name === name)!);
+  assert.ok(result.standings.every((s) => s.raceTicks > 0 && (s.human || s.drivenTicks === 0)));
+  assert.equal(alice!.drivenTicks, alice!.raceTicks);
+  assert.ok(bob!.drivenTicks > 0 && bob!.drivenTicks < bob!.raceTicks, `${bob!.drivenTicks} of ${bob!.raceTicks}`);
   assert.ok(on.logger.lines.some((l) => l.level === 'info' && l.message.includes(`sproto_racer finished ${made.matchId}`) && l.message.includes(result.hash)));
   // No Ticket or score statement ran for any of it, and no Relic was written: the only Relic statements
   // are the reads of what each player owned on joining the lobby. The boot's GameRef.sync names wallets, not Tickets.

@@ -96,6 +96,9 @@ yes makes a **new match**; the rest are told where it is. `REMATCH_STATE` (op 21
 - One race is one match id. Anything paid per match can be paid once per match id and no more: a match
   has one result, and a rematch cannot repeat it. A caller that stores a match id (a party's trip) has
   to follow `started` to the next one.
+- A result row's `human` says who drove at the line, not who drove the race. `raceTicks` counts from GO
+  to the kart's finish and `drivenTicks` how many of those its player drove; whoever pays for a race has
+  to look at that share. An open page with hands off counts as driving, while its kart stands still.
 
 ## RPCs
 

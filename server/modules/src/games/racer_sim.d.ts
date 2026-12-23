@@ -35,8 +35,13 @@ interface RacerStanding {
   driver: string;
   /** Finish time in microseconds, or null for a kart that did not finish. */
   finishUs: number | null;
+  /** The seat's player drove as this was decided: over the line, or at the end for a kart that did not finish. */
   human: boolean;
   name: string;
+  /** Ticks from GO to this kart's finish, or to the end of the race. */
+  raceTicks: number;
+  /** How many of those its player drove. Silence does not count, an open page with hands off does. */
+  drivenTicks: number;
 }
 
 interface RacerResults {
