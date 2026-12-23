@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createRealtime, HubSdkError, type HubRealtime, type MatchData } from '../../../packages/hub-sdk/src/index.ts';
-import { call, guest, login, psql, waitReady } from '../dup/harness.ts';
+import { call, guest, login, openGame, psql, waitReady } from '../dup/harness.ts';
 
 const BASE = process.env.NAKAMA_URL ?? 'http://127.0.0.1:7350';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -231,6 +231,45 @@ await test('sproto duel: the pinned sim starts, every button streams, the KO set
     const outcome = (await until('OUTCOME', () => mailA.find((m) => m.opCode === 6 || m.opCode === 7), 15_000)).json<{ reason: string; winnerSeat: number }>();
     assert.equal(outcome.reason, 'verified', JSON.stringify(outcome));
     assert.equal(outcome.winnerSeat, local.winner, 'the server and the simulation agree on the winner');
+  } finally {
+    ra.disconnect();
+    rb.disconnect();
+  }
+});
+
+await test('sproto duel: a Relic fighter needs its Relic on the account', async () => {
+  const [a, b] = await Promise.all([guest(), guest()]);
+  const ra = socket(a.token);
+  const rb = socket(b.token);
+  await Promise.all([ra.connect(), rb.connect()]);
+  /** Pair the two, HELLO with these fighters, and return the first START or CANCEL. */
+  const pair = async (fighterA: string, fighterB: string): Promise<MatchData> => {
+    const matched: string[] = [];
+    const off = ra.onMatchmakerMatched((m) => matched.push(m.matchId ?? ''));
+    const ticket = { query: `+properties.game:sproto-fighter +properties.sim:${SPROTO_PIN.simVersion}`, minCount: 2, maxCount: 2, stringProperties: { game: 'sproto-fighter', wager: '0', sim: SPROTO_PIN.simVersion } };
+    await Promise.all([ra.addMatchmaker(ticket), rb.addMatchmaker(ticket)]);
+    const matchId = await until('a duel from the matchmaker', () => matched[0], 45_000);
+    if (typeof off === 'function') off();
+    const mail: MatchData[] = [];
+    const ma = await ra.joinMatch({ matchId });
+    const mb = await rb.joinMatch({ matchId });
+    ma.onMessage((msg) => mail.push(msg));
+    ma.send(1, { fighter: fighterA, stage: 'ranch', sim: SPROTO_PIN.simVersion });
+    mb.send(1, { fighter: fighterB, stage: 'ranch', sim: SPROTO_PIN.simVersion });
+    const first = await until('START or CANCEL', () => mail.find((m) => m.opCode === 2 || m.opCode === 7));
+    await Promise.all([ma.leave(), mb.leave()]);
+    return first;
+  };
+  try {
+    const refused = await pair('captain', 'rivet');
+    assert.equal(refused.opCode, 7);
+    assert.equal(refused.json<{ reason: string }>().reason, 'fighter_locked');
+    // The Crown, earned the way a player earns it.
+    const game = await openGame(a.token, 'sproto');
+    const crown = await call('session.event', { eventId: 'sproto.boss_defeated', data: { boss: 'tinubu', elapsed: 60 }, key: 'rt-crown' }, game.gameToken);
+    assert.equal(crown.body.granted, 'tinubu_crown', JSON.stringify(crown.body));
+    const owner = await pair('captain', 'rivet');
+    assert.equal(owner.opCode, 2, JSON.stringify(owner.json()));
   } finally {
     ra.disconnect();
     rb.disconnect();

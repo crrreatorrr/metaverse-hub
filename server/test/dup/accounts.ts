@@ -4,7 +4,7 @@
  * mint hub-scoped sessions only, and refresh must keep that scope.
  */
 import assert from 'node:assert/strict';
-import { SERVER_KEY, authenticate, call, ensureNakama, guest } from './harness.ts';
+import { SERVER_KEY, authenticate, call, ensureNakama, guest, num, openGame, sqlId } from './harness.ts';
 
 type TestFn = (category: string, name: string, fn: () => Promise<void>) => Promise<void>;
 
@@ -33,6 +33,35 @@ async function post(path: string, body: object): Promise<Session> {
   });
   const text = await response.text();
   return { status: response.status, ...(text ? (JSON.parse(text) as object) : {}) };
+}
+
+/** A raw Nakama account request with a session token, as a game page holding that token could send it. */
+async function account(token: string, method: 'POST' | 'DELETE', path: string, body?: object): Promise<Session> {
+  const response = await fetch(`${BASE}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(20_000),
+  });
+  const text = await response.text();
+  return { status: response.status, ...(text ? (JSON.parse(text) as object) : {}) };
+}
+
+function devices(userId: string): number {
+  return num(`SELECT count(*) FROM user_device WHERE user_id = '${sqlId(userId)}'`);
+}
+
+function hasEmail(userId: string): boolean {
+  return num(`SELECT count(*) FROM users WHERE id = '${sqlId(userId)}' AND email IS NOT NULL`) === 1;
+}
+
+function exists(userId: string): boolean {
+  return num(`SELECT count(*) FROM users WHERE id = '${sqlId(userId)}'`) === 1;
+}
+
+function assertHubOnly(result: Session, what: string): void {
+  assert.ok(result.status >= 400, `${what} answered ${result.status}`);
+  assert.match(result.message ?? '', /not_hub_session/, `${what}: ${JSON.stringify(result)}`);
 }
 
 function logIn(username: string, password: string, vars?: Record<string, string>): Promise<Session> {
@@ -139,5 +168,76 @@ export async function runAccounts(test: TestFn): Promise<void> {
     assert.equal(created.status, 200, created.message);
     assert.deepEqual(claims(created.token ?? '').vrs, { scope: 'hub' });
     assert.equal((await logIn(username, PASSWORD)).status, 200);
+  });
+
+  // A portal hands a game page a game-scope token. Device and email log-ins mint hub scope, so a
+  // game token that could link either one would turn itself into lasting hub access.
+  await test('accounts', 'a game session cannot link its own device', async () => {
+    const owner = await guest();
+    const game = await openGame(owner.token, 'nobu');
+    const planted = crypto.randomUUID();
+    assertHubOnly(await account(game.gameToken, 'POST', '/v2/account/link/device', { id: planted }), 'link device');
+    assert.equal(devices(owner.userId), 1);
+    assert.notEqual((await authenticate(planted)).userId, owner.userId, 'the planted device opens the victim with hub scope');
+  });
+
+  await test('accounts', 'a game session cannot unlink a device', async () => {
+    const deviceId = crypto.randomUUID();
+    const owner = await authenticate(deviceId);
+    // A second device: Nakama itself refuses to unlink an account's last one.
+    assert.equal((await account(owner.token, 'POST', '/v2/account/link/device', { id: crypto.randomUUID() })).status, 200);
+    const game = await openGame(owner.token, 'nobu');
+    assertHubOnly(await account(game.gameToken, 'POST', '/v2/account/unlink/device', { id: deviceId }), 'unlink device');
+    assert.equal(devices(owner.userId), 2);
+    assert.equal((await authenticate(deviceId)).userId, owner.userId);
+  });
+
+  await test('accounts', 'a game session cannot link or unlink an email', async () => {
+    const owner = await guest();
+    const game = await openGame(owner.token, 'nobu');
+    const { email } = names();
+    assertHubOnly(await account(game.gameToken, 'POST', '/v2/account/link/email', { email, password: PASSWORD }), 'link email');
+    assert.equal(hasEmail(owner.userId), false);
+    const attacker = await post('/v2/account/authenticate/email?create=false', { email, password: PASSWORD });
+    assert.equal(attacker.token, undefined, 'the planted email opens the victim with hub scope');
+
+    const linked = await account(owner.token, 'POST', '/v2/account/link/email', { email, password: PASSWORD });
+    assert.equal(linked.status, 200, linked.message);
+    assertHubOnly(await account(game.gameToken, 'POST', '/v2/account/unlink/email', { email, password: PASSWORD }), 'unlink email');
+    assert.equal(hasEmail(owner.userId), true);
+  });
+
+  await test('accounts', 'a game session cannot delete the account', async () => {
+    const owner = await guest();
+    const game = await openGame(owner.token, 'nobu');
+    assertHubOnly(await account(game.gameToken, 'DELETE', '/v2/account'), 'delete account');
+    assert.equal(exists(owner.userId), true);
+  });
+
+  await test('accounts', 'a hub session still links and unlinks devices and email, and deletes itself', async () => {
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    const owner = await authenticate(first);
+    assert.equal((await account(owner.token, 'POST', '/v2/account/link/device', { id: second })).status, 200);
+    assert.equal((await authenticate(second)).userId, owner.userId);
+    assert.equal((await account(owner.token, 'POST', '/v2/account/unlink/device', { id: second })).status, 200);
+    assert.equal(devices(owner.userId), 1);
+    const { email } = names();
+    assert.equal((await account(owner.token, 'POST', '/v2/account/link/email', { email, password: PASSWORD })).status, 200);
+    assert.equal((await account(owner.token, 'POST', '/v2/account/unlink/email', { email, password: PASSWORD })).status, 200);
+    assert.equal(hasEmail(owner.userId), false);
+    assert.equal((await account(owner.token, 'DELETE', '/v2/account')).status, 200);
+    assert.equal(exists(owner.userId), false);
+  });
+
+  await test('accounts', 'recovery moves a device onto the old account', async () => {
+    const lost = await guest();
+    const code = String((await call('recovery.create', {}, lost.token)).body.code ?? '');
+    const deviceId = crypto.randomUUID();
+    const fresh = await authenticate(deviceId);
+    const restored = await call('recovery.redeem', { code, deviceId }, fresh.token);
+    assert.equal(restored.body.restored, true, JSON.stringify(restored.body));
+    assert.equal(restored.body.userId, lost.userId);
+    assert.equal((await authenticate(deviceId)).userId, lost.userId, 'the device now opens the recovered account');
   });
 }
