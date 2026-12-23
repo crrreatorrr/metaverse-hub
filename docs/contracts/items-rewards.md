@@ -489,6 +489,8 @@ The two new pets also go into `PETS` in `pets.ts` (`live: true`; the counts in `
 | Open World | `boss.scrapjaw.dead` is set | the same flag. A God Mode session saves nothing | does not count |
 | Arcade | the story sets `got_remote` | the same flag | **counts** |
 
+**Arcade can start at the last level,** so `got_remote` does not prove that the whole campaign was played. The rule stays as it is until the owner decides (§16). A stricter rule needs no new event: a rule matches when its own fields fit, and ignores the others. So Arcade sends what its save knows about the parts as `facts`, for example `reportGoal(sdk, init, 'arcade.campaign_complete', { parts: 3 })`, and the stricter rule is a change of `match` in `items.json`.
+
 NOBU and Arcade save progress made in God Mode without marking it, so saved progress cannot be told apart and counts. This fits the hub's rule: God Mode blocks Tickets, not items.
 
 A goal may also be sent after a save was imported. It can only give an account-bound look or pet, and the import itself never grants anything.
@@ -597,7 +599,7 @@ Then:
 - Items the account no longer owns are dropped when read. "Owned" here is `owned_item_ids()` plus `relic_claim`, because Relics are not in that function.
 - Mature items follow §2.5.
 
-Example: Speed Trail and Scrapjaw are worn in the plaza, and the title is Duelist. In Racer the account shows `{"trail":"hpos_speed_trail","passenger":"pet_scrapjaw","title":"fighter_duelist_title"}`.
+Example: Speed Trail and Scrapjaw are worn in the plaza, and the title is Duelist. In Racer the account shows `{"trail":"hpos_speed_trail","passenger":"pet_scrapjaw","title":"fighter_duelist_title"}`, and in Fighter `{"nameplate":"hpos_speed_trail","title":"fighter_duelist_title"}`.
 
 ### 6.4 What other players see
 
@@ -656,6 +658,7 @@ interface InventoryGetResponse {
   ok: true; v: 1;
   catalogVersion: string;
   catalog?: ItemDef[];                            // left out when the client has this version
+  targetNames?: Record<string, string>;           // comes with the catalog: target → its name for players
   matureOk: boolean;                              // the account's answer, §2.5
   items: OwnedItem[];                             // each id once
   worn: {
@@ -670,7 +673,8 @@ interface InventoryGetResponse {
 
 Types: `packages/hub-sdk/src/inventory.ts`.
 
-- `catalogVersion` is the first 16 hex digits of the sha256 of the catalog in the bundle. `catalog` is served from the bundle too.
+- `catalogVersion` is the first 16 hex digits of the sha256 of `catalog` and `targetNames` in the bundle. Both are served from the bundle too.
+- `targetNames` has "the plaza" for `hub`, and every live game that an item can be used in. The SDK holds no game's name, because HPOS10I scans it, so the hub sends them. The 18+ game is left out: every account gets this.
 - A target that was never changed is `{ target, slots: {}, seq: 0, updatedAt: 0 }`. In `games` it has no row.
 - `games` is for the items panel, which dresses the account for every game from the plaza. Without it, the panel could not tell after a reload whether a slot of a game was chosen, emptied on purpose, or never touched. The rules of §2.5 apply to its rows too.
 - When an account has an item in two ways, it is listed once, with the first match of this table:
@@ -748,7 +752,9 @@ Types: `packages/hub-sdk/src/inventory.ts` (sub-path `./inventory`) and `src/typ
 | `getInventory()` | Keeps the catalog between calls, so it is downloaded once per version. Rejects with `inventory_unavailable` or a network error; the panel then keeps its last copy. Without a session: an empty inventory |
 | `equipItem({target, slot, itemId})` | Picks `seq` itself. Resolves with `ok: false` and a `reason` for a refusal the player can meet. Without a session: `ok: false`, `no_session` |
 | `init().worn` | what to draw at the start, with no extra call |
-| `reportGoal(sdk, init, goal)` | Does nothing when `init.items` already has the item. Otherwise sends the event once per page load and resolves with the ids granted. **Never throws.** Without a session: `[]` |
+| `reportGoal(sdk, init, goal, facts?)` | Does nothing when `init.items` already has the item. Otherwise sends the event once per page load and resolves with the ids granted. **Never throws.** Without a session: `[]`. `facts` is what else the game knows, and goes out with the event data (§5.2) |
+| `announceEarned(sdk, init, show, granted?)` | "You earned X", once per item (§10.1) |
+| `earnedText(def, targetNames)` | the line on its own: "You earned Racing Stripes. Use it in HPOS10I, NOBU: Saviour Dog and Sproto Arcade." |
 | `usableHere(def, target, competitive)` | the use to apply, or null. A perk is null when `competitive` is true |
 
 | Goal | Event data | Item |
@@ -758,6 +764,19 @@ Types: `packages/hub-sdk/src/inventory.ts` (sub-path `./inventory`) and `src/typ
 | `sproto.gauntlet_complete` | `{"complete":true,"godMode":false}` | `duel_warlock_robe` |
 | `openworld.boss_defeated` | `{"boss":"scrapjaw","godMode":false}` | `pet_scrapjaw` |
 | `arcade.campaign_complete` | `{"complete":true}` | `arc_the_remote` |
+
+### 10.1 "You earned X"
+
+`announceEarned` calls `show({ def, text })` once for each item the player has just earned in this game. The game draws the message.
+
+| When the game calls it | What it does |
+|---|---|
+| A match or a stage is over: `announceEarned(sdk, init, show)` | Asks for the inventory 2 and 6 seconds later, because the hub's server may grant the item after the page has the result. Shows the items of this game that are new. Nothing for a guest: a guest wins no verified item |
+| After a goal: `announceEarned(sdk, init, show, await reportGoal(…))` | Asks at once, for these items only. For guests too, because a guest does get them |
+
+- **Once:** an item in `init.items`, or shown before in this page, is not shown again. So it is once per account, on every device, with nothing stored on the device. A player who leaves within the 6 seconds does not see the line; the item is in the plaza's Items page.
+- It does nothing offline, without a session, on a hub without `items.v1`, and when the session ends or another player comes while it waits. An error of the hub never reaches the game.
+- A Relic and the items that come with it are items too. A game with its own Relic message skips `def.type === 'relic'`.
 
 The server names the features with `HubFeatures.add("items.v1")` and `HubFeatures.add("rewards.v1")` in `inventory.ts`. Neither has a flag; a single reward is switched off on its rule.
 
@@ -848,6 +867,7 @@ The migration is additive: do not register it with `breaksOlder`.
 
 - `derived_item_owned` reads `item_from_relic` and the Relic rows of `item_def`, not a list.
 - `duplicate_item_grant` becomes: the sum of `delta` over `grant_item`, `purchase` and `admin_revoke` equals `qty` for each owned item. Counting `grant_item` rows would report a revoke that was undone.
+- `item_lost` is new: an item whose ledger rows add up to 1 or more, and that the account does not own. Accounts that are no longer in `users` are left out. An `admin_revoke` row written by hand before 0092 counts as +1, so look for those first (§3.1).
 
 **Unit and game tests**
 

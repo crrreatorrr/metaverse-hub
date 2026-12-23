@@ -49,6 +49,8 @@ export interface ItemsStore {
   reset(access: ItemsAccess): void;
   /** The Items tab was opened: read the inventory, unless the copy is new. */
   open(): void;
+  /** The tab was left: what was said has been read. A refusal that comes later is there at the next `open`. */
+  close(): void;
   retry(): void;
   /** Wear an item, or null to take off what is there. The last tap on a slot wins. */
   equip(input: EquipInput): void;
@@ -102,7 +104,7 @@ export function createItemsStore(client: ItemsClient, now: () => number = Date.n
   let rows = new Map<ItemTarget, WornRow>();
   let problem = '';
   let notices: ItemsNotice[] = [];
-  /** What was said about a slot goes when it is tapped again. */
+  /** What was said about a slot goes when it is tapped again, and with each newer answer. */
   const unsay = ({ target, slot }: EquipInput) => { notices = notices.filter((one) => one.target !== target || one.slot !== slot); };
   /** Titles the last catalog did not have. */
   const asked = new Set<string>();
@@ -182,8 +184,8 @@ export function createItemsStore(client: ItemsClient, now: () => number = Date.n
         const answer = await client.equip(input);
         if (mine !== account) return;
         keep(answer);
+        unsay(input);
         if (!answer.ok) {
-          unsay(input);
           notices.push({ target: input.target, slot: input.slot, text: REFUSED[answer.reason ?? 'bad_slot'] ?? REFUSED.bad_slot });
           readAgain = answer.reason === 'not_owned';
         }
@@ -193,7 +195,10 @@ export function createItemsStore(client: ItemsClient, now: () => number = Date.n
         if (mine !== account) return;
         const { text, unsure } = equipProblem(error);
         // The other taps that waited would fail the same way. None of them is dropped without a word.
-        for (const { target, slot } of wanted.values()) notices.push({ target, slot, text });
+        for (const one of wanted.values()) {
+          unsay(one);
+          notices.push({ target: one.target, slot: one.slot, text });
+        }
         readAgain = unsure;
         wanted.clear();
       }
@@ -228,9 +233,10 @@ export function createItemsStore(client: ItemsClient, now: () => number = Date.n
       changed();
     },
     open() {
-      if (!access.supported) return;
+      if (access.supported && now() - readAt >= REOPEN_MS) read();
+    },
+    close() {
       notices = [];
-      if (now() - readAt >= REOPEN_MS) read();
     },
     retry() {
       if (access.supported && settled === started) read();
@@ -653,8 +659,7 @@ export function createItemsPanel(options: ItemsPanelOptions): ItemsPanel {
     if (problem) say(status, loading ? 'Trying again…' : view ? `${problem} This is the last copy.` : `${problem} Your items could not be loaded.`);
     else say(status, view ? '' : 'Loading your items…');
     retry.hidden = !problem;
-    const slots = view?.targets.find(({ id }) => id === target)?.slots ?? [];
-    say(notice, store.notices.find((one) => one.target !== target || !slots.some(({ slot }) => slot === one.slot))?.text ?? '');
+    say(notice, store.notices.find((one) => !view?.targets.some(({ id, slots }) => id === one.target && slots.some(({ slot }) => slot === one.slot)))?.text ?? '');
 
     if (!view) {
       for (const host of [wear, owned, earn]) build(host, null, () => []);
@@ -673,7 +678,10 @@ export function createItemsPanel(options: ItemsPanelOptions): ItemsPanel {
     setVisible(next) {
       if (next === visible) return;
       visible = next;
-      if (!next) return;
+      if (!next) {
+        store.close();
+        return;
+      }
       store.open();
       paint();
     },

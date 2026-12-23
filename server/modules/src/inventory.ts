@@ -534,7 +534,7 @@ LANGUAGE sql STABLE AS $fn$
   ) o
 $fn$`,
     // Which of these accounts said yes to 18+. The table belongs to migration 0091 (hub-identity): without it,
-    // or when it cannot be read, the answer is no for everyone.
+    // or when it cannot be read, the answer is no for everyone. The second case is a warning in the Postgres log.
     `CREATE OR REPLACE FUNCTION game.mature_ok_ids(p_user_ids uuid[]) RETURNS uuid[]
 LANGUAGE plpgsql STABLE AS $fn$
 DECLARE
@@ -547,6 +547,7 @@ BEGIN
     INTO v_ids USING p_user_ids;
   RETURN COALESCE(v_ids, ARRAY[]::uuid[]);
 EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'mature_ok_ids: 18+ items are hidden for everyone: %', SQLERRM;
   RETURN ARRAY[]::uuid[];
 END
 $fn$`,

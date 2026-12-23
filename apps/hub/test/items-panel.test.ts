@@ -320,7 +320,7 @@ async function main(): Promise<void> {
   {
     const w = await world({ give: ['hpos_speed_trail', 'fighter_duelist_title', 'pet_scrapjaw', 'marina_anchor', 'racer_racing_stripes'] });
     await w.open();
-    assert.deepEqual(targets(w), ['Plaza', 'HPOS10I', 'NOBU: Saviour Dog', 'Sproto Duel', 'Sproto Open World', 'Sproto Racer', 'Sproto Arcade'], 'the plaza, then each game with a use for something owned');
+    assert.deepEqual(targets(w), ['Plaza', 'HPOS10I', 'NOBU: Saviour Dog', 'Sproto Duel', 'Sproto Open World', 'Sproto Racer', 'Sproto Arcade', 'Sproto Fighter'], 'the plaza, then each game with a use for something owned');
     assert.equal(w.slotText('Title'), 'Nothing.');
     assert.equal(on(w.chip('Title', 'Nothing')), true);
 
@@ -515,6 +515,70 @@ async function main(): Promise<void> {
     assert.equal(w.gets(), reads + 1);
     assert.equal(on(w.chip('Trail', 'Nothing')), true);
     assert.match(w.slotText('Trail'), /^Nothing, as you chose\. \| The hub did not answer, so this change may not be saved\.$/);
+  }
+
+  // ---------- What is said belongs to one slot, and to its last change
+  {
+    const w = await world({ give: ['racer_racing_stripes', 'hpos_speed_trail'] });
+    await w.open();
+    const said = (): string[] => w.root.findAll('items-notice').filter((node) => !node.hidden).map((node) => node.textContent);
+    /** Taps while the answers are held back, then lets them all in. */
+    const quickly = async (...taps: [slot: string, name: string][]): Promise<void> => {
+      w.hold.on = true;
+      for (const [slot, name] of taps) w.chip(slot, name).dispatch('click');
+      w.hold.on = false;
+      for (const go of w.hold.queue.splice(0)) go();
+      await settle();
+    };
+
+    w.hub.fail('loadout.equip', { error: 'rate_limited' });
+    w.chip('Trail', 'Speed Trail').dispatch('click');
+    await settle();
+    assert.equal(said().length, 1);
+    await w.target('HPOS10I');
+    w.chip('Feet', 'Racing Stripes').dispatch('click');
+    await settle();
+    assert.equal(on(w.chip('Feet', 'Racing Stripes')), true);
+    assert.deepEqual(said(), [], "the plaza's refusal is not over the shoes that were saved");
+    await w.target('Plaza');
+    assert.equal(said().length, 1, 'it waits where it belongs');
+
+    // The first tap is refused, the second is saved: nothing is left to say.
+    /** Another device changes the same row, so the next tap here is refused. */
+    const later = async (): Promise<void> => {
+      const answer = await w.hub.plaza('ann').rpc<EquipResponse>('loadout.equip', { v: 1, target: 'hub', slot: 'held', itemId: null, seq: Math.max(START, w.store.row('hub')?.seq ?? 0) + 9_000 });
+      assert.equal(answer.ok, true);
+    };
+    await later();
+    await quickly(['Trail', 'Speed Trail'], ['Trail', 'Nothing']);
+    assert.equal(on(w.chip('Trail', 'Nothing')), true);
+    assert.deepEqual(said(), []);
+    // Both are refused, for two reasons: the last one counts.
+    await later();
+    w.hold.on = true;
+    w.chip('Trail', 'Speed Trail').dispatch('click');
+    await settle();
+    w.hub.fail('loadout.equip', { error: 'rate_limited' });
+    w.chip('Trail', 'Nothing').dispatch('click');
+    w.hold.on = false;
+    for (const go of w.hold.queue.splice(0)) go();
+    await settle();
+    assert.deepEqual([said().length, /too many changes at once/.test(said()[0] ?? '')], [1, true]);
+
+    // Leaving the tab ends what was read. A refusal that comes after that is there on the way back.
+    w.close();
+    await w.open();
+    assert.deepEqual(said(), []);
+    w.hold.on = true;
+    w.hub.fail('loadout.equip', { error: 'rate_limited' });
+    w.chip('Trail', 'Speed Trail').dispatch('click');
+    await settle();
+    w.close();
+    w.hold.on = false;
+    for (const go of w.hold.queue.splice(0)) go();
+    await settle();
+    await w.open();
+    assert.equal(said().length, 1);
   }
 
   // ---------- Quick taps, and answers in the wrong order
