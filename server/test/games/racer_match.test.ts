@@ -731,13 +731,15 @@ const racerMatches = (mod: LoadedModule) => [...mod.nk.matches.values()].filter(
     if (broken) throw new Error('db down');
     const ids = Array.from(args[0] as string[]);
     reads.push(ids);
-    return ids.includes(A) ? [{ user_id: A, relics: JSON.stringify(['cones_tip', 'dragon_scale']) }] : [];
+    return ids.filter((id) => owned[id]).map((id) => ({ user_id: id, relics: JSON.stringify(owned[id]) }));
   });
+  const owned: { [userId: string]: string[] } = { [A]: ['cones_tip', 'dragon_scale'] };
   const joins: [string, { name: string; relics: string[] }][] = [];
-  const sim = mod.global.RacerSim as { createMatchHost(o: object): { join(id: string, meta: object): boolean } };
+  const sim = mod.global.RacerSim as { createMatchHost(o: object): { playerCount: number; join(id: string, meta: object): boolean } };
+  let host = null as unknown as ReturnType<typeof sim.createMatchHost>;
   const real = sim.createMatchHost;
   sim.createMatchHost = (options) => {
-    const host = real(options);
+    host = real(options);
     const join = host.join;
     host.join = (id, meta) => {
       joins.push([id, plain(meta) as { name: string; relics: string[] }]);
@@ -750,6 +752,23 @@ const racerMatches = (mod: LoadedModule) => [...mod.nk.matches.values()].filter(
   assert.deepEqual(reads, [[A], [B]], 'one read for each account that joins');
   m.loop([{ sender: b, opCode: OP.HELLO, data: hello({ relics: ['tinubu_crown'] }) }]);
   assert.equal(joins.length, 2, 'a list in HELLO is not a claim the hub reads');
+  // A second page of the same account, with more in the inventory by now: the host hears of the new
+  // list, and still counts one player.
+  {
+    const again = presence(B, 'bob', 'b3b3b3b3-2222-4222-8222-222222222222');
+    owned[B] = ['dragon_scale'];
+    m.join([again], session(B));
+    assert.deepEqual(joins.pop(), [B, { name: 'bob', relics: ['dragon_scale'] }]);
+    m.join([b], session(B));
+    joins.pop();
+    m.leave([again]);
+    assert.equal(stateOf(m).players, 2);
+    m.leave([b]);
+    assert.equal(host.playerCount, 1, 'one leave is enough');
+    m.join([b], session(B));
+    m.loop([{ sender: b, opCode: OP.HELLO, data: hello() }]);
+    joins.pop();
+  }
   // A failed read keeps what is known. It never locks a player out of the room.
   broken = true;
   m.leave([a]);
@@ -772,6 +791,10 @@ const racerMatches = (mod: LoadedModule) => [...mod.nk.matches.values()].filter(
   const mod = shortRace(load('on'));
   const { made, m, sent, a, b } = pairRoom(mod);
   bothReady(m, a, b);
+  // Once it runs, a stranger is told so before the flag is looked up, which costs a query.
+  setFlag(mod, 'off');
+  assert.equal(m.joinAttempt(presence(C, 'carol', 'c1c1c1c1-3333-4333-8333-333333333333'), session(C)).rejectMessage, 'race_started');
+  setFlag(mod, 'on');
   // Nobody can ask before the finish.
   m.loop([{ sender: a, opCode: OP_REMATCH, data: { yes: true } }]);
   assert.equal(json(sent, OP_REMATCH_STATE).length, 0);
@@ -781,6 +804,12 @@ const racerMatches = (mod: LoadedModule) => [...mod.nk.matches.values()].filter(
   assert.equal(opened.length, 1, 'said once');
   assert.deepEqual(users(opened[0]!), [A, B]);
   assert.deepEqual(JSON.parse(opened[0]!.text!), { phase: 'open', waitS: 60 });
+
+  // Only a yes is a yes.
+  sent.length = 0;
+  for (const data of [{ yes: false }, {}, 'yes', 'null']) m.loop([{ sender: a, opCode: OP_REMATCH, data }]);
+  assert.equal(racerMatches(mod), 1);
+  assert.equal(sent.filter((s) => s.opCode === OP_REMATCH_STATE).length, 0);
 
   // Bob is first. One room is made and both are told where it is and who asked.
   sent.length = 0;
@@ -798,6 +827,10 @@ const racerMatches = (mod: LoadedModule) => [...mod.nk.matches.values()].filter(
   m.loop([{ sender: a, opCode: OP_REMATCH, data: { yes: true } }, { sender: a, opCode: OP_REMATCH, data: { yes: true } }]);
   assert.equal(racerMatches(mod), 2, 'a second yes makes nothing');
   assert.deepEqual(sent.filter((s) => s.opCode === OP_REMATCH_STATE).map((s) => [users(s).join(), (JSON.parse(s.text!) as Rematch).matchId]), [[A, next.matchId], [A, next.matchId]]);
+  // A page that will not stop asking gets no more answers.
+  sent.length = 0;
+  for (let i = 0; i < 100; i++) m.loop([{ sender: b, opCode: OP_REMATCH, data: { yes: true } }]);
+  assert.equal(sent.filter((s) => s.opCode === OP_REMATCH_STATE).length, 19, 'twenty in all, and one was above');
   // Someone whose connection dropped at the finish hears of it with the welcome back.
   m.leave([a]);
   const a2 = presence(A, 'alice', 'a2a2a2a2-1111-4111-8111-111111111111');
@@ -906,7 +939,15 @@ const racerMatches = (mod: LoadedModule) => [...mod.nk.matches.values()].filter(
   for (const p of others.slice(0, 4)) assert.equal(n.join([p], session(p.userId))[0]!.accept, true);
   assert.equal(n.joinAttempt(others[4]!, session(others[4]!.userId)).rejectMessage, 'match_full', 'two places are kept for the group');
   assert.equal(n.join([a], session(A))[0]!.accept, true);
+  // Five are in and ready. Bob, who is on the way, is not outvoted by the new ones.
+  const here = [...others.slice(0, 4), a];
+  n.loop(here.map((sender) => ({ sender, opCode: OP.HELLO, data: hello() })));
+  bothReady(n, ...here);
+  assert.equal(stateOf(n).phase, 'lobby');
   assert.equal(n.join([b], session(B))[0]!.accept, true);
+  n.loop([{ sender: b, opCode: OP.HELLO, data: hello() }]);
+  bothReady(n, b);
+  assert.equal(stateOf(n).phase, 'starting');
 }
 
 console.log('racer_match tests ok');

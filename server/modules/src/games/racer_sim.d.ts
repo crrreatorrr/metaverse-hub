@@ -74,6 +74,8 @@ interface RacerHostOptions {
   seatCount?: number;
   maxHumans?: number;
   minPlayers?: number;
+  /** Players the lobby waits for by id, whoever else is there. `start()` does not wait. */
+  expected?: string[];
   allowLateJoin?: boolean;
 }
 

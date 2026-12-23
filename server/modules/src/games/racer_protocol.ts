@@ -22,9 +22,9 @@ namespace RacerProto {
   export var KIND = "sproto_racer";
   export var MODE = "race";
   export var REPO = "crrreatorrr/Sproto-Racer";
-  export var COMMIT = "daf36bedbec59831ccbff0507700e330c291e3fb";
-  export var BUNDLE_SHA256 = "20c79e81528b5df40804991196ef2bd564f665945e974927d060fa0f52b6269d";
-  export var SIM_VERSION = "d073b9721e5bc326";
+  export var COMMIT = "b58c468897b1bc2feb0935e1aef6ca29157a88eb";
+  export var BUNDLE_SHA256 = "17fdee184e26b84d2325e91f17e3c68611bdcee3e1372206df6b7ef44da64f5f";
+  export var SIM_VERSION = "fa5dec9c94685e59";
   export var NET_VERSION = "5";
   export var FLAG = "racer_online";
 
@@ -68,6 +68,8 @@ namespace RacerProto {
   export var REMATCH_S = 60;
   /** A rematch waits this long for the rest of the group, then starts once everyone who came is ready. */
   export var REMATCH_WAIT_S = 30;
+  /** Requests to race again that one account may send in one match. */
+  export var REMATCH_ASKS = 20;
   /** A join that was accepted but never arrived frees its place after this long. */
   export var JOINING_S = 10;
   /** A quick-race room keeps a place for each matched account this long. */

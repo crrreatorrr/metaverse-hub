@@ -44,7 +44,8 @@ from that. The hub passes presences and messages through and decides who may joi
   the flag off by then: while it is away the AI drives its kart, and on return it is sent the whole race
   state in chunks of at most 4096 bytes. If it comes back after the finish it is sent the result again.
   A player who is still connected but has sent no input for three seconds (a locked phone, a hidden
-  tab) is driven by the AI too, until the next input.
+  tab) is driven by the AI too, until the next input. The race still waits for that kart at the finish,
+  for up to 25 s after the first one is home. It does not wait for a player whose connection is gone.
 - **Messages.** Every send names its presences. Binary messages go out as a fresh `ArrayBuffer`:
   Nakama 3.41 rejects a `Uint8Array`, and it keeps the buffer until the socket writes it.
 
@@ -82,8 +83,10 @@ yes makes a **new match**; the rest are told where it is. `REMATCH_STATE` (op 21
   may join it; the places of those still connected are kept for 15 s.
 - It takes over the old match's node slot and, for a private room, its code. A rematch therefore never
   counts as another room, and friends can still come in with the code they have.
-- It starts when everyone who came is ready and the rest are in too, or after 30 s (`waitS`) when
-  everyone in the lobby is ready.
+- It starts when everyone who was still connected at the first yes is in, and everyone in the lobby is
+  ready. Somebody else who comes in with the code does not count for one of them. After 30 s (`waitS`)
+  it no longer waits for those who are missing.
+- An account may send 20 requests in one match. More are dropped, and so is anything but `{"yes":true}`.
 - The flag and `maint.begin` are checked at the first yes.
 - One race is one match id. Anything paid per match can be paid once per match id and no more: a match
   has one result, and a rematch cannot repeat it. A caller that stores a match id (a party's trip) has
