@@ -1031,8 +1031,10 @@ namespace HubInventory {
         row.starter = ItemCatalog.STARTERS.indexOf(ItemCatalog.ITEMS[i].id) >= 0;
         items.push(row);
       }
-      var wrote = queryJson(nk, "SELECT game.sync_items($1::jsonb, $2::jsonb, $3::jsonb)::text AS result",
-        [JSON.stringify(items), JSON.stringify(ItemCatalog.PAIRS), JSON.stringify(ItemCatalog.RULES)]) as Json;
+      // A broken row is a SQL error, which nk.sqlQuery throws. What comes back is only for the log line.
+      var said = cell(nk, "SELECT game.sync_items($1::jsonb, $2::jsonb, $3::jsonb)::text AS result",
+        [JSON.stringify(items), JSON.stringify(ItemCatalog.PAIRS), JSON.stringify(ItemCatalog.RULES)]);
+      var wrote = (typeof said === "string" ? JSON.parse(said) : said || {}) as Json;
       if (Number(wrote.items) || Number(wrote.pairs) || Number(wrote.rules)) {
         logger.info("item catalog " + ItemCatalog.VERSION + ": wrote " + wrote.items + " items, " + wrote.pairs + " pairs, " + wrote.rules + " rules");
       }
