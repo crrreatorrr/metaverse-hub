@@ -797,6 +797,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     const walkDt = walk.count * walk.dt;
     preview = cameraPreview.step(dt, menu.open);
     if (!menu.open) orbitCamera(dt);
+    engine.pace(delta, !controlsBlocked());
     const pads = navigator.getGamepads?.() ?? [];
     const padFrame = pad.poll(pads, timestamp);
     if (hubAudio.locked && anyPadPress(padFrame)) hubAudio.padPressed();

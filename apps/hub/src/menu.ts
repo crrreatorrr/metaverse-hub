@@ -9,6 +9,7 @@ import { SIM_SPEEDS, cleanSimName, defaultSimName, newSimId, type SimSettings } 
 import type { MoveStick } from './core/gamepad';
 import type { GameId } from '@metaverse/hub-sdk';
 import { trackPointers } from '@metaverse/hub-sdk/touch';
+import { createGraphicsSection } from './core/graphics-menu';
 import { relicOfGame, type GameInfo } from './game-list';
 import { WALLET_CLOSED_LABEL, WALLET_CLOSED_TEXT, WALLET_OFFLINE_TEXT, WALLET_RATE_LINE, applyExchange, exchangeOffer, offerLabel, type ExchangeAnswer, type WalletGameId, type WalletState } from './wallet';
 import { HELD_NOTE, HELD_PET_NOTE, TICKET_PET_OWNED_LINE, grantBadge, isHeld, petSourceLine, storePriceLine, ticketPriceLine } from './v2/store-info';
@@ -347,7 +348,11 @@ export function createMenu(options: MenuOptions): Menu {
     audio.play('ui_toggle');
   });
   muteLabel.append(mute, ' Mute');
-  itemsPage.append(el('h3', 'menu-h', 'Sound'), ...soundRows, muteLabel, el('p', 'menu-note small', 'M mutes. Saved in this browser.'));
+  const muteNote = el('p', 'menu-note small', 'Saved in this browser.');
+  muteNote.prepend(el('span', 'key-help', 'M mutes. '));
+  itemsPage.append(el('h3', 'menu-h', 'Sound'), ...soundRows, muteLabel, muteNote);
+
+  itemsPage.append(createGraphicsSection());
 
   function paintSound(): void {
     for (const [key, { input, value }] of soundSliders) {
