@@ -652,7 +652,7 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
 // winner drove over the line and another signed-in player drove for 30 s in all. The vendored host runs
 // every race here. Nobody drives three laps: the test puts the karts just before the line.
 {
-  interface Host { phase: string; raceTick: number; world: { track: { length: number }; state: { actors: { kart: { s: number; speed: number } }[] } } }
+  interface Host { phase: string; raceTick: number; world: { track: { length: number }; state: { actors: { finish: number | null; kart: { s: number; speed: number } }[] } } }
   const awards = (mod: LoadedModule) => mod.nk.sqlCalls.filter((c) => c.sql.includes('SELECT game.award_event('));
 
   /** A race that just started, `who` on seats 0, 1, … `guests` have no email on their account. */
@@ -666,6 +666,8 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
       return [{ result: JSON.stringify({ granted_items: ['racer_racing_stripes'] }) }];
     });
     const sim = mod.global.RacerSim as { createMatchHost(options: object): Host; api(): { controlsToIntentFrame(tick: number, controls: object): object; encodeIntentFrame(frame: object, out: Uint8Array, at: number): void } };
+    // The same race every time: in one of some 270 the kart that is put in front is just falling off the track.
+    (mod.global.RacerProto as { serverSeed(): number }).serverSeed = () => 1;
     const make = sim.createMatchHost;
     let host: Host | null = null;
     sim.createMatchHost = (options) => (host = make(options));
@@ -697,10 +699,17 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
     };
     const until = (raceTick: number) => { while (host!.raceTick < raceTick) step(); };
     /** Everyone crosses the line, `first` ahead of the rest. Returns the standing with place 1. */
-    const finish = (first: number) => {
+    const finish = (first: number, afterLine?: () => void) => {
       const { track, state } = host!.world;
       state.actors.forEach((a, seat) => { a.kart.s = track.length * 3 - (seat === first ? 2 : 20 + seat * 8); a.kart.speed = 60; });
-      for (let i = 0; i < 30 * RATE && stateOf(m).phase !== 'finished'; i += 1) step();
+      for (let i = 0; i < 30 * RATE && stateOf(m).phase !== 'finished'; i += 1) {
+        step();
+        if (!afterLine || state.actors[first]!.finish === null) continue;
+        assert.notEqual(stateOf(m).phase, 'finished', 'the others are still racing');
+        afterLine();
+        afterLine = undefined;
+      }
+      assert.equal(afterLine, undefined);
       assert.equal(stateOf(m).phase, 'finished');
       const standing = json<{ standings: { seat: number; human: boolean; finishUs: number | null }[] }>(sent, OP.RESULT).at(-1)!.standings[0]!;
       assert.equal(standing.seat, first, 'the kart the test put in front won');
@@ -778,6 +787,13 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
     run.m.leave([run.here[0]!]);
     assert.equal(run.finish(0).human, false);
     assert.equal(awards(run.mod).length, 0, 'the computer drove');
+  }
+  // The winner drove home and closed the page before the others were in: the win stays.
+  {
+    const run = race([A, B]);
+    run.until(1800);
+    assert.equal(run.finish(0, () => run.m.leave([run.here[0]!])).human, true);
+    assert.equal(awards(run.mod).length, 1, 'gone after the line');
   }
   // A failed award changes nothing about how the race ends.
   for (const broken of ['the database', 'the award itself']) {
