@@ -165,7 +165,7 @@ A call that exists keeps its code. A new one takes the code of the file it is bu
 
 ### 4.3 Reports
 
-- `social.report` writes `game.chat_report`, the table `chat.report` uses. `chat.report` keeps working.
+- `social.report` writes `game.chat_report`, the table `chat.report` uses. `chat.report` keeps working. The reported text and the ids from the page go to the database as hex, because Nakama writes the arguments of a failed query into its log.
 - `reason` is one of `harassment`, `hate`, `sexual`, `spam`, `cheating`, `name`, `other`. `text` is cut at 512 characters, `messageId` at 64, the stored `channel_id` at 128.
 - The server puts the origin in front of `channel_id`: `plaza:` for a hub session, `party:<partyId>` when no channel is given and the two share a party, `game:<game>:` for a game session. The game is the session's.
 - Reports are stored. No screen reads them, and no person is assigned to them. Pages say "Report sent" and promise nothing more. Who reads reports, and where, is the owner's decision.
@@ -212,7 +212,7 @@ A member who leaves or is removed also gets 1101, with the new `rev`, and finds 
 | Plaza avatar | stays visible, without actions on the name |
 | Public matchmaking | not affected in version 1 |
 
-**A blocked person cannot tell.** `friends.add` answers as if the request was sent and keeps a hidden row in `game.friend_ask`. `friends.list` shows hidden rows as waiting requests, they count toward the 50, and `friends.remove` sets `hidden` to false, keeps `asked_at`, and answers ok. To the sender it looks like a request that nobody answers, and asking again waits 24 hours as always. Someone who blocks also loses their own waiting or hidden request to that person. `asked_at` stays then too.
+**A blocked person cannot tell.** `friends.add` answers as if the request was sent and keeps a hidden row in `game.friend_ask`. `friends.list` shows hidden rows as waiting requests, they count toward the 50, and `friends.remove` sets `hidden` to false and `ended` to true, keeps `asked_at`, and answers ok. To the sender it looks like a request that nobody answers, and asking again waits 24 hours as always. Someone who blocks also loses their own waiting or hidden request to that person. `asked_at` stays then too.
 
 **Both directions** are one read of Nakama's table, for many people at once. If it fails, the contact is refused with `rate_limited`. It is never let through.
 
@@ -229,7 +229,7 @@ WHERE state = 3
 Nakama's calls are not in one transaction with the hub's, so two of them can cross:
 
 - **`friends.remove` in another tab.** Nakama's delete also lifts a block. `friends.block` therefore leaves `soc:bk` for 60 s before it writes anything, and a removal that finds it afterwards sets the block again.
-- **A request that arrives while the other person blocks its sender.** The block deletes it without a word. `friends.block` then marks the row in `game.friend_ask` as hidden, so the request goes on looking like one that waits.
+- **A request that arrives while the other person blocks its sender.** The block deletes it without a word. `friends.block` then marks the row in `game.friend_ask` as hidden, so the request goes on looking like one that waits. It leaves a row with `ended` alone. `friends.remove` and `friends.block` set that for both directions before they delete: the request was accepted, declined or taken back, and the sender may have seen it go.
 
 **One thing can still be told apart.** A friend's place has `joinable: false` while any member of their party has a block with the viewer, as it has for a full party or one that is not open. Someone who knows that a party is open and has room could work out that somebody in it has blocked them, but not who. The other choice is a button that always fails, which tells more.
 
@@ -435,6 +435,7 @@ CREATE TABLE IF NOT EXISTS game.friend_ask (
   to_user   uuid NOT NULL,
   asked_at  timestamptz NOT NULL DEFAULT now(),
   hidden    boolean NOT NULL DEFAULT false,
+  ended     boolean NOT NULL DEFAULT false,      -- answered, taken back, or cut off by the sender's own block: never hidden again
   moved     boolean NOT NULL DEFAULT false,      -- from the People's Bitcoin list: not in the hourly count
   PRIMARY KEY (from_user, to_user)
 );
@@ -541,7 +542,7 @@ The code is `server/modules/src/games/hub_social_schema.ts`. The SQL in this cha
 
 | Function | Locks | Does |
 |---|---|---|
-| `game.friend_ask_claim(from, to, moved)` | `friend-ask:<from>` | Reads both edges and answers per §4.2. For a new request it checks, in this order: 24 h since `asked_at` for this person; 10 rows with `asked_at` in the last hour and not `moved`; 50 waiting (own state-1 edges plus hidden rows); 200 friends and waiting together. Then it writes the row, with `hidden` when the other person blocked the sender. `moved` counts `social_prefs.pb_moved` up to 50 instead of the hourly 10. Rows under 10 s old without an edge count as waiting too: `nk.friendsAdd` for them is still on its way. The limit of 50 moved friends answers `rate_limited` without `retryAt` |
+| `game.friend_ask_claim(from, to, moved)` | `friend-ask:<from>` | Reads both edges and answers per §4.2. For a new request it checks, in this order: 24 h since `asked_at` for this person; 10 rows with `asked_at` in the last hour and not `moved`; 50 waiting (own state-1 edges plus hidden rows); 200 friends and waiting together. Then it writes the row, not `ended`, and with `hidden` when the other person blocked the sender. `moved` counts `social_prefs.pb_moved` up to 50 instead of the hourly 10. Rows under 10 s old without an edge count as waiting too: `nk.friendsAdd` for them is still on its way. The limit of 50 moved friends answers `rate_limited` without `retryAt` |
 | `game.friend_ask_undo(from, to)` | `friend-ask:<from>` | Deletes the row, when `nk.friendsAdd` threw after the claim, and gives a moved friend's count back. If the hub stops between the claim and Nakama's call, the row stays, and this one person can be asked again after 24 hours |
 | `game.party_invite_send(from, to, new_party, invite, deliver)` | `party-user:<from>`, `party:` | Counts `party_ask` (once a minute per person, 10 min after `refused_at`, 12/min, 60/h). Checks leader, size, that the two are friends (a state-0 edge; a block removes it). Makes the party if there is none. Writes `party_ask`, takes `to` off `kicked`, and with `deliver` writes the invite, replacing an older one. With a block between `to` and any member it writes none and answers `delivered: false`; the leader is told the same as always |
 | `game.party_respond_no(user, invite)` | `party:` | Deletes the invite and sets `refused_at` on the newest `party_ask` row of that pair |
@@ -812,7 +813,7 @@ $fn$;
 
 ### 6.7 Clean-up
 
-Once an hour, claimed through `game.maint_sweep` (name `social`) the way `sweepExpiredTickets` does it. It runs from `social.beat`.
+Once an hour, claimed through `game.maint_sweep` (name `social`) the way `sweepExpiredTickets` does it. It runs from `social.beat`, and from `account.sign_out`, which stores a row in `social_signed_out` with the switches off too.
 
 | Deleted | When |
 |---|---|
@@ -1139,7 +1140,7 @@ Shared files. [phase-2-files.md](phase-2-files.md) names the owner of each. The 
 |---|---|---|
 | `server/modules/src/main.ts` | `hub-identity` | 18 RPC lines, the 12 JavaScript hooks of §9, and `SocialPresence.booted(nk)` at boot, right after `PbWorld.sweepOnlineAtBoot` |
 | `server/modules/src/rpcs.ts` | `hub-identity` | `portalEnter`: the `travel` branch of §6.4. `sessionClose`: `SocialPresence.sessionClosed(nk, userId, sid)`. After a plain `open_portal`: `SocialPresence.sessionOpened(nk, userId)` |
-| `server/modules/src/identity.ts` | `hub-identity` | `account.sign_out` calls `SocialPresence.signedOut(ctx, nk, userId)`, and `account.reset_confirm` calls `SocialPresence.clear(nk, userId)` in a `finally`. Deleting an account calls `HubParty.erase(nk, userId)`: `game.social_erase`, the `drop` signals, `SocialPresence.clear`, and 1101 to the party |
+| `server/modules/src/identity.ts` | `hub-identity` | `account.sign_out` runs inside `SocialPresence.signOut(ctx, logger, nk, userId, end)`, which stores the login as signed out before `end` closes the sessions, and `account.reset_confirm` calls `SocialPresence.clear(nk, userId)` in a `finally`. Deleting an account calls `HubParty.erase(nk, userId)`: `game.social_erase`, the `drop` signals, `SocialPresence.clear`, and 1101 to the party |
 | `server/modules/tsconfig.json` | `hub-identity` | the four server files in `files`, just before `main.ts` |
 | `server/modules/src/nakama.d.ts` | `hub-identity` | `friendsAdd`, `friendsDelete`, `friendsBlock`, `streamCount`, the hook registrations |
 | `server/test/dup/accounts.ts`, `standalone.ts` | `hub-identity` | the one `GET /v2/account` in each reads the database instead, because the new hook refuses that call. `hub-social` makes this change |

@@ -156,7 +156,7 @@ namespace HubFriends {
     if (now === null) {
       // They blocked the caller in between, and Nakama said nothing. The caller must not notice either.
       nk.sqlExec(
-        "INSERT INTO game.friend_ask (from_user, to_user, hidden) VALUES ($1::uuid, $2::uuid, true) ON CONFLICT (from_user, to_user) DO UPDATE SET hidden = true",
+        "INSERT INTO game.friend_ask AS a (from_user, to_user, hidden) VALUES ($1::uuid, $2::uuid, true) ON CONFLICT (from_user, to_user) DO UPDATE SET hidden = true WHERE NOT a.ended",
         [me, other],
       );
       changed(nk, logger, [me]);
@@ -168,6 +168,11 @@ namespace HubFriends {
 
   // ---------------------------------------------------------------- friends.remove, block, unblock
 
+  /** Whatever one of the two asked the other has been answered or taken back. A block must not show it as waiting again. */
+  function endAsks(nk: nkruntime.Nakama, me: string, other: string): void {
+    nk.sqlExec("UPDATE game.friend_ask SET ended = true WHERE (from_user, to_user) IN (($1::uuid, $2::uuid), ($2::uuid, $1::uuid))", [me, other]);
+  }
+
   export var remove = SocialCall.serve({ rpc: "friends.remove", flag: "social_friends", scope: "any", limit: 30, windowMs: SocialCall.HOUR_MS }, function (call) {
     var nk = call.nk;
     var me = call.who.userId;
@@ -177,7 +182,7 @@ namespace HubFriends {
     if (state === BLOCKED) throw SocialCall.refuse("not_found");
     if (state === null) {
       var hidden = other
-        ? nk.sqlQuery("UPDATE game.friend_ask SET hidden = false WHERE from_user = $1::uuid AND to_user = $2::uuid AND hidden RETURNING 1 AS found", [me, other])
+        ? nk.sqlQuery("UPDATE game.friend_ask SET hidden = false, ended = true WHERE from_user = $1::uuid AND to_user = $2::uuid AND hidden RETURNING 1 AS found", [me, other])
         : [];
       if (!hidden || !hidden.length) throw SocialCall.refuse("not_found");
       changed(nk, call.logger, [me]);
@@ -185,6 +190,7 @@ namespace HubFriends {
     }
     // A broken game page must not be able to empty a friends list.
     if (state === FRIEND && call.who.scope !== "hub") throw SocialCall.refuse("wrong_scope");
+    endAsks(nk, me, other);
     nk.friendsDelete(me, nameOf(nk, me), [other]);
     keepBlock(nk, me, other);
     changed(nk, call.logger, [me, other]);
@@ -210,17 +216,13 @@ namespace HubFriends {
     var name = nameOf(nk, me);
     var knew = state >= 0 && state !== BLOCKED;
     nk.localcachePut("soc:bk:" + me + ":" + other, "1", BLOCKING_S);
-    var late: { [column: string]: unknown }[] | null = null;
     try {
-      // First a removal: a block alone sends the other person nothing, and they could tell the two apart.
-      if (knew) nk.friendsDelete(me, name, [other]);
-      nk.sqlExec("UPDATE game.friend_ask SET hidden = false WHERE from_user = $1::uuid AND to_user = $2::uuid AND hidden", [me, other]);
-      if (!knew) {
-        late = nk.sqlQuery(
-          "SELECT now()::text AS at, EXISTS (SELECT 1 FROM user_edge WHERE source_id = $1::uuid AND destination_id = $2::uuid AND state = 2)::text AS asks",
-          [me, other],
-        );
+      if (knew) {
+        // First a removal: a block alone sends the other person nothing, and they could tell the two apart.
+        endAsks(nk, me, other);
+        nk.friendsDelete(me, name, [other]);
       }
+      nk.sqlExec("UPDATE game.friend_ask SET hidden = false, ended = true WHERE from_user = $1::uuid AND to_user = $2::uuid", [me, other]);
       nk.friendsBlock(me, name, [other]);
     } catch (e) {
       // There is no block, so a removal that follows is only that.
@@ -228,13 +230,8 @@ namespace HubFriends {
       throw e;
     }
     // A request of theirs that came since the state was read went with the block, and they were told
-    // nothing. It has to look like one that waits. One that had been declined before stays gone.
-    if (late && late.length) {
-      nk.sqlExec(
-        "UPDATE game.friend_ask SET hidden = true WHERE from_user = $1::uuid AND to_user = $2::uuid AND NOT hidden AND ($3::boolean OR asked_at > $4::timestamptz)",
-        [other, me, HubIdentity.isTrue(late[0].asks), late[0].at],
-      );
-    }
+    // nothing. It has to look like one that waits.
+    nk.sqlExec("UPDATE game.friend_ask SET hidden = true WHERE from_user = $1::uuid AND to_user = $2::uuid AND NOT hidden AND NOT ended", [other, me]);
     // Last: from here on nobody can join past the block, and whoever did before is taken out.
     HubParty.settle(call, SocialCall.sql(nk, "SELECT game.party_block($1::uuid, $2::uuid)::text AS result", [me, other]) || {});
     SocialPresence.forget(nk, [me, other]);
@@ -292,18 +289,15 @@ namespace HubFriends {
 
   /** Stores a report. Shares its hourly limit with chat.report. Throws a refusal. */
   export function report(nk: nkruntime.Nakama, logger: nkruntime.Logger, input: Report): void {
-    var cut = function (value: unknown, max: number): string {
-      // PostgreSQL has no NUL character: it would throw, and Nakama would log the text.
-      return typeof value === "string" ? value.replace(/\u0000/g, "").slice(0, max) : "";
-    };
+    var cut = function (value: unknown, max: number): string { return typeof value === "string" ? value.slice(0, max) : ""; };
     if (input.target === input.from || !exists(nk, input.target)) throw SocialCall.refuse("bad_target");
     if (REASONS.indexOf(input.reason) < 0) throw SocialCall.refuse("bad_reason");
     if (!HubRealtimeRpc.allow(nk, "chatreport:" + input.from, HubRealtimeRpc.REPORTS_PER_HOUR, SocialCall.HOUR_MS, Date.now())) {
       throw SocialCall.refuse("rate_limited");
     }
-    nk.sqlExec(
-      "INSERT INTO game.chat_report (reporter, target, channel_id, message_id, text, reason) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6)",
-      [input.from, input.target, (input.origin + cut(input.channelId, REPORT_CHANNEL)).slice(0, REPORT_CHANNEL), cut(input.messageId, REPORT_MESSAGE), cut(input.text, REPORT_TEXT), input.reason],
+    HubChat.storeReport(
+      nk, input.from, input.target, (input.origin + cut(input.channelId, REPORT_CHANNEL)).slice(0, REPORT_CHANNEL),
+      cut(input.messageId, REPORT_MESSAGE), cut(input.text, REPORT_TEXT), input.reason,
     );
     logger.info("social report " + input.from + " -> " + input.target);
   }

@@ -124,7 +124,7 @@ const send = (ctx: object, text: unknown) => mod.rtBefore('ChannelMessageSend', 
   assert.throws(() => send({ userId: D, vars: { scope: 'hub' } }, { text: 'you n1gg3r' }), /chat_rejected/);
   const report = mod.nk.sqlCalls.find((c) => c.sql.includes('INSERT INTO game.chat_report'));
   assert.ok(report, 'auto report filed');
-  assert.equal(report!.args[0], D);
+  assert.deepEqual([...report!.args].slice(0, 2), [null, D]);
 }
 
 // Edits and removals are rejected.

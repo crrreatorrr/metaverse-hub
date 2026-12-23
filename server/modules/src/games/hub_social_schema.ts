@@ -49,12 +49,14 @@ HubSchema.register({
   PRIMARY KEY (user_id, login_at)
 )`,
     // One row per person asked: the 24-hour rule, the hourly count, and (hidden) a request to someone
-    // who blocked the sender, which looks to the sender like one that nobody answers.
+    // who blocked the sender, which looks to the sender like one that nobody answers. ended: it was
+    // answered, taken back, or cut off by the sender's own block.
     `CREATE TABLE IF NOT EXISTS game.friend_ask (
   from_user uuid NOT NULL,
   to_user   uuid NOT NULL,
   asked_at  timestamptz NOT NULL DEFAULT now(),
   hidden    boolean NOT NULL DEFAULT false,
+  ended     boolean NOT NULL DEFAULT false,
   moved     boolean NOT NULL DEFAULT false,
   PRIMARY KEY (from_user, to_user)
 )`,
@@ -220,7 +222,7 @@ BEGIN
   IF v_friends + v_waiting >= 200 THEN RETURN jsonb_build_object('error', 'friends_full'); END IF;
 
   INSERT INTO game.friend_ask (from_user, to_user, hidden, moved) VALUES (p_from, p_to, v_blocked, v_moved)
-  ON CONFLICT (from_user, to_user) DO UPDATE SET asked_at = now(), hidden = EXCLUDED.hidden, moved = EXCLUDED.moved;
+  ON CONFLICT (from_user, to_user) DO UPDATE SET asked_at = now(), hidden = EXCLUDED.hidden, ended = false, moved = EXCLUDED.moved;
   IF v_moved THEN
     INSERT INTO game.social_prefs AS p (user_id, pb_moved) VALUES (p_from, 1)
     ON CONFLICT (user_id) DO UPDATE SET pb_moved = p.pb_moved + 1;

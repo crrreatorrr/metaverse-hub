@@ -246,18 +246,22 @@ namespace SocialPresence {
   }
 
   /**
-   * The player has signed out. Another tab with the same login may not know yet, and would put them back
-   * in the plaza with its next beat, also after a restart of the hub. A login on another device goes on.
+   * The player signs out: `end` does the rest of it. Another tab with the same login may not know yet, and
+   * would put them back in the plaza with its next beat, also after a restart of the hub. So the login is
+   * stored first: the page asks only once, whatever becomes of the call. A login on another device goes on.
    */
-  export function signedOut(ctx: nkruntime.Context, nk: nkruntime.Nakama, userId: string): void {
+  export function signOut(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, userId: string, end: () => void): void {
     try {
       nk.sqlExec(
         "INSERT INTO game.social_signed_out (user_id, login_at) SELECT $1::uuid, $2::bigint WHERE $2::bigint IS NOT NULL ON CONFLICT DO NOTHING",
         [userId, HubIdentity.loginAt(ctx)],
       );
+      end();
     } finally {
       clear(nk, userId);
     }
+    // These rows are written with the switches off too, and then there is no beat to remove the old ones.
+    SocialCleanup.maybe(nk, logger);
   }
 
   /** The hub has started and has heard from no page yet: nobody is away, and playing() has to ask. */
@@ -419,7 +423,7 @@ namespace SocialPresence {
   });
 }
 
-/** Once an hour, from a beat: rows nobody needs any more (§6.7). */
+/** Once an hour, from a beat or a sign-out: rows nobody needs any more (§6.7). */
 namespace SocialCleanup {
   var PARTIES_PER_RUN = 500;
 

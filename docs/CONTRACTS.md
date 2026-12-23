@@ -157,6 +157,7 @@ Sproto Duel's online 1v1 is hosted, but as a relay and referee (`games/sproto_ar
 | 0088 | sproto-coop-battle | `games/coop_rewards.ts` | `0088_coop_full_roster_fingerprint` (labels new cooperative clears with the full-roster fingerprint `215e37df…`; no row or amount changes) |
 | 0089 | sproto-coop-battle | `games/coop_rewards.ts` | `0089_coop_same_day_best_time` (a faster clear of a boss already paid today lowers the board time; no Ticket or receipt changes) |
 | 0090 | hub | `games/hub_game_ref.ts` | `0090_game_ref` (`game.game_ref` and `game.board_ref`: the SQL lists of games become foreign keys and lookups, §4; no existing row changes) |
+| 0093 | hub | `games/hub_social_schema.ts` | `0093_hub_social` (friends, parties and travelling together: nine new tables with functions of their own, three switches, all off; no existing row changes. Never before 0091) |
 | later | see `docs/migration-allocations.md` | | It is the list of record. Check open PRs before taking an id. |
 
 The game ranges (0013–0029) predate the runner's ordering rule. A game that needs a new migration now takes the next id above the highest recorded one, as 0039–0044 did.

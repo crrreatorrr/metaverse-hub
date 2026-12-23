@@ -189,14 +189,59 @@ for (const [when, name] of [['sqlExec', 'soon'], ['friendsBlock', 'late']] as co
   assert.equal(list(ben).filter((one) => one.state === 2).length, 0);
 }
 
-// A request that was declined a moment before the block: the sender has seen it go, and it stays gone.
+// The same, and the block begins between the two halves of the request: the hub has noted it, Nakama not yet.
 {
-  const [ann, ben] = [person(pg, 'no_ann'), person(pg, 'no_ben')];
+  const [ann, ben] = [person(pg, 'split_ann'), person(pg, 'split_ben')];
+  const nk = friendCalls(pg);
+  const real = nk.friendsBlock;
+  // An older request that was declined plays no part in it.
   assert.deepEqual(add(ann, ben), { state: 1 });
   ok(plaza(pg, ben, 'friends.remove', { userId: ann }));
-  assert.equal(row(ann, ben), undefined);
+  pg.run("UPDATE game.friend_ask SET asked_at = asked_at - interval '25 hours' WHERE from_user = $1::uuid", [ann]);
+  assert.match(String(pg.run('SELECT game.friend_ask_claim($1::uuid, $2::uuid, false)::text AS v', [ann, ben])[0]!.v), /"new"/);
+  nk.friendsBlock = (...args) => {
+    nk.friendsBlock = real;
+    (pg.mod.nk as unknown as { friendsAdd(...args: unknown[]): void }).friendsAdd(ann, 'split_ann', [ben], null, {});
+    assert.deepEqual(edges(ann, ben), ['a1', 'b2']);
+    real(...args);
+  };
   ok(plaza(pg, ben, 'friends.block', { userId: ann }));
+  assert.equal(row(ann, ben)?.state, 1);
+  assert.deepEqual(add(ann, ben), { state: 1 });
+}
+
+// Declined so fast that the hub has not answered the sender yet: no block, so nothing that would wait for ever.
+{
+  const [ann, ben] = [person(pg, 'fast_ann'), person(pg, 'fast_ben')];
+  const nk = pg.mod.nk as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const real = nk.friendsAdd!;
+  nk.friendsAdd = (...args) => {
+    nk.friendsAdd = real;
+    real(...args);
+    ok(plaza(pg, ben, 'friends.remove', { userId: ann }));
+  };
+  assert.deepEqual(add(ann, ben), { state: 1 });
   assert.equal(row(ann, ben), undefined);
+}
+
+// What has ended before the block stays gone: the sender has seen it go, or took it back.
+for (const how of ['declined', 'taken back', 'friends no more', 'blocked while it waited', 'taken back while blocked'] as const) {
+  const [ann, ben] = [person(pg, `gone_${how.replace(/ /g, '_')}_a`), person(pg, `gone_${how.replace(/ /g, '_')}_b`)];
+  const [block, unblock] = ['friends.block', 'friends.unblock'].map((rpc) => () => ok(plaza(pg, ben, rpc!, { userId: ann })));
+  if (how === 'taken back while blocked') block!();
+  assert.deepEqual(add(ann, ben), { state: 1 });
+  if (how === 'friends no more') assert.deepEqual(add(ben, ann), { state: 0 });
+  if (how === 'blocked while it waited') block!();
+  else if (how === 'taken back' || how === 'taken back while blocked') ok(plaza(pg, ann, 'friends.remove', { userId: ben }));
+  else ok(plaza(pg, ben, 'friends.remove', { userId: ann }));
+  assert.equal(row(ann, ben), undefined, how);
+  if (how === 'blocked while it waited' || how === 'taken back while blocked') unblock!();
+  block!();
+  assert.equal(row(ann, ben), undefined, `${how}, then a block`);
+  // A day later a new request is a new one, and to someone who blocks it waits.
+  pg.run("UPDATE game.friend_ask SET asked_at = asked_at - interval '25 hours' WHERE from_user = $1::uuid", [ann]);
+  assert.deepEqual(add(ann, ben), { state: 1 });
+  assert.equal(row(ann, ben)?.state, 1, `${how}, and asked again`);
 }
 
 // A block that Nakama did not take is no block, so a removal after it is only that.
@@ -239,6 +284,17 @@ for (const [when, name] of [['sqlExec', 'soon'], ['friendsBlock', 'late']] as co
   // PostgreSQL has no NUL character. A call that threw on it would put the text into the log.
   ok(plaza(pg, ann, 'social.report', { userId: ben, reason: 'spam', text: 'a\u0000b', channelId: 'c\u0000', messageId: '\u0000m' }));
   assert.deepEqual(last(), { target: ben, channel_id: 'plaza:c', message_id: 'm', text: 'ab', reason: 'spam' });
+  // The texts arrive as they were, and none of them is an argument in clear: Nakama logs those when a query fails.
+  const nk = pg.mod.nk;
+  const said = { text: 'Grüße, "du" \\ 😀', channelId: 'Raum', messageId: 'nr-7' };
+  nk.sqlCalls.length = 0;
+  ok(plaza(pg, ann, 'social.report', { userId: ben, reason: 'spam', ...said }));
+  assert.deepEqual(last(), { target: ben, channel_id: 'plaza:Raum', message_id: 'nr-7', text: said.text, reason: 'spam' });
+  assert.throws(() => pg.mod.rtBefore('ChannelMessageSend', { userId: ann, vars: { scope: 'hub' } }, { channelMessageSend: { channelId: 'Raum', content: JSON.stringify({ text: 'you n1gg3r' }) } }), /chat_rejected/);
+  assert.deepEqual(last(), { target: ann, channel_id: 'Raum', message_id: '', text: 'you n1gg3r', reason: 'auto' });
+  const stored = nk.sqlCalls.filter((call) => call.sql.includes('INTO game.chat_report'));
+  assert.equal(stored.length, 2);
+  assert.doesNotMatch(JSON.stringify(stored.map((call) => call.args)), /Gr|Raum|nr-7|n1gg3r/);
 }
 
 // A setting is one word, not a list with one word in it.
@@ -374,6 +430,29 @@ const now = Math.floor(Date.now() / 1000);
   assert.equal(beat(phone), undefined);
 }
 
+// The hub or its database fails in the middle of a sign-out. The page has forgotten the account and does not ask again.
+{
+  const [ann, ben] = [person(pg, 'stop_ann'), person(pg, 'stop_ben')];
+  makeFriends(pg, ann, ben);
+  const here = login(ben, now - 500);
+  const nk = pg.mod.nk as unknown as { sqlExec(sql: string, args: unknown[]): unknown };
+  const real = nk.sqlExec;
+  ok(pg.mod.call('social.beat', here, {}));
+  assert.equal(row(ann, ben)!.place!.where, 'plaza');
+  let done = '';
+  nk.sqlExec = (sql, args) => {
+    if (done) throw new Error('the hub stopped');
+    if (/account_sign_out|social_signed_out/.test(sql)) done = sql;
+    return real(sql, args);
+  };
+  assert.throws(() => assert.equal(pg.mod.call<Refused>('account.sign_out', here, {}).error, undefined));
+  nk.sqlExec = real;
+  cache.clear();
+  newMinute(pg);
+  assert.equal(pg.mod.call<Refused>('social.beat', here, {}).error, 'unauthorized');
+  assert.equal(row(ann, ben)!.place!.where, 'offline');
+}
+
 // After a password reset no older login does anything here, also when the reset could not finish.
 {
   const [ann, ben] = [person(pg, 'cut_ann'), person(pg, 'cut_ben')];
@@ -495,6 +574,17 @@ for (const where of ['plaza', 'game'] as const) {
   beat();
   assert.deepEqual(rows(), ['ask hidden 2', 'ask plain 0', 'invite 0', 'login 2', 'party']);
   pg.run('DELETE FROM game.party WHERE leader_id = $1::uuid', [cat]);
+
+  // With the switches off there is no beat, but signing out still stores a row. So that cleans up as well.
+  pg.run("UPDATE game.server_flags SET state = 'off' WHERE key IN ('social_friends', 'social_party'); UPDATE game.maint_sweep SET ran_at = now() - interval '61 minutes' WHERE name = 'social'");
+  pg.run("INSERT INTO game.social_signed_out (user_id, login_at, signed_out_at) VALUES ($1::uuid, 3, now() - interval '91 days')", [cat]);
+  cache.clear();
+  newMinute(pg);
+  assert.equal(plaza<Refused>(pg, ann, 'social.beat').error, 'unsupported');
+  ok(plaza(pg, ann, 'account.sign_out'));
+  assert.deepEqual(rows(), ['ask hidden 2', 'ask plain 0', 'invite 0', 'login 2']);
+  pg.run("UPDATE game.server_flags SET state = 'on' WHERE key IN ('social_friends', 'social_party')");
+  cache.clear();
 }
 
 pg.audit();

@@ -589,11 +589,10 @@ namespace HubIdentity {
   // ---------------------------------------------------------------- hub sign-out
 
   /** account.sign_out {} → { ok: true }. Ends the player's game session on every device. The login itself stays good. */
-  export function signOut(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama): string {
+  export function signOut(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama): string {
     var userId = HubRpc.requireHub(ctx);
     requireLogin(ctx, nk);
-    nk.sqlExec("SELECT game.account_sign_out($1::uuid)", [userId]);
-    SocialPresence.signedOut(ctx, nk, userId);
+    SocialPresence.signOut(ctx, logger, nk, userId, function () { nk.sqlExec("SELECT game.account_sign_out($1::uuid)", [userId]); });
     return JSON.stringify({ ok: true });
   }
 
