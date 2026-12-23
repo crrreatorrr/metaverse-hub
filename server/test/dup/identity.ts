@@ -8,6 +8,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { account, claims, devices, exists, hasEmail, names, post, type Session } from './accounts.ts';
 import {
   BASE,
@@ -19,7 +20,6 @@ import {
   num,
   psql,
   psqlAsync,
-  signingKey,
   sleep,
   sqlId,
   ticketBalance,
@@ -83,6 +83,14 @@ function refresh(token: string): Promise<Session> {
 
 function redeemTicket(ticket: string, game: string): Promise<Session> {
   return post('/v2/account/authenticate/custom?create=false', { id: `t:${ticket}`, vars: { game } });
+}
+
+/** A key the test stack signs its logins with, from the environment or server/.env as compose reads it. */
+function signingKey(name: 'NAKAMA_SESSION_ENCRYPTION_KEY' | 'NAKAMA_REFRESH_ENCRYPTION_KEY'): string {
+  const inFile = () => new RegExp(`^${name}=(.+)$`, 'm').exec(readFileSync(new URL('../../.env', import.meta.url), 'utf8'))?.[1];
+  const value = process.env[name] || inFile()?.trim();
+  if (!value) throw new Error(`${name} not set; run server/scripts/dev-env.sh`);
+  return value;
 }
 
 /** The same login as a release without `auth_at` made it at `iat`, signed with the test stack's own key. */
@@ -167,10 +175,21 @@ function anyAddress(): string {
   return `10.${part()}.${part()}.${part()}`;
 }
 
-/** A browser that opened the link: a guest and an address of its own, because the limits count both. */
+/** An RPC from an address of its own, as Caddy reports it: the limits on a password reset count per address. */
+async function callFromElsewhere(name: string, body: object, token: string): Promise<RpcResult> {
+  const response = await fetch(`${BASE}/v2/rpc/${name}?unwrap=true`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'X-Forwarded-For': anyAddress() },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+  });
+  return { status: response.status, body: (await response.json()) as RpcResult['body'] };
+}
+
+/** A browser that opened the link: a new guest at an address of its own. */
 async function confirm(link: string, password: string): Promise<RpcResult> {
   const browser = await guest();
-  return call('account.reset_confirm', { token: link, password }, browser.token, { ip: anyAddress() });
+  return callFromElsewhere('account.reset_confirm', { token: link, password }, browser.token);
 }
 
 function assertReset(result: RpcResult, owner: Owner): void {
@@ -441,7 +460,7 @@ async function resets(test: TestFn): Promise<void> {
   await test('identity', 'a reset link comes by mail, works once, and is not a login', async () => {
     const owner = await signUp();
     const browser = await guest();
-    const ask = (identifier: string) => call('account.reset_request', { identifier }, browser.token, { ip: anyAddress() });
+    const ask = (identifier: string) => callFromElsewhere('account.reset_request', { identifier }, browser.token);
     const known = await ask(` ${owner.email.toUpperCase()} `);
     const unknown = await ask(names().email);
     assert.deepEqual(known.body, { accepted: true });
