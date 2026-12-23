@@ -6,7 +6,7 @@
   "global": "HubSDK",
   "esbuild": "0.28.2",
   "sources": {
-    "src/createHubSdk.ts": "1ef46a916adc7d0f1f3d931096ed38c67e5aa58b29ffcbde07d419c15532d008",
+    "src/createHubSdk.ts": "7de9cf09b1cb649153e52a5f58d71b0158fd16c4a1f5b62216db3e82f23dc2b3",
     "src/entry/core.ts": "5e2eb6a22940fa7b08d5140b737fc56149c553eaacd2589ce4a1a140e2b69ee9",
     "src/entry/feedback.ts": "583017abb73c657612457bed30032456d56889117feb0b88ef0fcdcac6d163b0",
     "src/entry/mock.ts": "5fd227082dbd49d8fca1aed953f716668960c65ac42ac3ae0a6ebb170f2c494e",
@@ -18,7 +18,7 @@
     "src/events.ts": "a5553a48955390e8bece80e71d8f5d9429c71dbedb5784b9cf21130ff5669a1c",
     "src/feedback.ts": "58382fd951381849d244d98a0c4f85dd9e9dbeedaa4fee73c7383bb130403c50",
     "src/index.ts": "724cb5fa2edc0ad45a91ac44421e8442c6c7d50a76c6886d120af24fc00a9030",
-    "src/live.ts": "34df8e07e4ece2d7b565eaaffe0c8ffd04bef541b22037ee18e745f2e60a3813",
+    "src/live.ts": "3775e00ca68bb82e6ee10e872067a1a030a9b46879e36739838a227103e21574",
     "src/nakama.ts": "7acbdf376c1af2dbb211529f1bc5957f61fd3286e29a0fdb82ef5030f46a4e12",
     "src/pageShot.ts": "8e562aa07991d5b716d9f83aa2f659dbd43782b5b6e063d411895f52dfc84af9",
     "src/pbShop.ts": "3bbeff5bcf3b6e2c724409eadce9907432e1e52b02988938ff5e6f2ebdfe0faf",
@@ -29,12 +29,13 @@
     "src/realtime/mock.ts": "e476f22d8c78c0b1e0dc5cb0e7fc553bfd3534dd22d45920aeb903c8dfa049a7",
     "src/realtime/protocol.ts": "9f25c52103c82110eb518043395fed92a71f5c713f70c6e7369072ce988ea14e",
     "src/realtime/types.ts": "6f046e3f278bdf9eb5c489b75eae75c4651af965dbc2ba2bbc57861e8f061aef",
+    "src/registry.gen.ts": "65917c34817cea428a05ad8efa113b29106ee479eaee933d0eed373b50f0e8f5",
     "src/save.ts": "a42acd5274896cc6e4eb4a6324e61f8f1b82befd2fa6f0ba93345dc7d7c5db20",
     "src/storage.ts": "b7166f7c52bf726a24fdedfe712b869099bce10056344dd8a28f989f93904003",
     "src/third_party/modern-screenshot.d.ts": "22372ef230b98655ee2597c8c741d75e397405f22dbb5c2f45521e6fe9950056",
     "src/third_party/modern-screenshot.js": "c1d44ba7cf8a296754c7013a12c79266235550b0564d17487a76e006f8472721",
     "src/ticket.ts": "128e8025aced3a644f717350c0bac413a28c979c4e38754db3d0093a59ce0a6f",
-    "src/types.ts": "d4fe03ccc789d5066f87ccef23aa2350a2a124f18e7b147ce620dd396dc72095"
+    "src/types.ts": "403c0e66ee85ab8d0eeef569dfba3c998ea6977e46799eee5a1fbf6da2c68f26"
   },
-  "iifeSha256": "20816f2b4334afbe63f46001575270cd7f8ce20c89f5bd84369d98b6343fe9d2"
+  "iifeSha256": "9e3683783e242acb65dd9e54be9af73df50815fa324348e333f542c0762d71be"
 }

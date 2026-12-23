@@ -72,10 +72,11 @@ console.log('vite config play routes ok');
   assert.equal(gamePageSlug('/play/sproto-racer/index.html', slugs), 'sproto-racer');
   assert.equal(gamePageSlug('/play/nobu/assets/app.js', slugs), null, 'only the page itself');
   assert.equal(gamePageSlug('/play/unknown/', slugs), null);
-  assert.match(unfetchedGamePage('nobu'), /npm run fetch:nobu/);
+  assert.match(unfetchedGamePage('nobu'), /npm run fetch:game -- nobu</);
   const scripts = (JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as { scripts: Record<string, string> }).scripts;
-  const { GAME_URLS } = await import('../src/games');
-  for (const { slug } of GAME_URLS) if (slug !== 'sproto-duel') assert.ok(scripts[`fetch:${slug}`], `fetch:${slug} exists`);
+  assert.equal(scripts['fetch:game'], 'node scripts/fetch-game-web.mjs');
+  // The older per-game commands stay for the games that had one. A new game needs none.
+  for (const name of ['hpos10i', 'nobu', 'peoples-bitcoin', 'sproto-duel', 'sproto-fighter', 'sproto-arcade', 'sproto-coop-battle', 'sproto-open-world', 'sproto-racer']) assert.ok(scripts[`fetch:${name}`], `fetch:${name} exists`);
   const plugin = config.slice(config.indexOf('function unfetchedGames'), config.indexOf('function redirectRoot'));
   assert.match(plugin, /configureServer/);
   assert.doesNotMatch(plugin, /configurePreviewServer/, 'dev server only');

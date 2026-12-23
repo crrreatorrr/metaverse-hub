@@ -307,7 +307,7 @@ What it does, in order:
 4. Every 15 s (`POLL_SEC`) prints the live hard matches from `maint.live`, in total and by kind (duel, arena, coop, Racer), until there are none or the deadline passes.
 5. Waits 60 s more (`NOTICE_SEC`) so the notice reaches everyone. Then runs `check-nakama-drain.sh`, which stops the deploy here if a hard match is left (see above).
 6. Retags `metaverse-nakama:prod` to the new image and recreates only the `nakama` container (`up -d --no-build --no-deps --force-recreate`). Postgres is not restarted. Matches that are still running (soft ones, and hard ones under `--allow-open`) get the 60 s shutdown grace below.
-7. Waits for the container healthcheck and `127.0.0.1:7350/healthcheck`.
+7. Waits for the container healthcheck and `127.0.0.1:7350/healthcheck`. A migration that changes a table waits at most 10 s for its lock (`0090`), then the boot fails, nothing has changed, and the container starts again. A `pg_dump` holds such locks until it ends, so do not deploy during the daily backup (03:17 UTC, up to 20 minutes later); if the log shows a lock timeout, wait for the dump.
 8. Ends maintenance with `maint.end`. An EXIT trap also calls it, so Ctrl-C or a failure ends maintenance too. If that call fails (Nakama down), maintenance turns itself off at its deadline.
 9. With `--game <id>=<build-dir>`, publishes those game pages with `deploy-game.sh`, after the server is healthy.
 

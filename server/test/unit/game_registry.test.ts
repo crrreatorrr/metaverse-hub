@@ -155,6 +155,7 @@ const sorted = (ids: readonly string[]) => [...ids].sort();
   assert.deepEqual(accepted((game) => mod.call<Answer>('portal.enter', hub, { game }).error !== 'bad_game'), sorted(OLD.sessionGames), 'portal.enter');
   assert.deepEqual(accepted((game) => mod.call<Answer>('save.get', session(game), {}).error !== 'not_game_session'), sorted(OLD.sessionGames), 'in-game RPCs');
   assert.deepEqual(accepted((game) => mod.call<Answer>('session.claim', session(game), {}).error !== 'not_game_session'), sorted(OLD.sessionGames), 'session.claim');
+  assert.deepEqual(accepted((game) => 'ticketsCapLeft' in mod.call<object>('profile.get', session(game), {})), sorted(OLD.sessionGames), 'profile.get');
 }
 
 // Plaza: travel and presence.

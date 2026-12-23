@@ -3,12 +3,14 @@
 // GameRef.sync adds it at boot from registry/games.json (GameRegistry). The hub's own file; it sits in
 // games/ only so it registers through HubSchema.register like the other numbered files.
 //
-// 0090 changes no stored row and accepts the same ids as before:
+// 0090 changes no stored row, and players can do exactly what they could before:
 // - The rows below are frozen: the registry on the day of 0090, plus the board `meta`, which belongs to
 //   no game. Later games and boards come from GameRef.sync, never from an edit here.
 // - Five CHECKs become foreign keys under the same names, so an older migration that is replayed still
 //   finds its constraint by name. NOT VALID skips the table scan under the lock: the CHECK had already
 //   proved every stored row, and new rows are checked either way.
+// - Two of the five are wider than their CHECK: game_beaten took 8 games and item_rule 4, and now both
+//   take any known game. No code or rule writes the extra ones.
 // - play_lease.surface may also be 'hub', which is no game. It loses its CHECK, and
 //   game.claim_play_lease, the only code that writes the column, keeps the rule.
 // - claim_play_lease (0081), exchange_tickets_hub (0060) and buy_pet_tickets (0084) keep their bodies.

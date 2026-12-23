@@ -190,7 +190,7 @@ const gameSession = (game: string) => ({ userId: USER, vars: { scope: 'game', ga
 // A ticket row naming sproto-shooter (one issued before it left) opens nothing.
 {
   unauthenticated(() => redeem(issue(RETIRED), RETIRED));
-  for (const game of [...ADDED, ...LATER, ...RACER]) {
+  for (const game of [...KEPT, ...ADDED, ...LATER, ...RACER]) {
     const secret = issue(game);
     const first = redeem(secret, game);
     assert.equal(first.userId, USER);
@@ -198,7 +198,7 @@ const gameSession = (game: string) => ({ userId: USER, vars: { scope: 'game', ga
     unauthenticated(() => redeem(secret, game));
 
     const foreign = issue(game);
-    unauthenticated(() => redeem(foreign, 'sproto'));
+    unauthenticated(() => redeem(foreign, game === 'sproto' ? 'nobu' : 'sproto'));
     unauthenticated(() => redeem(foreign, game));
 
     const expired = issue(game, { expiresAt: NOW - 1000 });

@@ -156,8 +156,9 @@ This is not `HubGames.register` (C4), which only routes matchmaking and realtime
 | `registry/games.schema.json` | Its shape, with a description of each field. |
 | `registry/permanent.txt` | Generated. Every id, slug, wallet, Relic, board and feedback prefix that has ever shipped. Lines are only ever added. |
 | `*.gen.ts`, `*.gen.sh`, and blocks between `>>> … (npm run registry)` and `<<<` | Generated. Never edit these. |
+| `packages/hub-sdk/SOURCE.pin.json` | Generated: the hashes of the SDK's sources, one of which holds the game ids. |
 
-`npm run registry` rebuilds everything. `npm run registry:check` changes nothing and fails when a generated file is stale, the data is invalid or a permanent fact has changed. It is part of `npm test`, so CI runs it. After a merge conflict in a generated file, take either side and run `npm run registry`.
+`npm run registry` rebuilds everything. `npm run registry:check` changes nothing and fails when a generated file is stale, the data is invalid or a permanent fact has changed. It is part of `npm test`, so CI runs it; `npm test` also checks the SDK pin. After a merge conflict in a generated file, take either side and run `npm run registry`.
 
 ### Fields
 
@@ -212,9 +213,9 @@ Some lists stay handwritten because they hold more than ids: Relic amounts, art 
 1. Append it to `registry/games.json`. Use an id and slug you can keep forever.
 2. Run `npm run registry`, and commit `registry/permanent.txt` with the other generated files.
 3. Add what is handwritten: a ring in `apps/hub/src/realms/plaza/config.ts` or cabinet art in the Bar, and dialogue. `npm run typecheck` and `npm test` name what is missing.
-4. If it grants a Relic, pays Tickets or grants items, write one migration with its rules in `game.event_rule` and `game.item_rule`. A new Relic also goes into both CHECKs in that migration (`relic_claim_known`, `relic_claim_pending_known`), into `RELIC_IDS` in the SDK, and into `RELIC_ORDER` and the Relic query in `hub_match.ts`. A unit test names the one that is missing.
+4. If it grants a Relic, pays Tickets or grants items, write one migration with its rules in `game.event_rule` and `game.item_rule`. A new Relic also goes into both CHECKs in that migration (`relic_claim_known`, `relic_claim_pending_known`), into `RELIC_IDS` in the SDK, and into `RELIC_ORDER` and the Relic query in `hub_match.ts`. A unit test names the one that is missing. A game that calls `tickets.earn` also needs its reasons in the SDK mock (`MOCK_EARN_RULES` in `createHubSdk.ts`).
 5. If it plays online, add its server code ([realtime.md](realtime.md#adding-a-games-server-code)).
-6. Set `VITE_GAME_URL_<SLUG>` where the plaza is built, and `GAME_COOP_<SLUG>` on the server if it needs cross-origin isolation.
+6. The plaza opens `https://play.<domain>/<slug>/`. Set `VITE_GAME_URL_<SLUG>` in the plaza's build only for a page somewhere else, or empty to show "Coming soon". Set `GAME_COOP_<SLUG>=1` on the server only if the game needs cross-origin isolation.
 7. Bump the SDK, because `GameId` gained an id. Re-vendor it into the new game first; the others can wait, since an older SDK ignores ids it does not know.
 8. Deploy the server before the plaza, so the first ticket finds the id in the database.
 
