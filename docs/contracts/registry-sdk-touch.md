@@ -406,9 +406,11 @@ Games run on another host, so they cannot read the plaza's graphics setting. The
 - When the plaza runs in Low, it adds `g=low` to the fragment of every game page it opens: a portal, a cabinet, a party trip and the way back from sign-in. In High it adds nothing.
 - `portalUrl(page, ticket, graphics)` in `apps/hub/src/travel.ts` writes `#t=<ticket>&g=low`. Portals and cabinets use it (`hub-touch`, pull request #263). The way back from sign-in (`hub-identity`) and the party trip (`hub-social`) must add it too.
 - `graphicsHint(): 'low' | 'high' | null`, in `/touch`, reads `g` and **leaves it in the address**. A phone that drops the page to free memory and loads it again must still get Low. Any other value is null.
-- A game that loads its own page again calls `location.reload()`. Assigning its own address only jumps within the page while a fragment is left in it.
+- **A page that loads itself again calls `location.reload()`,** because a fragment may be left in its address. With a fragment in it, `location.assign` or `location.replace` to the same address does not load the page again.
 - It is only a hint. The player's saved choice in the game wins, and each game decides what Low means.
-- A 0.16.1 game ignores it.
+- A 0.16.1 game never reads it, and the plaza sends it to every game. In two games one button then does nothing after a launch from a Low plaza, when nothing else in the address changes. Both need `location.reload()` for that case, before or together with the plaza's release:
+  - Sproto Racer, "Reload to apply" in the graphics menu (`src/main.js`)
+  - The People's Bitcoin, "Restart test world" with the same choices (`src/ui/testworld.ts`)
 
 ### 8.4 Reserved fragment keys
 
