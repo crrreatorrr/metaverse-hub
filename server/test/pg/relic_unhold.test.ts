@@ -25,6 +25,11 @@ const inList = SIX.map((id) => `'${id}'`).join(', ');
 
 function fire(db: Pg, user: string, game: string, eventId: string, data: object, key: string): EventAnswer {
   const sid = openGameSession(db, user, game);
+  // A People's Bitcoin browser may not report events; its world grants them through grantEvent.
+  if (game === 'peoples-bitcoin') {
+    const { grantEvent } = db.mod.global.HubRpc as { grantEvent(...args: unknown[]): EventAnswer };
+    return JSON.parse(JSON.stringify(grantEvent(db.mod.nk, db.mod.logger, { userId: user, sid, game }, eventId, data, key))) as EventAnswer;
+  }
   return db.mod.call<EventAnswer>('session.event', gameCtx(user, game, sid), { eventId, data, key });
 }
 const claims = (user: string, relic: string) => count(pg, 'SELECT 1 FROM game.relic_claim WHERE user_id = $1::uuid AND relic_id = $2', [user, relic]);
