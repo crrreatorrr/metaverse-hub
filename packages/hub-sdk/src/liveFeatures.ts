@@ -1,0 +1,320 @@
+// The 0.17.0 members of the live SDK. Everything here hangs on one answer: `profile.get` says what the
+// hub can do, who is signed in, what is worn and whether the session is still open.
+import type { ResolvedEnv } from './env';
+import { HubSdkError } from './errors';
+import { readFeatures } from './features';
+import { createInventoryClient, noSessionEquip, noSessionInventory, readLook, type Look } from './inventory';
+import type { HubSessionState, SessionEndReason } from './sessionState';
+import type { HubAccountView, HubSdk, InitResult } from './types';
+
+/** What this layer needs from the live SDK. */
+export interface LiveLink {
+  resolved: ResolvedEnv;
+  /** Is there a hub session? */
+  active(): boolean;
+  /** Is this visit's origin proven (see `beginHubVisit`)? Import is not offered otherwise. */
+  verified(): boolean;
+  /** One RPC on the active session, with the token refresh. */
+  call<T>(id: string, body: object): Promise<T>;
+  /** The hub said this login is over: drop the session, so nothing more is saved to it. */
+  signedOut(): void;
+}
+
+type LiveMembers = Required<
+  Pick<HubSdk, 'supports' | 'rpc' | 'sessionState' | 'onSessionState' | 'setMatureOk' | 'importStatus' | 'recordImport' | 'getInventory' | 'equipItem'>
+>;
+
+export interface LiveFeatures {
+  readonly members: LiveMembers;
+  /** A new `init` starts: forget what the last one learned. */
+  begin(): void;
+  /** Takes one `profile.get` answer. */
+  read(profile: object): void;
+  /** Adds the 0.17.0 fields to `init`'s answer. Nothing from an older server. */
+  decorate(result: InitResult): InitResult;
+  /** `init` has a session, whether or not its profile could be read. */
+  opened(): void;
+  /** The session is over for `reason`. */
+  end(reason: SessionEndReason, savesContinue: boolean): void;
+  /** The session may be over: asks a hub that can say. No answer changes nothing. */
+  look(): void;
+  /** The hub refused an economy call because the session is over. Finds out why, where the hub can say. */
+  closed(): Promise<void>;
+  /**
+   * The same for a waiting row that `init` sent. False when this hub cannot say why (older than 0.17.0,
+   * or not reached yet): then nothing has changed, and the caller decides.
+   */
+  explain(): Promise<boolean>;
+  /** Did the hub say this session can no longer earn? Its rows then wait for the next session. */
+  isOver(): boolean;
+  /** The page is leaving the hub session. */
+  stop(): void;
+}
+
+const NONE: HubSessionState = { status: 'none' };
+/** A page that becomes visible asks the hub at most this often. */
+const LOOK_AGAIN_MS = 60_000;
+const SERVER_REASONS: Record<string, SessionEndReason> = { expired: 'expired', superseded: 'superseded', signed_out: 'signed_out', closed: 'closed' };
+
+function readAccount(value: unknown): HubAccountView | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const { name, guest, matureOk } = value as Record<string, unknown>;
+  return { name: typeof name === 'string' && name ? name : null, guest: guest === true, matureOk: matureOk === true };
+}
+
+export function createLiveFeatures(link: LiveLink): LiveFeatures {
+  /** Null: not known, because the profile has not been read. */
+  let features: string[] | null = null;
+  let account: HubAccountView | undefined;
+  let worn: Look | undefined;
+  let state: HubSessionState = NONE;
+  let leaseTimer: ReturnType<typeof setTimeout> | null = null;
+  let asking: Promise<void> | null = null;
+  /** Counts `init` calls, so an answer about the session before is not taken for this one. */
+  let visit = 0;
+  /** When the hub was last asked, on this page's clock. */
+  let askedAt = 0;
+  /** Did the last answer say anything about the session? The hub leaves it out when it could not read it. */
+  let told = false;
+  let watching = false;
+  const listeners = new Set<(state: HubSessionState) => void>();
+  const inventory = createInventoryClient({ call: (id, body) => link.call(id, body), now: () => link.resolved.now() });
+
+  function setState(next: HubSessionState): void {
+    if (JSON.stringify(next) === JSON.stringify(state)) return;
+    state = next;
+    for (const listener of [...listeners]) {
+      try {
+        listener({ ...state });
+      } catch (error) {
+        console.warn('hub-sdk: a session-state listener failed', error);
+      }
+    }
+  }
+
+  function clearLease(): void {
+    if (leaseTimer !== null) clearTimeout(leaseTimer);
+    leaseTimer = null;
+  }
+
+  function end(reason: SessionEndReason, savesContinue: boolean): void {
+    clearLease();
+    setState({ status: 'ended', reason, savesContinue });
+  }
+
+  /** At the 6 hour limit: ask the hub. Offline, the clock alone is enough to say it. */
+  function watchLease(leaseUntil: number): void {
+    clearLease();
+    if (typeof setTimeout !== 'function') return;
+    leaseTimer = setTimeout(() => {
+      leaseTimer = null;
+      if (!link.active()) return;
+      const asked = visit;
+      void ask().catch(() => {
+        // Unless the refresh was refused meanwhile: that is a sign-out, and it is already said.
+        if (asked === visit && link.active() && state.status !== 'ended') end('expired', true);
+      });
+    }, Math.max(0, leaseUntil - link.resolved.now()) + 1000);
+    (leaseTimer as { unref?: () => void }).unref?.();
+  }
+
+  function readSession(value: unknown, serverTime: unknown): void {
+    const row = value && typeof value === 'object' ? (value as { state?: unknown; leaseUntil?: unknown }) : null;
+    told = typeof row?.state === 'string';
+    if (!row) {
+      // Nothing new: an ending stays an ending.
+      if (state.status === 'none') setState({ status: 'live' });
+      return;
+    }
+    const reason = typeof row.state === 'string' ? SERVER_REASONS[row.state] : undefined;
+    if (reason === 'signed_out') {
+      end(reason, false);
+      link.signedOut();
+      return;
+    }
+    if (reason) {
+      end(reason, true);
+      return;
+    }
+    if (typeof row.leaseUntil !== 'number' || typeof serverTime !== 'number') {
+      setState({ status: 'live' });
+      return;
+    }
+    // The two clocks may differ by minutes: only the time left is taken from the hub.
+    const left = row.leaseUntil - serverTime;
+    // A new estimate within a second of the old one is the same limit, not a change to report.
+    const until = link.resolved.now() + left;
+    const known = state.status === 'live' ? state.leaseUntil : undefined;
+    const leaseUntil = known !== undefined && Math.abs(known - until) < 1000 ? known : until;
+    setState({ status: 'live', leaseUntil });
+    watchLease(leaseUntil);
+  }
+
+  function read(profile: object): void {
+    const body = profile as Record<string, unknown>;
+    askedAt = link.resolved.now();
+    features = readFeatures(body.features);
+    if (body.account !== undefined) account = readAccount(body.account);
+    worn = body.worn === undefined ? undefined : readLook(body.worn);
+    readSession(body.session, body.serverTime);
+  }
+
+  /** Reads the profile again. One request at a time. */
+  function ask(): Promise<void> {
+    if (asking) return asking;
+    const asked = visit;
+    askedAt = link.resolved.now();
+    const request = link
+      .call<object>('profile.get', {})
+      .then((profile) => {
+        if (asked === visit && link.active()) read(profile);
+      })
+      .finally(() => {
+        if (asking === request) asking = null;
+      });
+    asking = request;
+    return request;
+  }
+
+  const explains = (): boolean => features?.includes('identity.v1') === true;
+
+  function look(): void {
+    if (!link.active() || (features !== null && !explains())) return;
+    void ask().catch(() => undefined);
+  }
+
+  /** Back from another tab, or the phone woke up: the session may have ended meanwhile. */
+  function onVisible(): void {
+    if (document.visibilityState === 'visible' && Math.abs(link.resolved.now() - askedAt) >= LOOK_AGAIN_MS) look();
+  }
+
+  function watchPage(on: boolean): void {
+    if (on === watching || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    watching = on;
+    if (on) document.addEventListener('visibilitychange', onVisible);
+    else document.removeEventListener('visibilitychange', onVisible);
+  }
+
+  function endClosed(): void {
+    if (link.active() && state.status !== 'ended') end('closed', true);
+  }
+
+  async function explain(): Promise<boolean> {
+    if (features !== null && !explains()) return false;
+    const asked = visit;
+    told = false;
+    await ask().catch(() => undefined);
+    // Without an answer about the session, the refusal itself says that it is over.
+    if (!told && explains() && asked === visit) endClosed();
+    return explains();
+  }
+
+  /** Rejects unless the hub has `feature`. When `init` could not read the profile, it is read now. */
+  async function need(feature: string): Promise<void> {
+    if (features === null) await ask();
+    if (!features?.includes(feature)) throw new HubSdkError('unsupported', `This hub does not have ${feature}`);
+  }
+
+  const members: LiveMembers = {
+    supports: (feature) => link.active() && features !== null && features.includes(feature),
+
+    async rpc<T>(id: string, body: object = {}): Promise<T> {
+      const asked = visit;
+      const answer = await link.call<T>(id, body);
+      if (id === 'profile.get' && answer && typeof answer === 'object' && asked === visit && link.active()) read(answer);
+      return answer;
+    },
+
+    sessionState: () => ({ ...state }),
+
+    onSessionState(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+
+    async setMatureOk(ok) {
+      if (!link.active()) throw new HubSdkError('no_session', 'There is no hub session');
+      await need('identity.v1');
+      const answer = await link.call<{ matureOk?: unknown }>('account.mature_set', { ok });
+      const matureOk = answer.matureOk === true;
+      if (account) account = { ...account, matureOk };
+      return { matureOk };
+    },
+
+    async importStatus() {
+      if (!link.active() || !link.verified()) return null;
+      try {
+        await need('import.v1');
+        if (!account || account.guest) return null;
+        const answer = await link.call<{ decision?: unknown; name?: unknown }>('account.import_get', {});
+        if (typeof answer.name !== 'string' || !answer.name) return null;
+        return { decision: answer.decision === 'imported' ? 'imported' : null, accountName: answer.name };
+      } catch {
+        // Cannot tell: the game does not ask, and a later visit can.
+        return null;
+      }
+    },
+
+    async recordImport(decision) {
+      if (!link.active()) throw new HubSdkError('no_session', 'There is no hub session');
+      await need('import.v1');
+      await link.call('account.import_decide', { decision });
+    },
+
+    async getInventory() {
+      if (!link.active()) return noSessionInventory();
+      await need('items.v1');
+      return inventory.get();
+    },
+
+    async equipItem(input) {
+      if (!link.active()) return noSessionEquip(input);
+      await need('items.v1');
+      return inventory.equip(input);
+    },
+  };
+
+  return {
+    members,
+    begin() {
+      visit += 1;
+      asking = null;
+      askedAt = 0;
+      features = null;
+      account = undefined;
+      worn = undefined;
+      inventory.forget();
+      clearLease();
+      setState(NONE);
+    },
+    read,
+    decorate(result) {
+      if (features?.length) result.features = [...features];
+      if (account) result.account = { ...account };
+      if (worn) result.worn = { ...worn };
+      return result;
+    },
+    opened() {
+      if (state.status === 'none') setState({ status: 'live' });
+      watchPage(true);
+    },
+    end,
+    look,
+    async closed() {
+      // An older hub is not asked, so the state is right as soon as the call has failed.
+      if (features !== null && !explains()) return endClosed();
+      const asked = visit;
+      if (!(await explain()) && asked === visit) endClosed();
+    },
+    explain,
+    isOver: () => state.status === 'ended',
+    stop() {
+      visit += 1;
+      clearLease();
+      watchPage(false);
+      setState(NONE);
+    },
+  };
+}

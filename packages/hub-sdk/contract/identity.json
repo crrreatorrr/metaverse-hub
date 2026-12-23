@@ -1,0 +1,255 @@
+[
+  {
+    "name": "the plaza says who is signed in",
+    "rpc": "profile.get", "as": "hub",
+    "given": { "player": { "name": "kenji" } },
+    "request": {},
+    "answer": { "account": { "name": "kenji", "guest": false, "matureOk": false }, "session": null }
+  },
+  {
+    "name": "a guest has no account name",
+    "rpc": "profile.get", "as": "guest",
+    "request": {},
+    "answer": { "account": { "name": null, "guest": true, "matureOk": false } }
+  },
+  {
+    "name": "a fresh game session is open",
+    "rpc": "profile.get", "as": "game", "game": "nobu",
+    "given": { "player": { "name": "kenji", "matureOk": true } },
+    "request": {},
+    "answer": { "scope": "game", "account": { "name": "kenji", "guest": false, "matureOk": true }, "session": { "state": "open", "leaseUntil": "*" }, "serverTime": "*" }
+  },
+
+  {
+    "name": "signing out of the hub ends the game session",
+    "rpc": "profile.get", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "profile.get", "request": {}, "answer": { "session": { "state": "open" } } },
+      { "rpc": "account.sign_out", "as": "hub", "request": {}, "answer": { "ok": true } }
+    ],
+    "request": {},
+    "answer": { "session": { "state": "signed_out", "leaseUntil": "*" } }
+  },
+  {
+    "name": "signing out says so also for a session that was closed before",
+    "rpc": "profile.get", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "session.close", "request": { "reason": "return" }, "answer": { "ok": true } },
+      { "rpc": "account.sign_out", "as": "hub", "request": {} }
+    ],
+    "request": {},
+    "answer": { "session": { "state": "signed_out" } }
+  },
+  {
+    "name": "a signed-out session earns nothing",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "profile.get", "request": {} },
+      { "rpc": "account.sign_out", "as": "hub", "request": {} }
+    ],
+    "request": { "amount": 5, "reason": "level_end", "key": "k1" },
+    "answer": { "error": "session_closed" }
+  },
+  {
+    "name": "a game opened after the sign-out has a session of its own",
+    "rpc": "profile.get", "as": "game", "game": "sproto",
+    "steps": [
+      { "rpc": "profile.get", "game": "nobu", "request": {} },
+      { "rpc": "account.sign_out", "as": "hub", "request": {} }
+    ],
+    "request": {},
+    "answer": { "session": { "state": "open" } }
+  },
+  {
+    "name": "signing out with no game open is fine",
+    "rpc": "account.sign_out", "as": "hub",
+    "request": {},
+    "answer": { "ok": true }
+  },
+  {
+    "name": "a game cannot sign the player out",
+    "rpc": "account.sign_out", "as": "game", "game": "nobu",
+    "request": {},
+    "answer": { "error": "not_hub_session" }
+  },
+  {
+    "name": "no login, no sign-out",
+    "rpc": "account.sign_out", "as": "none",
+    "request": {},
+    "answer": { "error": "unauthorized" }
+  },
+  {
+    "name": "opening another game ends this one",
+    "rpc": "profile.get", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "profile.get", "request": {}, "answer": { "session": { "state": "open" } } },
+      { "rpc": "portal.enter", "as": "hub", "request": { "game": "sproto", "ranked": false } }
+    ],
+    "request": {},
+    "answer": { "session": { "state": "superseded", "leaseUntil": "*" } }
+  },
+  {
+    "name": "a session closed by its own game is closed",
+    "rpc": "profile.get", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "session.close", "request": { "reason": "return" } }
+    ],
+    "request": {},
+    "answer": { "session": { "state": "closed" } }
+  },
+  {
+    "name": "cloud saves go on after the session has ended",
+    "rpc": "save.put", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "profile.get", "request": {} },
+      { "rpc": "portal.enter", "as": "hub", "request": { "game": "sproto", "ranked": false } }
+    ],
+    "request": { "data": { "level": 4 } },
+    "answer": { "data": { "level": 4 }, "version": "*" }
+  },
+
+  {
+    "name": "yes to the 18+ question is stored on the account",
+    "rpc": "profile.get", "as": "hub",
+    "steps": [
+      { "rpc": "account.mature_set", "request": { "ok": true }, "answer": { "matureOk": true } }
+    ],
+    "request": {},
+    "answer": { "account": { "matureOk": true } }
+  },
+  {
+    "name": "no takes the yes back",
+    "rpc": "profile.get", "as": "hub",
+    "given": { "player": { "matureOk": true } },
+    "steps": [
+      { "rpc": "account.mature_set", "request": { "ok": false }, "answer": { "matureOk": false } }
+    ],
+    "request": {},
+    "answer": { "account": { "matureOk": false } }
+  },
+  {
+    "name": "a guest can answer the 18+ question too",
+    "rpc": "account.mature_set", "as": "guest",
+    "request": { "ok": true },
+    "answer": { "matureOk": true }
+  },
+  {
+    "name": "the 18+ game may ask by itself",
+    "rpc": "account.mature_set", "as": "game", "game": "peoples-bitcoin",
+    "request": { "ok": true },
+    "answer": { "matureOk": true }
+  },
+  {
+    "name": "no other game may say that a player is 18",
+    "rpc": "account.mature_set", "as": "game", "game": "nobu",
+    "request": { "ok": true },
+    "answer": { "error": "wrong_scope" }
+  },
+  {
+    "name": "the 18+ answer is true or false, never text",
+    "rpc": "account.mature_set", "as": "hub",
+    "request": { "ok": "yes" },
+    "answer": { "error": "bad_json" }
+  },
+
+  {
+    "name": "nothing was imported yet",
+    "rpc": "account.import_get", "as": "game", "game": "nobu",
+    "given": { "player": { "name": "kenji" } },
+    "request": {},
+    "answer": { "decision": null, "name": "kenji" }
+  },
+  {
+    "name": "an import is remembered",
+    "rpc": "account.import_get", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "account.import_decide", "request": { "decision": "imported" }, "answer": { "decision": "imported", "first": true } }
+    ],
+    "request": {},
+    "answer": { "decision": "imported" }
+  },
+  {
+    "name": "an import counts for one game only",
+    "rpc": "account.import_get", "as": "game", "game": "sproto-arcade",
+    "steps": [
+      { "rpc": "account.import_decide", "game": "nobu", "request": { "decision": "imported" } }
+    ],
+    "request": {},
+    "answer": { "decision": null }
+  },
+  {
+    "name": "the game comes from the session, not from the body",
+    "rpc": "account.import_get", "as": "game", "game": "sproto-arcade",
+    "steps": [
+      { "rpc": "account.import_decide", "request": { "decision": "imported", "game": "nobu" } }
+    ],
+    "request": { "game": "nobu" },
+    "answer": { "decision": "imported" }
+  },
+  {
+    "name": "a repeated import gets the first answer again",
+    "rpc": "account.import_decide", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "account.import_decide", "request": { "decision": "imported" }, "answer": { "first": true } }
+    ],
+    "request": { "decision": "imported" },
+    "answer": { "decision": "imported", "first": false }
+  },
+  {
+    "name": "\"not mine\" is never stored on the hub",
+    "rpc": "account.import_decide", "as": "game", "game": "nobu",
+    "request": { "decision": "declined" },
+    "answer": { "error": "bad_decision" }
+  },
+  {
+    "name": "a guest has nothing to import into",
+    "rpc": "account.import_get", "as": "game", "game": "nobu",
+    "given": { "player": { "guest": true } },
+    "request": {},
+    "answer": { "error": "sign_in_required" }
+  },
+  {
+    "name": "a guest cannot record an import",
+    "rpc": "account.import_decide", "as": "game", "game": "nobu",
+    "given": { "player": { "guest": true } },
+    "request": { "decision": "imported" },
+    "answer": { "error": "sign_in_required" }
+  },
+  {
+    "name": "the plaza imports nothing",
+    "rpc": "account.import_get", "as": "hub",
+    "request": {},
+    "answer": { "error": "not_game_session" }
+  },
+
+  {
+    "name": "password reset is not available while it is off",
+    "rpc": "account.reset_status", "as": "guest",
+    "request": {},
+    "answer": { "available": false }
+  },
+  {
+    "name": "while reset is off, no mail is asked for",
+    "rpc": "account.reset_request", "as": "guest",
+    "request": { "identifier": "kenji" },
+    "answer": { "error": "reset_unavailable" }
+  },
+  {
+    "name": "a game cannot ask for a password reset",
+    "rpc": "account.reset_request", "as": "game", "game": "nobu",
+    "request": { "identifier": "kenji" },
+    "answer": { "error": "not_hub_session" }
+  },
+  {
+    "name": "an unknown reset link does not work",
+    "rpc": "account.reset_confirm", "as": "guest",
+    "request": { "token": "0000000000000000000000000000000000000000000000000000000000000000", "password": "correct horse" },
+    "answer": { "error": "reset_invalid" }
+  },
+  {
+    "name": "a game cannot finish a password reset",
+    "rpc": "account.reset_confirm", "as": "game", "game": "nobu",
+    "request": { "token": "0000000000000000000000000000000000000000000000000000000000000000", "password": "correct horse" },
+    "answer": { "error": "not_hub_session" }
+  }
+]

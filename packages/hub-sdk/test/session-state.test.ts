@@ -1,0 +1,491 @@
+// How a session ends, and what waits after that (§3 of docs/contracts/sign-in-import.md), with the real
+// SDK on the mock hub and rewards in a fake IndexedDB.
+import assert from 'node:assert/strict';
+import { IDBFactory } from 'fake-indexeddb';
+import { createMockHub, type MockHub, type MockHubOptions, type MockPage } from '../src/entry/mock';
+import { HubEvent, HubSdkError, SESSION_ENDED_TEXT, createHubSdk, type GameId, type HubSdk, type HubSdkEnv, type HubSessionState, type InitResult } from '../src/index';
+import { HUB_OUTBOX_DB_SCOPED, resetOutboxHandle } from '../src/live';
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const GAME: GameId = 'nobu';
+const wait = (ms = 0): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Waits for a timer of the SDK. On a busy machine it may fire late. */
+async function until(done: () => boolean, what: string): Promise<void> {
+  for (let i = 0; !done(); i += 1) {
+    assert.ok(i < 400, `still waiting: ${what}`);
+    await wait(50);
+  }
+}
+
+const globals = globalThis as { indexedDB?: IDBFactory; document?: unknown };
+
+/** A new browser: no rewards wait, and no listener is left from the case before. */
+function newHub(options: MockHubOptions = {}): MockHub {
+  globals.indexedDB = new IDBFactory();
+  resetOutboxHandle();
+  return createMockHub(options);
+}
+
+interface Tab {
+  page: MockPage;
+  sdk: HubSdk;
+  init: InitResult;
+  /** Every state this page was told about, after `init`. */
+  seen: HubSessionState[];
+}
+
+/** The rewards here wait in the browser's own outbox, as on a real page, and not in the mock hub's. */
+const envOf = (page: MockPage): HubSdkEnv => ({ ...page.env, client: { ...page.env.client!, outbox: undefined } });
+
+async function open(page: MockPage, game: GameId = GAME): Promise<Tab> {
+  const sdk = createHubSdk(envOf(page));
+  const init = await sdk.init(game);
+  const seen: HubSessionState[] = [];
+  sdk.onSessionState!((state) => seen.push(state));
+  return { page, sdk, init, seen };
+}
+
+const enter = async (hub: MockHub, game: GameId = GAME, player?: string): Promise<Tab> => open(hub.page(game, { hash: await hub.enter(game, { player }) }), game);
+const reload = (tab: Tab, fragment?: string): Promise<Tab> => open(tab.page.reload(fragment));
+
+/** The error a call rejects with. */
+async function refusal(work: Promise<unknown>): Promise<HubSdkError> {
+  const outcome = await work.then((value) => ({ value }), (error: unknown) => ({ error }));
+  assert.ok('error' in outcome && outcome.error instanceof HubSdkError, `expected a refusal, got ${JSON.stringify(outcome)}`);
+  return outcome.error;
+}
+
+/** The call is refused because the session is over, with these details. */
+async function over(work: Promise<unknown>, details: Record<string, unknown>, what?: string): Promise<void> {
+  const error = await refusal(work);
+  assert.deepEqual([error.code, error.details], ['session_closed', details], what);
+}
+
+/** Keys of the rows in the browser's outbox, read without the SDK. */
+async function rows(): Promise<string[]> {
+  const done = <T>(request: IDBRequest<T>): Promise<T> =>
+    new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  const db = await done(globals.indexedDB!.open(HUB_OUTBOX_DB_SCOPED, 1));
+  const all = await done(db.transaction('writes').objectStore('writes').getAll() as IDBRequest<{ key: string }[]>);
+  db.close();
+  return all.map((row) => row.key).sort();
+}
+
+const tickets = (hub: MockHub, game: GameId = GAME): number => hub.player().tickets[game] ?? 0;
+const earn = (tab: Tab, key: string, amount = 5): Promise<unknown> => tab.sdk.earnTickets(amount, 'level_end', key);
+
+/** What each ending needs: the hub does it, the state the SDK then reports, and whether saves go on. */
+const ENDINGS: Record<'expired' | 'superseded' | 'closed' | 'signed_out', { happen(hub: MockHub, tab: Tab): unknown; saves: boolean }> = {
+  expired: { happen: (hub) => hub.advance(6 * HOUR), saves: true },
+  superseded: { happen: (hub) => hub.enter('sproto'), saves: true },
+  closed: { happen: (_hub, tab) => tab.sdk.rpc!('session.close', { reason: 'test' }), saves: true },
+  signed_out: { happen: (hub) => hub.plaza().rpc('account.sign_out'), saves: false },
+};
+
+for (const [reason, { happen, saves }] of Object.entries(ENDINGS)) {
+  // --- §3.1 and §3.4: a call finds the ending. The reward waits, and the hub says why it ended. ---
+  {
+    const hub = newHub();
+    const tab = await enter(hub);
+    const { leaseUntil } = tab.sdk.sessionState!() as { leaseUntil: number };
+    assert.ok(Math.abs(leaseUntil - (hub.now() + 6 * HOUR)) < 5000, 'the page knows when the 6 hours end');
+    await happen(hub, tab);
+    await over(earn(tab, 'r1'), { queued: true, waiting: 1 }, reason);
+    await wait();
+    const ended = { status: 'ended', reason, savesContinue: saves };
+    assert.deepEqual([tab.sdk.sessionState!(), tab.seen], [ended, [ended]], reason);
+    assert.equal(tab.sdk.getSession!() !== null, saves, `${reason}: the session is ${saves ? 'kept' : 'dropped'}`);
+
+    if (saves) {
+      assert.deepEqual((await tab.sdk.writeSave!({ level: 4 })).data, { level: 4 }, reason);
+      assert.deepEqual((await tab.sdk.loadSave!()).data, { level: 4 });
+    } else {
+      for (const call of [() => tab.sdk.writeSave!({ level: 4 }), () => tab.sdk.loadSave!(), () => tab.sdk.rpc!('profile.get')]) assert.equal((await refusal(call())).code, 'session_closed');
+      assert.equal(hub.player().save(GAME).data, null);
+    }
+
+    // The session is known to be over: a reward waits, a purchase does not. Nothing is sent.
+    const asked: number = hub.calls().length;
+    await over(tab.sdk.reportEvent(HubEvent.NobuBossDefeated, { boss: 'cone' }, 'e1'), { queued: true, waiting: 2 }, reason);
+    await over(tab.sdk.exchange(10, 'p1'), { queued: false }, reason);
+    await over(tab.sdk.spendTickets('shop', 'item', 1, 'p2'), { queued: false }, reason);
+    await over(tab.sdk.sellItem('shop', 'item', 1, 'p3'), { queued: false }, reason);
+    assert.equal(hub.calls().length, asked, `${reason}: nothing was sent`);
+    assert.deepEqual(await rows(), ['e1', 'r1'], reason);
+
+    // The player's next session is paid, once.
+    const next = await enter(hub);
+    assert.equal(next.init.waiting, undefined);
+    assert.deepEqual([await rows(), tickets(hub), hub.player().relics], [[], 5, ['cones_tip']], reason);
+    await reload(next);
+    assert.equal(tickets(hub), 5);
+  }
+
+  // --- The purchase that finds the ending leaves nothing behind. ---
+  {
+    const hub = newHub();
+    const tab = await enter(hub);
+    hub.player().tickets[GAME] = 100;
+    await happen(hub, tab);
+    await over(tab.sdk.exchange(10, 'p1'), { queued: false }, reason);
+    assert.deepEqual(await rows(), [], reason);
+    await enter(hub);
+    assert.deepEqual([tickets(hub), hub.player().verse], [100, 0], `${reason}: nothing was bought later`);
+  }
+
+  // --- One whose first answer was lost stays, because it may have worked. ---
+  {
+    const hub = newHub();
+    const tab = await enter(hub);
+    hub.player().tickets[GAME] = 100;
+    hub.fail('tickets.exchange', 'offline');
+    await assert.rejects(tab.sdk.exchange(10, 'p1'), TypeError);
+    await happen(hub, tab);
+    await over(tab.sdk.exchange(10, 'p1'), { queued: true }, reason);
+    await wait();
+    await over(tab.sdk.exchange(10, 'p1'), { queued: true }, `${reason}, asked again`);
+    assert.deepEqual(await rows(), ['p1'], reason);
+  }
+
+  // --- A page that loads after the ending. ---
+  {
+    const hub = newHub();
+    const tab = await enter(hub);
+    hub.fail('tickets.earn', 'offline');
+    await assert.rejects(earn(tab, 'r1'), TypeError);
+    await happen(hub, tab);
+    const sent = hub.calls('tickets.earn').length;
+    const again = await reload(tab);
+    assert.deepEqual(again.sdk.sessionState!(), { status: 'ended', reason, savesContinue: saves });
+    assert.equal(hub.calls('tickets.earn').length, sent, `${reason}: the row is not sent on a session that is over`);
+    assert.deepEqual(await rows(), ['r1']);
+    if (saves) {
+      assert.deepEqual([again.init.playerId, again.init.waiting], ['player-1', 1], reason);
+    } else {
+      // The login is gone, so nobody is playing as this player: standalone, as with any session that is gone.
+      assert.notEqual(again.init.playerId, 'player-1');
+      assert.equal(again.init.waiting, undefined);
+      assert.deepEqual(await earn(again, 'r2'), { balance: 0, capped: false, ok: false, reason: 'no_session' });
+      assert.deepEqual(await again.sdk.loadSave!(), { data: null, updatedAt: 0 });
+    }
+  }
+}
+
+// The hub paid, then the answer was lost and the session ended: the same key gets the first answer.
+for (const reason of ['expired', 'superseded', 'closed'] as const) {
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.player().tickets[GAME] = 100;
+  hub.fail('tickets.exchange', 'lost_answer');
+  await assert.rejects(tab.sdk.exchange(10, 'p1'), TypeError);
+  await ENDINGS[reason].happen(hub, tab);
+  await over(earn(tab, 'r1'), { queued: true, waiting: 1 });
+  await wait();
+  assert.equal((await tab.sdk.exchange(10, 'p1')).verse, 1, `${reason}: asked again after the ending is known`);
+  assert.deepEqual([tickets(hub), hub.player().verse, await rows()], [90, 1, ['r1']]);
+}
+
+// --- The login itself ran out (7 days): saves stop, the reward waits. ---
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.advance(8 * DAY);
+  await over(earn(tab, 'r1'), { queued: true, waiting: 1 });
+  assert.deepEqual(tab.seen, [{ status: 'ended', reason: 'signed_out', savesContinue: false }]);
+  assert.equal(tab.sdk.getSession!(), null);
+  assert.equal(hub.calls('tickets.earn').length, 0, 'the refresh was refused before anything was sent');
+  await over(tab.sdk.exchange(10, 'p1'), { queued: false });
+  tab.sdk.exit('return');
+  assert.equal(tab.page.left(), 'https://hub.test/#from=nobu', 'the player can still go to the hub');
+  await enter(hub);
+  assert.equal(tickets(hub), 5);
+}
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.player().tickets[GAME] = 100;
+  hub.advance(8 * DAY);
+  await over(tab.sdk.exchange(10, 'p1'), { queued: false }, 'the purchase itself finds it');
+  assert.deepEqual(await rows(), []);
+}
+
+// --- A network failure is never an ending. ---
+for (const how of ['offline', 'timeout', { error: 'rpc_failed', status: 502 }, { error: 'maintenance' }] as const) {
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.fail('*', how, 2);
+  await assert.rejects(earn(tab, 'r1'));
+  await assert.rejects(tab.sdk.writeSave!({ level: 1 }));
+  await wait();
+  assert.deepEqual([tab.sdk.sessionState!().status, tab.seen], ['live', []], JSON.stringify(how));
+  await earn(tab, 'r1');
+  assert.equal(tickets(hub), 5);
+}
+
+// The hub refuses a call as closed and cannot be asked why: the refusal itself is the news.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  await hub.enter('sproto');
+  hub.fail('profile.get', 'offline');
+  await over(earn(tab, 'r1'), { queued: true, waiting: 1 });
+  await wait();
+  assert.deepEqual(tab.sdk.sessionState!(), { status: 'ended', reason: 'closed', savesContinue: true });
+}
+
+// Any call may be the one that notices, not only a reward.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  await hub.enter('sproto');
+  hub.fail('save.put', { error: 'session_superseded' });
+  assert.equal((await refusal(tab.sdk.writeSave!({ level: 1 }))).code, 'session_superseded');
+  await wait();
+  assert.deepEqual(tab.sdk.sessionState!(), { status: 'ended', reason: 'superseded', savesContinue: true });
+}
+
+// --- §3.3: a page that becomes visible asks, at most once a minute. ---
+{
+  const listeners = new Set<() => void>();
+  const page = {
+    visibilityState: 'visible',
+    addEventListener: (_type: string, listener: () => void) => void listeners.add(listener),
+    removeEventListener: (_type: string, listener: () => void) => void listeners.delete(listener),
+  };
+  const show = async (state = 'visible'): Promise<void> => {
+    page.visibilityState = state;
+    for (const listener of [...listeners]) listener();
+    await wait();
+  };
+  globals.document = page;
+  try {
+    const hub = newHub();
+    const tab = await enter(hub);
+    const asked = (): number => hub.calls('profile.get').length;
+    const seen = (): HubSessionState[] => tab.seen;
+    const before = asked();
+    await show();
+    assert.equal(asked(), before, 'init has just asked');
+    hub.advance(MINUTE);
+    await show('hidden');
+    assert.equal(asked(), before, 'not while hidden');
+    await show();
+    await show();
+    assert.equal(asked(), before + 1, 'once a minute');
+    assert.deepEqual(seen(), [], 'the session goes on');
+
+    hub.advance(MINUTE);
+    hub.fail('profile.get', 'offline');
+    await show();
+    assert.deepEqual(seen(), [], 'no answer is no ending');
+
+    await hub.enter('sproto');
+    hub.advance(MINUTE);
+    await show();
+    assert.deepEqual(seen().map((s) => s.status === 'ended' && s.reason), ['superseded']);
+    // Signed out after that: now the saves stop too.
+    await hub.plaza().rpc('account.sign_out');
+    hub.advance(MINUTE);
+    await show();
+    assert.deepEqual(seen().at(-1), { status: 'ended', reason: 'signed_out', savesContinue: false });
+    tab.sdk.exit('return');
+    assert.equal(listeners.size, 0, 'exit stops listening');
+
+    const old = newHub({ features: [] });
+    await enter(old);
+    old.advance(MINUTE);
+    const calls = old.calls().length;
+    await show();
+    assert.equal(old.calls().length, calls, 'an older hub has nothing to say');
+  } finally {
+    delete globals.document;
+  }
+}
+
+// --- The 6 hours end while the page is open. The device's clock is 3 hours off, both ways. ---
+await Promise.all(
+  [0, 3 * HOUR, -3 * HOUR].flatMap((wrongBy) =>
+    [true, false].map(async (reachable) => {
+      const what = `clock wrong by ${wrongBy / HOUR} h, hub ${reachable ? 'reachable' : 'offline'}`;
+      const hub = newHub();
+      const first = await enter(hub);
+      const { leaseUntil } = first.sdk.sessionState!() as { leaseUntil: number };
+      hub.advance(6 * HOUR - 6000);
+      const page = first.page.reload();
+      const now = (): number => hub.now() + wrongBy;
+      const sdk = createHubSdk({ ...envOf(page), now, visit: { ...page.visit, now } });
+      await sdk.init(GAME);
+      const seen: HubSessionState[] = [];
+      sdk.onSessionState!((state) => seen.push(state));
+      const state = sdk.sessionState!();
+      assert.ok(state.status === 'live' && Math.abs(state.leaseUntil! - leaseUntil - wrongBy) < 5000, `${what}: the end, on this page's clock`);
+      if (!reachable) hub.fail('*', 'offline', 9);
+      await until(() => seen.length > 0, what);
+      assert.deepEqual(seen, [{ status: 'ended', reason: 'expired', savesContinue: true }], what);
+      sdk.exit('return');
+    }),
+  ),
+);
+
+// --- What waits is sent, and each answer has its rule. ---
+
+// This session's Ticket cap is full: a waiting reward keeps its place for the next session.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.fail('tickets.earn', 'offline', 2);
+  await assert.rejects(earn(tab, 'r1', 20));
+  await assert.rejects(tab.sdk.earnTickets(500, 'level_end', 'huge'));
+  const full = { error: 'session_ticket_cap', capLeft: 0, sessionCapLeft: 0 };
+  hub.fail('tickets.earn', full, 2);
+  const again = await reload(tab);
+  assert.deepEqual([await rows(), again.init.waiting], [['r1'], 1], 'more than 200 at once never fits');
+  // A reward the game sends now is told about the cap, as ever, and is not kept.
+  hub.fail('tickets.earn', full);
+  assert.equal((await refusal(earn(again, 'r2', 20))).code, 'session_ticket_cap');
+  assert.deepEqual(await rows(), ['r1']);
+  await enter(hub);
+  assert.deepEqual([tickets(hub), await rows()], [20, []]);
+}
+
+// The daily cap, and any cap on an event, are final answers.
+for (const [rpc, code] of [['tickets.earn', 'daily_ticket_cap'], ['session.event', 'session_ticket_cap'], ['session.event', 'daily_ticket_cap']] as const) {
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.fail(rpc, 'offline');
+  await assert.rejects(rpc === 'tickets.earn' ? earn(tab, 'r1') : tab.sdk.reportEvent(HubEvent.NobuBossDefeated, { boss: 'cone' }, 'r1'));
+  hub.fail(rpc, { error: code, capLeft: 0 });
+  await reload(tab);
+  assert.deepEqual(await rows(), [], `${code} on ${rpc}`);
+}
+
+// Too early in the session: sent once more, at the time the hub named, also with a wrong clock.
+for (const wrongBy of [0, -3 * HOUR]) {
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.fail('tickets.earn', 'offline', 2);
+  await assert.rejects(earn(tab, 'r1'));
+  await assert.rejects(earn(tab, 'r2'));
+  const page = tab.page.reload();
+  const now = (): number => hub.now() + wrongBy;
+  const sdk = createHubSdk({ ...envOf(page), now, visit: { ...page.visit, now } });
+  hub.fail('tickets.earn', { error: 'too_soon', retryAt: hub.now() + 300 }, 3);
+  const sent = hub.calls('tickets.earn').length;
+  assert.equal((await sdk.init(GAME)).waiting, 2);
+  assert.equal(hub.calls('tickets.earn').length, sent + 2);
+  await until(() => tickets(hub) === 5, 'the hub named a time');
+  await wait(50);
+  assert.equal(hub.calls('tickets.earn').length, sent + 4, 'both, once more');
+  assert.equal((await rows()).length, 1, 'one was too early again');
+  await wait(1700);
+  assert.equal(hub.calls('tickets.earn').length, sent + 4, 'the rest waits for the next visit');
+  assert.equal(tickets(hub), 5);
+  sdk.exit('return');
+}
+
+// `waiting` counts this player's rewards in this game. Not another player's, another game's or a purchase.
+{
+  const hub = newHub();
+  hub.fail('tickets.earn', 'offline', 3);
+  await assert.rejects(earn(await enter(hub, GAME, 'player-2'), 'other-player'));
+  await assert.rejects((await enter(hub, 'sproto-arcade')).sdk.earnTickets(5, 'arcade_clear', 'other-game'));
+  const tab = await enter(hub);
+  // Nothing gets through, so every row stays where it is.
+  hub.fail('tickets.earn', 'offline', 9);
+  hub.fail('tickets.exchange', 'offline', 2);
+  await assert.rejects(tab.sdk.exchange(10, 'purchase'));
+  await assert.rejects(earn(tab, 'mine'));
+  assert.equal((await reload(tab)).init.waiting, 1);
+}
+
+// --- An older hub, which cannot say why (§3.1). ---
+{
+  // A call in the visit finds the ending: the session stays, for the saves.
+  const hub = newHub({ features: [] });
+  const tab = await enter(hub);
+  assert.deepEqual(tab.sdk.sessionState!(), { status: 'live' });
+  await hub.enter('sproto');
+  await over(earn(tab, 'r1'), { queued: true, waiting: 1 });
+  assert.deepEqual(tab.sdk.sessionState!(), { status: 'ended', reason: 'closed', savesContinue: true });
+  assert.deepEqual((await tab.sdk.writeSave!({ level: 2 })).data, { level: 2 });
+
+  // `init` finds it with a waiting row: the session is dropped, as in 0.16.1.
+  const again = await reload(tab);
+  assert.notEqual(again.init.playerId, 'player-1');
+  assert.equal(again.sdk.getSession!(), null);
+  assert.deepEqual(again.sdk.sessionState!(), { status: 'ended', reason: 'closed', savesContinue: false });
+  assert.deepEqual(await earn(again, 'r2'), { balance: 0, capped: false, ok: false, reason: 'no_session' });
+  assert.deepEqual(await rows(), ['r1']);
+  await enter(hub);
+  assert.deepEqual([tickets(hub), await rows()], [5, []]);
+}
+
+// The same ending, found by the timer that sends a waiting row once more: the visit goes on, so the session stays.
+{
+  const hub = newHub({ features: [] });
+  const tab = await enter(hub);
+  hub.fail('tickets.earn', 'offline');
+  await assert.rejects(earn(tab, 'r1'));
+  hub.fail('tickets.earn', { error: 'too_soon', retryAt: hub.now() + 300 });
+  const again = await reload(tab);
+  assert.deepEqual([again.init.playerId, again.init.waiting], ['player-1', 1]);
+  await hub.enter('sproto');
+  await until(() => again.seen.length > 0, 'the timer finds the ending');
+  assert.deepEqual(again.seen, [{ status: 'ended', reason: 'closed', savesContinue: true }]);
+  assert.notEqual(again.sdk.getSession!(), null);
+  assert.deepEqual((await again.sdk.writeSave!({ level: 3 })).data, { level: 3 });
+  await over(earn(again, 'r2'), { queued: true, waiting: 2 });
+  again.sdk.exit('return');
+  assert.ok(again.page.left(), 'the way back to the hub still works');
+  await enter(hub);
+  assert.deepEqual([tickets(hub), await rows()], [10, []]);
+}
+
+// `init` could not read the profile, then a waiting row comes back dead: a hub that can say why still gets asked.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.fail('tickets.earn', 'offline');
+  await assert.rejects(earn(tab, 'r1'));
+  await hub.enter('sproto');
+  hub.fail('profile.get', 'offline');
+  const again = await reload(tab);
+  assert.deepEqual([again.init.playerId, again.init.waiting], ['player-1', 1]);
+  assert.deepEqual(again.sdk.sessionState!(), { status: 'ended', reason: 'superseded', savesContinue: true });
+}
+
+// --- Before and after: no session, a listener that is gone, a new init. ---
+{
+  const hub = newHub();
+  const alone = await open(hub.page(GAME));
+  assert.deepEqual(alone.sdk.sessionState!(), { status: 'none' });
+  assert.deepEqual(await alone.sdk.reportEvent(HubEvent.NobuBossDefeated, { boss: 'cone' }, 'e1'), {});
+  assert.deepEqual(await rows(), [], 'standalone play stores nothing');
+
+  const tab = await enter(hub);
+  let told = 0;
+  const off = tab.sdk.onSessionState!(() => {
+    told += 1;
+  });
+  off();
+  tab.sdk.exit('return');
+  assert.deepEqual([told, tab.seen, tab.sdk.sessionState!()], [0, [{ status: 'none' }], { status: 'none' }]);
+
+  // The same page gets a fresh ticket after an ending (a room that stays open): everything works again.
+  const kept = await enter(hub);
+  hub.advance(6 * HOUR);
+  await over(earn(kept, 'r1'), { queued: true, waiting: 1 });
+  kept.page.env.writeHash!(await hub.enter(GAME));
+  await kept.sdk.init(GAME);
+  assert.equal(kept.sdk.sessionState!().status, 'live');
+  assert.deepEqual([tickets(hub), await rows()], [5, []]);
+}
+
+assert.ok(SESSION_ENDED_TEXT.saved.includes('is saved') && SESSION_ENDED_TEXT.device.includes('on this device'));
+console.log('hub-sdk session state tests ok');

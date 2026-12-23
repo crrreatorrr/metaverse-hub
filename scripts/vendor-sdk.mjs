@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Vendor @metaverse/hub-sdk into a game repo: node scripts/vendor-sdk.mjs <game-repo> [--branch <name>]
+//   0. refuses, and changes nothing, unless this checkout holds the released SDK (packages/hub-sdk/RELEASED.json)
 //   1. builds packages/hub-sdk
 //   2. replaces <repo>/vendor/hub-sdk/dist with dist/**/*.js and *.d.ts (no maps, sourceMappingURL stripped)
 //   3. copies package.json and README.md
@@ -9,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sourceHashes, writeIife } from './build-sdk-iife.mjs';
+import { releaseProblem, sourceHashes, writeIife } from './build-sdk-iife.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -23,6 +24,11 @@ const repo = resolve(target);
 if (!existsSync(repo)) {
   console.error(`no such repo: ${repo}`);
   process.exit(2);
+}
+const problem = releaseProblem();
+if (problem) {
+  console.error(`${problem}\nNothing was copied. To copy a release again, use a checkout of its commit.`);
+  process.exit(1);
 }
 
 const git = (...a) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8' }).trim();

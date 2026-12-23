@@ -4,7 +4,14 @@
 //
 //   node scripts/build-sdk-iife.mjs --write   # refresh packages/hub-sdk/SOURCE.pin.json
 //   node scripts/build-sdk-iife.mjs --check   # rebuild and compare the pin
-//   node scripts/build-sdk-iife.mjs --out <file>
+//   node scripts/build-sdk-iife.mjs --out <file> [--unreleased]
+//   node scripts/build-sdk-iife.mjs --pack [--unreleased]   # npm run pack:sdk: a tarball a game can install
+//   node scripts/build-sdk-iife.mjs --release # this source is the release package.json names: record it in RELEASED.json
+//   node scripts/build-sdk-iife.mjs --mock-out <file>   # hub-mock.iife.js, for tests and local play. Not pinned
+//
+// Like vendor-sdk.mjs, --out and --pack refuse source that is not the last release (RELEASED.json), because a
+// game could keep the copy. --unreleased is for tests and local play.
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,6 +23,7 @@ import { liveGames } from './registry.mjs';
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sdkRoot = join(repoRoot, 'packages/hub-sdk');
 const pinPath = join(sdkRoot, 'SOURCE.pin.json');
+const releasedPath = join(sdkRoot, 'RELEASED.json');
 const pkg = JSON.parse(readFileSync(join(sdkRoot, 'package.json'), 'utf8'));
 const esbuildPkg = JSON.parse(readFileSync(join(repoRoot, 'node_modules/esbuild/package.json'), 'utf8'));
 
@@ -36,6 +44,25 @@ export function sourceHashes() {
     hashes[rel] = createHash('sha256').update(readFileSync(file)).digest('hex');
   }
   return hashes;
+}
+
+/** What the last SDK release was built from. `sources` is one hash over every file in src/. */
+function releaseRecord() {
+  return { version: pkg.version, sources: createHash('sha256').update(JSON.stringify(sourceHashes())).digest('hex') };
+}
+
+/** Why a game may not vendor `now`, or null when it is the release. Main holds unreleased source most of the time. */
+export function releaseProblem(now = releaseRecord(), released = JSON.parse(readFileSync(releasedPath, 'utf8'))) {
+  if (now.version.includes('-')) return `SDK ${now.version} is not released yet. The last release is ${released.version}.`;
+  if (now.version !== released.version) return `SDK ${now.version} is not released yet: packages/hub-sdk/RELEASED.json says ${released.version}.`;
+  if (now.sources !== released.sources) return `packages/hub-sdk/src has changed since SDK ${released.version}. A copy of it would carry the wrong version.`;
+  return null;
+}
+
+/** For the scripts that write a copy a game could keep: stops, unless this is the release or `args` has `--unreleased`. */
+export function requireReleased(args) {
+  const problem = args.includes('--unreleased') ? null : releaseProblem();
+  if (problem) fail(`${problem}\nNothing was written. For tests and local play, add --unreleased.`);
 }
 
 export function writeIife(outFile) {
@@ -69,7 +96,27 @@ export function writeIife(outFile) {
   if (/NAKAMA_HTTP_KEY\s*=\s*['"][^'"]+['"]/.test(text) || /http[_-]?key\s*[:=]\s*['"][A-Za-z0-9]{8,}['"]/i.test(text)) {
     throw new Error('IIFE contains an HTTP key');
   }
+  if (/function createMockHub\b/.test(text)) throw new Error('IIFE contains the mock hub');
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+/** The mock hub as a script of its own, loaded after hub-sdk.iife.js. A game's published build never has it. */
+export function writeMockIife(outFile) {
+  mkdirSync(dirname(outFile), { recursive: true });
+  buildSync({
+    entryPoints: [join(sdkRoot, 'src/entry/mock.ts')],
+    bundle: true,
+    format: 'iife',
+    globalName: 'HubSDKMock',
+    platform: 'browser',
+    target: 'es2022',
+    outfile: outFile,
+    legalComments: 'eof',
+    charset: 'utf8',
+    banner: {
+      js: `/*! @metaverse/hub-sdk/mock ${pkg.version} IIFE global HubSDKMock. For tests and local play only. */`,
+    },
+  });
 }
 
 export function pinDocument(iifeSha256) {
@@ -92,15 +139,17 @@ function fail(message) {
 
 const args = process.argv.slice(2);
 const outFlag = args.indexOf('--out');
+const mockFlag = args.indexOf('--mock-out');
 const check = args.includes('--check');
 const write = args.includes('--write');
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 
+if (isMain && (outFlag >= 0 || args.includes('--pack'))) requireReleased(args);
+
 if (isMain && (outFlag >= 0 || check || write)) {
-  const outFile = outFlag >= 0
-    ? resolve(args[outFlag + 1] ?? '')
-    : join(tmpdir(), `hub-sdk-iife-${process.pid}.js`);
-  if (!outFile) fail('missing --out path');
+  const named = args[outFlag + 1];
+  if (outFlag >= 0 && (!named || named.startsWith('--'))) fail('missing --out path');
+  const outFile = outFlag >= 0 ? resolve(named) : join(tmpdir(), `hub-sdk-iife-${process.pid}.js`);
   const hash = writeIife(outFile);
   const next = pinDocument(hash);
   if (write) {
@@ -124,4 +173,20 @@ if (isMain && (outFlag >= 0 || check || write)) {
     console.log(`sdk iife pin ok ${next.version} ${hash}`);
   }
   if (outFlag >= 0 && !check && !write) console.log(hash);
+}
+
+if (isMain && args.includes('--pack')) {
+  execFileSync('npm', ['pack', '-w', pkg.name], { cwd: repoRoot, stdio: 'inherit' });
+}
+
+if (isMain && args.includes('--release')) {
+  if (pkg.version.includes('-')) fail(`${pkg.version} is a pre-release: set the version in packages/hub-sdk/package.json first`);
+  writeFileSync(releasedPath, `${JSON.stringify(releaseRecord(), null, 2)}\n`);
+  console.log(`wrote ${releasedPath}`);
+}
+
+if (isMain && mockFlag >= 0) {
+  const mockFile = args[mockFlag + 1];
+  if (!mockFile || mockFile.startsWith('--')) fail('missing --mock-out path');
+  writeMockIife(resolve(mockFile));
 }

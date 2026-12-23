@@ -1,6 +1,6 @@
 {
   "name": "@metaverse/hub-sdk",
-  "version": "0.16.1",
+  "version": "0.17.0-dev",
   "private": false,
   "type": "module",
   "sideEffects": false,
@@ -33,6 +33,16 @@
       "types": "./dist/entry/mock.d.ts",
       "import": "./dist/entry/mock.js",
       "default": "./dist/entry/mock.js"
+    },
+    "./inventory": {
+      "types": "./dist/entry/inventory.d.ts",
+      "import": "./dist/entry/inventory.js",
+      "default": "./dist/entry/inventory.js"
+    },
+    "./social": {
+      "types": "./dist/entry/social.d.ts",
+      "import": "./dist/entry/social.js",
+      "default": "./dist/entry/social.js"
     },
     "./feedback": {
       "types": "./dist/entry/feedback.d.ts",

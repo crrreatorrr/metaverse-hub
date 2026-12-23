@@ -4,6 +4,14 @@ Check current main **and open pull requests** before allocating a numeric prefix
 A reserved prefix belongs to its linked work even before merge. Update this list
 when merging; do not edit an applied migration's ID or statement body.
 
+**Reserved for Phase 2, not built yet.** They merge in this order. See [contracts/phase-2-files.md](contracts/phase-2-files.md).
+
+| Prefix | Reserved for |
+| --- | --- |
+| 0091 | `hub-identity`: accounts, password reset, import ([contract](contracts/sign-in-import.md)) |
+| 0092 | `hub-inventory`: items and reward rules ([contract](contracts/items-rewards.md)) |
+| 0093 | `hub-social`: friends, parties, travel ([contract](contracts/social-travel.md)) |
+
 | Prefix | Allocation |
 | --- | --- |
 | 0050 | Historical independent pair: `0050_pb_campaign_pistol_price` (#147) and `0050_shooter_verification_queue` (#141), both merged |

@@ -1,6 +1,7 @@
 import type { NakamaClient } from './nakama';
 import { HubSdkError } from './errors';
 import { browserKeyValue, memoryKeyValue, type KeyValue } from './storage';
+import type { HubVisitEnv } from './visit';
 
 export interface HubSdkEnv {
   /** Page the game returns to. `exit` appends `#from=<game>`. */
@@ -31,6 +32,8 @@ export interface HubSdkEnv {
   assign?: (url: string) => void;
   releasePointer?: () => void;
   clearBeforeUnload?: () => void;
+  /** Tests (0.17.0): the page's address and referrer, as given to `beginHubVisit`. */
+  visit?: HubVisitEnv;
 }
 
 export interface ResolvedEnv {
