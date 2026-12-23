@@ -448,14 +448,14 @@ The new hint ships in Phase 2 even without a provider. While it is not available
 | **Deleted: boards** | `score_best`, `ranked_score` |
 | **Deleted: reports about the player** | `chat_report` where they are the `target` |
 | **Deleted: rows of the server that name the player** | `storage`: `coop_verified_progress/<user>`, `sproto_sa_rl/sproto:sa:u:<user>`, and every `sproto_coop/ckpt:…` whose `names` has the player |
-| **Kept, without the person** | `feedback`: the text of a bug report stays, `username` becomes "Deleted player", also where they stand in its history (`feedback_event.by_name`), `meta` is emptied, and the picture (`feedback_image`) is deleted. `chat_report` they wrote: `reporter` becomes null, and `channel_id` is emptied for a direct chat, whose id is made of both players' ids |
+| **Kept, without the person** | `feedback`: the text of a bug report stays, `username` becomes "Deleted player", also where they stand in its history (`feedback_event.by_name`), `meta` is emptied, and the picture (`feedback_image`) is deleted. `chat_report` they wrote: `reporter` becomes null. `channel_id` is emptied in every report from a direct chat of theirs, because its id is made of both players' ids |
 | **Kept: money** | `tickets_balance`, `tickets_ledger`, `verse_wallet`, `verse_ledger`, `verse_earned`, `exchange_tx`, `earn_window`, `idempotency`, `sproto_wager`, `shooter_wager`, `shooter_wager_active` |
 | **Kept: history** | `game_session` (closed), `item_ledger`, `relic_claim`, `game_beaten`, `win_record`, `sproto_pvp_result`, `coop_eligibility`, `coop_receipt`, `chat_mute.by` (they muted someone), `server_flags.allowlist` (an operator puts ids there by hand, and the server never writes that table), and the other `shooter_*` tables of the closed game |
 | **Kept for at most 2 days** | `party.leader_id`, `party.kicked`, `party_travel.leader_id`: the clean-up of [social-travel.md §6.7](social-travel.md#67-clean-up) deletes those rows |
 
 - **Why money and history stay.** The three ledgers refuse DELETE, and `audit.sql` compares them with the other rows: `relic_claim` must match `item_ledger`, for example. These rows hold the account id and nothing else about the person. After step 2 no table leads from that id to a name or an email.
 - **Two lists read kept rows**: the plaza's champions (`hub_rpcs.ts`) and the Verse board (`verseBoard` in `rpcs.ts`). Both use `JOIN users` in place of `LEFT JOIN users`, so a deleted account is not shown.
-- **What this does not reach:** the player's name in someone else's data (The People's Bitcoin friend and ignore lists, notifications already sent); progress in the browser of their device; database dumps, which are kept for `BACKUP_RETAIN_DAYS` (14), and copies on another host. After a dump is restored, the deletions made since then must be repeated: `deploy/README.md`, Backups. An account deleted in the Nakama console, or under an image from before this release, leaves no row for step 3; the same place has the query that finds them.
+- **What this does not reach:** the player's name in someone else's data (The People's Bitcoin friend and ignore lists, notifications already sent); their id, without a name, on the direct messages that others sent them (Nakama's `message`); what players typed themselves (`feedback.note`); progress in the browser of their device; database dumps, which are kept for `BACKUP_RETAIN_DAYS` (14), and copies on another host. After a dump is restored, the deletions made since then must be repeated: `deploy/README.md`, Backups. An account deleted in the Nakama console, or under an image from before this release, leaves no row for step 3; the same place has the query that finds them.
 - **A new table with a player's id** goes into one row of this list, and its area deletes it. The `pg` test of §12 reads the columns from the database and fails for a table that is in no row.
 
 ## 5. Importing progress made before sign-in
@@ -885,10 +885,10 @@ BEGIN
   DELETE FROM game.score_best WHERE user_id = p_user;
   DELETE FROM game.ranked_score WHERE user_id = p_user;
   DELETE FROM game.chat_report WHERE target = p_user;
-  -- The channel of a direct chat is made of both players' ids.
-  UPDATE game.chat_report SET reporter = NULL,
+  -- The channel of a direct chat is made of both players' ids, also in a report about the other one.
+  UPDATE game.chat_report SET reporter = NULLIF(reporter, p_user),
     channel_id = CASE WHEN strpos(channel_id, p_user::text) > 0 THEN '' ELSE channel_id END
-  WHERE reporter = p_user;
+  WHERE reporter = p_user OR strpos(channel_id, p_user::text) > 0;
   DELETE FROM game.feedback_image WHERE feedback_id IN (SELECT id FROM game.feedback WHERE user_id = p_user);
   -- The history of a report has no id, only the name it was sent under. So before that name goes.
   UPDATE game.feedback_event e SET by_name = 'Deleted player' FROM game.feedback f
