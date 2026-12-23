@@ -138,7 +138,7 @@ realtimeFromSdk(sdk)                  // realtime client on the game session (ma
 | `ready` | nothing |
 | `game_beaten` | nothing. A client cannot claim a Relic by saying it won |
 | `hpos10i.level_complete` with zone `z1_retro_rush_hills` and act `1` | `hpos10i_core` |
-| `pb.quest_complete` with quest `quest_tutorial` | `genesis_shard` |
+| `pb.quest_complete` with quest `quest_tutorial`, reported by the People's Bitcoin world on the server (a browser gets `server_reason`) | `genesis_shard` |
 | `nobu.boss_defeated` with boss `cone` | `cones_tip` |
 | `sproto.boss_defeated` with boss `tinubu` | `tinubu_crown` |
 | `fighter.story_level_complete` with world `1` (win the first Story fight, Yannix, including replays) | `tidebreaker_belt` once per player |
