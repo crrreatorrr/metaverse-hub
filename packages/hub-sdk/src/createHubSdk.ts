@@ -13,6 +13,7 @@ import {
   GAME_IDS,
   MOCK_TICKET_EARN_CAP,
   NOBU_TRIAL_CEIL_MS,
+  HPOS_ACT_TIME,
   NOBU_TRIAL_FLOOR_MS,
   TICKETS_PER_VERSE,
   VERSE_DAILY_CAP,
@@ -349,8 +350,13 @@ function createMockHubSdk(env: HubSdkEnv): HubSdk {
       if (boardId === 'meta' || BOARD_ORDER[boardId] === 'incr') return { accepted: false, reason: 'server_board' };
       if (!active.ranked && active.game === 'sproto') return { accepted: false, reason: 'unranked' };
       if (metaObj.godMode === true) return { accepted: false, reason: 'god_mode' };
-      // HPOS10I from the plaza is unranked: the server puts it on the board's `open` list.
-      let variant = boardId === 'hpos10i_act_time' && active.game === 'hpos10i' && !active.ranked ? 'open' : '';
+      let variant = '';
+      if (boardId === 'hpos10i_act_time' && active.game === 'hpos10i') {
+        if (metaObj.zone !== HPOS_ACT_TIME.zone || metaObj.act !== HPOS_ACT_TIME.act) throw new HubSdkError('bad_variant', 'Unknown act');
+        if (value < HPOS_ACT_TIME.least || value > HPOS_ACT_TIME.most) throw new HubSdkError('implausible_score', 'Time is out of bounds');
+        // From the plaza HPOS10I is unranked: the server puts it on the board's `open` list.
+        if (!active.ranked) variant = 'open';
+      }
       if (boardId === 'nobu_trial_time') {
         variant = String(metaObj.level ?? '');
         if (!isNobuVariant(variant)) throw new HubSdkError('bad_variant', 'Unknown level');

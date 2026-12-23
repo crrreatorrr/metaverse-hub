@@ -481,8 +481,9 @@ async function forget(box: Outbox, row: OutboxRecord): Promise<void> {
       store.delete(id);
     });
   } catch (error) {
-    // The server has answered. A copy left behind is sent again on the next init with the same key,
-    // which gets the stored answer, not a second credit.
+    // The server has answered. A copy left behind is sent again on the next init with the same key. A write
+    // that was done gets its stored answer. A refused `tickets.earn` may be paid then, which is why a game
+    // never moves Tickets it has sent to a new key (docs/contracts/sign-in-import.md §3.4).
     warnStorage(error);
   }
 }
@@ -499,6 +500,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
   const live = createLiveFeatures({
     resolved,
     active: () => active !== null,
+    sid: () => active?.sid ?? null,
     verified: () => active !== null && isVerifiedVisit(active.game, active.ticket, resolved.session),
     call(id, body) {
       const session = active;

@@ -12,6 +12,8 @@ export interface LiveLink {
   resolved: ResolvedEnv;
   /** Is there a hub session? */
   active(): boolean;
+  /** The id of that session. It stays the same when the login is renewed. */
+  sid(): string | null;
   /** Is this visit's origin proven (see `beginHubVisit`)? Import is not offered otherwise. */
   verified(): boolean;
   /** One RPC on the active session, with the token refresh. */
@@ -70,8 +72,13 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
   let state: HubSessionState = NONE;
   let leaseTimer: ReturnType<typeof setTimeout> | null = null;
   let asking: Promise<void> | null = null;
-  /** Counts `init` calls, so an answer about the session before is not taken for this one. */
+  /** Counts `init` calls. */
   let visit = 0;
+  /**
+   * The visit and its session. Whoever waits compares it afterwards: another player may have signed in on this
+   * page, and until their `init` is through, the session before is still the active one.
+   */
+  const here = (): string => `${visit} ${link.sid()}`;
   /** When the hub was last asked, on this page's clock. */
   let askedAt = 0;
   /** Did the last answer say anything about the session? The hub leaves it out when it could not read it. */
@@ -109,10 +116,10 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     leaseTimer = setTimeout(() => {
       leaseTimer = null;
       if (!link.active()) return;
-      const asked = visit;
+      const asked = here();
       void ask().catch(() => {
         // Unless the refresh was refused meanwhile: that is a sign-out, and it is already said.
-        if (asked === visit && link.active() && state.status !== 'ended') end('expired', true);
+        if (asked === here() && link.active() && state.status !== 'ended') end('expired', true);
       });
     }, Math.max(0, leaseUntil - link.resolved.now()) + 1000);
     (leaseTimer as { unref?: () => void }).unref?.();
@@ -162,12 +169,12 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
   /** Reads the profile again. One request at a time. */
   function ask(): Promise<void> {
     if (asking) return asking;
-    const asked = visit;
+    const asked = here();
     askedAt = link.resolved.now();
     const request = link
       .call<object>('profile.get', {})
       .then((profile) => {
-        if (asked === visit && link.active()) read(profile);
+        if (asked === here() && link.active()) read(profile);
       })
       .finally(() => {
         if (asking === request) asking = null;
@@ -201,19 +208,19 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
 
   async function explain(): Promise<boolean> {
     if (features !== null && !explains()) return false;
-    const asked = visit;
+    const asked = here();
     told = false;
     await ask().catch(() => undefined);
     // Without an answer about the session, the refusal itself says that it is over.
-    if (!told && explains() && asked === visit) endClosed();
+    if (!told && explains() && asked === here()) endClosed();
     return explains();
   }
 
   /** Rejects unless the hub has `feature`. When `init` could not read the profile, it is read now. Another player may sign in meanwhile: the call is not theirs. */
   async function need(feature: string): Promise<void> {
-    const asked = visit;
+    const asked = here();
     if (features === null) await ask();
-    if (asked !== visit) throw new HubSdkError('no_session', 'The session of this call is over');
+    if (asked !== here()) throw new HubSdkError('no_session', 'The session of this call is over');
     if (!features?.includes(feature)) throw new HubSdkError('unsupported', `This hub does not have ${feature}`);
   }
 
@@ -221,9 +228,9 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     supports: (feature) => link.active() && features !== null && features.includes(feature),
 
     async rpc<T>(id: string, body: object = {}): Promise<T> {
-      const asked = visit;
+      const asked = here();
       const answer = await link.call<T>(id, body);
-      if (id === 'profile.get' && answer && typeof answer === 'object' && asked === visit && link.active()) read(answer);
+      if (id === 'profile.get' && answer && typeof answer === 'object' && asked === here() && link.active()) read(answer);
       return answer;
     },
 
@@ -307,8 +314,8 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     async closed() {
       // An older hub is not asked, so the state is right as soon as the call has failed.
       if (features !== null && !explains()) return endClosed();
-      const asked = visit;
-      if (!(await explain()) && asked === visit) endClosed();
+      const asked = here();
+      if (!(await explain()) && asked === here()) endClosed();
     },
     explain,
     isOver: () => state.status === 'ended',

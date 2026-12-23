@@ -201,12 +201,14 @@ A purchase must not happen by itself days later. A game that says "will be sent 
 
 `init` answers `waiting` (absent when 0), so the game can say "2 rewards are waiting".
 
-**A game with a Ticket queue of its own gives way to the SDK.** The SDK keeps a waiting `tickets.earn` row under its key. If the game moves the same Tickets to a new key, both keys can be paid.
+**A game with a Ticket queue of its own gives way to the SDK.** The SDK keeps a waiting `tickets.earn` row under its key. If the game moves the same Tickets to a new key, both keys can be paid. So:
 
-- Tickets that were sent under a key stay under that key, with the same amount. When the cap is full, the game sends the same key again in the next session. Two sends of one key pay once.
-- A new key is only for Tickets that were never sent, or whose old key was refused in this visit when the **game itself** called `earnTickets` with it. The hub looks the key up before the cap, so that refusal means it was never paid, and the SDK has deleted its row.
-- A full cap that the game only knows from `sessionCapLeft` is not such a refusal. The old key may have been paid while its answer was lost.
-- A game never deletes rows from the SDK's outbox to make room for a new key. The delete can fail, or the page can close first.
+- **Tickets that were sent once keep their key and their amount**, also after a refusal. The game sends the same key again later, for example in the next session. Two sends of one key pay once, and the hub stores no refusal for `tickets.earn`, so the same key can still be paid.
+- **A new key is only for** Tickets that were never sent, for the rest when an answer paid only a part (`capped: true`), and for the parts of an amount that is too large (`amount_over_rule`). In the last two cases the old key can never pay them.
+- `idempotency_mismatch` means that the key was already used with another amount. A new key would pay twice.
+- A game never deletes rows from the SDK's outbox. The delete can fail, or the page can close first.
+
+A refusal is no proof that the SDK has dropped its row. It keeps the row on `too_soon`, `rate_limited` and `maintenance`, and its delete can fail while the browser's storage is slow or blocked.
 
 NOBU breaks this in `bankCarry()` (`src/hub/hubBridge.js`): when the cap is full it moves a carry to a new key without asking about the old one. Played through with its real bridge on the mock, 20 Tickets were paid twice:
 
@@ -214,9 +216,9 @@ NOBU breaks this in `bankCarry()` (`src/hub/hubBridge.js`): when the cap is full
 |---|---|---|
 | The carry was paid but the answer got lost, then the cap filled up and the page was reloaded | twice, **today** | twice |
 | The carry never arrived, and NOBU's delete of the SDK's row fails or the page closes first | once | twice |
-| `bankCarry()` returns on `session_ticket_cap` and leaves the carry under its key | once in all cases | once in all cases |
+| Both cases, when `bankCarry()` returns on `session_ticket_cap` and leaves the carry under its key | once | once |
 
-So NOBU changes `bankCarry()` before it takes 0.17.0, better sooner.
+So NOBU changes `bankCarry()` before it takes 0.17.0, better sooner. Its other way to a new key, a refused level clear that becomes a carry (`flush`, `_addCarry`), pays twice only when the SDK's delete fails, with both versions. By the rule above it keeps the key too.
 
 ### 3.5 Words
 
@@ -239,6 +241,19 @@ Signing out in the plaza clears only the hub's own storage. A game opened next i
 4. If step 1 failed, the page then says: "You are signed out here. Close any open game tabs on this computer."
 
 A game that was open elsewhere shows `signed_out`. Progress after that stays on its device until the player signs in again. A guest who presses "Sign up or log in" is not signing out, so step 1 is skipped.
+
+### 3.7 A login that ends in the open plaza
+
+A reset or a deletion on another device closes the plaza's socket, but the stored token still looks good for hours. The plaza finds out at the next portal. When the hub refuses `portal.enter` because of the login, and only then, the plaza asks for a new one with the stored refresh token:
+
+| Answer | What the player sees |
+|---|---|
+| The login is renewed | "Could not open <game>. Try again." The next try uses the new login |
+| The login is over | One page load, then the log-in form with the name filled in: "Your session ended. Log in again." |
+| Another tab has switched to another account | One page load, then the plaza as that account |
+| No answer, or too many requests | The usual error. The login stays, and the next try asks again |
+
+A guest has no login to renew, so nothing is asked. Until the player tries a portal, the page can still save its look, pet and last game on this device.
 
 ## 4. Password reset by email
 
@@ -1028,6 +1043,7 @@ The tables stay, and older images ignore them.
 | `server/test/unit/identity_world.test.ts` | The same when that world shuts down: it saves all characters in one write, which Postgres refuses as a whole |
 | `server/test/dup/accounts.ts` | An import leaves Tickets, Relics, items and boards as they were |
 | `apps/hub/test/signin.test.ts`, `reset.test.ts` | Each card. No plaza chunk in sign-in mode. Both texts of §4.9. Sign-out when the call fails or hangs. No answer to `reset_confirm`: the text of `reset_failed`, and the link is not sent again |
+| `apps/hub/test/open-plaza.test.ts` | Each row of §3.7, a guest, a second login that ended, a plaza that opened offline. Other errors ask nothing. One page load, never two |
 | `scripts/caddy-headers.test.mjs` or beside it | 404 for `/v2/rpc/account.mail_claim` on both hosts |
 | Each game | §5.6 |
 | By hand | Safari and Chrome on a phone: there and back, the referrer, a tab the phone closed and restored |
@@ -1059,7 +1075,7 @@ Tests that exist and must change:
 | New | `server/modules/src/identity.ts` with its migration, `scripts/mail-worker.mjs`, `scripts/mail/`, `deploy/systemd/metaverse-mail.service`, `apps/hub/src/signin.ts`, `apps/hub/src/signin.css`, `apps/hub/src/reset.ts`, `packages/hub-sdk/src/mock/identity.ts`, `packages/hub-sdk/contract/identity.json`, the tests of §12 |
 | Changes | `packages/hub-sdk/src/types.ts`, `createHubSdk.ts` and `server/modules/src/main.ts`, which this session owns. `server/modules/src/features.ts`. `apps/hub/src/{auth,login,boot,travel}.ts`, the login part of `apps/hub/hub/index.html`, `packages/hub-sdk/src/{visit,sessionState,progressImport,progress,live,liveFeatures}.ts`, `nakama.d.ts`, `deploy/Caddyfile`, the rollback runbook |
 | Small changes | `rpcs.ts`: `profile`, `portalEnter`, `recoveryCreate`, `recoveryRedeem`, `accountClaim`, the log-in and refresh hooks, and the existing `hubLoginOnly`, `beforeHubLoginChange` and `beforeLinkDevice` (§4.4), with their tests in `server/test/unit/login_link_scope.test.ts`; `verseBoard` (§4.10). `hub_rpcs.ts`: `champions` (§4.10). `games/sproto_standalone_auth.ts`: the login check |
-| In a file of `hub-touch`, after it has merged | `apps/hub/src/core/shell.ts`: the 18+ question in `launch` and `travel` (§6), and sign-out (§3.6) |
+| In a file of `hub-touch`, after it has merged | `apps/hub/src/core/shell.ts`: the 18+ question in `launch` and `travel` (§6), sign-out (§3.6), and a login that ended elsewhere (§3.7) |
 
 **Phase 3, per game:**
 
