@@ -172,20 +172,44 @@ for (const start of ['friends', 'a waiting request']) {
 }
 
 // A request that arrives while the other person blocks the sender: to the sender it waits, like any other.
-{
-  const [ann, ben] = [person(pg, 'cross_ann'), person(pg, 'cross_ben')];
-  const nk = friendCalls(pg);
-  const real = nk.friendsBlock;
-  nk.friendsBlock = (...args) => {
-    nk.friendsBlock = real;
+for (const [when, name] of [['sqlExec', 'soon'], ['friendsBlock', 'late']] as const) {
+  const [ann, ben] = [person(pg, `cross_${name}_ann`), person(pg, `cross_${name}_ben`)];
+  const nk = pg.mod.nk as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const real = nk[when]!;
+  // The first write of the block itself, or Nakama's own part of it.
+  nk[when] = (...args) => {
+    nk[when] = real;
     assert.deepEqual(add(ann, ben), { state: 1 });
-    real(...args);
+    return real(...args);
   };
   ok(plaza(pg, ben, 'friends.block', { userId: ann }));
   assert.deepEqual(edges(ann, ben), ['b3']);
   assert.equal(row(ann, ben)?.state, 1);
   assert.deepEqual(add(ann, ben), { state: 1 });
   assert.equal(list(ben).filter((one) => one.state === 2).length, 0);
+}
+
+// A request that was declined a moment before the block: the sender has seen it go, and it stays gone.
+{
+  const [ann, ben] = [person(pg, 'no_ann'), person(pg, 'no_ben')];
+  assert.deepEqual(add(ann, ben), { state: 1 });
+  ok(plaza(pg, ben, 'friends.remove', { userId: ann }));
+  assert.equal(row(ann, ben), undefined);
+  ok(plaza(pg, ben, 'friends.block', { userId: ann }));
+  assert.equal(row(ann, ben), undefined);
+}
+
+// A block that Nakama did not take is no block, so a removal after it is only that.
+{
+  const [ann, ben] = [person(pg, 'half_ann'), person(pg, 'half_ben')];
+  makeFriends(pg, ann, ben);
+  const nk = friendCalls(pg);
+  const real = nk.friendsDelete;
+  nk.friendsDelete = () => { nk.friendsDelete = real; throw new Error('nakama is away'); };
+  assert.equal((plaza(pg, ann, 'friends.block', { userId: ben }) as { error?: string }).error, 'rpc_failed');
+  assert.deepEqual(edges(ann, ben), ['a0', 'b0']);
+  ok(plaza(pg, ann, 'friends.remove', { userId: ben }));
+  assert.deepEqual(edges(ann, ben), []);
 }
 
 // From a game's page: a stranger's request can go, a friend cannot, and nobody is unblocked.
@@ -343,6 +367,11 @@ const now = Math.floor(Date.now() / 1000);
   assert.equal(beat(phone), undefined);
   assert.equal(row(ann, ben)!.place!.where, 'plaza');
   assert.equal(beat(login(ben, now)), undefined, 'a new log-in');
+  // The hub starts again and its memory is empty.
+  cache.clear();
+  assert.equal(beat(here), 'unauthorized', 'after a restart');
+  assert.equal(row(ann, ben)!.place!.where, 'offline');
+  assert.equal(beat(phone), undefined);
 }
 
 // After a password reset no older login does anything here, also when the reset could not finish.
@@ -387,7 +416,26 @@ for (const where of ['plaza', 'game'] as const) {
   assert.deepEqual([...cache.keys()].filter((key) => key.includes(ben) && /^soc:[hgb]:/.test(key)), [], where);
 }
 
-// A beat of someone without a party needs no SQL once it is known. What changes it is told.
+// The late session.close of a page that is over, while the next game's beat is on its way: the game stays.
+{
+  const [ann, ben] = [person(pg, 'gap_ann'), person(pg, 'gap_ben')];
+  makeFriends(pg, ann, ben);
+  const old = openGameSession(pg, ben, 'nobu');
+  const sid = openGameSession(pg, ben, 'sproto-fighter');
+  const nk = pg.mod.nk as unknown as { localcachePut(...args: unknown[]): void };
+  const real = nk.localcachePut;
+  nk.localcachePut = (...args) => {
+    if (!String(args[0]).startsWith('soc:g:')) return real(...args);
+    nk.localcachePut = real;
+    ok(page(pg, ben, 'nobu', old, 'session.close'));
+    real(...args);
+  };
+  ok(page(pg, ben, 'sproto-fighter', sid, 'social.beat'));
+  assert.equal(nk.localcachePut, real);
+  assert.deepEqual(row(ann, ben)!.place, { where: 'game', game: 'sproto-fighter', joinable: false });
+}
+
+// A beat of someone without a party asks one thing: is the login still good. What changes the counts is told.
 {
   const [ann, ben] = [person(pg, 'beat_ann'), person(pg, 'beat_ben')];
   const beat = () => { newMinute(pg); return ok<{ requests: number; invites: number; rev: number }>(plaza(pg, ann, 'social.beat')); };
@@ -395,10 +443,13 @@ for (const where of ['plaza', 'game'] as const) {
   const sql = pg.mod.nk.sqlQuery as (...args: unknown[]) => unknown;
   let asked: string[] = [];
   (pg.mod.nk as unknown as { sqlQuery: unknown }).sqlQuery = (...args: unknown[]) => { asked.push(String(args[0])); return sql(...args); };
+  // Beats are 45 seconds apart, and the answer about the login is kept for 10.
+  for (const key of [...cache.keys()]) if (key.startsWith(`soc:login:${ann}`)) cache.delete(key);
   beat();
   (pg.mod.nk as unknown as { sqlQuery: unknown }).sqlQuery = sql;
   asked = asked.filter((one) => !/server_flags/.test(one));
-  assert.deepEqual(asked, []);
+  assert.equal(asked.length, 1, asked.join('\n'));
+  assert.match(asked[0]!, /game\.login_ok/);
   add(ben, ann);
   assert.equal(beat().requests, 1);
   // A request that comes while a beat is counting: the old number is not kept.
@@ -406,13 +457,44 @@ for (const where of ['plaza', 'game'] as const) {
   cache.delete(`soc:c:${ann}`);
   (pg.mod.nk as unknown as { sqlQuery: unknown }).sqlQuery = (...args: unknown[]) => {
     const answer = sql(...args);
-    if (!String(args[0]).includes("'nextInvite'")) return answer;
+    if (!String(args[0]).includes("'requests'")) return answer;
     (pg.mod.nk as unknown as { sqlQuery: unknown }).sqlQuery = sql;
     add(cat, ann);
     return answer;
   };
   beat();
   assert.equal(beat().requests, 2);
+  // An account that is gone cannot tell anybody that its request went with it.
+  pg.run('DELETE FROM user_edge WHERE $1::uuid IN (source_id, destination_id)', [cat]);
+  assert.equal(beat().requests, 1);
+}
+
+// Once an hour a beat removes what nobody needs any more. Never more often, and nothing younger.
+{
+  const [ann, ben, cat] = [person(pg, 'clean_ann'), person(pg, 'clean_ben'), person(pg, 'clean_cat')];
+  const beat = () => { newMinute(pg); cache.delete('soc:sweep'); ok(plaza(pg, ann, 'social.beat')); };
+  const lost = () => pg.run('INSERT INTO game.party (party_id, leader_id) VALUES (gen_random_uuid(), $1::uuid)', [cat]);
+  const rows = () => pg.run(`SELECT 'ask ' || CASE WHEN hidden THEN 'hidden' ELSE 'plain' END || ' ' || (now()::date - asked_at::date) AS v FROM game.friend_ask WHERE from_user = $1::uuid
+    UNION ALL SELECT 'invite ' || (now()::date - asked_at::date) FROM game.party_ask WHERE from_user = $1::uuid
+    UNION ALL SELECT 'login ' || login_at FROM game.social_signed_out WHERE user_id = $1::uuid
+    UNION ALL SELECT 'party' FROM game.party WHERE leader_id = $1::uuid ORDER BY v`, [cat]).map((one) => one.v);
+  pg.run(`INSERT INTO game.friend_ask (from_user, to_user, asked_at, hidden) VALUES ($1::uuid, $2::uuid, now() - interval '2 days', true), ($1::uuid, $3::uuid, now() - interval '2 days', false),
+      ($1::uuid, $1::uuid, now(), false);
+    INSERT INTO game.party_ask (from_user, to_user, asked_at) VALUES ($1::uuid, $2::uuid, now() - interval '2 days'), ($1::uuid, $2::uuid, now());
+    INSERT INTO game.social_signed_out (user_id, login_at, signed_out_at) VALUES ($1::uuid, 1, now() - interval '91 days'), ($1::uuid, 2, now() - interval '89 days')`, [cat, ann, ben]);
+  lost();
+  const all = rows();
+  assert.equal(all.length, 8);
+  pg.run("UPDATE game.maint_sweep SET ran_at = now() - interval '59 minutes' WHERE name = 'social'");
+  beat();
+  assert.deepEqual(rows(), all, 'not yet');
+  pg.run("UPDATE game.maint_sweep SET ran_at = now() - interval '61 minutes' WHERE name = 'social'");
+  beat();
+  assert.deepEqual(rows(), ['ask hidden 2', 'ask plain 0', 'invite 0', 'login 2']);
+  lost();
+  beat();
+  assert.deepEqual(rows(), ['ask hidden 2', 'ask plain 0', 'invite 0', 'login 2', 'party']);
+  pg.run('DELETE FROM game.party WHERE leader_id = $1::uuid', [cat]);
 }
 
 pg.audit();

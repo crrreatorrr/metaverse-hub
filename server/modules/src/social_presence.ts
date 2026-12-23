@@ -97,18 +97,20 @@ namespace SocialCall {
     return true;
   }
 
-  /** One login of an account, as part of a key. A token refresh keeps it, and a new log-in has its own. */
-  export function loginKey(ctx: nkruntime.Context, userId: string): string {
-    return userId + ":" + String(HubIdentity.loginAt(ctx));
-  }
-
   /** No password reset since this login started, and nobody has signed out with it. */
   function loginGood(ctx: nkruntime.Context, nk: nkruntime.Nakama, userId: string, at: string): boolean {
-    var key = loginKey(ctx, userId);
-    if (nk.localcacheGet("soc:out:" + key) === "1") return false;
-    if (nk.localcacheGet("soc:login:" + key) === "ok" + at) return true;
-    if (!HubIdentity.loginOk(nk, userId, HubIdentity.loginAt(ctx))) return false;
-    nk.localcachePut("soc:login:" + key, "ok" + at, SESSION_CHECK_S);
+    // One login of an account: a token refresh keeps its time, and a new log-in has its own.
+    var login = HubIdentity.loginAt(ctx);
+    var key = "soc:login:" + userId + ":" + String(login);
+    if (nk.localcacheGet(key) === "ok" + at) return true;
+    var rows = nk.sqlQuery(
+      "SELECT game.login_ok($1::uuid, $2::bigint)::text AS result,"
+        + " EXISTS (SELECT 1 FROM game.social_signed_out WHERE user_id = $1::uuid AND login_at = $2::bigint)::text AS out",
+      [userId, login],
+    );
+    if (!rows || !rows.length) throw new Error("empty_result");
+    if (!HubIdentity.isTrue(rows[0].result) || HubIdentity.isTrue(rows[0].out)) return false;
+    nk.localcachePut(key, "ok" + at, SESSION_CHECK_S);
     return true;
   }
 
@@ -187,8 +189,6 @@ namespace SocialPresence {
   export var BEAT_MS = 45000;
   var LAST_BEAT_S = 7200;
   var COUNTS_S = 3600;
-  /** As long as a login can live without a new log-in (Nakama's session.refresh_token_expiry_sec). */
-  var SIGNED_OUT_S = 2592000;
   /** A match id on the live hub. Anything else is not kept. */
   var SHARD = /^[A-Za-z0-9_.-]{1,128}$/;
 
@@ -204,13 +204,11 @@ namespace SocialPresence {
     shard?: string;
   }
 
-  /** What a beat has to know. Read from the database once, then kept until something changes it. */
+  /** What a beat has to know. */
   interface Counts {
     party: string;
     invites: number;
     requests: number;
-    /** Epoch ms. The count is wrong once the first invite runs out. */
-    nextInvite: number;
     mark: string;
   }
 
@@ -249,11 +247,17 @@ namespace SocialPresence {
 
   /**
    * The player has signed out. Another tab with the same login may not know yet, and would put them back
-   * in the plaza with its next beat. A login on another device goes on.
+   * in the plaza with its next beat, also after a restart of the hub. A login on another device goes on.
    */
   export function signedOut(ctx: nkruntime.Context, nk: nkruntime.Nakama, userId: string): void {
-    nk.localcachePut("soc:out:" + SocialCall.loginKey(ctx, userId), "1", SIGNED_OUT_S);
-    clear(nk, userId);
+    try {
+      nk.sqlExec(
+        "INSERT INTO game.social_signed_out (user_id, login_at) SELECT $1::uuid, $2::bigint WHERE $2::bigint IS NOT NULL ON CONFLICT DO NOTHING",
+        [userId, HubIdentity.loginAt(ctx)],
+      );
+    } finally {
+      clear(nk, userId);
+    }
   }
 
   /** The hub has started and has heard from no page yet: nobody is away, and playing() has to ask. */
@@ -359,16 +363,19 @@ namespace SocialPresence {
     for (var i = 0; i < userIds.length; i++) SocialCall.remark(nk, "counts", userIds[i]);
   }
 
+  /**
+   * Kept while nothing waits for an answer. An invite or a request can end without anyone who could tell
+   * this player: its time is over, the party is gone, or the account that sent it.
+   */
   function counts(nk: nkruntime.Nakama, userId: string): Counts {
     var at = SocialCall.mark(nk, "counts", userId);
     var known = read<Counts>(nk, "soc:c:" + userId);
-    if (known && known.mark === at && !(known.nextInvite && Date.now() >= known.nextInvite)) return known;
+    if (known && known.mark === at && !Number(known.invites) && !Number(known.requests)) return known;
     var found = SocialCall.sql(
       nk,
       "SELECT jsonb_build_object("
         + "'party', COALESCE((SELECT party_id::text FROM game.party_member WHERE user_id = $1::uuid), ''),"
         + "'invites', (SELECT count(*) FROM game.party_invite WHERE to_user = $1::uuid AND expires_at > now()),"
-        + "'nextInvite', COALESCE((SELECT floor(extract(epoch FROM min(expires_at)) * 1000)::bigint FROM game.party_invite WHERE to_user = $1::uuid AND expires_at > now()), 0),"
         + "'requests', (SELECT count(*) FROM user_edge WHERE source_id = $1::uuid AND state = 2))::text AS result",
       [userId],
     ) as unknown as Counts;
@@ -400,9 +407,8 @@ namespace SocialPresence {
     SocialCleanup.maybe(nk, call.logger);
 
     var parties = Flags.on(nk, "social_party", me, call.logger);
-    var party = parties && counts(nk, me).party ? HubParty.beat(call) : null;
-    // HubParty.beat may have found that the party is gone.
     var now = counts(nk, me);
+    var party = parties && now.party ? HubParty.beat(call) : null;
     return {
       rev: party ? party.rev : 0,
       party: party,
@@ -433,6 +439,7 @@ namespace SocialCleanup {
   export function run(nk: nkruntime.Nakama): void {
     nk.sqlExec("DELETE FROM game.party_ask WHERE asked_at < now() - interval '1 day'", []);
     nk.sqlExec("DELETE FROM game.friend_ask WHERE NOT hidden AND asked_at < now() - interval '1 day'", []);
+    nk.sqlExec("DELETE FROM game.social_signed_out WHERE signed_out_at < now() - interval '90 days'", []);
     var due = SocialCall.sql(nk, "SELECT game.social_clean_list($1::integer)::text AS result", [PARTIES_PER_RUN]) as unknown as string[] | null;
     // One transaction each: a party whose lock is taken waits for the next hour.
     for (var i = 0; due && i < due.length; i++) nk.sqlQuery("SELECT game.party_clean($1::uuid) AS cleaned", [due[i]]);

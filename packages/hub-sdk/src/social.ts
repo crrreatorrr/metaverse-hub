@@ -320,9 +320,10 @@ export function createSocial(options: SocialOptions): HubSocial {
   const open = new Set<string>();
 
   function noteInvite(invite: PartyInvite, tell: boolean): void {
-    open.add(invite.inviteId);
+    // One that is over never opens again: an older answer can still have it.
     if (seen.has(invite.inviteId)) return;
     seen.add(invite.inviteId);
+    open.add(invite.inviteId);
     if (tell) invited.tell(invite);
   }
 

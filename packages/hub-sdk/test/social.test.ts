@@ -342,6 +342,21 @@ async function inviteDuringARead(): Promise<void> {
   answers.shift()!([invite]);
   await settle();
   assert.deepEqual(news, ['+i1 ann Ann'], 'once');
+  // An answer from before the player's "no" still has the invite. It does not open again.
+  void social.party.get();
+  void social.party.get();
+  await settle();
+  const older = answers.shift()!;
+  answers.shift()!([]);
+  await settle();
+  assert.deepEqual(news, ['+i1 ann Ann', '-i1']);
+  older([invite]);
+  await settle();
+  void social.party.get();
+  await settle();
+  answers.shift()!([]);
+  await settle();
+  assert.deepEqual(news, ['+i1 ann Ann', '-i1'], 'over once');
   // A push that this page cannot read makes it ask.
   push(1102, { inviteId: 'i2' });
   await settle();

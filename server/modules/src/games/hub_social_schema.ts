@@ -41,6 +41,13 @@ HubSchema.register({
   pb_moved   integer NOT NULL DEFAULT 0 CHECK (pb_moved BETWEEN 0 AND 50),
   updated_at timestamptz NOT NULL DEFAULT now()
 )`,
+    // Logins that have signed out: another tab with the same login must not put the player back in the plaza.
+    `CREATE TABLE IF NOT EXISTS game.social_signed_out (
+  user_id       uuid NOT NULL,
+  login_at      bigint NOT NULL,
+  signed_out_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, login_at)
+)`,
     // One row per person asked: the 24-hour rule, the hourly count, and (hidden) a request to someone
     // who blocked the sender, which looks to the sender like one that nobody answers.
     `CREATE TABLE IF NOT EXISTS game.friend_ask (
@@ -975,6 +982,7 @@ BEGIN
   DELETE FROM game.party_ask WHERE p_user IN (from_user, to_user);
   DELETE FROM game.friend_ask WHERE p_user IN (from_user, to_user);
   DELETE FROM game.social_prefs WHERE user_id = p_user;
+  DELETE FROM game.social_signed_out WHERE user_id = p_user;
   RETURN game.party_result(v_notify, v_drops);
 END;
 $fn$`,

@@ -355,8 +355,9 @@ namespace PartyTravel {
     if (typeof call.body.ok !== "boolean") throw SocialCall.refuse("bad_json");
     var travelId = SocialCall.idIn(call.body, "travelId");
     if (!travelId) throw SocialCall.refuse("not_on_travel");
+    var code = call.body.code;
     HubParty.change(call, "game.party_arrived($1::uuid, $2::uuid, $3::uuid, $4::boolean, $5::text)", [
-      call.who.userId, call.who.sid, travelId, call.body.ok, SEAT_CODE.test(String(call.body.code)) ? String(call.body.code) : "failed",
+      call.who.userId, call.who.sid, travelId, call.body.ok, typeof code === "string" && SEAT_CODE.test(code) ? code : "failed",
     ]);
     return { ok: true };
   });

@@ -811,11 +811,12 @@ namespace HubRpc {
   export function sessionClose(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama): string {
     rejectAnonymousWrite(ctx, "session.close");
     var session = requireGame(ctx);
-    nk.sqlExec(
-      "UPDATE game.game_session SET state = 'closed' WHERE session_id = $1::uuid AND user_id = $2::uuid AND state = 'open'",
+    var closed = nk.sqlQuery(
+      "UPDATE game.game_session SET state = 'closed' WHERE session_id = $1::uuid AND user_id = $2::uuid AND state = 'open' RETURNING state",
       [session.sid, session.userId],
     );
-    SocialPresence.sessionClosed(nk, session.userId, session.sid);
+    // A late call from an old page changes nothing for the game that is open now.
+    if (closed && closed.length) SocialPresence.sessionClosed(nk, session.userId, session.sid);
     return ok({ ok: true });
   }
 

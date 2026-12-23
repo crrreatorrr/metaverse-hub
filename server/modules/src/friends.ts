@@ -198,7 +198,7 @@ namespace HubFriends {
     if (other === me) throw SocialCall.refuse("self");
     if (!exists(nk, other)) throw SocialCall.refuse("not_found");
     var found = nk.sqlQuery(
-      "SELECT now()::text AS at, COALESCE((SELECT state FROM user_edge WHERE source_id = $1::uuid AND destination_id = $2::uuid), -1) AS state",
+      "SELECT COALESCE((SELECT state FROM user_edge WHERE source_id = $1::uuid AND destination_id = $2::uuid), -1) AS state",
       [me, other],
     );
     if (!found || !found.length) throw new Error("empty_result");
@@ -210,16 +210,29 @@ namespace HubFriends {
     var name = nameOf(nk, me);
     var knew = state >= 0 && state !== BLOCKED;
     nk.localcachePut("soc:bk:" + me + ":" + other, "1", BLOCKING_S);
-    // First a removal: a block alone sends the other person nothing, and they could tell the two apart.
-    if (knew) nk.friendsDelete(me, name, [other]);
-    nk.sqlExec("UPDATE game.friend_ask SET hidden = false WHERE from_user = $1::uuid AND to_user = $2::uuid AND hidden", [me, other]);
-    nk.friendsBlock(me, name, [other]);
+    var late: { [column: string]: unknown }[] | null = null;
+    try {
+      // First a removal: a block alone sends the other person nothing, and they could tell the two apart.
+      if (knew) nk.friendsDelete(me, name, [other]);
+      nk.sqlExec("UPDATE game.friend_ask SET hidden = false WHERE from_user = $1::uuid AND to_user = $2::uuid AND hidden", [me, other]);
+      if (!knew) {
+        late = nk.sqlQuery(
+          "SELECT now()::text AS at, EXISTS (SELECT 1 FROM user_edge WHERE source_id = $1::uuid AND destination_id = $2::uuid AND state = 2)::text AS asks",
+          [me, other],
+        );
+      }
+      nk.friendsBlock(me, name, [other]);
+    } catch (e) {
+      // There is no block, so a removal that follows is only that.
+      nk.localcacheDelete("soc:bk:" + me + ":" + other);
+      throw e;
+    }
     // A request of theirs that came since the state was read went with the block, and they were told
-    // nothing. It has to look like one that waits.
-    if (!knew) {
+    // nothing. It has to look like one that waits. One that had been declined before stays gone.
+    if (late && late.length) {
       nk.sqlExec(
-        "UPDATE game.friend_ask SET hidden = true WHERE from_user = $1::uuid AND to_user = $2::uuid AND NOT hidden AND asked_at > $3::timestamptz - interval '2 seconds'",
-        [other, me, found[0].at],
+        "UPDATE game.friend_ask SET hidden = true WHERE from_user = $1::uuid AND to_user = $2::uuid AND NOT hidden AND ($3::boolean OR asked_at > $4::timestamptz)",
+        [other, me, HubIdentity.isTrue(late[0].asks), late[0].at],
       );
     }
     // Last: from here on nobody can join past the block, and whoever did before is taken out.

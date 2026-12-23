@@ -72,7 +72,7 @@ Types: `packages/hub-sdk/src/social.ts`, sub-path `@metaverse/hub-sdk/social`.
 - `start({ shard? })` beats at once, then after each answer's `nextMs`. The plaza starts it as soon as the player is signed in, and again with `shard` when the plaza has a place for them: without the first one, a member whose plaza never opens would turn "away" with the page open. When a hidden page becomes visible and the last beat is older than `nextMs`, it beats at once.
 - `session_closed`, `unauthorized` and `no_session` stop the heartbeat. Any other failure waits for the next one.
 - `onParty` fires when the party changes or goes away. A view of the same party with a lower `rev` is dropped.
-- `onInvite` fires once per invite, from a push, or from `party.get` when a beat counts a different number than the page knows. `invites()` answers the page that asks, and fires nothing.
+- `onInvite` fires once per invite, from a push, or from `party.get` when a beat counts a different number than the page knows. `invites()` answers the page that asks, and fires no `onInvite`.
 - `onInviteGone(cb)` fires once, with the invite's id, when an invite this page knew is not open any more: answered here or in another tab, out of time, withdrawn, or the party is over. The page takes the card away.
 - `onFriends` fires after the page's own change, on push 1104, on a changed request count, and on Nakama's own −1, −2, −3 and −9. Those four are never shown and never reach the page as text.
 - When two answers about different parties cross on the way, the page asks once more. An old answer never brings a party back.
@@ -106,7 +106,7 @@ Bodies and answers are JSON. A refusal is `{ error, message, …details }` with 
 
 **A game session must still be open.** For a game session, every RPC below first checks that `ctx.vars.sid` is the account's session in state `open`, and otherwise answers `session_closed`. Only the state counts, not the 6-hour lease. A game token without a session row counts as closed. This stops a tab that was left open after signing out, or after another game was opened, from reading friends or reporting a wrong place.
 
-**A hub login must still be good.** For a plaza session, every RPC below first checks `game.login_ok`, as `portal.enter` does, and otherwise answers `unauthorized`. So a login from before a password reset cannot read friends or show the player as online. The login that called `account.sign_out` gets `unauthorized` here too, until its refresh token has run out: another tab with the same login would otherwise put the player back in the plaza with its next beat. A login on another device goes on.
+**A hub login must still be good.** For a plaza session, every RPC below first checks `game.login_ok`, as `portal.enter` does, and otherwise answers `unauthorized`. So a login from before a password reset cannot read friends or show the player as online. The login that called `account.sign_out` gets `unauthorized` here too, also after a restart of the hub (`game.social_signed_out`): another tab with the same login would otherwise put the player back in the plaza with its next beat. A login on another device goes on. `portal.enter` is the exception. The login itself stays good after a sign-out ([sign-in-import.md](sign-in-import.md)), so a player who starts a game in that other tab plays it, and friends see it.
 
 **Feature flags.** `friends.v1` covers `friends.*` and `social.*` (flag `social_friends`). `party.v1` covers `party.*` and the `travel` field (flag `social_party`). Off answers `unsupported`, before the scope and everything else about the call is checked. `portal.enter` with `travel` answers it too, at the place given in §6.4.
 
@@ -255,8 +255,7 @@ All in `nk.localcache`, as strings:
 | `soc:b:<uid>` | the last `sid` that sent a beat | 2 h | a game beat |
 | `soc:open:<uid>` | the account's open `sid`, with the login mark | 10 s | the session check in §4 |
 | `soc:login:<uid>:<auth_at>` | this login is good, with the login mark | 10 s | the login check in §4 |
-| `soc:out:<uid>:<auth_at>` | this login has signed out | 30 days, as long as its refresh token | `account.sign_out` |
-| `soc:c:<uid>` | party id, invite count, request count, and when the next invite expires, with the counts mark | 1 h | the first beat |
+| `soc:c:<uid>` | party id, invite count and request count, with the counts mark. Used only while both counts are 0 | 1 h | a beat |
 | `soc:m:login:<uid>` | the login mark: a new random id each time a session opens or closes, and at a sign-out or reset | 2 h | see below |
 | `soc:m:counts:<uid>` | the counts mark: a new one each time their party, invites or requests change | 2 h | see below |
 | `soc:bk:<uid>:<other>` | they have just blocked this person (§5.1) | 60 s | `friends.block` |
@@ -271,9 +270,9 @@ Where someone is; the first match wins:
 - The game is the session's, never the body's. A plaza tab left open does not hide the game.
 - `soc:open` may only confirm. When it is missing or differs from the caller's `sid`, the server reads the row before it answers `session_closed`. A stale entry could otherwise stop a new page's heartbeat for good.
 - **A kept value counts only under the mark it was read with.** A call reads the mark first, then the database, and stores the two together. Whoever changes something writes a new mark. Deleting the value instead would lose a race: a call that had read just before the change would store its old answer just after it.
-- `session.close` writes a new login mark, and deletes `soc:g` only when its `sid` is the one being closed. `portal.enter`, hub sign-out (`account.sign_out`) and a password reset (`account.reset_confirm`) write a new login mark and delete `soc:g` and `soc:b`; the last two also delete `soc:h`. The reset does so even when it answers `reset_failed`, because the old logins are cut off by then.
+- `session.close` does something only when it closes the session. Then it writes a new login mark, and deletes `soc:g` only when its `sid` is the one being closed. `portal.enter`, hub sign-out (`account.sign_out`) and a password reset (`account.reset_confirm`) write a new login mark and delete `soc:g` and `soc:b`; the last two also delete `soc:h`. The reset does so even when it answers `reset_failed`, because the old logins are cut off by then.
 - A beat reads the login mark again after it has written its entry. When the mark is another one, the login or the session ended meanwhile, and the beat deletes what it wrote.
-- Any RPC that changes a party, an invite or a request writes a new counts mark for everyone affected. A beat from a player without a party otherwise needs no SQL.
+- Any RPC that changes a party, an invite or a request writes a new counts mark for everyone affected. While an invite or a request waits, every beat counts again: it can end without anyone who could tell this player, because its time is over, the party is gone, or its sender's account is deleted. Otherwise a beat from a player without a party reads one thing, whether the login or the session is still good.
 - For `portal.enter`, an open session whose ticket was redeemed counts as in use for the first 150 s after the hub has started (`game.maint_sweep`, row `social_boot`, written at boot). By then every page that runs has sent a beat. Without this rule, a run of more than 2 hours could be closed without a question right after a restart.
 - The preference `presence` decides who sees more than "offline". `nobody` hides it from friends too. `everyone` is the same as `friends` for now: no screen shows a stranger's place. Party members always see each other's place, and the settings screen says so.
 - `joinable` is true when `party.join` would work now and change something: the viewer is no guest and not in that party, the party is open to friends, its leader is the viewer's friend, it has room, the viewer is not kicked, no member has a block with them, and the friend does not hide their place.
@@ -422,6 +421,14 @@ CREATE TABLE IF NOT EXISTS game.social_prefs (
   updated_at timestamptz NOT NULL DEFAULT now()
 );  -- no row = the defaults
 
+-- Logins that have signed out: another tab with the same login must not put the player back in the plaza.
+CREATE TABLE IF NOT EXISTS game.social_signed_out (
+  user_id       uuid NOT NULL,
+  login_at      bigint NOT NULL,
+  signed_out_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, login_at)
+);
+
 -- One row per person asked. Holds the 24-hour rule, the hourly count, and requests to someone who blocked the sender.
 CREATE TABLE IF NOT EXISTS game.friend_ask (
   from_user uuid NOT NULL,
@@ -555,7 +562,7 @@ The code is `server/modules/src/games/hub_social_schema.ts`. The SQL in this cha
 | `game.party_read(user)`, `game.party_arrival_read(user, sid)` | | The party as its members see it, and the seat bound to a session. One statement each, so members, trips and seats are from the same moment |
 | `game.social_clean_list(limit)` | | The parties with something to clean up |
 | `game.party_clean(party)` | `party:`, only if it is free | §6.7 |
-| `game.social_erase(user)` | `party-user:<user>`, `party:` | For a deleted account ([sign-in-import.md §4.10](sign-in-import.md#410-deleting-an-account)): `party_out`, then deletes the user's rows in `social_prefs`, `friend_ask`, `party_invite` and `party_ask` (both directions) and `party_seat`, takes them off every `kicked` list, and writes zeros as the leader of the trips they led. Afterwards none of these tables has their id. A second run changes nothing |
+| `game.social_erase(user)` | `party-user:<user>`, `party:` | For a deleted account ([sign-in-import.md §4.10](sign-in-import.md#410-deleting-an-account)): `party_out`, then deletes the user's rows in `social_prefs`, `social_signed_out`, `friend_ask`, `party_invite` and `party_ask` (both directions) and `party_seat`, takes them off every `kicked` list, and writes zeros as the leader of the trips they led. Afterwards none of these tables has their id. A second run changes nothing |
 
 `party_join`, in order: lock `party-user:`; read the caller's current party; lock both parties in ascending order; read the membership again; already in the target party → its view; with an invite: it exists, is for the caller, and has not expired; without: `open_to` is `friends`, the leader is the caller's friend, and the caller is not in `kicked`; no block in either direction with any member; fewer than 6 members; then `party_out` for the old party, insert the member, delete the invite, and delete the invites of anyone who has a block with the new member. Any refusal comes before `party_out`, so a failed join never costs the old party.
 
@@ -813,6 +820,7 @@ Once an hour, claimed through `game.maint_sweep` (name `social`) the way `sweepE
 | `party_invite` | past `expires_at` |
 | `party_ask` | older than a day |
 | `friend_ask` | not `hidden`, and `asked_at` older than a day |
+| `social_signed_out` | older than 90 days |
 | `party`, with members and invites | no members, or every member's `seen_at` is older than a day |
 
 Trips, invites and parties are deleted one party at a time, each in its own transaction (`game.party_clean`), after `pg_try_advisory_xact_lock(hashtextextended('party:' || party_id::text, 0))`. A party whose lock is taken waits for the next hour. The conditions are read again under the lock.
@@ -1054,8 +1062,8 @@ It does not copy: calls per minute, a game's gates, `maintenance`, `drop` messag
 
 | Work | Amount |
 |---|---|
-| Beats | about 22 a second. One player's first beat reads the party, invite and request counts. After that, a player without a party costs no SQL. A party member costs one update and one read per beat |
-| Session check for game pages | one indexed read per beat, because the 10 s entry is gone by the next one |
+| Beats | about 22 a second. One player's first beat reads the party, invite and request counts. After that, a player without a party costs one small read per beat, or two while an invite or a request waits. A party member costs one update and one read more |
+| Login and session check | one indexed read per beat, because the 10 s entry is gone by the next one |
 | Friends panel | one read of friends, preferences and open parties, then memory. Again on 1104, or every 30 s while it is open |
 | Party change | up to 6 notifications |
 | Trip | one match, made on arrival; at most 3. Racer stays within its 12 rooms |

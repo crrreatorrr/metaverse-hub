@@ -62,6 +62,23 @@ function trip(size: number): { ids: string[]; id: string } {
   assert.equal(ok<{ party: PartyView }>(plaza(pg, cat, 'party.join', { friendId: ben })).party.members.length, 3);
 }
 
+// The party ends, or its leader goes to another one: whoever was invited hears it with the next beat.
+for (const how of ['leaves', 'accepts another invite'] as const) {
+  const [ann, ben, cat] = people(3) as [string, string, string];
+  makeFriends(pg, ann, ben);
+  makeFriends(pg, ann, cat);
+  const waiting = () => { newMinute(pg); return ok<{ invites: number }>(plaza(pg, ben, 'social.beat')).invites; };
+  ok(plaza(pg, ann, 'party.invite', { userId: ben }));
+  assert.equal(waiting(), 1);
+  if (how === 'leaves') ok(plaza(pg, ann, 'party.leave'));
+  else {
+    ok(plaza(pg, cat, 'party.invite', { userId: ann }));
+    const { inviteId } = ok<{ invites: { inviteId: string }[] }>(plaza(pg, ann, 'party.get')).invites[0]!;
+    ok(plaza(pg, ann, 'party.respond', { inviteId, accept: true }));
+  }
+  assert.equal(waiting(), 0, how);
+}
+
 // ---------------------------------------------------------------- blocks in a party
 
 {
@@ -198,6 +215,13 @@ function trip(size: number): { ids: string[]; id: string } {
   const words = nk.sqlCalls.length;
   assert.equal(page<Refused>(pg, ben, COOP, sids[1]!, 'party.arrived', { travelId: '88888888-8888-4888-8888-888888888888', ok: false, code: 'a\u0000b' }).error, 'not_on_travel');
   assert.deepEqual(nk.sqlCalls.slice(words).flatMap((one) => one.args.map(String)).filter((arg) => arg.includes('\u0000')), []);
+
+  // Without a code, or with one that is no text, too.
+  for (const code of [undefined, null, 7]) {
+    pg.run("UPDATE game.party_seat SET state = 'entered', code = '' WHERE travel_id = $1::uuid AND user_id = $2::uuid", [id, cat]);
+    ok(page(pg, cat, COOP, sids[2]!, 'party.arrived', { travelId: id, ok: false, code }));
+    assert.equal(seats(party(ann))[cat], 'failed:failed', String(code));
+  }
 
   // The leader leaves the party in the middle of the trip. The next one leads, and Ben's seat still counts.
   ok(plaza(pg, ann, 'party.leave'));
