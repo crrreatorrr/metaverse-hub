@@ -99,8 +99,8 @@ export interface MockArea {
   beforePortal?(ctx: MockCtx, request: MockPortalRequest): void;
   /** Runs in the same step as the new session, before anyone can see it. */
   onPortal?(ctx: MockCtx, request: MockPortalRequest, session: MockSession): void;
-  /** What an event grants. Runs once per idempotency key. An item stays granted when a Ticket cap refuses `tickets`. */
-  onEvent?(ctx: MockCtx, event: MockEvent): { items?: string[]; tickets?: number };
+  /** Grants the items an event gives, and returns their ids. Runs once per idempotency key. */
+  onEvent?(ctx: MockCtx, event: MockEvent): string[];
   onSessionClosed?(hub: MockHubCore, session: MockSession): void;
   /** Runs when the clock was moved with `advance`. */
   onAdvance?(hub: MockHubCore): void;

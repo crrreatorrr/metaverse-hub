@@ -8,6 +8,14 @@ export function refuse(code: string, message = code, details?: Record<string, un
   return new HubSdkError(code, message, undefined, num(details?.capLeft) ?? session ?? daily, session, daily, details);
 }
 
+/**
+ * The hub reads a body of at most `most` characters of JSON. A longer one is refused for good, so the SDK
+ * drops the reward in it: a mock that took it would hide that until the game is live.
+ */
+export function sized(body: Record<string, unknown>, most = 8192): void {
+  if (JSON.stringify(body).length > most) throw refuse('bad_json');
+}
+
 /** Text from a request body, or '' when it is missing or not text. */
 export function text(body: Record<string, unknown>, key: string): string {
   const value = body[key];

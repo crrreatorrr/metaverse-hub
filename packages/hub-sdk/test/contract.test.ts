@@ -7,6 +7,7 @@
 // - With `"as": "guest"` in the case or in a step, the player is a guest in the whole case.
 // - A `null` in an answer also matches a field that is not there: an SDK reads both the same way.
 // - A list must match item by item. In an object, extra fields are allowed at every depth.
+// - `{ "$text": n }` in a request is a text of n characters, for the longest body the hub reads.
 //
 // An area with its own `given` key adds a line to PLAYER, OTHER or GIVEN. The shape check follows them.
 import assert from 'node:assert/strict';
@@ -184,6 +185,14 @@ async function sampleProblems(sample: Json): Promise<string[]> {
   return problems;
 }
 
+/** The request as it is sent: `{ "$text": n }` becomes the letter x, n times. */
+function written(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(written);
+  if (!isObject(value)) return value;
+  if (typeof value.$text === 'number') return 'x'.repeat(value.$text);
+  return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, written(field)]));
+}
+
 /** Where `got` is not what `expected` says, or null. */
 function difference(expected: unknown, got: unknown, at = 'answer'): string | null {
   if (expected === '*') return got === undefined ? `${at} is missing` : null;
@@ -218,7 +227,7 @@ async function run(sample: Sample): Promise<string | null> {
   }
 
   for (const [i, call] of calls.entries()) {
-    const got = await (await askerFor(call))(call.rpc, call.request);
+    const got = await (await askerFor(call))(call.rpc, written(call.request) as Json);
     const wrong = call.answer === undefined ? null : difference(call.answer, got);
     if (!wrong) continue;
     const where = call === sample ? wrong : `step ${i + 1} (${call.rpc}): ${wrong}`;
@@ -331,7 +340,7 @@ for (const [rpc, code, reason] of closed) {
   for (const boss of bosses) assert.equal((await win(boss, boss)).tickets, 20);
   time += 90 * 60_000;
   const refusal = await win('rivet', 'next-day');
-  assert.equal(difference({ error: 'session_ticket_cap', capLeft: 0, sessionCapLeft: 0, dailyCapLeft: 1000, relic_granted: false, tickets: 0 }, refusal), null, JSON.stringify(refusal));
+  assert.equal(difference({ error: 'session_ticket_cap', capLeft: 0, sessionCapLeft: 0, dailyCapLeft: null, relic_granted: false, tickets: 0 }, refusal), null, JSON.stringify(refusal));
   assert.deepEqual(await win('rivet', 'next-day'), refusal, 'the same key gives the same refusal');
   assert.equal(hub.player().tickets['sproto-fighter'], 200);
   // The cap refused it, so the boss has not paid today: the next session is paid for it, once.
@@ -340,6 +349,19 @@ for (const [rpc, code, reason] of closed) {
   const again = (key: string) => hub.client.rpc<Json>('session.event', { eventId: 'fighter.boss_defeated', data: { boss: 'rivet' }, key }, { token });
   assert.equal((await again('new-session')).tickets, 20);
   assert.equal((await again('second-win')).tickets, 0);
+}
+
+// --- The other cap: five full sessions fill the day. The answer names only the cap that was hit. ---
+
+{
+  const hub = createMockHub();
+  const earn = (ask: Ask, key: string): Promise<Json> => ask('tickets.earn', { amount: 20, reason: 'level_end', key });
+  for (let session = 0; session < 5; session += 1) {
+    const ask = await gameSession(hub, 'nobu');
+    for (let i = 0; i < 10; i += 1) assert.equal((await earn(ask, `${session}-${i}`)).balance, session * 200 + (i + 1) * 20);
+  }
+  const refusal = await earn(await gameSession(hub, 'nobu'), 'over');
+  assert.equal(difference({ error: 'daily_ticket_cap', capLeft: 0, dailyCapLeft: 0, sessionCapLeft: null }, refusal), null, JSON.stringify(refusal));
 }
 
 // --- Equal scores share a rank, and a list has 1 to 50 rows. A sample has one player who posts, so not there. ---

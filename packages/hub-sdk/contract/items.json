@@ -128,6 +128,12 @@
     "answer": { "error": "bad_json" }
   },
   {
+    "name": "an inventory request that is too long is refused",
+    "rpc": "inventory.get", "as": "game", "game": "nobu",
+    "request": { "v": 1, "catalogVersion": { "$text": 8192 } },
+    "answer": { "error": "bad_json" }
+  },
+  {
     "name": "no login, no inventory",
     "rpc": "inventory.get", "as": "none",
     "request": { "v": 1 },

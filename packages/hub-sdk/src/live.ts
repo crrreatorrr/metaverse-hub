@@ -82,6 +82,15 @@ interface LiveSession {
 /** Rows with no durable copy: there is no IndexedDB, or it refused this row (0.16.0). They last for the page. */
 const memoryWrites = new Map<string, OutboxRecord>();
 
+/** Where an SDK keeps its unsent rows. Every page of this origin shares the browser's; a mock hub brings its own. */
+interface Outbox {
+  memory: Map<string, OutboxRecord>;
+  /** Also in IndexedDB. */
+  durable: boolean;
+}
+
+const BROWSER_OUTBOX: Outbox = { memory: memoryWrites, durable: true };
+
 /** `earnTickets` answer when there is no live session: nothing was sent (0.12.0). */
 export const NO_SESSION_EARN: Readonly<EarnResult> = Object.freeze({ balance: 0, capped: false, ok: false, reason: 'no_session' });
 
@@ -168,8 +177,8 @@ function answered<T>(work: Promise<T>): Promise<T> {
   });
 }
 
-function useIndexedDb(): boolean {
-  if (silentOps > 0) return false;
+function useIndexedDb(box: Outbox): boolean {
+  if (!box.durable || silentOps > 0) return false;
   try {
     return typeof indexedDB !== 'undefined';
   } catch {
@@ -289,10 +298,10 @@ function rowId(record: Pick<OutboxRecord, 'token' | 'gameId' | 'key'>): string {
   return JSON.stringify([tokenUser(record.token) ?? '', record.gameId, record.key]);
 }
 
-async function readWrite(id: string): Promise<OutboxRecord | null> {
+async function readWrite(box: Outbox, id: string): Promise<OutboxRecord | null> {
   // Memory first: it only holds a row IndexedDB refused, and that copy is the newer one.
-  const held = memoryWrites.get(id);
-  if (held || !useIndexedDb()) return held ?? null;
+  const held = box.memory.get(id);
+  if (held || !useIndexedDb(box)) return held ?? null;
   try {
     return (await withStore(HUB_OUTBOX_DB_SCOPED, 'readonly', (store) => requestDone<OutboxRecord | undefined>(store.get(id)))) ?? null;
   } catch (error) {
@@ -302,10 +311,10 @@ async function readWrite(id: string): Promise<OutboxRecord | null> {
 }
 
 /** Rejects when IndexedDB cannot be read; the caller then still has the rows in memory. */
-async function listWrites(): Promise<OutboxRecord[]> {
-  if (!useIndexedDb()) return [...memoryWrites.values()];
+async function listWrites(box: Outbox): Promise<OutboxRecord[]> {
+  if (!useIndexedDb(box)) return [...box.memory.values()];
   const rows = await withStore(HUB_OUTBOX_DB_SCOPED, 'readonly', (store) => requestDone<OutboxRecord[]>(store.getAll()));
-  return [...rows.filter((row) => !memoryWrites.has(row.id ?? rowId(row))), ...memoryWrites.values()];
+  return [...rows.filter((row) => !box.memory.has(row.id ?? rowId(row))), ...box.memory.values()];
 }
 
 /**
@@ -313,47 +322,47 @@ async function listWrites(): Promise<OutboxRecord[]> {
  * memory instead (0.16.0) and is still sent, under the same key: at worst IndexedDB kept a copy too,
  * and the server answers that one from its idempotency record.
  */
-async function putWrite(record: OutboxRecord): Promise<void> {
+async function putWrite(box: Outbox, record: OutboxRecord): Promise<void> {
   const row = record.id ? record : { ...record, id: rowId(record) };
-  if (useIndexedDb()) {
+  if (useIndexedDb(box)) {
     try {
       await withStore(HUB_OUTBOX_DB_SCOPED, 'readwrite', (store) => {
         store.put(row);
       });
-      memoryWrites.delete(row.id!);
+      box.memory.delete(row.id!);
       return;
     } catch (error) {
       warnStorage(error);
     }
   }
-  memoryWrites.set(row.id!, row);
+  box.memory.set(row.id!, row);
 }
 
 /**
  * Commit the record before any RPC. An existing row (same player, game and key) is left untouched;
  * `known` then says that an earlier send of it got no final answer.
  */
-async function remember(record: OutboxRecord): Promise<{ row: OutboxRecord; known: boolean }> {
+async function remember(box: Outbox, record: OutboxRecord): Promise<{ row: OutboxRecord; known: boolean }> {
   const id = rowId(record);
-  const existing = await readWrite(id);
+  const existing = await readWrite(box, id);
   if (existing) {
     // Held in memory only: try again to make it durable.
-    if (memoryWrites.has(id)) await putWrite(existing);
+    if (box.memory.has(id)) await putWrite(box, existing);
     return { row: existing, known: true };
   }
   const stored = { ...record, id, body: cloneBody(record.body) };
-  await putWrite(stored);
+  await putWrite(box, stored);
   return { row: stored, known: false };
 }
 
 /** Rewards of this session's player and game that are still on this device. */
-async function waitingRewards(session: Pick<LiveSession, 'token' | 'game'>): Promise<number> {
+async function waitingRewards(box: Outbox, session: Pick<LiveSession, 'token' | 'game'>): Promise<number> {
   const player = tokenUser(session.token);
   let rows: OutboxRecord[];
   try {
-    rows = await listWrites();
+    rows = await listWrites(box);
   } catch {
-    rows = [...memoryWrites.values()];
+    rows = [...box.memory.values()];
   }
   return rows.filter((row) => REWARD_RPCS.has(row.rpc) && row.gameId === session.game && tokenUser(row.token) === player).length;
 }
@@ -362,8 +371,8 @@ async function waitingRewards(session: Pick<LiveSession, 'token' | 'game'>): Pro
  * Move rows a 0.12.0 SDK left in `HUB_OUTBOX_DB` into the scoped outbox, then delete them there.
  * Each keeps its idempotency key, so a row an older game sends at the same time is applied once.
  */
-async function adoptLegacyWrites(): Promise<void> {
-  if (!useIndexedDb()) return;
+async function adoptLegacyWrites(box: Outbox): Promise<void> {
+  if (!useIndexedDb(box)) return;
   let rows: OutboxRecord[];
   try {
     rows = await withStore(HUB_OUTBOX_DB, 'readonly', (store) => requestDone<OutboxRecord[]>(store.getAll()));
@@ -375,9 +384,9 @@ async function adoptLegacyWrites(): Promise<void> {
     if (!row || typeof row.key !== 'string' || typeof row.token !== 'string' || typeof row.rpc !== 'string') continue;
     try {
       const moved = { rpc: row.rpc, body: row.body ?? {}, key: row.key, token: row.token, gameId: typeof row.gameId === 'string' ? row.gameId : '' };
-      await remember(moved);
+      await remember(box, moved);
       // Only a memory copy was made: the old row is still the durable one.
-      if (memoryWrites.has(rowId(moved))) continue;
+      if (box.memory.has(rowId(moved))) continue;
       await withStore(HUB_OUTBOX_DB, 'readwrite', (store) => {
         store.delete(row.key);
       });
@@ -462,10 +471,10 @@ function fitsNextSession(row: OutboxRecord, error: unknown): boolean {
   return typeof row.body.amount === 'number' && row.body.amount <= SESSION_TICKET_CAP;
 }
 
-async function forget(row: OutboxRecord): Promise<void> {
+async function forget(box: Outbox, row: OutboxRecord): Promise<void> {
   const id = row.id ?? rowId(row);
-  memoryWrites.delete(id);
-  if (!useIndexedDb()) return;
+  box.memory.delete(id);
+  if (!useIndexedDb(box)) return;
   try {
     await withStore(HUB_OUTBOX_DB_SCOPED, 'readwrite', (store) => {
       store.delete(id);
@@ -484,6 +493,7 @@ async function forget(row: OutboxRecord): Promise<void> {
  */
 export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
   const resolved = resolveHubEnv(env);
+  const box: Outbox = client.outbox ? { memory: client.outbox as Map<string, OutboxRecord>, durable: false } : BROWSER_OUTBOX;
   let active: LiveSession | null = null;
   const live = createLiveFeatures({
     resolved,
@@ -638,10 +648,10 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     try {
       response = await client.rpc(row.rpc, { ...row.body, key: row.key }, { token: row.token, needsAnswer: true });
     } catch (error) {
-      if (finalRefusal(error) && !(waited && fitsNextSession(row, error))) await forget(row);
+      if (finalRefusal(error) && !(waited && fitsNextSession(row, error))) await forget(box, row);
       throw error;
     }
-    await forget(row);
+    await forget(box, row);
     // Only this player's own row: a drain also delivers rows another player left in this browser.
     if (active && row.gameId === active.game && row.rpc === 'session.event' && tokenUser(row.token) === tokenUser(active.token)) noteGrant(active, response);
     return response;
@@ -659,7 +669,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     const owner = tokenUser(row.token);
     if (!owner || owner !== tokenUser(active.token)) return row;
     const next = { ...row, token: active.token };
-    await putWrite(next);
+    await putWrite(box, next);
     return next;
   }
 
@@ -673,7 +683,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       : reward
         ? 'The hub session has ended; the reward waits for the next one'
         : 'The hub session has ended; an earlier try had no answer and is checked in the next one';
-    const details = reward ? { queued, waiting: await waitingRewards(session) } : { queued };
+    const details = reward ? { queued, waiting: await waitingRewards(box, session) } : { queued };
     return new HubSdkError('session_closed', text, undefined, undefined, undefined, undefined, details);
   }
 
@@ -682,8 +692,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     const reward = REWARD_RPCS.has(rpc);
     const write: OutboxRecord = { rpc, body, key, token: session.token, gameId: session.game };
     const over = active !== session || live.isOver();
-    if (over && !reward && !(await readWrite(rowId(write)))) throw await overError(session, false, false);
-    const { row, known } = await remember(write);
+    if (over && !reward && !(await readWrite(box, rowId(write)))) throw await overError(session, false, false);
+    const { row, known } = await remember(box, write);
     // Only a key sent before is worth asking about: the hub looks the key up before the session.
     if (over && (!known || active !== session)) throw await overError(session, reward, true);
     try {
@@ -693,7 +703,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       if (active === session && saysOver(error)) void live.closed();
       if (!saysOver(error) && !(over && !finalRefusal(error))) throw error;
       const queued = reward || known;
-      if (!queued) await forget(row);
+      if (!queued) await forget(box, row);
       throw await overError(session, reward, queued);
     }
   }
@@ -920,13 +930,13 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
    */
   async function drain(game: GameId): Promise<number> {
     let retryAt = 0;
-    await adoptLegacyWrites();
+    await adoptLegacyWrites(box);
     let rows: OutboxRecord[];
     try {
-      rows = await listWrites();
+      rows = await listWrites(box);
     } catch (error) {
       console.warn('hub-sdk: could not read the outbox; queued writes wait for the next init', error);
-      rows = [...memoryWrites.values()];
+      rows = [...box.memory.values()];
     }
     let deadToken: string | null = null;
     let timedOut = false;
@@ -1178,7 +1188,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       }
       if (retryAt) scheduleResend(active, retryAt - clockAhead - resolved.now());
       const result = live.decorate(withInventory(profileOf(active, serverTime)));
-      const waiting = await waitingRewards(active);
+      const waiting = await waitingRewards(box, active);
       if (waiting) result.waiting = waiting;
       return result;
     },

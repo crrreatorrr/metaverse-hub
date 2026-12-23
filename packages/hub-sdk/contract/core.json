@@ -259,6 +259,25 @@
     "answer": { "error": "bad_event" }
   },
   {
+    "name": "an event body has at most 65,536 characters, and a longer one grants nothing",
+    "rpc": "profile.get", "as": "game", "game": "nobu",
+    "steps": [
+      {
+        "rpc": "session.event",
+        "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone", "log": { "$text": 65500 } }, "key": "k1" },
+        "answer": { "error": "bad_json" }
+      }
+    ],
+    "request": {},
+    "answer": { "relics": [] }
+  },
+  {
+    "name": "an event may bring the whole log of a fight",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone", "log": { "$text": 65400 } }, "key": "k1" },
+    "answer": { "granted": "cones_tip" }
+  },
+  {
     "name": "a browser cannot send the event that pays a Coop clear",
     "rpc": "session.event", "as": "game", "game": "sproto-coop-battle",
     "request": { "eventId": "coop.boss_clear", "data": { "boss": "01-marina-bront" }, "key": "k1" },
@@ -379,7 +398,16 @@
       { "rpc": "tickets.earn", "request": { "amount": 15, "reason": "level_end", "key": "k10" }, "answer": { "balance": 195 } }
     ],
     "request": { "amount": 6, "reason": "level_end", "key": "k11" },
-    "answer": { "error": "session_ticket_cap", "capLeft": 5, "sessionCapLeft": 5 }
+    "answer": { "error": "session_ticket_cap", "capLeft": 5, "sessionCapLeft": 5, "dailyCapLeft": null }
+  },
+  {
+    "name": "any other body has at most 8,192 characters, and a longer earn leaves its key free",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "tickets.earn", "request": { "amount": 5, "reason": "level_end", "key": "k1", "note": { "$text": 8150 } }, "answer": { "error": "bad_json" } }
+    ],
+    "request": { "amount": 5, "reason": "level_end", "key": "k1", "note": { "$text": 8100 } },
+    "answer": { "balance": 5, "capped": false }
   },
   {
     "name": "a reason without a rule pays nothing",
@@ -784,6 +812,21 @@
     "rpc": "score.submit", "as": "game", "game": "nobu",
     "request": { "boardId": "nobu_trial_time", "value": 20000, "meta": { "level": "1", "godMode": true } },
     "answer": { "accepted": false, "reason": "god_mode" }
+  },
+  {
+    "name": "a score's meta has at most 512 characters",
+    "rpc": "score.submit", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "score.submit", "request": { "boardId": "nobu_trial_time", "value": 20000, "meta": { "level": "1", "note": { "$text": 500 } } }, "answer": { "error": "bad_json" } }
+    ],
+    "request": { "boardId": "nobu_trial_time", "value": 20000, "meta": { "level": "1", "note": { "$text": 480 } } },
+    "answer": { "accepted": true, "posted": true, "value": 20000 }
+  },
+  {
+    "name": "a score's meta that is too long is told before a wrong level",
+    "rpc": "score.submit", "as": "game", "game": "nobu",
+    "request": { "boardId": "nobu_trial_time", "value": 20000, "meta": { "level": "no-such-level", "note": { "$text": 500 } } },
+    "answer": { "error": "bad_json" }
   },
   {
     "name": "an unknown board is refused",

@@ -219,6 +219,24 @@ async function ticketCapKeepsTheItem(): Promise<void> {
   assert.equal(again.tickets ?? 0, 0, 'a boss pays once a day');
 }
 
+/** Today's hub stops at the cap: the Relic is granted, the item is lost, and the answer has no `granted_items`. */
+async function ticketCapBefore017(): Promise<void> {
+  const hub = newHub({ features: [] });
+  const { sdk } = await enter(hub, 'sproto');
+  const session = insideOf(hub).openSession(hub.player().id)!;
+  session.credited = 200;
+  const win = (boss: string, key: string) => sdk.reportEvent('sproto.boss_defeated', { boss, elapsed: 60 }, key);
+  const refusal = (relic_granted: boolean) => ({ code: 'session_ticket_cap', details: { capLeft: 0, sessionCapLeft: 0, relic_granted, tickets: 0 } });
+  await assert.rejects(win('obama', 'win-1'), refusal(false));
+  await assert.rejects(win('tinubu', 'win-2'), refusal(true));
+  session.credited = 0;
+  await assert.rejects(win('obama', 'win-1'), refusal(false), 'the refusal is stored under the key');
+  assert.ok(hub.player().relics.includes('tinubu_crown'));
+  assert.ok(!hub.player().items.includes('pet_presidential_sproto'));
+  // The boss has not paid, so a new win pays, and gives the item.
+  assert.deepEqual(await win('obama', 'win-3'), { tickets: 20, granted_items: ['pet_presidential_sproto'] });
+}
+
 /** Twelve reported items a day, for one account in all games. */
 async function reportedCap(): Promise<void> {
   const hub = newHub();
@@ -508,6 +526,7 @@ await featuresOff();
 await lostAnswers();
 await goalNeverThrows();
 await ticketCapKeepsTheItem();
+await ticketCapBefore017();
 await reportedCap();
 await equipFromTwoTabs();
 await catalogOncePerVersion();

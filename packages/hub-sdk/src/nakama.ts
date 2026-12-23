@@ -48,6 +48,11 @@ export interface NakamaClient {
   rpc<T>(id: string, body: object, opts?: NakamaRpcOptions): Promise<T>;
   /** POST /v2/account/session/refresh with the server key. Optional so older doubles still typecheck. */
   sessionRefresh?(refreshToken: string): Promise<{ token: string; refreshToken: string }>;
+  /**
+   * For a hub that is not the one this browser plays on (0.17.0): unsent rewards are kept in this map, not in
+   * the browser's shared outbox, and rows of that outbox are not sent to this client. `createMockHub()` sets it.
+   */
+  readonly outbox?: Map<string, unknown>;
 }
 
 export interface NakamaClientOptions {

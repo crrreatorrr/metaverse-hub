@@ -14,7 +14,7 @@ import { canonicalGameId, isRelicId, type GameId, type SaveResult } from '../typ
 import { coreRpcs, type CoreHost } from './core';
 import { identityArea } from './identity';
 import { itemsArea, knownItem, ownedItems } from './items';
-import { refuse } from './refuse';
+import { refuse, sized } from './refuse';
 import { makeFriends, socialArea } from './social';
 import type {
   MockArea,
@@ -40,6 +40,9 @@ const TICKET_MS = 60_000;
 const LEASE_MS = 6 * 3_600_000;
 const ACCESS_MS = 2 * 3_600_000;
 const REFRESH_MS = 7 * 86_400_000;
+const FIRST_DEVICE = 'device-1';
+/** Hubs made in this page, a `reset` included. It is in every token, so no hub accepts the token of another. */
+let hubs = 0;
 
 interface Token {
   userId: string;
@@ -51,6 +54,13 @@ interface Token {
   n: number;
 }
 
+/** What every tab of one browser shares. */
+interface Device {
+  local: KeyValue;
+  /** In place of the browser's outbox, which holds the real hub's rows. */
+  outbox: Map<string, unknown>;
+}
+
 interface Account {
   player: MockPlayer;
   owned: MockOwned;
@@ -58,7 +68,7 @@ interface Account {
   revoked: Record<MockScope, number>;
 }
 
-function encodeToken(token: Token, session: MockSession | null): string {
+function encodeToken(token: Token, session: MockSession | null, hub: number): string {
   const claims = {
     tid: `token-${token.n}`,
     uid: token.userId,
@@ -68,7 +78,7 @@ function encodeToken(token: Token, session: MockSession | null): string {
     exp: Math.floor(token.expiresAt / 1000),
   };
   const part = (value: unknown): string => bytesToBase64Url(new TextEncoder().encode(JSON.stringify(value)));
-  return `${part({ alg: 'HS256', typ: 'JWT' })}.${part(claims)}.mock`;
+  return `${part({ alg: 'HS256', typ: 'JWT' })}.${part(claims)}.mock${hub}`;
 }
 
 const unauthenticated = (): HubSdkError => new HubSdkError('auth_failed', '{"code":16,"message":"unauthenticated"}', 401);
@@ -82,6 +92,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
   const scripts = globalThis as { HubSDK?: { HubSdkError?: typeof HubSdkError } };
   const SdkError = options.HubSdkError ?? scripts.HubSDK?.HubSdkError ?? HubSdkError;
 
+  let number = (hubs += 1);
   let offset = 0;
   let counters = new Map<string, number>();
   let accounts = new Map<string, Account>();
@@ -90,7 +101,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
   let tokens = new Map<string, Token>();
   let refreshTokens = new Map<string, Token>();
   let states = new Map<string, unknown>();
-  let devices = new Map<string, KeyValue>();
+  let devices = new Map<string, Device>();
   let failures: { rpc: string; how: MockFailure; left: number }[] = [];
   let log: { rpc: string; userId: string; body: Record<string, unknown> }[] = [];
   let realtime = newRealtime();
@@ -205,8 +216,8 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
   function issue(userId: string, session: MockSession | null): { token: string; refreshToken: string } {
     nextId('token');
     const token: Token = { userId, scope: session ? 'game' : 'hub', sid: session?.sid ?? null, issuedAt: now(), expiresAt: now() + ACCESS_MS, n: counters.get('token')! };
-    const access = encodeToken(token, session);
-    const refreshToken = `refresh-${token.n}`;
+    const access = encodeToken(token, session, number);
+    const refreshToken = `refresh-${number}-${token.n}`;
     tokens.set(access, token);
     refreshTokens.set(refreshToken, { ...token, expiresAt: now() + REFRESH_MS });
     return { token: access, refreshToken };
@@ -246,16 +257,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
       for (const area of areas) Object.assign(extra, area.profile?.(ctx));
       return extra;
     },
-    event(ctx, event) {
-      const items: string[] = [];
-      let tickets = 0;
-      for (const area of areas) {
-        const got = area.onEvent?.(ctx, event);
-        items.push(...(got?.items ?? []));
-        tickets += got?.tickets ?? 0;
-      }
-      return { items, tickets };
-    },
+    grant: (ctx, event) => areas.flatMap((area) => area.onEvent?.(ctx, event) ?? []),
   };
   const base = coreRpcs(host);
 
@@ -268,7 +270,12 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     for (const area of areas) {
       for (const [feature, rpcs] of Object.entries(area.rpcs)) {
         if (!rpcs || !Object.prototype.hasOwnProperty.call(rpcs, id)) continue;
-        if (core.has(feature)) return rpcs[id]!;
+        if (core.has(feature)) {
+          return (ctx, body) => {
+            sized(body);
+            return rpcs[id]!(ctx, body);
+          };
+        }
         if (core.isOff(feature)) return switchedOff;
       }
     }
@@ -282,17 +289,20 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     return copy(fn(ctx, body)) ?? {};
   }
 
-  function takeFailure(rpc: string): MockFailure | null {
+  /** The next planned failure of this call. A refusal is the RPC's own answer, so `admit` lets the caller in first. */
+  function takeFailure(rpc: string, admit?: () => void): MockFailure | null {
     const planned = failures.find((f) => f.left > 0 && (f.rpc === rpc || f.rpc === '*'));
     if (!planned) return null;
+    const { how } = planned;
+    if (how === 'session_closed' || (typeof how === 'object' && how.status === undefined)) admit?.();
     planned.left -= 1;
-    return planned.how;
+    return how;
   }
 
   /** One request, refused with the error class of the SDK copy that asked. */
-  async function request<T>(rpc: string, userId: string, body: Record<string, unknown>, run: () => T): Promise<T> {
+  async function request<T>(rpc: string, userId: string, body: Record<string, unknown>, run: () => T, admit?: () => void): Promise<T> {
     try {
-      return await answer(rpc, userId, body, run);
+      return await answer(rpc, userId, body, run, admit);
     } catch (error) {
       if (SdkError === HubSdkError || !(error instanceof HubSdkError)) throw error;
       throw new SdkError(error.code, error.message, error.status, error.capLeft, error.sessionCapLeft, error.dailyCapLeft, error.details);
@@ -300,9 +310,9 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
   }
 
   /** The pretend network: a request takes a moment, and may fail as planned. */
-  async function answer<T>(rpc: string, userId: string, body: Record<string, unknown>, run: () => T): Promise<T> {
+  async function answer<T>(rpc: string, userId: string, body: Record<string, unknown>, run: () => T, admit?: () => void): Promise<T> {
     log.push({ rpc, userId, body: copy(body) });
-    const how = takeFailure(rpc);
+    const how = takeFailure(rpc, admit);
     await Promise.resolve();
     if (how === 'timeout') throw timeoutError('Hub request', 15_000);
     if (how === 'offline') throw new TypeError('Failed to fetch');
@@ -323,7 +333,17 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     return run();
   }
 
+  function deviceOf(id: string): Device {
+    const known = devices.get(id) ?? { local: memoryKeyValue(), outbox: new Map() };
+    devices.set(id, known);
+    return known;
+  }
+
   const client: NakamaClient = {
+    get outbox() {
+      return deviceOf(FIRST_DEVICE).outbox;
+    },
+
     async authenticateDevice(deviceId) {
       return request('authenticateDevice', '', { deviceId }, () => {
         const userId = `guest-${deviceId}`;
@@ -359,11 +379,16 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
       if (!opts?.token) throw new HubSdkError('unauthorized', 'Missing session');
       const known = tokens.get(opts.token);
       const wire = copy(body) as Record<string, unknown>;
-      return request(id, known?.userId ?? '', wire, () => {
+      const owner = (): Token => {
         const token = check(known);
         if (!token) throw new HubSdkError('rpc_failed', '{"code":16,"message":"Auth token invalid"}', 401);
+        return token;
+      };
+      const run = (): T => {
+        const token = owner();
         return dispatch(id, context(token.userId, sessions.find((s) => s.sid === token.sid) ?? null), wire) as T;
-      });
+      };
+      return request(id, known?.userId ?? '', wire, run, owner);
     },
   };
 
@@ -387,9 +412,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
   }
 
   function page(game: GameId, opts: MockPageOptions = {}, tab: KeyValue = memoryKeyValue()): MockPage {
-    const device = opts.device ?? 'device-1';
-    if (!devices.has(device)) devices.set(device, memoryKeyValue());
-    const local = devices.get(device)!;
+    const { local, outbox } = deviceOf(opts.device ?? FIRST_DEVICE);
     const location = { host: `play.${new URL(MOCK_HUB_URL).host}`, pathname: `/${game}/`, search: opts.search ?? '', hash: opts.hash ?? '' };
     const referrer = opts.referrer ?? (/(^#|&)(t|signin)=/.test(location.hash) ? MOCK_HUB_URL : '');
     let gone: string | null = null;
@@ -403,7 +426,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     return {
       visit,
       env: {
-        client,
+        client: { ...client, outbox },
         hubUrl: MOCK_HUB_URL,
         local,
         session: tab,
@@ -465,6 +488,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
       for (const area of areas) area.onAdvance?.(core);
     },
     reset() {
+      number = hubs += 1;
       offset = 0;
       counters = new Map();
       accounts = new Map();

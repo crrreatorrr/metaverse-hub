@@ -3,11 +3,11 @@
 // ids. What each RPC answers is in contract/*.json, checked by contract.test.ts.
 import assert from 'node:assert/strict';
 import { IDBFactory } from 'fake-indexeddb';
-import { createMockHub, type MockFailure } from '../src/entry/mock';
-import { GAME_IDS, HubEvent, HubSdkError, createHubSdk, type GameId, type HubSdk } from '../src/index';
+import { createMockHub, type MockFailure, type MockHub } from '../src/entry/mock';
+import { GAME_IDS, HubEvent, HubSdkError, createHubSdk, type GameId, type HubSdk, type HubSdkEnv } from '../src/index';
 import { SERVER_ONLY_GAME } from '../src/earnRules';
 import { HUB_FEATURES } from '../src/features';
-import { resetOutboxHandle } from '../src/live';
+import { HUB_OUTBOX_DB_SCOPED, resetOutboxHandle } from '../src/live';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -17,7 +17,7 @@ function freshBrowser(): void {
   resetOutboxHandle();
 }
 
-async function open(hub: ReturnType<typeof createMockHub>, game: GameId): Promise<HubSdk> {
+async function open(hub: MockHub, game: GameId): Promise<HubSdk> {
   const sdk = createHubSdk(hub.page(game, { hash: await hub.enter(game) }).env);
   await sdk.init(game);
   assert.ok(sdk.getSession?.(), `${game} has a session`);
@@ -94,6 +94,79 @@ for (const features of [[...HUB_FEATURES], []]) {
     await createHubSdk(page.reload().env).init('sproto-arcade');
     assert.equal(hub.player().tickets['sproto-arcade'], 20, `${name}: sent again, paid once`);
   }
+}
+
+// One test's unsent reward never reaches the next test, though both players are `player-1`: not after `reset`,
+// not on a new hub, with or without IndexedDB, and also when the clock stands still.
+for (const storage of ['IndexedDB', 'no IndexedDB']) {
+  for (const next of ['reset', 'new hub']) {
+    freshBrowser();
+    if (storage === 'no IndexedDB') delete (globalThis as { indexedDB?: unknown }).indexedDB;
+    const options = { now: () => Date.UTC(2026, 0, 1) };
+    let hub = createMockHub(options);
+    const page = hub.page('sproto-arcade', { hash: await hub.enter('sproto-arcade') });
+    const before = createHubSdk(page.env);
+    await before.init('sproto-arcade');
+    hub.fail('tickets.earn', 'offline');
+    assert.notEqual(await codeOf(before.earnTickets(20, 'arcade_clear', 'k')), 'ok');
+
+    if (next === 'reset') hub.reset();
+    else hub = createMockHub(options);
+    const what = `${storage}, ${next}`;
+    await open(hub, 'sproto-arcade');
+    assert.deepEqual([hub.player().tickets, hub.calls('tickets.earn').length], [{}, 0], what);
+    // The page of the test before is still open, and tries again with the login it had.
+    if (next === 'reset') {
+      await codeOf(before.earnTickets(20, 'arcade_clear', 'k'));
+      await createHubSdk(page.reload().env).init('sproto-arcade');
+      assert.deepEqual(hub.player().tickets, {}, `${what}: the old login is no login here`);
+    }
+  }
+}
+
+// Rewards of the real hub wait in the browser's outbox. A mock page on that address leaves them alone: with the
+// page's env, with only the client, and also when the mock is told to refuse.
+{
+  type Row = { id: string; rpc: string; body: object; key: string; token: string; gameId: string };
+  const done = <T>(request: IDBRequest<T>): Promise<T> =>
+    new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  freshBrowser();
+  const opening = indexedDB.open(HUB_OUTBOX_DB_SCOPED, 1);
+  opening.onupgradeneeded = () => void opening.result.createObjectStore('writes', { keyPath: 'id' });
+  const db = await done(opening);
+  const token = `x.${Buffer.from(JSON.stringify({ uid: 'real-user', exp: 4e9 })).toString('base64url')}.y`;
+  const real: Row = { id: '["real-user","nobu","real"]', rpc: 'tickets.earn', body: { amount: 5, reason: 'level_end' }, key: 'real', token, gameId: 'nobu' };
+  await done(db.transaction('writes', 'readwrite').objectStore('writes').put(real));
+  const rows = () => done<Row[]>(db.transaction('writes').objectStore('writes').getAll());
+
+  const hub = createMockHub();
+  const envs: ((hash: string) => HubSdkEnv)[] = [(hash) => hub.page('nobu', { hash }).env, (hash) => ({ client: hub.client, now: hub.now, readHash: () => hash })];
+  for (const env of envs) {
+    hub.fail('tickets.earn', { error: 'amount_over_rule' });
+    const sdk = createHubSdk(env(await hub.enter('nobu')));
+    await sdk.init('nobu');
+    assert.ok(sdk.getSession?.());
+    assert.equal(await codeOf(sdk.earnTickets(5, 'level_end', 'mock')), 'amount_over_rule');
+    assert.deepEqual(await rows(), [real]);
+  }
+  db.close();
+}
+
+// A planned refusal is the RPC's own answer, so it is only for a caller the hub knows. The network fails for anyone.
+{
+  const hub = createMockHub();
+  const call = (token: string, key: string) => hub.client.rpc('tickets.earn', { amount: 5, reason: 'level_end', key }, { token });
+  const { token } = await hub.client.authenticateCustom!(`t:${(await hub.enter('nobu')).slice(3)}`, false, { game: 'nobu' });
+  for (const how of ['session_closed', { error: 'amount_over_rule' }] as const) {
+    hub.fail('tickets.earn', how);
+    await assert.rejects(call('not-a-login', 'k'), { code: 'rpc_failed', status: 401 });
+    await assert.rejects(call(token, 'k'), { code: typeof how === 'string' ? how : how.error }, 'the refusal is still there for the player');
+  }
+  hub.fail('tickets.earn', { error: 'maintenance', status: 503 });
+  await assert.rejects(call('not-a-login', 'k'), { status: 503 });
 }
 
 // A hub from before 0.17.0: no new fields, and the new functions are missing as they are on that hub.

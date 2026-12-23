@@ -13,15 +13,16 @@ import {
   isRelicId,
   type GameId,
 } from '../types';
-import { bossNotPaid, gates, pets, setHubPet } from './items';
-import { refuse, stable, text } from './refuse';
+import { bossPaid, bossTickets, gates, pets, setHubPet } from './items';
+import { refuse, sized, stable, text } from './refuse';
 import type { MockCtx, MockEvent, MockPortalRequest, MockRpc, MockSession } from './types';
 
 /** What the RPCs of today's hub need from the mock hub, next to `MockHubCore`. */
 export interface CoreHost {
   openPortal(ctx: MockCtx, request: MockPortalRequest): MockSession;
   profile(ctx: MockCtx): Record<string, unknown>;
-  event(ctx: MockCtx, event: MockEvent): { items: string[]; tickets: number };
+  /** Grants the items of an event and returns their ids. */
+  grant(ctx: MockCtx, event: MockEvent): string[];
 }
 
 interface CoreState {
@@ -32,8 +33,6 @@ interface CoreState {
   /** `user` to the Verse each game has given them, ever. */
   verseEarned: Map<string, Map<GameId, number>>;
   scores: Map<string, number>;
-  /** Events a Ticket rule has paid for. */
-  paying: Set<string>;
   notes: number;
 }
 
@@ -44,9 +43,13 @@ const BOARD_GAME: Partial<Record<string, GameId>> = { hpos10i_act_time: 'hpos10i
 const ACT_TIME = { zone: 'z1_retro_rush_hills', act: 1, least: 23, most: 1800 };
 /** A Duel boss win shorter than this many seconds does not count: `server/modules/src/games/sproto_boss_claim.ts`. */
 const SHORTEST_BOSS_FIGHT = 15;
+/** The most characters of JSON the hub reads. Every other body: the default of `sized`. */
+const EVENT_MAX = 65_536;
+const FEEDBACK_MAX = 240_000;
+const SCORE_META_MAX = 512;
 
 function state(ctx: MockCtx): CoreState {
-  return ctx.hub.state('core', () => ({ keys: new Map(), earnedToday: new Map(), verseToday: new Map(), verseEarned: new Map(), scores: new Map(), paying: new Set(), notes: 0 }));
+  return ctx.hub.state('core', () => ({ keys: new Map(), earnedToday: new Map(), verseToday: new Map(), verseEarned: new Map(), scores: new Map(), notes: 0 }));
 }
 
 export function requireHub(ctx: MockCtx): void {
@@ -97,14 +100,21 @@ function rooms(ctx: MockCtx): { sessionCapLeft: number; dailyCapLeft: number } {
   return { sessionCapLeft: Math.max(0, MOCK_SESSION_CAP - session.credited), dailyCapLeft: Math.max(0, MOCK_TICKET_EARN_CAP - today) };
 }
 
+/** The Ticket cap that `amount` does not fit under, or null. The answer names only the cap that was hit. */
+function capHit(ctx: MockCtx, amount: number): { code: string; left: Record<string, number> } | null {
+  const { sessionCapLeft, dailyCapLeft } = rooms(ctx);
+  if (amount > sessionCapLeft) return { code: 'session_ticket_cap', left: { capLeft: sessionCapLeft, sessionCapLeft } };
+  if (amount > dailyCapLeft) return { code: 'daily_ticket_cap', left: { capLeft: dailyCapLeft, dailyCapLeft } };
+  return null;
+}
+
 /** Pays all of `amount` or refuses it. */
-function credit(ctx: MockCtx, amount: number, extra: Record<string, unknown> = {}): number {
+function credit(ctx: MockCtx, amount: number): number {
   const { game, session } = requireGame(ctx);
   // The last guard on this path: no browser call can make a Ticket of that game, whatever led here.
   if (game === SERVER_ONLY_GAME) throw refuse('server_reason', "This game's Tickets are granted by its server");
-  const room = rooms(ctx);
-  if (amount > room.sessionCapLeft) throw refuse('session_ticket_cap', 'session_ticket_cap', { capLeft: room.sessionCapLeft, ...room, ...extra });
-  if (amount > room.dailyCapLeft) throw refuse('daily_ticket_cap', 'daily_ticket_cap', { capLeft: room.dailyCapLeft, ...room, ...extra });
+  const cap = capHit(ctx, amount);
+  if (cap) throw refuse(cap.code, cap.code, cap.left);
   const dayKey = `${ctx.player.id}:${game}:${day(ctx.now)}`;
   const today = state(ctx).earnedToday;
   today.set(dayKey, (today.get(dayKey) ?? 0) + amount);
@@ -116,6 +126,7 @@ function credit(ctx: MockCtx, amount: number, extra: Record<string, unknown> = {
 /** A purchase or a sale. The mock has no prices, so one that passes every check is `unknown_item`. */
 function shop(ctx: MockCtx, body: Record<string, unknown>): never {
   const { game, session } = requireGame(ctx);
+  sized(body);
   keyOf(body);
   if (text(body, 'game') !== game) throw refuse('bad_game', 'Unknown game');
   const names = [text(body, 'shop_id'), text(body, 'item_id')];
@@ -143,6 +154,7 @@ export function coreRpcs(host: CoreHost): Record<string, MockRpc> {
   return {
     'portal.enter': (ctx, body) => {
       requireHub(ctx);
+      sized(body);
       const game = canonicalGameId(text(body, 'game'));
       if (!game) throw refuse('bad_game', 'Unknown game');
       if (body.ranked !== undefined && typeof body.ranked !== 'boolean') throw refuse('bad_json', 'ranked must be boolean');
@@ -182,6 +194,7 @@ export function coreRpcs(host: CoreHost): Record<string, MockRpc> {
 
     'session.event': (ctx, body) => {
       const { game } = requireGame(ctx);
+      sized(body, EVENT_MAX);
       const eventId = text(body, 'eventId');
       const data = body.data;
       if (!eventId || eventId.length > 80) throw refuse('bad_event', 'Event id is required');
@@ -197,30 +210,29 @@ export function coreRpcs(host: CoreHost): Record<string, MockRpc> {
         const relic = relicForEvent(game, eventId, fields);
         const granted = relic && !ctx.player.relics.includes(relic) ? relic : null;
         if (granted) ctx.player.give(granted);
-        const got = host.event(ctx, { eventId, data: fields, godMode: body.godMode === true || fields.godMode === true, trust: 'reported' });
-        const answer: Record<string, unknown> = { granted, granted_items: got.items };
-        const { paying } = state(ctx);
-        const rule = stable({ game, eventId, boss: fields.boss });
-        // A boss that has already paid today answers `tickets: 0`. An event with no Ticket rule names no Tickets.
-        if (got.tickets === 0 && paying.has(rule)) answer.tickets = 0;
-        if (got.tickets > 0) {
-          paying.add(rule);
-          try {
-            credit(ctx, got.tickets, { granted_items: got.items, relic_granted: granted !== null, tickets: 0 });
-          } catch (refusal) {
-            bossNotPaid(ctx, { eventId, data: fields });
-            // The hub keeps this refusal under the key: the Relic and the items were granted, the Tickets were not.
-            state(ctx).keys.set(`${ctx.player.id}\n${text(body, 'key')}`, { request: `session.event\n${stable({ eventId, data })}`, refusal });
-            throw refusal;
-          }
-          answer.tickets = got.tickets;
+        const event: MockEvent = { eventId, data: fields, godMode: body.godMode === true || fields.godMode === true, trust: 'reported' };
+        const tickets = bossTickets(ctx, event);
+        const cap = tickets ? capHit(ctx, tickets) : null;
+        // Without `rewards.v1` the hub stops at a Ticket cap: the item is lost, and the answer has no `granted_items`.
+        const items = cap && !ctx.hub.has('rewards.v1') ? {} : { granted_items: host.grant(ctx, event) };
+        if (cap) {
+          const refusal = refuse(cap.code, cap.code, { ...cap.left, relic_granted: granted !== null, tickets: 0, ...items });
+          // The hub keeps this refusal under the key. The boss has not paid, so it can still pay today.
+          state(ctx).keys.set(`${ctx.player.id}\n${text(body, 'key')}`, { request: `session.event\n${stable({ eventId, data })}`, refusal });
+          throw refusal;
         }
-        return answer;
+        if (tickets) {
+          credit(ctx, tickets);
+          bossPaid(ctx, event);
+        }
+        // A boss that has already paid today answers `tickets: 0`. An event with no Ticket rule names no Tickets.
+        return { granted, ...items, ...(tickets === null ? {} : { tickets }) };
       });
     },
 
     'tickets.earn': (ctx, body) => {
       const { game } = requireGame(ctx);
+      sized(body);
       keyOf(body);
       const reason = text(body, 'reason');
       const amount = typeof body.amount === 'number' && Number.isFinite(body.amount) ? Math.floor(body.amount) : 0;
@@ -240,6 +252,7 @@ export function coreRpcs(host: CoreHost): Record<string, MockRpc> {
     'tickets.exchange': (ctx, body) => {
       const { game } = requireGame(ctx);
       if (game === 'hpos10i') throw refuse('exchange_not_allowed', 'Exchange is not available for this game');
+      sized(body);
       keyOf(body);
       const asked = body.tickets;
       if (typeof asked !== 'number' || !Number.isFinite(asked) || asked <= 0 || asked > 1_000_000) throw refuse('bad_amount', 'Exchange amount must be positive');
@@ -271,6 +284,7 @@ export function coreRpcs(host: CoreHost): Record<string, MockRpc> {
 
     'tickets.balance': (ctx, body) => {
       const { game } = requireGame(ctx);
+      sized(body);
       if (text(body, 'game') !== game) throw refuse('bad_game', 'Unknown game');
       return { balance: ctx.player.tickets[game] ?? 0, ...rooms(ctx), serverTime: ctx.now };
     },
@@ -294,6 +308,7 @@ export function coreRpcs(host: CoreHost): Record<string, MockRpc> {
     // The checks and their order are those of `submit` in server/modules/src/leaderboard.ts.
     'score.submit': (ctx, body) => {
       const { game, session } = requireGame(ctx);
+      sized(body);
       const boardId = text(body, 'boardId');
       if (boardId === 'meta' || boardId === 'sproto_wins') return { accepted: false, reason: 'server_board' };
       if (!isBoardId(boardId)) throw refuse('bad_board', 'Unknown board');
@@ -301,6 +316,8 @@ export function coreRpcs(host: CoreHost): Record<string, MockRpc> {
       if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw refuse('bad_score', 'Score must be a non-negative number');
       const meta = (body.meta ?? {}) as Record<string, unknown>;
       if (typeof meta !== 'object' || Array.isArray(meta)) throw refuse('bad_json', 'meta must be an object');
+      const { godMode: _godMode, god: _god, god_mode: _god_mode, ...stored } = meta;
+      sized(stored, SCORE_META_MAX);
       let variant = '';
       if (boardId === 'nobu_trial_time') {
         variant = typeof meta.level === 'number' ? String(meta.level) : text(meta, 'level');
@@ -329,6 +346,7 @@ export function coreRpcs(host: CoreHost): Record<string, MockRpc> {
     },
 
     'leaderboard.top': (ctx, body) => {
+      sized(body);
       const boardId = text(body, 'boardId');
       if (!isBoardId(boardId)) throw refuse('bad_board', 'Unknown board');
       const variant = variantOf(boardId, body.variant);
@@ -352,7 +370,8 @@ export function coreRpcs(host: CoreHost): Record<string, MockRpc> {
       if (ctx.player.guest) throw refuse('sign_in_required', 'Sign in to a hub account to send feedback');
       return { ok: true, game: ctx.game ?? 'hub', username: ctx.player.name };
     },
-    'feedback.submit': (ctx) => {
+    'feedback.submit': (ctx, body) => {
+      sized(body, FEEDBACK_MAX);
       if (ctx.player.guest) throw refuse('sign_in_required', 'Sign in to a hub account to send feedback');
       state(ctx).notes += 1;
       return { id: `MOCK-${String(state(ctx).notes).padStart(4, '0')}` };

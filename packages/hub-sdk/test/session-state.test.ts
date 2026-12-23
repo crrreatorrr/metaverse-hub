@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { IDBFactory } from 'fake-indexeddb';
 import { createMockHub, type MockHub, type MockHubOptions, type MockPage } from '../src/entry/mock';
-import { HubEvent, HubSdkError, SESSION_ENDED_TEXT, createHubSdk, type GameId, type HubSdk, type HubSessionState, type InitResult } from '../src/index';
+import { HubEvent, HubSdkError, SESSION_ENDED_TEXT, createHubSdk, type GameId, type HubSdk, type HubSdkEnv, type HubSessionState, type InitResult } from '../src/index';
 import { HUB_OUTBOX_DB_SCOPED, resetOutboxHandle } from '../src/live';
 
 const MINUTE = 60_000;
@@ -37,8 +37,11 @@ interface Tab {
   seen: HubSessionState[];
 }
 
+/** The rewards here wait in the browser's own outbox, as on a real page, and not in the mock hub's. */
+const envOf = (page: MockPage): HubSdkEnv => ({ ...page.env, client: { ...page.env.client!, outbox: undefined } });
+
 async function open(page: MockPage, game: GameId = GAME): Promise<Tab> {
-  const sdk = createHubSdk(page.env);
+  const sdk = createHubSdk(envOf(page));
   const init = await sdk.init(game);
   const seen: HubSessionState[] = [];
   sdk.onSessionState!((state) => seen.push(state));
@@ -316,7 +319,7 @@ await Promise.all(
       hub.advance(6 * HOUR - 6000);
       const page = first.page.reload();
       const now = (): number => hub.now() + wrongBy;
-      const sdk = createHubSdk({ ...page.env, now, visit: { ...page.visit, now } });
+      const sdk = createHubSdk({ ...envOf(page), now, visit: { ...page.visit, now } });
       await sdk.init(GAME);
       const seen: HubSessionState[] = [];
       sdk.onSessionState!((state) => seen.push(state));
@@ -371,7 +374,7 @@ for (const wrongBy of [0, -3 * HOUR]) {
   await assert.rejects(earn(tab, 'r2'));
   const page = tab.page.reload();
   const now = (): number => hub.now() + wrongBy;
-  const sdk = createHubSdk({ ...page.env, now, visit: { ...page.visit, now } });
+  const sdk = createHubSdk({ ...envOf(page), now, visit: { ...page.visit, now } });
   hub.fail('tickets.earn', { error: 'too_soon', retryAt: hub.now() + 300 }, 3);
   const sent = hub.calls('tickets.earn').length;
   assert.equal((await sdk.init(GAME)).waiting, 2);
