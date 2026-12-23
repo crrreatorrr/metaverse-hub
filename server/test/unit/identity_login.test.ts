@@ -2,6 +2,7 @@
 // (docs/contracts/sign-in-import.md §4.3 to §4.5). server/test/dup/identity.ts makes the same attacks
 // against a real Nakama, also after a restart.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { loadModule, plain, type CtxInput, type LoadedModule } from './harness';
 
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -10,6 +11,7 @@ const SID = '33333333-3333-4333-8333-333333333333';
 const T0 = 1_800_000_000; // epoch second at which each hook starts
 const TICKET = '0123456789abcdef0123456789abcdef';
 const DEVICE = 'device-123';
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 const LOGIN_OK = 'SELECT game.login_ok(';
 const hub: CtxInput = { userId: USER, vars: { scope: 'hub', auth_at: '1799999000' }, userSessionExp: T0 + 7200 };
 const game: CtxInput = { userId: USER, vars: { scope: 'game', game: 'nobu', sid: SID, ranked: '0', auth_at: '1799999000' }, userSessionExp: T0 + 7200 };
@@ -65,6 +67,11 @@ const refresh = (claims: unknown): Data => ({ token: ['{}', JSON.stringify(claim
   const kept = mod.before('registerBeforeSessionRefresh', {}, { ...token, vars: { scope: 'hub', auth_at: '9999999999' } });
   assert.deepEqual(plain(kept), token, 'the variables a client sends are dropped');
   assert.deepEqual(asked(mod, LOGIN_OK), [[USER, LOGIN]]);
+  // A login from before auth_at existed: the new token gets the time of the login, or it would count from this refresh.
+  const old = refresh({ uid: USER, iat: LOGIN, vrs: { scope: 'game', game: 'nobu' } });
+  assert.deepEqual(plain(mod.before('registerBeforeSessionRefresh', {}, { ...old, vars: { scope: 'hub' } })), { ...old, vars: { scope: 'game', game: 'nobu', auth_at: String(LOGIN) } });
+  const bare = refresh({ uid: USER, iat: LOGIN });
+  assert.deepEqual(plain(mod.before('registerBeforeSessionRefresh', {}, { ...bare })), { ...bare, vars: { auth_at: String(LOGIN) } });
   for (const junk of [{ token: 'junk' }, {}, refresh({ iat: 1 })]) assert.throws(() => mod.before('registerBeforeSessionRefresh', {}, junk), { message: 'unauthenticated', code: 16 });
   revoked(mod);
   assert.throws(() => mod.before('registerBeforeSessionRefresh', {}, { ...token }), { message: 'unauthenticated', code: 16 });
@@ -149,7 +156,7 @@ function redeemScene(moves: () => Record<string, unknown>[]) {
   mod.nk.onSql('game.recovery_move_device(', (args) => {
     if (!args.length) return [];
     calls.push('move');
-    assert.deepEqual([...args], [USER, GUEST, DEVICE, T0], 'checked against the second the call started');
+    assert.deepEqual([...args], [USER, GUEST, sha256(DEVICE), T0], 'checked against the second the call started, and the device id not in clear');
     return moves();
   });
   mod.nk.onSql(/^SELECT game\.recovery_release\(/, () => { calls.push('release'); return [{ result: '{"ok":true}' }]; });
