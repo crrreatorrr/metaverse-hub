@@ -122,26 +122,21 @@ addEventListener('storage', (e) => { if (progress.watches(e.key)) progress.refre
 
 ## Install
 
-The package lives in this monorepo, so install the packed tarball rather than the git repo root.
+The hub's games keep a copy in `vendor/hub-sdk`. In a checkout of the hub at the commit of the release:
 
 ```bash
-git clone --depth 1 https://github.com/crrreatorrr/metaverse-hub.git
-cd metaverse-hub
 npm ci
+npm run vendor:sdk -- /absolute/path/to/game-repo
+```
+
+For any other project, pack a tarball there and install it in the game:
+
+```bash
 npm run pack:sdk
+npm install /absolute/path/to/metaverse-hub-sdk-<version>.tgz
 ```
 
-That writes `metaverse-hub-sdk-0.5.0.tgz` in the repo root. In the game:
-
-```bash
-npm install /absolute/path/to/metaverse-hub-sdk-0.5.0.tgz
-```
-
-A folder install also works after `npm ci` in the hub repo:
-
-```bash
-npm install /absolute/path/to/metaverse-hub/packages/hub-sdk
-```
+Between releases the hub's `main` holds newer, unreleased source, and both commands refuse it. To try that source on your own machine only, use `npm run pack:sdk -- --unreleased`.
 
 ## Wire it into a Three.js + Vite game
 
