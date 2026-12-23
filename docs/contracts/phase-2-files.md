@@ -70,6 +70,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | `src/sproto_duel.ts`, `src/games/{racer_match,pb_world,arcade_coop,stage_relics}.ts` | `hub-inventory`, for its one hook in each | Party rooms for these games come in Phase 4 |
 | `src/friends.ts`, `party.ts`, `party_travel.ts`, `social_presence.ts`, `src/games/hub_social_schema.ts`, `src/chat_guard.ts`, `src/games/coop_match.ts` | `hub-social` | |
 | `src/hub_match.ts` | `hub-inventory`: the worn look in the roster, and its signal | |
+| `server/modules/lua/social_hooks.lua` (new) and its line in `server/Dockerfile` | `hub-social`. Nakama never calls the JavaScript hook for `ListFriendsOfFriends`, so this one is Lua | |
 | `src/schema.ts` | nobody | New migrations are registered from the area's own file with `HubSchema.register` |
 | `src/game_registry.ts`, `src/game_registry.gen.ts`, `src/games/hub_game_ref.ts` | `hub-registry` | |
 
@@ -99,7 +100,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | `server/test/dup/migrations.ts` | `hub-identity`: splits `POST_PB_TABLES` into one name per line and adds `progress_import` | `hub-inventory`: its own changes. `hub-social`: adds `party_travel`. Both new tables have a `game_id` column, and `test:dup` fails in CI until they are in this list |
 | `server/test/dup/{pets,hub_gate,hold}.ts` | `hub-inventory` | |
 | `server/test/pg/rig.ts` | `hub-social`: a stand-in for Nakama's `user_edge` table | |
-| `server/test/dup/{accounts,standalone}.ts` | `hub-identity`: `auth_at` in the four exact comparisons | |
+| `server/test/dup/{accounts,standalone}.ts` | `hub-identity`: `auth_at` in the four exact comparisons | `hub-social`: the one `GET /v2/account` in each reads the database instead, because its new hook refuses that call |
 | `deploy/Caddyfile`, `deploy/systemd/metaverse-mail.service`, `scripts/mail-worker.mjs`, `scripts/mail/` | `hub-identity` | |
 | `docs/CONTRACTS.md` | the session that releases 0.17.0 | Each area: its own rows |
 | `docs/migration-allocations.md` | | Each area: its own row |
