@@ -17,9 +17,9 @@ for (const [name, m] of [['core', core], ['realtime', realtime]] as const) {
   assert.equal('createMockRealtimeServer' in m, false, `${name} has no mock server`);
 }
 for (const m of [root, core, realtime, progress, inventory, social]) assert.equal('createMockHub' in m, false, 'the mock hub is only on /mock');
+assert.equal(typeof mock.createMockHub, 'function');
+assert.equal(typeof inventory.reportGoal, 'function');
 assert.equal(typeof core.createHubSdk, 'function');
 assert.equal(typeof progress.createProgressStore, 'function');
 assert.equal(typeof pbShop.pbShopRow, 'function');
-assert.equal(typeof mock.createMockHub, 'function');
-assert.equal(typeof inventory.reportGoal, 'function');
 console.log('hub-sdk entries ok');
