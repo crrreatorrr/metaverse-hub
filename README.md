@@ -14,17 +14,19 @@ server/              Nakama + Postgres + Caddy. TypeScript runtime for tickets a
 
 The games live in their own repos. Game ids are used in code and in `#from=`; slugs are the page paths (`/play/<slug>/` in dev, `https://play.<domain>/<slug>/` in production, see `apps/hub/src/games.ts`):
 
-| Portal | Id | Slug | Repo |
-| --- | --- | --- | --- |
-| HPOS10I | `hpos10i` | `hpos10i` | [crrreatorrr/HPOS10I](https://github.com/crrreatorrr/HPOS10I) |
-| NOBU: Saviour Dog | `nobu` | `nobu` | [crrreatorrr/nobu](https://github.com/crrreatorrr/nobu) |
-| The People's Bitcoin (18+) | `peoples-bitcoin` | `peoples-bitcoin` | [crrreatorrr/peoples-bitcoin](https://github.com/crrreatorrr/peoples-bitcoin) |
-| Sproto Duel | `sproto` | `sproto-duel` | [crrreatorrr/sproto-duel](https://github.com/crrreatorrr/sproto-duel) |
-| Sproto Fighter (Bar arcade cabinet) | `sproto-fighter` | `sproto-fighter` | [crrreatorrr/Sproto-Fighter](https://github.com/crrreatorrr/Sproto-Fighter) |
-| Sproto Arcade (Bar arcade cabinet) | `sproto-arcade` | `sproto-arcade` | [crrreatorrr/Sproto-Arcade](https://github.com/crrreatorrr/Sproto-Arcade) |
-| Sproto Coop Battle (Bar arcade cabinet) | `sproto-coop-battle` | `sproto-coop-battle` | [crrreatorrr/Sproto-Coop-Battle.](https://github.com/crrreatorrr/Sproto-Coop-Battle.) (the repo name ends in a dot; the id does not) |
-| Sproto Open World (ring in front of the Bar) | `sproto-open-world` | `sproto-open-world` | [crrreatorrr/Sproto-Open-World](https://github.com/crrreatorrr/Sproto-Open-World) |
-| Sproto Racer (ring beside Sproutvale) | `sproto-racer` | `sproto-racer` | [crrreatorrr/Sproto-Racer](https://github.com/crrreatorrr/Sproto-Racer) |
+<!-- >>> games (npm run registry) -->
+| Game | Id | Slug | Entered from | Repo |
+| --- | --- | --- | --- | --- |
+| HPOS10I | `hpos10i` | `hpos10i` | plaza ring | [crrreatorrr/HPOS10I](https://github.com/crrreatorrr/HPOS10I) |
+| NOBU: Saviour Dog | `nobu` | `nobu` | plaza ring | [crrreatorrr/nobu](https://github.com/crrreatorrr/nobu) |
+| The People's Bitcoin (18+) | `peoples-bitcoin` | `peoples-bitcoin` | plaza ring | [crrreatorrr/peoples-bitcoin](https://github.com/crrreatorrr/peoples-bitcoin) |
+| Sproto Duel | `sproto` | `sproto-duel` | plaza ring | [crrreatorrr/sproto-duel](https://github.com/crrreatorrr/sproto-duel) |
+| Sproto Fighter | `sproto-fighter` | `sproto-fighter` | Bar arcade cabinet | [crrreatorrr/Sproto-Fighter](https://github.com/crrreatorrr/Sproto-Fighter) |
+| Sproto Arcade | `sproto-arcade` | `sproto-arcade` | Bar arcade cabinet | [crrreatorrr/Sproto-Arcade](https://github.com/crrreatorrr/Sproto-Arcade) |
+| Sproto Coop Battle | `sproto-coop-battle` | `sproto-coop-battle` | Bar arcade cabinet | [crrreatorrr/Sproto-Coop-Battle.](https://github.com/crrreatorrr/Sproto-Coop-Battle.) |
+| Sproto Open World | `sproto-open-world` | `sproto-open-world` | plaza ring | [crrreatorrr/Sproto-Open-World](https://github.com/crrreatorrr/Sproto-Open-World) |
+| Sproto Racer | `sproto-racer` | `sproto-racer` | plaza ring | [crrreatorrr/Sproto-Racer](https://github.com/crrreatorrr/Sproto-Racer) |
+<!-- <<< games -->
 
 ## Run the plaza
 
@@ -49,11 +51,15 @@ The camera is **third person**: a spring arm follows behind the avatar and smoot
 
 **Controllers** work everywhere in the hub, including the login gate, the menu and the arcade picker: left stick moves and right stick turns the camera by default, with inverted vertical camera control; Menu → Items → Controller swaps the sticks. A uses a nearby prompt or jumps, B (held) runs, X also uses the prompt, Menu opens the menu, View opens chat. Every game follows the same convention (A confirms, B goes back, Menu pauses, buttons held while a page loads are ignored until released), so a player can walk from the plaza into any game and back on the pad alone. See [docs/controllers.md](docs/controllers.md).
 
+**Phones and tablets** play by touch: a stick under the left thumb, the camera under any other finger, and buttons for jumping, using, emotes, chat and the menu. Menu → Items → Graphics picks Auto, High or Low. See [docs/touch.md](docs/touch.md).
+
 Walk into a portal ring. The hub plays a short wipe and navigates to that game's URL with a one-time ticket in the fragment:
 
 ```
 /play/sproto/#t=<ticket>
 ```
+
+A plaza running in Low graphics adds `&g=low`, a hint the game may use for its own graphics.
 
 Sproto Duel's in-repo page is a mock arena: defeat Tinubu, then return. It stands in until a real Sproto Duel build is fetched. Portal pages are resolved in `apps/hub/src/games.ts`.
 
@@ -138,7 +144,7 @@ realtimeFromSdk(sdk)                  // realtime client on the game session (ma
 | `ready` | nothing |
 | `game_beaten` | nothing. A client cannot claim a Relic by saying it won |
 | `hpos10i.level_complete` with zone `z1_retro_rush_hills` and act `1` | `hpos10i_core` |
-| `pb.quest_complete` with quest `quest_tutorial` | `genesis_shard` |
+| `pb.quest_complete` with quest `quest_tutorial`, reported by the People's Bitcoin world on the server (a browser gets `server_reason`) | `genesis_shard` |
 | `nobu.boss_defeated` with boss `cone` | `cones_tip` |
 | `sproto.boss_defeated` with boss `tinubu` | `tinubu_crown` |
 | `fighter.story_level_complete` with world `1` (win the first Story fight, Yannix, including replays) | `tidebreaker_belt` once per player |

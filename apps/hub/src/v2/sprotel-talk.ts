@@ -176,8 +176,10 @@ export function createSprotelTalk(
   const list = document.createElement('div');
   list.style.cssText = 'display:grid;gap:6px';
   const help = document.createElement('div');
+  help.className = 'key-help';
   help.textContent = talkHelp(menu.length);
   help.style.cssText = 'margin-top:10px;font-size:12px;color:#b9a9c9';
+  card.className = 'overlay-card';
   card.append(name, line, list, help);
   root.append(card);
   parent.append(root);

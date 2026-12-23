@@ -3,6 +3,7 @@ import {
   TextureLoader, Vector3, type Material, type MeshStandardMaterial, type Texture,
 } from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { graphicsTier } from '../../core/graphics';
 import { WORLD_ROOT, animated, filterEnvironmentSurface, glow, loadGLTF } from '../../v2/core';
 import { INTERIOR_ORIGIN, makeLeaderboardTexture, type InteriorBuild } from './interior';
 import { loadNeonSign } from './neon-sign';
@@ -133,8 +134,8 @@ export async function buildClubInterior(parent: Object3D, mount: ClubMount = {})
   const standalone = mount.standalone ?? true;
   const wantNpc = mount.npc ?? true;
   // The room opens on its 1.7 MB LOD1; the 4.8 MB LOD0 streams in after and takes over up close.
-  const nearTask = loadGLTF(`${WORLD_ROOT}v2/web/club-interior.glb`);
-  nearTask.catch(() => undefined);
+  const nearTask = graphicsTier().lod0 ? loadGLTF(`${WORLD_ROOT}v2/web/club-interior.glb`) : null;
+  nearTask?.catch(() => undefined);
   const [far, sign, env, npcGltf] = await Promise.all([
     loadGLTF(`${WORLD_ROOT}v2/web/club-interior-lod1.glb`),
     loadNeonSign(CLUB_NEON_SIGN_SCALE),
@@ -171,7 +172,7 @@ export async function buildClubInterior(parent: Object3D, mount: ClubMount = {})
   // LOD0 never loads); LOD0 then takes the lights over.
   const farLevel = makeLevel(far, true);
   lod.addLevel(farLevel, 0);
-  const detailed = nearTask.then((near) => {
+  const detailed = !nearTask ? Promise.resolve() : nearTask.then((near) => {
     const farEntry = lod.levels.find((entry) => entry.object === farLevel);
     if (farEntry) farEntry.distance = LOD1_DISTANCE * CLUB_INTERIOR_SCALE;
     farLevel.getObjectByName('lights')?.removeFromParent();

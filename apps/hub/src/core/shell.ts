@@ -34,19 +34,24 @@ import { createPlanarSpeed } from './planar-speed';
 import { createFallGuard } from './fall-guard';
 import { DEFAULT_PET_ID, EQUIPPABLE_PET_IDS, isFreePet } from '../v2/pets';
 import { GAME_URLS, gameUrl, type GameUrlContext } from '../games';
+import { gameUrlEnv } from '../game-url-env.gen';
 import { buyErrorText, storeFromAnswer, type Bought, type BuyAnswer, type BuyResult, type StoreAnswer, type StoreState } from '../v2/sprotel-store';
 import { createExchangeKeys, exchangeErrorText, serverAnswered, settleWhenAnswered, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletGameId, type WalletState } from '../wallet';
 import { portalPosition } from '../layout';
 import { STAND_Y, createPlayerController, type MoveInput } from '../physics';
 import { gate } from '../login';
 import '../style.css';
+import './touch.css';
 import { heldDwell, initialDwell, portalContaining, portalUrl, reopenPage, stepPortalDwell, type PortalDwell } from '../travel';
 
 import { createEngine } from './engine';
+import { graphicsTier } from './graphics';
 import { createCameraFollow } from './camera-follow';
 import { createCameraArm, createCameraPitch, createCameraPreview, createCameraTarget } from './camera-motion';
 import { PAD, PAD_TUNING, createPadReader, loadMoveStick, padPrompt, rumble, saveMoveStick, stickClicks, type MoveStick, type PadFrame } from './gamepad';
 import { createPadFocus } from './pad-focus';
+import { createTouchControls, touchPrompt } from './touch-controls';
+import { isTouchFirst } from '@metaverse/hub-sdk/touch';
 import { loadInvertLook, lookVertical, saveInvertLook } from './look-settings';
 import { GAME_LIST, LAST_GAME_KEY, MATURE_OK_KEY, MATURE_QUESTION, gameInfo, needsMatureConfirm, parseLastGame, relicOfGame } from '../game-list';
 import { createHudGuide } from '../guide/hud';
@@ -113,6 +118,8 @@ function prefetchSession(): Promise<EarlySession> {
 
 export async function startRealm(definition: RealmDefinition): Promise<void> {
   const CONTROLS_HINT = 'WASD or arrows move  ·  Mouse look  ·  Z / C turn camera  ·  Shift run  ·  Space jump  ·  E use  ·  Enter chat  ·  Esc menu';
+  const TOUCH_HINT = 'Drag on the left to walk  ·  Drag on the right to look';
+  const TOUCH_HINT_MS = 12_000;
   const padHint = (stick: MoveStick) => {
     const [walk, cam] = stick === 'left' ? ['Left', 'Right'] : ['Right', 'Left'];
     return `${walk} stick move  ·  ${cam} stick camera  ·  A jump / use  ·  B run  ·  View chat  ·  Menu menu`;
@@ -124,16 +131,12 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   const appQuery = document.querySelector('#app');
   const hintQuery = document.querySelector('#hint');
   const wipeQuery = document.querySelector('#wipe');
-  const banner = document.querySelector('#banner');
   if (!(appQuery instanceof HTMLElement) || !(hintQuery instanceof HTMLElement) || !(wipeQuery instanceof HTMLElement)) {
     throw new Error('Hub markup is missing');
   }
   const app = appQuery;
   const hint = hintQuery;
   const wipe = wipeQuery;
-  if (banner instanceof HTMLElement && window.matchMedia('(pointer: coarse)').matches) {
-    banner.hidden = false;
-  }
 
   hint.textContent = definition.loadingText;
   let look: AvatarLook = loadLook();
@@ -330,7 +333,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       overheads.show(senderId, parsed);
     },
   });
-  chat.system(definition.welcome);
+  chat.system(isTouchFirst() ? touchPrompt(definition.welcome) : definition.welcome);
 
   // Other players: the shard's RemoteWorld (fed by net/plaza.ts) drawn by remotes.ts.
   const hudRoot = document.querySelector('#hud');
@@ -748,8 +751,26 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   });
 
   const canvas = world.renderer.domElement;
+  const touch = createTouchControls({
+    canvas,
+    hud: hint.parentElement ?? app,
+    blocked: controlsBlocked,
+    look: turnCamera,
+    jump() { jumpQueued = true; },
+    use() {
+      const item = usableItem();
+      return item?.interact ? { label: item.prompt(), run: item.interact } : null;
+    },
+    chat: () => chat.show(),
+    menu: () => menu.show(),
+    emote: sendEmote,
+    chatOpen: () => chat.open,
+    closeChat: () => chat.hide(),
+    onActive: showTouchLayout,
+  });
+  showTouchLayout(touch.active);
   canvas.addEventListener('pointerdown', (event) => {
-    if (controlsBlocked()) return;
+    if (event.pointerType !== 'mouse' || controlsBlocked()) return;
     dragging = true;
     canvas.setPointerCapture(event.pointerId);
     // Chrome rejects when the lock is refused (a click right after Esc released it, or a page
@@ -760,7 +781,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     dragging = false;
   });
   window.addEventListener('pointermove', (event) => {
-    if (controlsBlocked()) return;
+    if (event.pointerType !== 'mouse' || controlsBlocked()) return;
     if (document.pointerLockElement !== canvas && !dragging) return;
     turnCamera(event.movementX * MOVEMENT.mouseYaw, event.movementY * MOVEMENT.mousePitch);
   });
@@ -779,13 +800,14 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     const walkDt = walk.count * walk.dt;
     preview = cameraPreview.step(dt, menu.open);
     if (!menu.open) orbitCamera(dt);
+    engine.pace(delta, !controlsBlocked());
     const pads = navigator.getGamepads?.() ?? [];
     const padFrame = pad.poll(pads, timestamp);
     if (hubAudio.locked && anyPadPress(padFrame)) hubAudio.padPressed();
     const padMove = readPad(padFrame, dt, pads);
     if (controlsBlocked()) cameraPitch.reset();
     else pitch += cameraPitch.step(dt, MOVEMENT.pitchMin - pitch, MOVEMENT.pitchMax - pitch);
-    const input = readInput(padMove);
+    const input = readInput(touch.active ? touch.frame() : padMove);
     for (let i = 0; i < walk.count; i += 1) {
       player.step(walk.dt, i === 0 ? input : { ...input, jump: false }, { walk: WALK_SPEED, sprint: SPRINT_SPEED });
     }
@@ -1005,6 +1027,16 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     return gate.isOpen() || traveling || menu.open || chat.open || guide.confirmOpen || Boolean(content.overlayOpen?.()) || isTypingTarget(document.activeElement);
   }
 
+  /** What the pad's A and the touch Use button would use now. */
+  function usableItem() {
+    return content.interactions?.find(item => item.active() && item.interact);
+  }
+
+  /** `<html data-touch>` switches the HUD, cards and menu to core/touch.css. */
+  function showTouchLayout(on: boolean): void {
+    document.documentElement.toggleAttribute('data-touch', on);
+  }
+
   function turnCamera(horizontal: number, vertical: number): void {
     if (horizontal === 0 && vertical === 0) return;
     cameraFollow.manualLook(horizontal);
@@ -1055,6 +1087,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     }
     if (frame.active && !usingPad) {
       usingPad = true;
+      touch.padUsed();
       content.setPadPrompts?.(true);
       chat.setPad(true);
     }
@@ -1135,7 +1168,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     }
     // A is the confirm button: in front of the cabinet or Sprotel it uses them, elsewhere it jumps.
     // X stays a second "use" button for players who learned it.
-    const usable = content.interactions?.find(item => item.active() && item.interact);
+    const usable = usableItem();
     if (frame.pressed(PAD.A) || frame.pressed(PAD.X)) {
       if (usable) {
         usable.interact?.();
@@ -1283,8 +1316,15 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   }
 
   let promptShown: object | null = null;
+  let touchHintUntil = 0;
+  /** By touch the buttons explain themselves: only walking and looking need words, and only at first. */
+  function touchHint(): string {
+    if (!touchHintUntil && !controlsBlocked()) touchHintUntil = performance.now() + TOUCH_HINT_MS;
+    return performance.now() < touchHintUntil ? TOUCH_HINT : '';
+  }
+
   function updateHint(): void {
-    const look = usingPad || document.pointerLockElement === canvas ? '' : 'Click to look  ·  ';
+    const look = usingPad || touch.active || document.pointerLockElement === canvas ? '' : 'Click to look  ·  ';
     const enabled = content.portalsEnabled?.() ?? true;
     const near = enabled ? nearestPortal(player.position.x, player.position.z) : null;
     const inside = enabled ? portalContaining(PORTALS, player.position.x, player.position.z) : null;
@@ -1299,15 +1339,16 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     const text = portalError
       ? portalError
       : interaction
-        ? `${interaction.showLook === false ? '' : look}${interaction.prompt()}`
+        // The Use button carries this prompt.
+        ? touch.active && interaction.interact ? '' : `${interaction.showLook === false ? '' : look}${interaction.prompt()}`
           : closed
             ? `${look}${closed.label} · Coming soon`
             : entering && inside
               ? `${look}Entering ${inside.label}…`
               : near
                 ? `${look}Stand in the entrance to play ${near.label}`
-                : `${look}${usingPad ? padHint(moveStick) : CONTROLS_HINT}`;
-    const shown = usingPad ? padPrompt(text) : text;
+                : `${look}${usingPad ? padHint(moveStick) : touch.active ? touchHint() : CONTROLS_HINT}`;
+    const shown = usingPad ? padPrompt(text) : touch.active ? touchPrompt(text) : text;
     if (hint.textContent !== shown) hint.textContent = shown;
   }
 
@@ -1429,7 +1470,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           window.setTimeout(resolve, remain);
         });
       }
-      window.location.assign(portalUrl(page, entered.ticket));
+      window.location.assign(portalUrl(page, entered.ticket, graphicsTier().id));
     } catch (error) {
       traveling = false;
       hubAudio.travelFailed();
@@ -1457,16 +1498,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   const gameUrls: GameUrlContext = {
     dev: import.meta.env.DEV,
     playDomain: playDomain(),
-    overrides: {
-      hpos10i: import.meta.env.VITE_GAME_URL_HPOS10I,
-      nobu: import.meta.env.VITE_GAME_URL_NOBU,
-      'peoples-bitcoin': import.meta.env.VITE_GAME_URL_PEOPLES_BITCOIN,
-      sproto: import.meta.env.VITE_GAME_URL_SPROTO_DUEL,
-      'sproto-fighter': import.meta.env.VITE_GAME_URL_SPROTO_FIGHTER,
-      'sproto-arcade': import.meta.env.VITE_GAME_URL_SPROTO_ARCADE,
-      'sproto-open-world': import.meta.env.VITE_GAME_URL_SPROTO_OPEN_WORLD,
-      'sproto-racer': import.meta.env.VITE_GAME_URL_SPROTO_RACER,
-    },
+    overrides: gameUrlEnv(),
   };
 
   // Warm DNS + TLS to the game host (play.<domain>) now, so entering a portal does not pay for it.
@@ -1980,7 +2012,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
 
   // Press N twice: feedback about the hub itself (docs/feedback.md). The plaza is shared, so it
   // keeps running behind the window; held movement keys are released instead.
-  installFeedback({
+  const feedback = installFeedback({
     title: 'Metaverse Hub',
     version: __HUB_BUILD__,
     transport: {
@@ -2027,8 +2059,11 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       accentText: '#07060f',
       border: 'rgba(255, 255, 255, 0.16)',
       radius: '12px',
+      // An iPhone zooms the whole page into a field with smaller text, and stays zoomed.
+      css: '@media (any-pointer: coarse) { textarea { font-size: 16px; } }',
     },
   });
+  guide.onFeedback(() => feedback.open());
 
   function createDebug(): HubDebugState & { element: HTMLElement } {
     const element = document.querySelector('#debug');

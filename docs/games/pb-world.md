@@ -59,6 +59,7 @@ Through `HubEconomy` only, with the player's `sid` from `matchJoinAttempt` and t
 - Quest rewards use `pb_quest` with PB's existing UUIDv5 keys, so a reward is never paid twice.
 - Shop buys and sells call `HubEconomy.spend` / `sell` synchronously in the tick (key `pbw:<sid>:buy|sell:<tick>:<n>`).
 - Trades move items only, never Tickets.
+- **The browser cannot make them.** The hub always refuses `tickets.earn`, `tickets.spend`, `tickets.sell` and `session.event` from a `peoples-bitcoin` game session (`server_reason` or `server_only`). There is no flag: the old `trust_pb_server_economy` row does nothing. `tickets.exchange` and `tickets.balance` stay open to it. Tests that need PB Tickets use `server/test/dup/pb_server.ts`, which runs this world's own `HubEconomy` and `HubRpc.grantEvent` calls.
 
 Shop resale is capped at 45% of an item's cheapest positive buy price. The
 owner-approved exception is exactly `peoples-bitcoin` / `shop_terminal` /

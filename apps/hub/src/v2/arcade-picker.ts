@@ -108,10 +108,20 @@ export function createArcadePicker(
   title.style.cssText = 'letter-spacing:.18em;font-size:12px;color:#ffcf6b;margin-bottom:12px';
   const list = document.createElement('div');
   list.style.cssText = 'display:grid;gap:8px';
+  // Without a keyboard or a controller there was no way to leave the cabinet.
+  const away = document.createElement('button');
+  away.type = 'button';
+  away.className = 'overlay-away';
+  away.textContent = 'Step away';
+  away.style.cssText =
+    'width:100%;margin-top:8px;padding:10px 12px;border:2px solid #3b2a48;border-radius:6px;background:transparent;font:inherit;color:#d8c9e6;cursor:pointer';
+  away.addEventListener('click', () => hide('ui_cancel'));
   const help = document.createElement('div');
+  help.className = 'key-help';
   help.textContent = pickerHelp(0);
   help.style.cssText = 'margin-top:12px;font-size:12px;color:#b9a9c9';
-  card.append(title, list, help);
+  card.className = 'overlay-card';
+  card.append(title, list, away, help);
   root.append(card);
   parent.append(root);
 

@@ -1,6 +1,6 @@
 // Live Bar screen provider: leaderboard.top for the game boards (NOBU one page
 // per level, ms values) and verse.board rows for the Verse pages.
-import type { NakamaClient } from '@metaverse/hub-sdk';
+import type { GameId, NakamaClient } from '@metaverse/hub-sdk';
 import {
   BOARD_META,
   BAR_BOARD_IDS,
@@ -10,9 +10,17 @@ import {
   type LeaderboardProvider,
   type LeaderboardRow,
 } from './m3/types';
+import { LIVE_GAMES } from './registry.gen';
 
 interface TopRow { userId?: string; name?: string; value?: number; rank?: number }
 export interface VerseRow { name?: string; gameId?: string; lifetime?: number; userId?: string }
+
+/** Tabs of the Bar's Verse board (#bar-tabs): the games with a `boardTab`, then every game together. */
+export type BoardTab = GameId | 'total';
+export const BOARD_TABS: readonly { id: BoardTab; text: string; title: string }[] = [
+  ...LIVE_GAMES.flatMap(({ id, boardTab, shortName }) => (boardTab ? [{ id, text: boardTab, title: shortName.toUpperCase() }] : [])),
+  { id: 'total', text: 'Total', title: 'TOTAL' },
+];
 
 const VERSE_GAME: Partial<Record<HubBoardId, string>> = {
   verse_by_game_hpos10i: 'hpos10i',

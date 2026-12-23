@@ -3,8 +3,9 @@ import { createPetMotion, PET_SCALE, type PetCollision } from './core/pet-motion
 import { createPetFollower, EQUIPPABLE_PET_IDS, type PetFollower } from './v2/pets';
 import type { PetEmote } from './emotes';
 import type { RealmId } from './core/realm-id';
+import { graphicsTier } from './core/graphics';
 // Remote plaza avatars for up to 100 players.
-//   near: the NEAR_MAX closest within NEAR_RADIUS get a full skinned rig (pooled),
+//   near: the closest few (`nearPlayers` in core/graphics.ts) within NEAR_RADIUS get a full skinned rig (pooled),
 //         a DOM name label and orbit gems;
 //   far:  everyone else in the zone is one InstancedMesh impostor (1 draw call).
 // Tiers are recomputed at 4 Hz with ±3 m hysteresis so avatars do not thrash.
@@ -34,8 +35,6 @@ import { INTERP_DELAY_MS, SNAP_DISTANCE } from './net/interp';
 import { ANIMS, zoneOf, type Pose } from './net/protocol';
 import type { RemotePlayer, RemoteWorld } from './net/remoteWorld';
 
-// Tuned with ?bots=99 (headless): each skinned rig costs ~12 draws; 6 keeps the plaza near the 150-draw budget (~165).
-export const NEAR_MAX = 6;
 export const NEAR_RADIUS = 30;
 const HYSTERESIS = 3;
 const TIER_EVERY_MS = 250;
@@ -119,6 +118,7 @@ export function createRemotes(scene: Scene, world: RemoteWorld, opts: RemotesOpt
   const petMotions = new Map<number, ReturnType<typeof createPetMotion>>();
   let petsHidden = false;
 
+  const { nearPlayers, nearPets } = graphicsTier();
   const near: NearSlot[] = [];
   const nearBySlot = new Map<number, NearSlot>();
   const rendered = new Map<number, Pose>();
@@ -144,7 +144,7 @@ export function createRemotes(scene: Scene, world: RemoteWorld, opts: RemotesOpt
     label.hidden = true;
     opts.hud.append(label);
     return {
-      root: group, rig, pet: createPetFollower(root, opts.petCollision), detailedPet: near.length < 2,
+      root: group, rig, pet: createPetFollower(root, opts.petCollision), detailedPet: near.length < nearPets,
       slot: null, userId: null, version: -1, label, lastY: null, vy: 0, lastPoseAt: null, descending: false, airborne: false,
     };
   }
@@ -204,7 +204,7 @@ export function createRemotes(scene: Scene, world: RemoteWorld, opts: RemotesOpt
       if (d <= limit) candidates.push({ slot: p.slot, d: wantedNear.has(p.slot) ? d - HYSTERESIS : d });
     }
     candidates.sort((a, b) => a.d - b.d);
-    wantedNear = new Set(candidates.slice(0, NEAR_MAX).map((c) => c.slot));
+    wantedNear = new Set(candidates.slice(0, nearPlayers).map((c) => c.slot));
     let changed = false;
     for (const n of near) {
       if (n.slot !== null && !wantedNear.has(n.slot)) {
@@ -217,7 +217,7 @@ export function createRemotes(scene: Scene, world: RemoteWorld, opts: RemotesOpt
       const p = world.players.get(slot);
       if (!p) continue;
       let free = near.find((n) => n.slot === null);
-      if (!free && near.length < NEAR_MAX) {
+      if (!free && near.length < nearPlayers) {
         free = makeNear();
         near.push(free);
       }

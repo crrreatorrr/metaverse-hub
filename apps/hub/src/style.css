@@ -508,21 +508,6 @@ button:disabled {
   }
 }
 
-.banner {
-  position: absolute;
-  top: calc(var(--hud-gap) + 50px);
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 10px 14px;
-  border: 1px solid rgba(255, 46, 166, 0.55);
-  border-radius: var(--r-m);
-  background: rgba(48, 10, 28, 0.88);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  color: #ffd0ec;
-  font-size: 13px;
-}
-
 .debug {
   position: absolute;
   right: var(--hud-gap);
@@ -1679,6 +1664,7 @@ button:disabled {
 .menu-stage {
   position: relative;
   flex: 1;
+  touch-action: none;
   cursor: grab;
 }
 
@@ -1746,8 +1732,7 @@ button:disabled {
 #hud .account,
 #hud .chat-log,
 #hud .chat-row,
-#hud .chat-prompt,
-#hud .banner {
+#hud .chat-prompt {
   border: 0;
   border-radius: 0;
   -webkit-backdrop-filter: none;
@@ -2096,7 +2081,7 @@ button:disabled {
   color: #4f6fb8;
 }
 
-/* ----- Controls hint, Bar board tabs, banner */
+/* ----- Controls hint, Bar board tabs */
 
 #hud .hint {
   padding: 8px 14px 6px;
@@ -2143,37 +2128,6 @@ button:disabled {
   background: var(--red);
   box-shadow: var(--px-red);
   color: var(--yellow);
-}
-
-#hud .banner {
-  padding: 10px 12px 8px;
-  background: var(--red);
-  box-shadow: var(--px-red);
-  font: 400 20px/1.05 var(--pixel-body);
-  color: var(--cream);
-  text-shadow: 2px 2px 0 var(--ink);
-}
-
-/* The "Desktop only" notice (touch devices): over everything in the HUD, with the cards moved below it. */
-#hud .banner {
-  top: 78px;
-  z-index: 2;
-  width: max-content;
-  max-width: calc(100% - 2 * var(--hud-gap));
-  box-sizing: border-box;
-}
-
-#hud:has(> .banner:not([hidden])) > .guide-card {
-  top: 156px;
-  max-height: calc(100% - 156px - var(--hud-gap));
-  overflow-y: auto;
-}
-
-@media (max-width: 799px), (max-height: 499px) {
-  /* Keyboard help is no use on a phone, and there is no room for it beside the notice. */
-  #hud:has(> .banner:not([hidden])) > .hint {
-    display: none;
-  }
 }
 
 /* ----- Chat box */

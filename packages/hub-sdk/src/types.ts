@@ -3,18 +3,10 @@ import type { EquipInput, EquipResponse, Inventory, Look } from './inventory';
 import type { HubSessionState } from './sessionState';
 import type { SignInOptions } from './visit';
 import type { FeedbackAccess, FeedbackSubmission } from './feedback';
-/** Game ids stored on the server and used in `/hub#from=<game>` and `play/<game>`. */
-export const GAME_IDS = [
-  'hpos10i',
-  'nobu',
-  'peoples-bitcoin',
-  'sproto',
-  'sproto-fighter',
-  'sproto-arcade',
-  'sproto-coop-battle',
-  'sproto-open-world',
-  'sproto-racer',
-] as const;
+import { BoardId as BOARDS, GAME_IDS, GAME_RELICS } from './registry.gen';
+
+// The games, their Relics and their boards come from registry/games.json (docs/CONTRACTS.md).
+export { GAME_IDS };
 export type GameId = (typeof GAME_IDS)[number];
 
 /** Earn-once relics. The primary key on the server is (user, relic). */
@@ -39,36 +31,16 @@ export type RelicId = (typeof RELIC_IDS)[number];
 export const FOUR_LIGHTS_RELIC_IDS = ['hpos10i_core', 'genesis_shard', 'cones_tip', 'tinubu_crown'] as const;
 
 /** Each game's Relic. Partial: a game id with no entry cannot grant a Relic. */
-export const RELIC_BY_GAME: Partial<Record<GameId, RelicId>> = {
-  hpos10i: 'hpos10i_core',
-  'peoples-bitcoin': 'genesis_shard',
-  nobu: 'cones_tip',
-  sproto: 'tinubu_crown',
-  'sproto-fighter': 'tidebreaker_belt',
-  'sproto-arcade': 'breakwater_coin',
-  'sproto-coop-battle': 'marina_anchor',
-};
+export const RELIC_BY_GAME: Partial<Record<GameId, RelicId>> = GAME_RELICS;
 
 /**
  * Nakama leaderboard ids. Sort direction matches the architecture:
  * times are ascending best, XP and meta are set, Sproto wins increment.
  */
-export const BoardId = {
-  Hpos10iActTime: 'hpos10i_act_time',
-  NobuTrialTime: 'nobu_trial_time',
-  PbTotalXp: 'pb_total_xp',
-  SprotoWins: 'sproto_wins',
-  Meta: 'meta',
-} as const;
+export const BoardId = BOARDS;
 export type BoardId = (typeof BoardId)[keyof typeof BoardId];
 
-export const BOARD_IDS: readonly BoardId[] = [
-  BoardId.Hpos10iActTime,
-  BoardId.NobuTrialTime,
-  BoardId.PbTotalXp,
-  BoardId.SprotoWins,
-  BoardId.Meta,
-];
+export const BOARD_IDS: readonly BoardId[] = Object.values(BoardId);
 
 /** 10 Tickets = 1 Verse. At most 50 Verse per game per day. */
 export const TICKETS_PER_VERSE = 10;

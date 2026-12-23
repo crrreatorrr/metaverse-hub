@@ -275,7 +275,9 @@ export function createSprotelStore(options: SprotelStoreOptions, parent: HTMLEle
   const list = document.createElement('div');
   list.style.cssText = 'display:grid;gap:6px';
   const help = document.createElement('div');
+  help.className = 'key-help';
   help.style.cssText = 'margin-top:10px;font-size:12px;color:#b9a9c9';
+  card.className = 'overlay-card';
   card.append(head, line, list, help);
   root.append(card);
   parent.append(root);

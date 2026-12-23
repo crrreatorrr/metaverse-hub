@@ -24,6 +24,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { firstLoaded, graphicsTier, modelFiles, textureLimit } from '../core/graphics';
+import { limitTextures } from '../core/texture-budget';
 
 /** World files live under /world/ so they do not collide with the Nakama /v2 proxy. */
 export const WORLD_ROOT = `${import.meta.env.BASE_URL}world/`;
@@ -34,7 +36,21 @@ export const animated: ((t: number, dt: number) => void)[] = [];
 const bloomSet = new Set<Object3D>();
 const glowListeners: ((obj: Object3D) => void)[] = [];
 
+/** Bloom carries a neon's colour. Without it a bright one only clips to white, so Low dims it to this. */
+const PLAIN_GLOW = 1.2;
+
+function dimNeon(root: Object3D): void {
+  root.traverse((obj) => {
+    const { material } = obj as Mesh;
+    for (const mat of Array.isArray(material) ? material : [material]) {
+      const standard = mat as MeshStandardMaterial | undefined;
+      if (standard?.isMeshStandardMaterial) standard.emissiveIntensity = Math.min(standard.emissiveIntensity, PLAIN_GLOW);
+    }
+  });
+}
+
 export function glow<T extends Object3D>(obj: T): T {
+  if (!graphicsTier().postprocessing) dimNeon(obj);
   bloomSet.add(obj);
   for (const listener of glowListeners) listener(obj);
   return obj;
@@ -60,7 +76,7 @@ export function filterEnvironmentSurface(mat: MeshStandardMaterial): void {
 }
 
 export async function initLoaders(renderer: WebGLRenderer): Promise<void> {
-  surfaceAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  surfaceAnisotropy = Math.min(graphicsTier().anisotropy, renderer.capabilities.getMaxAnisotropy());
   const ktx2 = new KTX2Loader().setTranscoderPath(`${WORLD_ROOT}basis/`).detectSupport(renderer);
   const decoder = MeshoptDecoder as { ready?: Promise<unknown> };
   if (decoder.ready) await decoder.ready;
@@ -68,9 +84,29 @@ export async function initLoaders(renderer: WebGLRenderer): Promise<void> {
 }
 
 const cache = new Map<string, Promise<import('three/addons/loaders/GLTFLoader.js').GLTF>>();
+let loading = 0;
 
+/** Models are still arriving, so slow frames say nothing about the device yet. */
+export function modelsLoading(): boolean {
+  return loading > 0;
+}
+
+/** In Low this is the `-lod1` file when there is one, and textures are capped before the first upload. */
 export function loadGLTF(url: string): Promise<import('three/addons/loaders/GLTFLoader.js').GLTF> {
-  return loadOnce(cache, url, () => loader ? loader.loadAsync(url) : Promise.reject(new Error('GLTF loaders are not initialised')));
+  const tier = graphicsTier();
+  const files = modelFiles(url, tier.lod0);
+  return loadOnce(cache, files[0]!, async () => {
+    if (!loader) throw new Error('GLTF loaders are not initialised');
+    const gltfLoader = loader;
+    loading += 1;
+    try {
+      const gltf = await firstLoaded(files, (file) => gltfLoader.loadAsync(file));
+      await limitTextures(gltf.scene, textureLimit(url, tier));
+      return gltf;
+    } finally {
+      loading -= 1;
+    }
+  });
 }
 
 export function fixMaterials(root: Object3D, options: { glow?: number; metal?: number } = {}): void {
@@ -91,6 +127,8 @@ export function fixMaterials(root: Object3D, options: { glow?: number; metal?: n
       if (glowAmount === 0) standard.emissiveIntensity = 0;
       else if (standard.map && glowAmount > 0) {
         standard.emissive = new Color('#ffffff');
+        // Two places can share a file, so it may already be on screen without this texture.
+        if (standard.emissiveMap !== standard.map) standard.needsUpdate = true;
         standard.emissiveMap = standard.map;
         standard.emissiveIntensity = glowAmount;
       }
@@ -157,6 +195,7 @@ export async function part(name: string, opts: PartOptions): Promise<LOD> {
 }
 
 export async function upgradeToLod0(root: Object3D): Promise<void> {
+  if (!graphicsTier().lod0) return;
   const jobs: Promise<void>[] = [];
   root.traverse((obj) => {
     if (obj.userData.partName) jobs.push(attachLevel(obj as LOD, 'lod0'));

@@ -19,6 +19,9 @@ import {
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const leaderboard = read('../../../server/modules/src/leaderboard.ts');
 const rpcs = read('../../../server/modules/src/rpcs.ts');
+/** Live boards of the server's list of games: id → only the server writes it. `meta` belongs to no game. */
+const boards = new Map([...read('../../../server/modules/src/game_registry.gen.ts').matchAll(/\{ id: "([^"]+)", game: "[^"]+", live: true, mode: "\w+", server: (\w+),/g)].map((m) => [m[1]!, m[2] === 'true']));
+boards.set('meta', true);
 
 /** Games whose unranked posts the server answers with `unranked` (SUBMIT_SQL). The plaza always enters unranked. */
 function unrankedRefused(): string[] {
@@ -27,25 +30,17 @@ function unrankedRefused(): string[] {
   return [...match[1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
 }
 
-/** Boards only the server writes: a hub-entered session fills them without a ranked flag. */
-function serverBoards(): string[] {
-  const match = /var SERVER_BOARDS[^=]*= \{([^}]*)\}/.exec(leaderboard);
-  assert.ok(match, 'SERVER_BOARDS is declared');
-  return [...match[1]!.matchAll(/([a-z_0-9]+): true/g)].map((m) => m[1]!);
-}
-
 const refused = unrankedRefused();
-const serverWritten = [...serverBoards(), 'coop_stage_clear_ms_v1'];
 
 for (const id of BAR_BOARD_IDS) {
   assert.ok((HUB_BOARD_IDS as readonly string[]).includes(id), `${id} is a known board`);
   assert.ok(BOARD_META[id], `${id} has a title`);
   const server = serverBoard(id);
   if (server) {
-    assert.ok(leaderboard.includes(`${server.board}:`), `${id}: the server knows ${server.board}`);
+    assert.ok(boards.has(server.board), `${id}: the server knows ${server.board}`);
     const game = gameForBoard(id);
-    const clientPosted = !serverWritten.includes(server.board);
-    if (clientPosted) assert.equal(refused.includes(game ?? ''), false, `${id}: unranked posts from ${String(game)} are refused, so the page could never fill`);
+    // A board the server writes fills from a hub-entered session, with no ranked flag.
+    if (!boards.get(server.board)) assert.equal(refused.includes(game ?? ''), false, `${id}: unranked posts from ${String(game)} are refused, so the page could never fill`);
   }
 }
 

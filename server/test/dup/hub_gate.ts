@@ -21,13 +21,11 @@ import {
 } from '../../../packages/hub-sdk/src/index.ts';
 import {
   SERVER_KEY,
-  call,
   canonical,
   guest,
   login,
   num,
   openGame,
-  outboxSend,
   psql,
   relicClaims,
   sqlId,
@@ -38,6 +36,7 @@ import {
   type RpcBody,
   type RpcResult,
 } from './harness.ts';
+import { call, outboxSend } from './pb_server.ts';
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -104,7 +103,7 @@ function jsonRows<T>(sql: string): T {
   return JSON.parse(raw || 'null') as T;
 }
 
-function seedOwned(userId: string, itemIds: readonly string[]): void {
+export function seedOwned(userId: string, itemIds: readonly string[]): void {
   if (!itemIds.length) return;
   const items = itemIds.map((id) => `'${slug(id)}'`).join(', ');
   psql(`DO $seed$

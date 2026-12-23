@@ -71,6 +71,9 @@ function psql(db: string, sql: string): string {
   });
 }
 
+/** Rewrites the built index.js before it runs (loadModule's `transform`). */
+export type Transform = (source: string) => string;
+
 export interface Pg {
   readonly db: string;
   readonly mod: LoadedModule;
@@ -78,8 +81,11 @@ export interface Pg {
   run(sql: string, args?: readonly unknown[]): Row[];
   /** The same on its own connection, without blocking this process: for races. */
   runAsync(sql: string, args?: readonly unknown[]): Promise<Row[]>;
-  /** A second module instance on the same database (a restarted Nakama). */
-  reload(): LoadedModule;
+  /**
+   * A second module instance on the same database (a restarted Nakama). `transform` rewrites the
+   * built module first, to boot it as an older or newer release.
+   */
+  reload(transform?: Transform): LoadedModule;
   /** server/test/dup/audit.sql: throws with the audit's message when an invariant is broken. */
   audit(): void;
 }
@@ -105,16 +111,20 @@ export function pgAvailable(): boolean {
   }
 }
 
-/** Fresh database `hub_pg_<name>` with every migration applied by the real runner. */
-export function freshPg(name: string, env?: Record<string, string>): Pg {
+/**
+ * Fresh database `hub_pg_<name>` with every migration applied by the real runner. With `transform`,
+ * the first boot (and `mod`) is the rewritten module; `reload()` is still the module as built.
+ */
+export function freshPg(name: string, env?: Record<string, string>, transform?: Transform): Pg {
   if (!/^[a-z0-9_]+$/.test(name)) throw new Error('bad database name');
   const db = `hub_pg_${name}`;
   execFileSync('psql', [...PSQL, '-d', 'postgres', '-c', `DROP DATABASE IF EXISTS ${db}`], { stdio: 'pipe' });
   execFileSync('psql', [...PSQL, '-d', 'postgres', '-c', `CREATE DATABASE ${db}`], { stdio: 'pipe' });
   psql(db, NAKAMA_STUBS);
   const run = (sql: string, args: readonly unknown[] = []): Row[] => parseCsv(psql(db, bind(sql, args)));
-  const load = (): LoadedModule => loadModule({ env, sql: [[() => true, (args, sql) => run(sql, args)]] });
-  const mod = load();
+  const load = (rewrite?: Transform): LoadedModule =>
+    loadModule({ env, sql: [[() => true, (args, sql) => run(sql, args)]], transform: rewrite });
+  const mod = load(transform);
   const errors = mod.logger.lines.filter((line) => line.level === 'error');
   if (errors.length) throw new Error(`module boot logged errors: ${errors.map((e) => e.message).join('; ').slice(0, 800)}`);
   return {

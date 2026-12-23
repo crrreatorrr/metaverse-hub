@@ -73,7 +73,7 @@ The module also runs the plaza and the games' online pieces. The full guide, inc
 | Chat guard on `ChannelJoin` / `ChannelMessageSend` (rooms `hub.<shard>`, validation, mute, filter, rate limit); edits and removals rejected | `modules/src/chat_guard.ts`, `chat_words.ts` |
 | Single matchmaker hook routing by `properties.game`; `MatchmakerAdd` scope check; client `MatchCreate` rejected | `modules/src/rt_hooks.ts`, `hub_games.ts` |
 | Public boards: `score.submit` → `HubBoards.submit`, `leaderboard.top` (NOBU per level in ms, from unranked sessions) | `modules/src/leaderboard.ts` |
-| Ticket calls for match handlers (`srv_*` reasons; `tickets.earn` rejects them from clients) | `modules/src/server_economy.ts` |
+| Ticket calls for match handlers (`srv_*` reasons; `tickets.earn` rejects them from clients). People's Bitcoin Tickets, shop trades and quest grants come only from here and `HubRpc.grantEvent`: its client's `tickets.earn`, `.spend`, `.sell` and `session.event` are always refused | `modules/src/server_economy.ts` |
 | Game files (Sproto Duel `sproto_arena`, PB `pb_world`), compiled through tsconfig `include` | `modules/src/games/*.ts` |
 
 Migrations `0011_ranked_scores` (`game.ranked_score`, `game.win_record`) and `0012_chat_moderation` (`game.chat_mute`, `game.chat_report`) are the hub's, and so is `0030_m6_item_grants` (`game.item_owned`, `game.item_rule`, the `grant_item` ledger op, and the `session.event` pet grant in `game.apply_event`; see `docs/m6-server-prep.md`). Game files register theirs with `HubSchema.register` in their reserved ranges (PB 0013–0019, Sproto 0020–0024, Sproto Arcade 0025–0029). The runner refuses an unapplied id below the highest recorded one, so deploy in id order.

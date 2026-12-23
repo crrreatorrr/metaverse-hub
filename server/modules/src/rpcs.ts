@@ -1,6 +1,4 @@
 namespace HubRpc {
-  // vcoin is the coming-soon arcade session. It is not an alias of sproto-arcade.
-  var GAMES: { [id: string]: boolean } = { hpos10i: true, nobu: true, "peoples-bitcoin": true, sproto: true, "sproto-fighter": true, "sproto-arcade": true, vcoin: true, "sproto-coop-battle": true, "sproto-open-world": true, "sproto-racer": true };
   var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
   export function fail(code: string, message: string): string {
@@ -281,7 +279,7 @@ namespace HubRpc {
   function requireGame(ctx: nkruntime.Context): { userId: string; game: string; sid: string; ranked: boolean } {
     var userId = requireUser(ctx);
     var vars = ctx.vars || {};
-    if (vars.scope !== "game" || !vars.game || !vars.sid || !GAMES[vars.game] || !UUID.test(vars.sid)) {
+    if (vars.scope !== "game" || !vars.game || !vars.sid || !GameRegistry.canOpenSession(vars.game) || !UUID.test(vars.sid)) {
       throw new Error("not_game_session");
     }
     return { userId: userId, game: vars.game, sid: vars.sid, ranked: vars.ranked === "1" };
@@ -461,7 +459,7 @@ namespace HubRpc {
       verseEarned: wallet.earned || [],
     };
     var profileGame = ctx.vars && ctx.vars.game ? ctx.vars.game : "";
-    if (scopeOf(ctx) === "game" && GAMES[profileGame]) {
+    if (scopeOf(ctx) === "game" && GameRegistry.canOpenSession(profileGame)) {
       profileBody.ticketsCapLeft = ticketsRoom(nk, userId, profileGame);
       var sid = ctx.vars && ctx.vars.sid ? ctx.vars.sid : "";
       profileBody.effects = sessionEffects(nk, userId, sid);
@@ -500,7 +498,7 @@ namespace HubRpc {
     sweepExpiredTickets(nk);
     var body = parse(payload);
     var game = text(body, "game");
-    if (!GAMES[game]) return fail("bad_game", "Unknown game");
+    if (!GameRegistry.canOpenSession(game)) return fail("bad_game", "Unknown game");
     // A session gate for this game id must pass. Games with no such row are unchanged.
     // The client answer is GATE_LOCKED only: checkGate's missing list is not sent.
     var sessionGates = HubGate.sessionGateIds(nk, game);
@@ -551,8 +549,8 @@ namespace HubRpc {
     }
 
     // People's Bitcoin reports its events (pb.quest_complete: genesis_shard, both PB pets, V Coin)
-    // from its own world through HubRpc.grantEvent. With the flag on, its client may not (PB-ON-006).
-    if (pbServerOnly(nk, session, logger)) return fail("server_reason", "This game's events are granted by its server");
+    // from its own world through HubRpc.grantEvent. Its client may not (PB-ON-006).
+    if (session.game === PB_GAME) return fail("server_reason", "This game's events are granted by its server");
     if (body.seq !== undefined && body.seq !== null) {
       if (typeof body.seq !== "number" || !isFinite(body.seq) || Math.floor(body.seq) !== body.seq) {
         return fail("bad_event", "seq must be an integer");
@@ -606,7 +604,7 @@ namespace HubRpc {
    * Used by server-settled co-op clears so their Relic follows the single-player path exactly.
    */
   export function grantEvent(nk: nkruntime.Nakama, logger: nkruntime.Logger, who: { userId: string; sid: string; game: string }, eventId: string, data: { [key: string]: unknown }, key: string): { [key: string]: unknown } {
-    if (!who || !UUID.test(who.userId || "") || !UUID.test(who.sid || "") || !GAMES[who.game]) return { error: "not_game_session" };
+    if (!who || !UUID.test(who.userId || "") || !UUID.test(who.sid || "") || !GameRegistry.canOpenSession(who.game)) return { error: "not_game_session" };
     if (!eventId || eventId.length > 80 || !key || key.length > 80) return { error: "bad_event" };
     var reqHash = nk.sha256Hash("session.event\n" + stable({ eventId: eventId, data: data }));
     var result = queryJson(
@@ -637,25 +635,19 @@ namespace HubRpc {
    */
   export var FLAG_EVENT_SEQ = "trust_event_seq";
   /**
-   * trust_pb_server_economy: a peoples-bitcoin game session may not call tickets.earn,
-   * tickets.spend, tickets.sell or session.event (PB-ON-006, PB-ON-007). People's Bitcoin banks,
-   * buys, sells and reports quests only inside its online world (games/pb_world.ts, HubEconomy,
-   * HubRpc.grantEvent), which checks the inventory and the quest; the client RPCs check none,
-   * so with the flag off a PB session can mint pb_* earns or sell items it does not own (up to the
-   * session and daily caps), and a forged pb.quest_complete grants the PB Relic, pets and V Coin.
-   * Off until an operator turns it on, because the dup suite (server/test/dup/shop.ts, hold.ts,
-   * hub_gate.ts, game_beaten.ts) still drives the PB shop and PB events through the client RPCs.
+   * A peoples-bitcoin game session may never call tickets.earn, tickets.spend, tickets.sell or
+   * session.event (PB-ON-006, PB-ON-007). People's Bitcoin banks, buys, sells and reports quests
+   * only inside its online world (games/pb_world.ts through HubEconomy and HubRpc.grantEvent),
+   * which checks the inventory and the quest. The client RPCs can check neither, so a browser
+   * could make Tickets, sell items it does not own, or claim the PB Relic, pets and V Coin.
+   * This is not a flag: no server_flags row turns it off. tickets.exchange stays open.
    */
-  export var FLAG_PB_SERVER_ECONOMY = "trust_pb_server_economy";
   export var PB_GAME = "peoples-bitcoin";
   /** session.event body limit, in UTF-16 units: room for a 64 KB replay log. */
   export var EVENT_MAX_CHARS = 65536;
   /** Largest Ticket amount a tickets.earn or tickets.exchange body may name (as verse.exchange). */
   export var MAX_TICKET_AMOUNT = 1000000;
 
-  function pbServerOnly(nk: nkruntime.Nakama, session: { userId: string; game: string }, logger: nkruntime.Logger): boolean {
-    return session.game === PB_GAME && Flags.on(nk, FLAG_PB_SERVER_ECONOMY, session.userId, logger);
-  }
   export var FLAG_GODMODE_TICKETS = "trust_godmode_tickets";
   export var FLAG_MIN_SESSION = "trust_min_session";
   export var MIN_SESSION_S = 20;
@@ -809,7 +801,7 @@ namespace HubRpc {
     // srv_* reasons are granted by match handlers through HubEconomy only (Contract C6).
     // Coop boss clears are settled inside the server. A client cannot name that reason.
     if (reason.indexOf("srv_") === 0 || CoopRewards.clientBlocked(reason)) return fail("server_reason", "This reason is granted by the server");
-    if (pbServerOnly(nk, session, _logger)) return fail("server_reason", "This game's Tickets are granted by its server");
+    if (session.game === PB_GAME) return fail("server_reason", "This game's Tickets are granted by its server");
     if (body.godMode === true && Flags.on(nk, FLAG_GODMODE_TICKETS, session.userId, _logger)) return fail("god_mode", "God mode earns no Tickets");
     if (Flags.on(nk, FLAG_MIN_SESSION, session.userId, _logger)) {
       var age = sessionAgeS(nk, session.sid);
@@ -880,11 +872,11 @@ namespace HubRpc {
   }
 
   /**
-   * The eight Ticket wallets, in the Wallet tab's order. vcoin, sproto-open-world and sproto-racer have none.
+   * Every Ticket wallet, in the Wallet tab's order (registry/games.json: `wallet`).
    * sproto-shooter has no game sessions now. Its wallet stays so the Tickets players hold there can still become Verse
    * here and pay for pets (game.buy_pet_tickets draws from it too).
    */
-  export var WALLET_GAMES: string[] = ["hpos10i", "nobu", "peoples-bitcoin", "sproto", "sproto-fighter", "sproto-arcade", "sproto-shooter", "sproto-coop-battle"];
+  export var WALLET_GAMES: string[] = GameRegistry.walletIds();
   export var VERSE_DAILY_CAP = 50;
   export var TICKETS_PER_VERSE = 10;
 
@@ -1045,7 +1037,7 @@ namespace HubRpc {
   export function ticketsSpend(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     var shop = shopBody(ctx, payload);
     if (typeof shop === "string") return shop;
-    if (pbServerOnly(nk, shop.session, _logger)) return fail("server_only", "This shop is run by the game's server");
+    if (shop.session.game === PB_GAME) return fail("server_only", "This shop is run by the game's server");
     var reqHash = nk.sha256Hash("tickets.spend\n" + stable({ game: shop.session.game, shop_id: shop.shopId, item_id: shop.itemId, packs: shop.packs }));
     var result = queryJson(
       nk,
@@ -1059,7 +1051,7 @@ namespace HubRpc {
   export function ticketsSell(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     var shop = shopBody(ctx, payload);
     if (typeof shop === "string") return shop;
-    if (pbServerOnly(nk, shop.session, _logger)) return fail("server_only", "This shop is run by the game's server");
+    if (shop.session.game === PB_GAME) return fail("server_only", "This shop is run by the game's server");
     var reqHash = nk.sha256Hash("tickets.sell\n" + stable({ game: shop.session.game, shop_id: shop.shopId, item_id: shop.itemId, packs: shop.packs }));
     var result = queryJson(
       nk,
@@ -1245,7 +1237,7 @@ namespace HubRpc {
     var burnedGame = String(rows[0].game || "");
     var userId = String(rows[0].user_id || "");
     var sessionId = String(rows[0].session_id || "");
-    if (burnedGame !== game || !GAMES[burnedGame] || !UUID.test(userId) || !UUID.test(sessionId)) unauthenticated();
+    if (burnedGame !== game || !GameRegistry.canOpenSession(burnedGame) || !UUID.test(userId) || !UUID.test(sessionId)) unauthenticated();
     nk.sqlExec(
       "UPDATE game.game_session SET ticket_redeemed_at = now() WHERE session_id = $1::uuid AND user_id = $2::uuid AND game_id = $3 AND state = 'open' AND ticket_redeemed_at IS NULL",
       [sessionId, userId, burnedGame],

@@ -3,6 +3,7 @@ import {
   type AnimationAction, type AnimationClip, type Material, type Object3D,
 } from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { graphicsTier } from '../core/graphics';
 import { createPetIdle, idleMoves } from '../core/pet-idle';
 import { petGestures } from './pet-gestures';
 import { bindCondorTrails } from './condor';
@@ -308,7 +309,7 @@ export function createPetFollower(parent: Object3D, collide?: PetCollision, opts
       const file = (path: string) => `${PET_DIR}${path.replace(/^glb\//, '')}`;
       const [near, far] = await Promise.all([
         loadGLTF(file(definition?.model ?? entry.file)),
-        opts.nearOnly ? Promise.resolve(null) : loadGLTF(file(entry.lod1)),
+        opts.nearOnly || !graphicsTier().lod0 ? Promise.resolve(null) : loadGLTF(file(entry.lod1)),
       ]);
       if (mine !== token) return;
       clear();

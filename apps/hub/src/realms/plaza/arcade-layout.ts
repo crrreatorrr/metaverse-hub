@@ -1,4 +1,5 @@
 import { CLUB_MARKERS } from './club-interior-colliders';
+import { ARCADE_GAMES } from './config';
 
 /**
  * Sproto Fighter's entrance: the arcade cabinet already in club-interior.glb (`arcade_cabinet`
@@ -26,7 +27,8 @@ export const BELT_PLINTH_BOX = {
   max: [BELT_PLINTH.x + BELT_PLINTH.size / 2, BELT_PLINTH.height + 0.45, BELT_PLINTH.z + BELT_PLINTH.size / 2] as const,
 };
 
-export const ARCADE_PROMPT = 'Press E · Choose Sproto Arcade, Sproto Fighter or Sproto Coop Battle';
+const NAMES = ARCADE_GAMES.map((game) => game.label);
+export const ARCADE_PROMPT = `Press E · Choose ${NAMES.slice(0, -1).join(', ')} or ${NAMES.at(-1)}`;
 
 export function atArcade(localX: number, localZ: number): boolean {
   return Math.hypot(localX - ARCADE_WALKUP.x, localZ - ARCADE_WALKUP.z) <= ARCADE_RADIUS;

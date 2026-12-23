@@ -114,6 +114,5 @@ for (const file of ['style.css', 'login.css']) {
   assert.match(style, /\.menu-close:not\(\.menu-foot-extra\)::after \{\s*content: "ESC"/, 'only Resume names the Esc key');
   assert.match(style, /\.menu \.menu-close \{\s*color: var\(--ink\)/, 'dark label on yellow in the menu');
   assert.match(login, /\.login \.login-submit \{\s*color: var\(--ink\)/, 'dark label on yellow on the login page');
-  assert.match(style, /#hud:has\(> \.banner:not\(\[hidden\]\)\) > \.guide-card/, 'the welcome card makes room for the notice');
 }
 console.log('realm gate, loading and style regressions ok');

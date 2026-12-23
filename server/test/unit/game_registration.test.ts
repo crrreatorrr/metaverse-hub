@@ -13,6 +13,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { GAME_URLS } from '../../../apps/hub/src/games';
+import { LIVE_GAMES } from '../../../apps/hub/src/registry.gen';
 import { loadModule, plain, presence, type Presence } from './harness';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -144,27 +146,31 @@ const gameSession = (game: string) => ({ userId: USER, vars: { scope: 'game', ga
 
 // Cabinet vs ring in the URL contract. Coop is a cabinet choice. No entry names sproto-shooter.
 {
-  const games = readFileSync(join(repoRoot, 'apps/hub/src/games.ts'), 'utf8');
-  assert.equal(games.includes(RETIRED), false);
-  assert.match(games, /id: 'sproto-coop-battle',\s*slug: 'sproto-coop-battle',\s*env: 'VITE_GAME_URL_SPROTO_COOP_BATTLE',\s*entry: 'cabinet'/);
-  assert.match(games, /id: 'sproto-fighter',\s*slug: 'sproto-fighter',\s*env: 'VITE_GAME_URL_SPROTO_FIGHTER',\s*entry: 'cabinet'/);
-  assert.match(games, /id: 'sproto-arcade',\s*slug: 'sproto-arcade',\s*env: 'VITE_GAME_URL_SPROTO_ARCADE',\s*entry: 'cabinet'/);
-  assert.match(games, /id: 'sproto-open-world',\s*slug: 'sproto-open-world',\s*env: 'VITE_GAME_URL_SPROTO_OPEN_WORLD',\s*entry: 'ring'/);
-  assert.match(games, /id: 'sproto-racer',\s*slug: 'sproto-racer',\s*env: 'VITE_GAME_URL_SPROTO_RACER',\s*entry: 'ring'/);
+  const pages = Object.fromEntries(GAME_URLS.map(({ id, slug, env, entry }) => [id, [slug, env, entry]]));
+  assert.equal(RETIRED in pages, false);
+  assert.deepEqual(pages['sproto-coop-battle'], ['sproto-coop-battle', 'VITE_GAME_URL_SPROTO_COOP_BATTLE', 'cabinet']);
+  assert.deepEqual(pages['sproto-fighter'], ['sproto-fighter', 'VITE_GAME_URL_SPROTO_FIGHTER', 'cabinet']);
+  assert.deepEqual(pages['sproto-arcade'], ['sproto-arcade', 'VITE_GAME_URL_SPROTO_ARCADE', 'cabinet']);
+  assert.deepEqual(pages['sproto-open-world'], ['sproto-open-world', 'VITE_GAME_URL_SPROTO_OPEN_WORLD', 'ring']);
+  assert.deepEqual(pages['sproto-racer'], ['sproto-racer', 'VITE_GAME_URL_SPROTO_RACER', 'ring']);
+  // The cabinet's games in picker order.
+  const cabinet = LIVE_GAMES.filter((game) => game.entry === 'cabinet').sort((x, y) => x.order - y.order);
+  assert.deepEqual(cabinet.map(({ id, name }) => [id, name]), [
+    ['sproto-arcade', 'Sproto Arcade'],
+    ['sproto-fighter', 'Sproto Fighter'],
+    ['sproto-coop-battle', 'Sproto Coop Battle'],
+  ]);
+  // Where the rings stand. Read as text: the plaza's config needs the built SDK, and apps/hub/test/registry.test.ts
+  // checks every ring and cabinet row it makes. None of the cabinet's games has a ring.
   const plaza = readFileSync(join(repoRoot, 'apps/hub/src/realms/plaza/config.ts'), 'utf8');
   assert.equal(plaza.includes(RETIRED), false);
-  assert.equal(plaza.split("id: 'sproto-coop-battle'").length - 1, 1);
-  assert.match(plaza, /id: 'sproto-coop-battle', label: 'Sproto Coop Battle'/);
-  // Open World: one ring on the fifth slot's avenue.
-  assert.equal(plaza.split("id: 'sproto-open-world'").length - 1, 1);
-  assert.match(plaza, /id: 'sproto-open-world', label: 'Sproto Open World', place: 'Sproutvale', angle: BAR_ANGLE - OPEN_WORLD_ARC \/ PORTAL_DISTANCE/);
-  assert.equal(plaza.split("id: 'sproto-racer'").length - 1, 1);
-  assert.match(plaza, /id: 'sproto-racer', label: 'Sproto Racer', place: 'The Paddock', angle: BAR_ANGLE - \(OPEN_WORLD_ARC \+ RACER_ARC\) \/ PORTAL_DISTANCE/);
-  assert.match(plaza, /id: 'sproto-arcade'/);
-  assert.match(plaza, /id: 'sproto-fighter'/);
-  assert.equal(plaza.includes("id: 'sproto-coop-battle'"), true);
-  const menu = plaza.slice(plaza.indexOf('export const ARCADE_GAMES'));
-  assert.match(menu, /ARCADE_STORY_GAME[\s\S]*ARCADE_GAME[\s\S]*ARCADE_COOP_GAME/);
+  const rings = plaza.slice(plaza.indexOf('const RING_PLACES'), plaza.indexOf('};', plaza.indexOf('const RING_PLACES')));
+  const places = [...rings.matchAll(/^ {2}'?([a-z0-9-]+)'?: \{ place: '([^']+)', angle: (.+) \},$/gm)].map((m) => [m[1], m[2], m[3]]);
+  assert.deepEqual(places.map(([id]) => id).sort(), ['hpos10i', 'nobu', 'peoples-bitcoin', 'sproto', ...LATER, ...RACER]);
+  // Open World: one ring on the fifth slot's avenue. Racer: the next one along.
+  assert.deepEqual(places.filter(([id]) => id === 'sproto-open-world'), [['sproto-open-world', 'Sproutvale', 'BAR_ANGLE - OPEN_WORLD_ARC / PORTAL_DISTANCE']]);
+  assert.deepEqual(places.filter(([id]) => id === 'sproto-racer'), [['sproto-racer', 'The Paddock', 'BAR_ANGLE - (OPEN_WORLD_ARC + RACER_ARC) / PORTAL_DISTANCE']]);
+  for (const [id, name] of [['sproto-open-world', 'Sproto Open World'], ['sproto-racer', 'Sproto Racer']]) assert.equal(LIVE_GAMES.find((game) => game.id === id)?.name, name);
 }
 
 // Portal tickets open for the new ids and for vcoin. Unknown ids still fail.
@@ -184,7 +190,7 @@ const gameSession = (game: string) => ({ userId: USER, vars: { scope: 'game', ga
 // A ticket row naming sproto-shooter (one issued before it left) opens nothing.
 {
   unauthenticated(() => redeem(issue(RETIRED), RETIRED));
-  for (const game of [...ADDED, ...LATER, ...RACER]) {
+  for (const game of [...KEPT, ...ADDED, ...LATER, ...RACER]) {
     const secret = issue(game);
     const first = redeem(secret, game);
     assert.equal(first.userId, USER);
@@ -192,7 +198,7 @@ const gameSession = (game: string) => ({ userId: USER, vars: { scope: 'game', ga
     unauthenticated(() => redeem(secret, game));
 
     const foreign = issue(game);
-    unauthenticated(() => redeem(foreign, 'sproto'));
+    unauthenticated(() => redeem(foreign, game === 'sproto' ? 'nobu' : 'sproto'));
     unauthenticated(() => redeem(foreign, game));
 
     const expired = issue(game, { expiresAt: NOW - 1000 });

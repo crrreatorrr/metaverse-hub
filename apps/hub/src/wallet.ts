@@ -1,4 +1,5 @@
-import { TICKETS_PER_VERSE, VERSE_DAILY_CAP, type GameId } from '@metaverse/hub-sdk';
+import { TICKETS_PER_VERSE, VERSE_DAILY_CAP } from '@metaverse/hub-sdk';
+import { WALLETS } from './registry.gen';
 
 /**
  * Hub Wallet (plan item B1): Tickets per game and the exchange to Verse, from the plaza.
@@ -10,19 +11,10 @@ import { TICKETS_PER_VERSE, VERSE_DAILY_CAP, type GameId } from '@metaverse/hub-
  * A wallet's game. Sproto Shooter is no longer a game, but its Ticket wallet stays so those Tickets can
  * still become Verse and pay for pets.
  */
-export type WalletGameId = GameId | 'sproto-shooter';
+export type WalletGameId = (typeof WALLETS)[number]['id'];
 
-/** The eight Ticket wallets, in menu order. Matches `HubRpc.WALLET_GAMES` on the server. Sproto Open World and Sproto Racer earn no Tickets and have no row. */
-export const WALLET_GAMES: readonly { id: WalletGameId; label: string }[] = [
-  { id: 'hpos10i', label: 'HPOS10I' },
-  { id: 'nobu', label: 'NOBU: Saviour Dog' },
-  { id: 'peoples-bitcoin', label: "The People's Bitcoin" },
-  { id: 'sproto', label: 'Sproto Duel' },
-  { id: 'sproto-fighter', label: 'Sproto Fighter' },
-  { id: 'sproto-arcade', label: 'Sproto Arcade' },
-  { id: 'sproto-shooter', label: 'Sproto Shooter' },
-  { id: 'sproto-coop-battle', label: 'Sproto Coop Battle' },
-];
+/** The Ticket wallets, in menu order. Matches `HubRpc.WALLET_GAMES` on the server. Sproto Open World and Sproto Racer earn no Tickets and have no row. */
+export const WALLET_GAMES: readonly { id: WalletGameId; label: string }[] = WALLETS;
 
 export interface WalletRow {
   game: WalletGameId;

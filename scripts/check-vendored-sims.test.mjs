@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { SIMS, checkSim, exitCode, formatReport, githubReader, localReader, parseArgs, run, treeHash } from './check-vendored-sims.mjs';
+import { liveGames } from './registry.mjs';
 
 const tmp = mkdtempSync(join(tmpdir(), 'vendored-sims-test-'));
 const sha = (text) => createHash('sha256').update(text).digest('hex');
@@ -72,6 +73,10 @@ function pbSimHash(root) {
 }
 
 try {
+  // Every row reads a repo the registry knows.
+  const repos = liveGames().map((game) => game.source.repo);
+  for (const sim of SIMS) assert.ok(repos.includes(sim.repo), `${sim.repo} is in registry/games.json`);
+
   // Game repos at origin/main.
   const coop = gitRepo('coop', { 'build/coop-sim.pin.json': JSON.stringify({ bundleSha256: sha(coopBundle), contentSha256: 'c'.repeat(64), protocolVersion: 1 }) });
   const fighter = gitRepo('fighter', { 'src/net/simVersion.ts': `// Generated\nexport const SIM_VERSION = '${V16A}';\n` });

@@ -1,4 +1,5 @@
 import type { GameId } from '@metaverse/hub-sdk';
+import { LIVE_GAMES, type LiveGame } from './registry.gen';
 
 /**
  * One map from portal to page.
@@ -16,97 +17,17 @@ import type { GameId } from '@metaverse/hub-sdk';
  * The dev server rewrites `/play/sproto-duel/` onto the in-repo mock at
  * `/play/sproto/`, which already redeems `#t=` and returns to `/hub/#from=sproto`.
  */
-export interface GameUrlEntry {
-  id: GameId;
-  /** Path segment under `/play/` and on `play.<domain>`. */
-  slug: string;
-  env:
-    | 'VITE_GAME_URL_HPOS10I'
-    | 'VITE_GAME_URL_NOBU'
-    | 'VITE_GAME_URL_PEOPLES_BITCOIN'
-    | 'VITE_GAME_URL_SPROTO_DUEL'
-    | 'VITE_GAME_URL_SPROTO_FIGHTER'
-    | 'VITE_GAME_URL_SPROTO_ARCADE'
-    | 'VITE_GAME_URL_SPROTO_COOP_BATTLE'
-    | 'VITE_GAME_URL_SPROTO_OPEN_WORLD'
-    | 'VITE_GAME_URL_SPROTO_RACER';
-  /**
-   * `ring` is a plaza portal. `cabinet` is a Bar arcade-machine choice and has no ring.
-   * Registering the URL does not add a ring or a menu row.
-   */
-  entry: 'ring' | 'cabinet';
-}
+export type GameUrlEntry = Pick<LiveGame, 'id' | 'slug' | 'env' | 'entry'>;
 
-export const GAME_URLS: readonly GameUrlEntry[] = [
-  {
-    id: 'hpos10i',
-    slug: 'hpos10i',
-    env: 'VITE_GAME_URL_HPOS10I',
-    entry: 'ring',
-  },
-  {
-    id: 'nobu',
-    slug: 'nobu',
-    env: 'VITE_GAME_URL_NOBU',
-    entry: 'ring',
-  },
-  {
-    id: 'peoples-bitcoin',
-    slug: 'peoples-bitcoin',
-    env: 'VITE_GAME_URL_PEOPLES_BITCOIN',
-    entry: 'ring',
-  },
-  {
-    id: 'sproto',
-    slug: 'sproto-duel',
-    env: 'VITE_GAME_URL_SPROTO_DUEL',
-    entry: 'ring',
-  },
-  {
-    // Entered from the Bar's arcade cabinet, not a plaza ring. Id and slug are the same.
-    id: 'sproto-fighter',
-    slug: 'sproto-fighter',
-    env: 'VITE_GAME_URL_SPROTO_FIGHTER',
-    entry: 'cabinet',
-  },
-  {
-    // The Bar cabinet's second game. Static classic-script build; the page is the repo root.
-    id: 'sproto-arcade',
-    slug: 'sproto-arcade',
-    env: 'VITE_GAME_URL_SPROTO_ARCADE',
-    entry: 'cabinet',
-  },
-  {
-    // Bar cabinet choice, alongside Sproto Fighter and Sproto Arcade. No plaza portal.
-    // Earns the Marina Anchor Relic (`marina_anchor`) on a stage-1 clear. Tickets come only from
-    // banked online boss clears, paid by the server (docs/coop-economy.md).
-    id: 'sproto-coop-battle',
-    slug: 'sproto-coop-battle',
-    env: 'VITE_GAME_URL_SPROTO_COOP_BATTLE',
-    entry: 'cabinet',
-  },
-  {
-    // Plaza ring on the avenue in front of the Bar. No Relic and no Ticket earn.
-    id: 'sproto-open-world',
-    slug: 'sproto-open-world',
-    env: 'VITE_GAME_URL_SPROTO_OPEN_WORLD',
-    entry: 'ring',
-  },
-  {
-    // Plaza ring beside Sproutvale, further toward Green Hill. No Relic and no Ticket earn.
-    id: 'sproto-racer',
-    slug: 'sproto-racer',
-    env: 'VITE_GAME_URL_SPROTO_RACER',
-    entry: 'ring',
-  },
-];
+/** Registry order. */
+export const GAME_URLS: readonly GameUrlEntry[] = LIVE_GAMES.map(({ id, slug, env, entry }) => ({ id, slug, env, entry }));
 
 export interface GameUrlContext {
   /** Vite dev server. Production builds pass false. */
   dev: boolean;
   /** Apex hostname, no scheme. Production uses `https://play.<domain>/<slug>/`. */
   playDomain?: string;
-  /** Per-game override. A string, including `''`, replaces the default. */
+  /** Per-game override (`gameUrlEnv()` in the shell). A string, including `''`, replaces the default. */
   overrides?: Partial<Record<GameId, string | undefined>>;
 }
 
@@ -125,30 +46,11 @@ export function playOrigin(domain: string | undefined): string | null {
   return `https://play.${host}`;
 }
 
-/**
- * Page override. An own property, including `''`, wins. A missing key for Coop Battle,
- * Open World or Racer reads their `VITE_GAME_URL_*` variable. Empty means Coming soon. Other games
- * stay on the map the shell passes.
- */
-function pageOverride(id: GameId, ctx: GameUrlContext): string | undefined {
-  if (ctx.overrides && Object.prototype.hasOwnProperty.call(ctx.overrides, id)) return ctx.overrides[id];
-  const env = import.meta.env;
-  if (!env) return undefined;
-  const value = id === 'sproto-coop-battle'
-    ? import.meta.env.VITE_GAME_URL_SPROTO_COOP_BATTLE
-    : id === 'sproto-open-world'
-      ? import.meta.env.VITE_GAME_URL_SPROTO_OPEN_WORLD
-      : id === 'sproto-racer'
-        ? import.meta.env.VITE_GAME_URL_SPROTO_RACER
-        : undefined;
-  return typeof value === 'string' ? value : undefined;
-}
-
 /** Hub page for this game, or null when the portal should say Coming soon. */
 export function gameUrl(id: GameId, ctx: GameUrlContext): string | null {
   const entry = gameById(id);
   if (!entry) return null;
-  const override = pageOverride(id, ctx);
+  const override = ctx.overrides?.[id];
   if (typeof override === 'string') return acceptPage(override);
   if (!ctx.dev) {
     const origin = playOrigin(ctx.playDomain);

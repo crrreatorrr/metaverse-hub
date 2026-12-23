@@ -6,7 +6,6 @@ import {
   BAR_BOARD_IDS,
   formatBoardScore,
   type ChampionEntry,
-  type GameId,
   type HubBoardId,
   type LeaderboardPage,
   type LeaderboardProvider,
@@ -23,7 +22,7 @@ interface Person {
   pb_total_xp: number;
   sproto_wins: number;
   /** Sample rows cover the four original ring games, the ones with Verse figures. */
-  verse: Record<Exclude<GameId, 'sproto-fighter' | 'sproto-arcade' | 'sproto-coop-battle' | 'sproto-open-world' | 'sproto-racer'>, number>;
+  verse: Record<'hpos10i' | 'nobu' | 'peoples-bitcoin' | 'sproto', number>;
 }
 
 const PEOPLE: readonly Person[] = [

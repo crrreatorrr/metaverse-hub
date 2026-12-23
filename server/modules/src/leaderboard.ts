@@ -17,22 +17,6 @@
 namespace HubBoards {
 
   var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  var GAMES: { [id: string]: boolean } = { hpos10i: true, nobu: true, "peoples-bitcoin": true, sproto: true, "sproto-fighter": true, "sproto-arcade": true, "sproto-coop-battle": true, "sproto-open-world": true, "sproto-racer": true };
-  var BOARD_GAME: { [id: string]: string } = {
-    hpos10i_act_time: "hpos10i",
-    nobu_trial_time: "nobu",
-    pb_total_xp: "peoples-bitcoin",
-    sproto_wins: "sproto",
-    coop_stage_clear_ms_v1: "sproto-coop-battle",
-  };
-  /** asc keeps the lower time. desc keeps the higher total. incr adds wins. */
-  var BOARD_MODE: { [id: string]: string } = {
-    hpos10i_act_time: "asc",
-    nobu_trial_time: "asc",
-    pb_total_xp: "desc",
-    sproto_wins: "incr",
-    coop_stage_clear_ms_v1: "asc",
-  };
 
   /** Integer ms floors per NOBU level (same numbers as NOBU's src/config/trials.js) and the ceiling. */
   export var NOBU_FLOOR_MS: { [level: string]: number } = {
@@ -54,8 +38,6 @@ namespace HubBoards {
   export var HPOS_CEIL_S = 1800;
   export var HPOS_OPEN_VARIANT = "open";
   export var SUBMIT_EVERY_MS = 5000;
-  /** Boards a client may not post to. */
-  var SERVER_BOARDS: { [id: string]: boolean } = { meta: true, sproto_wins: true };
 
   interface Session {
     userId: string;
@@ -127,7 +109,7 @@ namespace HubBoards {
   function sessionOf(ctx: nkruntime.Context): Session | null {
     if (!ctx.userId || !UUID.test(ctx.userId)) return null;
     var vars = ctx.vars || {};
-    if (vars.scope !== "game" || !vars.game || !GAMES[vars.game] || !vars.sid || !UUID.test(vars.sid)) return null;
+    if (vars.scope !== "game" || !vars.game || !GameRegistry.isLive(vars.game) || !vars.sid || !UUID.test(vars.sid)) return null;
     return { userId: ctx.userId, game: vars.game, sid: vars.sid };
   }
 
@@ -185,38 +167,55 @@ namespace HubBoards {
     + " 'me', (SELECT jsonb_build_object('userId', user_id, 'name', name, 'value', value, 'rank', rnk) FROM ranked WHERE user_id = $3::uuid)"
     + " )::text AS result";
 
+  /**
+   * The boards that feed meta as a quoted SQL list, in registry order: the lower-is-better ones,
+   * the others, or all of them. Ids come from the registry file, never from a request.
+   */
+  function metaBoards(which: "asc" | "desc" | "all"): string {
+    var ids: string[] = [];
+    for (var i = 0; i < GameRegistry.BOARDS.length; i++) {
+      var board = GameRegistry.BOARDS[i];
+      if (board.feedsMeta && (which === "all" || (which === "asc") === (board.mode === "asc"))) ids.push("'" + board.id + "'");
+    }
+    return ids.join(", ");
+  }
+
   // meta = sum over boards of round(1000 * (N - rank + 1) / N); a board with
   // variants (NOBU levels) contributes the average of its per-level scores.
-  var META_SQL = "WITH scored AS ("
-    + " SELECT user_id, board_id, variant, value,"
-    + " rank() OVER (PARTITION BY board_id, variant ORDER BY"
-    + " CASE WHEN board_id IN ('hpos10i_act_time', 'nobu_trial_time') THEN value END ASC,"
-    + " CASE WHEN board_id IN ('pb_total_xp', 'sproto_wins') THEN value END DESC) AS rnk,"
-    + " count(*) OVER (PARTITION BY board_id, variant) AS n"
-    + " FROM game.ranked_score"
-    + " WHERE board_id IN ('hpos10i_act_time', 'nobu_trial_time', 'pb_total_xp', 'sproto_wins')"
-    + " AND NOT (board_id = 'hpos10i_act_time' AND variant = 'open')"
-    + " ), per_variant AS ("
-    + " SELECT user_id, board_id, round((1000::numeric * (n - rnk + 1)) / NULLIF(n, 0)) AS score FROM scored"
-    + " ), per_board AS ("
-    + " SELECT user_id, board_id, avg(score) AS score FROM per_variant GROUP BY user_id, board_id"
-    + " ), contrib AS ("
-    + " SELECT user_id, round(SUM(score))::bigint AS meta_value FROM per_board GROUP BY user_id"
-    + " ), upserted AS ("
-    + " INSERT INTO game.ranked_score (user_id, board_id, variant, value, meta, session_id, updated_at)"
-    + " SELECT user_id, 'meta', '', meta_value, '{}'::jsonb, NULL, now() FROM contrib WHERE meta_value IS NOT NULL"
-    + " ON CONFLICT (user_id, board_id, variant) DO UPDATE SET value = EXCLUDED.value, meta = '{}'::jsonb, session_id = NULL, updated_at = now()"
-    + " WHERE game.ranked_score.value IS DISTINCT FROM EXCLUDED.value"
-    + " RETURNING user_id)"
-    + " SELECT jsonb_build_object('players', (SELECT count(*) FROM contrib), 'updated', (SELECT count(*) FROM upserted))::text AS result";
+  function metaSql(): string {
+    return "WITH scored AS ("
+      + " SELECT user_id, board_id, variant, value,"
+      + " rank() OVER (PARTITION BY board_id, variant ORDER BY"
+      + " CASE WHEN board_id IN (" + metaBoards("asc") + ") THEN value END ASC,"
+      + " CASE WHEN board_id IN (" + metaBoards("desc") + ") THEN value END DESC) AS rnk,"
+      + " count(*) OVER (PARTITION BY board_id, variant) AS n"
+      + " FROM game.ranked_score"
+      + " WHERE board_id IN (" + metaBoards("all") + ")"
+      + " AND NOT (board_id = 'hpos10i_act_time' AND variant = 'open')"
+      + " ), per_variant AS ("
+      + " SELECT user_id, board_id, round((1000::numeric * (n - rnk + 1)) / NULLIF(n, 0)) AS score FROM scored"
+      + " ), per_board AS ("
+      + " SELECT user_id, board_id, avg(score) AS score FROM per_variant GROUP BY user_id, board_id"
+      + " ), contrib AS ("
+      + " SELECT user_id, round(SUM(score))::bigint AS meta_value FROM per_board GROUP BY user_id"
+      + " ), upserted AS ("
+      + " INSERT INTO game.ranked_score (user_id, board_id, variant, value, meta, session_id, updated_at)"
+      + " SELECT user_id, 'meta', '', meta_value, '{}'::jsonb, NULL, now() FROM contrib WHERE meta_value IS NOT NULL"
+      + " ON CONFLICT (user_id, board_id, variant) DO UPDATE SET value = EXCLUDED.value, meta = '{}'::jsonb, session_id = NULL, updated_at = now()"
+      + " WHERE game.ranked_score.value IS DISTINCT FROM EXCLUDED.value"
+      + " RETURNING user_id)"
+      + " SELECT jsonb_build_object('players', (SELECT count(*) FROM contrib), 'updated', (SELECT count(*) FROM upserted))::text AS result";
+  }
 
-  var META_DROP_SQL = "WITH removed AS ("
-    + " DELETE FROM game.ranked_score AS m WHERE m.board_id = 'meta' AND NOT EXISTS ("
-    + " SELECT 1 FROM game.ranked_score AS s WHERE s.user_id = m.user_id"
-    + " AND s.board_id IN ('hpos10i_act_time', 'nobu_trial_time', 'pb_total_xp', 'sproto_wins')"
-    + " AND NOT (s.board_id = 'hpos10i_act_time' AND s.variant = 'open')"
-    + " ) RETURNING m.user_id)"
-    + " SELECT jsonb_build_object('removed', (SELECT count(*) FROM removed))::text AS result";
+  function metaDropSql(): string {
+    return "WITH removed AS ("
+      + " DELETE FROM game.ranked_score AS m WHERE m.board_id = 'meta' AND NOT EXISTS ("
+      + " SELECT 1 FROM game.ranked_score AS s WHERE s.user_id = m.user_id"
+      + " AND s.board_id IN (" + metaBoards("all") + ")"
+      + " AND NOT (s.board_id = 'hpos10i_act_time' AND s.variant = 'open')"
+      + " ) RETURNING m.user_id)"
+      + " SELECT jsonb_build_object('removed', (SELECT count(*) FROM removed))::text AS result";
+  }
 
   function variantFor(boardId: string, meta: { [key: string]: unknown }): string | null {
     if (boardId !== "nobu_trial_time") return "";
@@ -225,9 +224,16 @@ namespace HubBoards {
     return Object.prototype.hasOwnProperty.call(NOBU_FLOOR_MS, key) ? key : null;
   }
 
+  /** A board that takes scores: not `meta`, a retired board or an unknown id. */
+  function openBoard(boardId: string): GameRegistry.Board | null {
+    var board = GameRegistry.board(boardId);
+    return board && board.live ? board : null;
+  }
+
   /** The game a board belongs to, or "" for an unknown board. */
   export function gameOf(boardId: string): string {
-    return Object.prototype.hasOwnProperty.call(BOARD_GAME, boardId) ? BOARD_GAME[boardId] : "";
+    var board = openBoard(boardId);
+    return board ? board.game : "";
   }
 
   /**
@@ -249,9 +255,9 @@ namespace HubBoards {
     if (!boardId && text(body, "board_id")) boardId = text(body, "board_id");
     // Clients cannot post a Coop clear. Settlement writes the row in the same receipt.
     if (boardId === "coop_stage_clear_ms_v1") return fail("bad_board");
-    if (SERVER_BOARDS[boardId]) return JSON.stringify({ accepted: false, reason: "server_board" });
-    var mode = BOARD_MODE[boardId];
-    if (!mode) return fail("bad_board");
+    var board = openBoard(boardId);
+    if (boardId === "meta" || (board && board.server)) return JSON.stringify({ accepted: false, reason: "server_board" });
+    if (!board) return fail("bad_board");
     if (typeof body.value !== "number" || !isFinite(body.value) || body.value < 0) return fail("bad_score");
     var meta = body.meta;
     if (meta === undefined || meta === null) meta = {};
@@ -294,9 +300,9 @@ namespace HubBoards {
       session.sid,
       session.userId,
       god,
-      BOARD_GAME[boardId],
+      board.game,
       boardId,
-      mode,
+      board.mode,
       score,
       metaText,
       variant,
@@ -313,7 +319,7 @@ namespace HubBoards {
       accepted: true,
       posted: posted,
       value: asInt(row.value, score),
-      order: mode === "asc" ? "asc" : "desc",
+      order: board.mode === "asc" ? "asc" : "desc",
     });
   }
 
@@ -328,7 +334,8 @@ namespace HubBoards {
     }
     var boardId = text(body, "boardId");
     if (!boardId && text(body, "board_id")) boardId = text(body, "board_id");
-    if (boardId !== "meta" && !BOARD_MODE[boardId]) return fail("bad_board");
+    var board = openBoard(boardId);
+    if (boardId !== "meta" && !board) return fail("bad_board");
     var variant = "";
     if (boardId === "nobu_trial_time") {
       variant = variantFor(boardId, { level: body.variant }) || "";
@@ -345,7 +352,7 @@ namespace HubBoards {
     var limit = asInt(body.limit, 10);
     if (limit < 1) limit = 1;
     if (limit > 50) limit = 50;
-    var order = boardId === "meta" || BOARD_MODE[boardId] !== "asc" ? "desc" : "asc";
+    var order = board && board.mode === "asc" ? "asc" : "desc";
     var result = queryJson(nk, TOP_SQL, [boardId, order, ctx.userId, variant, limit]);
     var rows = result.rows;
     if (Object.prototype.toString.call(rows) === "[object Array]") for (var i = 0; i < (rows as unknown[]).length; i++) cleanRowName((rows as unknown[])[i]);
@@ -373,8 +380,8 @@ namespace HubBoards {
    * Ties share rank(). Writes game.ranked_score only.
    */
   export function recomputeMeta(nk: nkruntime.Nakama, logger: nkruntime.Logger): { [key: string]: unknown } {
-    var wrote = queryJson(nk, META_SQL, []);
-    var dropped = queryJson(nk, META_DROP_SQL, []);
+    var wrote = queryJson(nk, metaSql(), []);
+    var dropped = queryJson(nk, metaDropSql(), []);
     logger.info("meta recomputed players " + String(wrote.players || 0));
     return { players: asInt(wrote.players, 0), updated: asInt(wrote.updated, 0), removed: asInt(dropped.removed, 0) };
   }
@@ -395,7 +402,8 @@ namespace HubBoards {
    */
   export function recordWin(nk: nkruntime.Nakama, userId: string, boardId: string, matchId: string): boolean {
     if (!UUID.test(userId || "")) throw new Error("unauthorized");
-    if (BOARD_MODE[boardId] !== "incr") throw new Error("bad_board");
+    var board = openBoard(boardId);
+    if (!board || board.mode !== "incr") throw new Error("bad_board");
     if (!matchId || matchId.length > 128) throw new Error("bad_match");
     var row = queryJson(nk, WIN_SQL, [matchId, userId, boardId]);
     return row.recorded === true || row.recorded === "true";

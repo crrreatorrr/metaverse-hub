@@ -4,9 +4,9 @@ Agreed 2026-12-23. The registry and the touch helpers are built on their own bra
 
 | Part | State | Built by |
 |---|---|---|
-| Game registry, migration 0090 | built, branch `claude/hub-registry-43daf4`, not merged | `hub-registry` |
-| Touch helpers, the plaza on phones | built, branch `claude/hub-touch-df569c`, not merged; the graphics hint (§8.3) included | `hub-touch` |
-| SDK types and functions, contract mock, sample runner | being built with this contract | the integrating session |
+| Game registry, migration 0090 | built | `hub-registry` |
+| Touch helpers, the plaza on phones | built, the graphics hint (§8.3) included | `hub-touch` |
+| SDK types and functions, contract mock, sample runner | built | the integrating session |
 | Server features list | not built | `hub-identity`, Phase 2 |
 | The RPCs behind each feature | not built | `hub-identity`, `hub-inventory`, `hub-social`, Phase 2 |
 | Vendor command, size check, the 0.17.0 release | not built. Today's command already refuses unreleased source (§7.1) | the integrating session, end of Phase 2 |
@@ -321,7 +321,7 @@ A file cannot name an id the server makes up. A flow that needs one goes in the 
 
 Each area supplies one function that puts `given` into Postgres. If the mock or the server changes alone, a case fails.
 
-`core.json` must have the refusals of §5.3. They pass on the server once `claude/p0-pb-server-only` is merged.
+`core.json` must have the refusals of §5.3. The server has them since pull request 261.
 
 ## 7. Re-vendoring
 
@@ -394,12 +394,12 @@ HPOS10I's scan bans the id and name of The People's Bitcoin and allows them only
 
 | What | 0.16.1, bytes | Limit |
 |---|---|---|
-| `hub-sdk.iife.js` | 267,527; now 295,216 | 320,000 |
-| the same, gzip level 9 | 62,131; now 70,367 | 75,000 |
-| `createHubSdk` alone from `/core`, minified, gzip level 9 | 14,206; now 16,575 | 20,000 |
-| `entry/touch.js` with its imports | 20,224 (branch) | 24,000 |
-| `hub-touch.iife.js`, minified | about 7,891 (branch) | 14,000 |
-| `registry.gen.js` | 1,287 (branch) | 4,000 |
+| `hub-sdk.iife.js` | 267,527; now 295,071 | 320,000 |
+| the same, gzip level 9 | 62,131; now 70,330 | 75,000 |
+| `createHubSdk` alone from `/core`, minified, gzip level 9 | 14,206; now 16,542 | 20,000 |
+| `entry/touch.js` with its imports | new: 20,821 | 24,000 |
+| `hub-touch.iife.js`, minified | new: 7,895 | 14,000 |
+| `registry.gen.js` | new: 1,287 | 4,000 |
 | vendored folder | 707,089 to 714,607 | 950,000 |
 | the same, Arcade and Coop Battle (two more classic scripts) | | 1,200,000 |
 | the same, Fighter (with `src/`) | 1,068,417 | 1,350,000 |
@@ -467,7 +467,7 @@ Games run on another host, so they cannot read the plaza's graphics setting. The
 
 | Test | Shows |
 |---|---|
-| Registry: `scripts/build-registry.test.mjs`, `server/test/unit/game_registry.test.ts`, `game_registration.test.ts`, `server/test/pg/game_ref.test.ts`, `apps/hub/test/registry.test.ts` | on the branch: same bytes twice, today's lists unchanged, `sproto-shooter` refused, 0090 can run twice |
+| Registry: `scripts/build-registry.test.mjs`, `server/test/unit/game_registry.test.ts`, `game_registration.test.ts`, `server/test/pg/game_ref.test.ts`, `apps/hub/test/registry.test.ts` | same bytes twice, today's lists unchanged, `sproto-shooter` refused, 0090 can run twice |
 | SDK, new and old | the pairs of §2.2, with the real 0.16.1 classic build kept as a test file (sha256 `20816f2b…e9d2`), not an imitation |
 | Outbox, both ways | a row written by 0.17.0 is sent by the 0.16.1 copy, and the reverse |
 | Outbox, each answer | after each "kept" answer of §4.2 the 0.16.1 copy still has the row |
@@ -478,7 +478,7 @@ Games run on another host, so they cannot read the plaza's graphics setting. The
 | `scripts/sdk-release.test.mjs` | unreleased source cannot be vendored; the mock is found in a game's build, minified or not, loaded late or as a classic script |
 | `entries.test.ts` | the root, `/core` and `/realtime` contain nothing from `/touch` or `src/mock/` |
 | Vendor command | the same hash from any folder, each refusal, `src/` replaced for Fighter, a second run changes nothing |
-| Touch: `packages/hub-sdk/test/touch.test.ts` | on the branch: every way a finger can end, in every order; a press after a silently lost finger |
+| Touch: `packages/hub-sdk/test/touch.test.ts` | every way a finger can end, in every order; a press after a silently lost finger |
 | Graphics hint | `g` before and after `t`; read twice; still there after a reload and after the ticket is taken out |
 | Real phones | not done by anyone yet: an iPhone and a mid-range Android phone, ten minutes in the plaza with the Bar, one trip to a game and back |
 

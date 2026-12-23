@@ -249,6 +249,7 @@ export function createChat(options: ChatOptions): Chat {
   field.maxLength = CHAT_MAX_LENGTH + 24;
   field.autocomplete = 'off';
   field.spellcheck = false;
+  field.enterKeyHint = 'send';
   field.placeholder = 'Say something…  try red:wave:hello';
   field.setAttribute('aria-label', 'Chat message');
   const prompt = document.createElement('span');

@@ -1,4 +1,4 @@
-import type { GameId } from '@metaverse/hub-sdk';
+import { GAME_IDS, type GameId } from '@metaverse/hub-sdk';
 import { ownsFourLights } from '../core/relics';
 
 /**
@@ -574,21 +574,10 @@ export function sprotelSpokenLines(): readonly string[] {
     Object.values(PET_GREETING),
     Object.values(DOOR_ASIDES),
   ];
-  const froms: GameId[] = [
-    'sproto-fighter',
-    'sproto-arcade',
-    'sproto',
-    'peoples-bitcoin',
-    'nobu',
-    'hpos10i',
-    'sproto-coop-battle',
-    'sproto-racer',
-    'sproto-open-world',
-  ];
   const relics = ['tidebreaker_belt', 'breakwater_coin', 'tinubu_crown', 'genesis_shard', 'cones_tip', 'hpos10i_core', 'marina_anchor', 'dragon_scale'];
   const items = [...HATCHERY_KEYS];
   const spoken = banks.flat();
-  for (const from of froms) {
+  for (const from of GAME_IDS) {
     const bare = talkContext({ ...emptyTalkInput(from), callbackFresh: true });
     spoken.push(...returnLines(bare));
     const loaded = talkContext({
