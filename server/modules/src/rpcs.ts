@@ -466,6 +466,7 @@ namespace HubRpc {
       profileBody.ranked = !!(ctx.vars && ctx.vars.ranked === "1");
     }
     profileBody.serverTime = serverNowMs(nk);
+    profileBody.features = HubFeatures.list(nk, userId, _logger);
     profileBody.pets = HubPets.profilePets(nk, userId);
     // Same owned union as checkGate. gates carry unlocked bools only: no missing list,
     // no required item ids. A read error leaves both empty, which locks every prompt.

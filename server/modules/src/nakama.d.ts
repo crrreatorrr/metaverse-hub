@@ -8,6 +8,8 @@ declare namespace nkruntime {
     env: { [key: string]: string };
     /** The caller's address as Nakama reports it (X-Forwarded-For first, behind Caddy). */
     clientIp?: string;
+    /** Epoch seconds at which the caller's access token runs out. */
+    userSessionExp?: number;
   }
 
   interface Logger {
@@ -93,6 +95,25 @@ declare namespace nkruntime {
     cursor?: string;
   }
 
+  /** Mode 0 with a user id as `subject` lists that user's open sockets. */
+  interface Stream {
+    mode: number;
+    subject?: string;
+    subcontext?: string;
+    label?: string;
+  }
+
+  interface StreamPresence {
+    userId: string;
+    sessionId: string;
+    nodeId: string;
+    hidden: boolean;
+    persistence: boolean;
+    username: string;
+    status: string;
+    reason: number;
+  }
+
   /** Realtime envelope seen by RT before-hooks (camelCase keys, e.g. channelJoin, matchmakerAdd). */
   interface Envelope {
     cid?: string;
@@ -155,19 +176,26 @@ declare namespace nkruntime {
     localcachePut(key: string, value: string | number | boolean, ttl?: number): void;
     localcacheDelete(key: string): void;
     stringToBinary(str: string): ArrayBuffer;
+    /** Throws unless the bytes are UTF-8. */
+    binaryToString(data: ArrayBuffer): string;
+    /** `padding` false also takes text without "=". The default throws on it. */
+    base64UrlDecode(text: string, padding?: boolean): ArrayBuffer;
+    /** 1 to 1000 bytes. */
+    secureRandomBytes(count: number): ArrayBuffer;
+    base16Encode(data: ArrayBuffer | string): string;
+    /** Without tokens: every token of the user made in an earlier second. Kept in memory, so a restart forgets it. */
+    sessionLogout(userId: string, token?: string, refreshToken?: string): void;
+    /** Closes one socket. A session that is gone is no error. `reason` is 0 to 4. */
+    sessionDisconnect(sessionId: string, reason?: number): void;
+    streamUserList(stream: Stream, includeHidden?: boolean, includeNotHidden?: boolean): StreamPresence[];
+    streamCount(stream: Stream): number;
     notificationSend(userId: string, subject: string, content: { [key: string]: unknown }, code: number, senderId?: string | null, persistent?: boolean): void;
     friendsList(userId: string, limit?: number, state?: number | null, cursor?: string): FriendList;
-    /**
-     * Sends or accepts a request. Says nothing when the other person blocked the caller. `username` goes
-     * into the notification Nakama stores. `metadata` must be an object ({}), or the call throws.
-     */
-    friendsAdd(userId: string, username: string, ids: string[], usernames: string[] | null, metadata: { [key: string]: unknown }): void;
-    /** Removes a friend, cancels or declines a request, and also undoes the caller's own block. */
-    friendsDelete(userId: string, username: string, ids: string[], usernames?: string[] | null): void;
-    /** Blocks. Removes the other person's row without a notification. */
-    friendsBlock(userId: string, username: string, ids: string[], usernames?: string[] | null): void;
-    /** Presences on a stream. { mode: 0, subject: userId } has one for each open socket of that account. */
-    streamCount(stream: { mode: number; subject?: string; subcontext?: string; label?: string }): number;
+    /** Throws without `metadata`. Does nothing, without an error, when either of the two has blocked the other. */
+    friendsAdd(userId: string, username: string, userIds: string[] | null, usernames: string[] | null, metadata: { [key: string]: unknown }): void;
+    /** Removes a friend or a request, and the caller's own block. */
+    friendsDelete(userId: string, username: string, userIds?: string[] | null, usernames?: string[] | null): void;
+    friendsBlock(userId: string, username: string, userIds?: string[] | null, usernames?: string[] | null): void;
   }
 
   interface Initializer {
@@ -204,11 +232,13 @@ declare namespace nkruntime {
     registerBeforeDeleteAccount(fn: BeforeHook): void;
     registerBeforeUpdateAccount(fn: BeforeHook): void;
     registerAfterLinkEmail(fn: AfterHook): void;
+    registerAfterDeleteAccount(fn: AfterHook): void;
     registerBeforeAddFriends(fn: BeforeHook): void;
     registerBeforeBlockFriends(fn: BeforeHook): void;
     registerBeforeDeleteFriends(fn: BeforeHook): void;
     registerBeforeListFriends(fn: BeforeHook): void;
     registerBeforeImportFacebookFriends(fn: BeforeHook): void;
+    /** Accepted by Nakama 3.41 and never called, like the one for ListFriendsOfFriends. */
     registerBeforeImportSteamFriends(fn: BeforeHook): void;
     registerBeforeGetUsers(fn: BeforeHook): void;
     registerBeforeGetAccount(fn: BeforeHook): void;
