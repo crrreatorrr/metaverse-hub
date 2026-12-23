@@ -347,7 +347,7 @@ namespace HubRpc {
     return Math.floor(parsed);
   }
 
-  function relicIds(nk: nkruntime.Nakama, userId: string): string[] {
+  export function relicIds(nk: nkruntime.Nakama, userId: string): string[] {
     var rows = queryList(
       nk,
       "SELECT COALESCE(json_agg(relic_id ORDER BY claimed_at), '[]'::json)::text AS result FROM game.relic_claim WHERE user_id = $1::uuid",
