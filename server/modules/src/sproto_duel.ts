@@ -492,6 +492,12 @@ namespace SprotoDuel {
       }
       if (state.phase === "joining") {
         if (state.hello[state.players[0]] && state.hello[state.players[1]] && state.present[state.players[0]] && state.present[state.players[1]]) {
+          // Before any stake: a fighter another game's Relic unlocks needs that Relic on the account.
+          for (var p = 0; p < 2; p++) {
+            if (FighterRelics.allowed(nk, state.players[p], state.hello[state.players[p]].fighter)) continue;
+            cancel(nk, logger, dispatcher, ctx, tick, state, "fighter_locked", p);
+            return { state: state };
+          }
           if (state.wager) {
             var guestSeat = -1;
             if (HubChat.isGuest(nk, logger, state.players[0])) guestSeat = 0;
