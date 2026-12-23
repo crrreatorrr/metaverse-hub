@@ -1,4 +1,5 @@
 import type { HubSdkEnv } from '../env';
+import type { HubSdkError } from '../errors';
 import type { HubFeature } from '../features';
 import type { NakamaClient } from '../nakama';
 import type { MockRealtimeServer } from '../realtime/mock';
@@ -131,6 +132,11 @@ export interface MockHubOptions {
   now?: () => number;
   /** The account that `enter` and `page` use when none is named. */
   player?: { id?: string; name?: string; guest?: boolean; matureOk?: boolean };
+  /**
+   * Only for an SDK copy that is not this module's own: the class its errors must have, or that copy
+   * takes a refusal for a lost connection. Default: the page's `HubSDK.HubSdkError`, then this copy's.
+   */
+  HubSdkError?: typeof HubSdkError;
 }
 
 export type MockFailure =

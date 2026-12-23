@@ -79,6 +79,8 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
   const clock = options.now ?? (() => Date.now());
   const areas: readonly MockArea[] = [identityArea, itemsArea, socialArea];
   const mainId = options.player?.id ?? 'player-1';
+  const scripts = globalThis as { HubSDK?: { HubSdkError?: typeof HubSdkError } };
+  const SdkError = options.HubSdkError ?? scripts.HubSDK?.HubSdkError ?? HubSdkError;
 
   let offset = 0;
   let counters = new Map<string, number>();
@@ -272,8 +274,18 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     return planned.how;
   }
 
-  /** One request over the pretend network: it takes a moment, and may fail as planned. */
+  /** One request, refused with the error class of the SDK copy that asked. */
   async function request<T>(rpc: string, userId: string, body: Record<string, unknown>, run: () => T): Promise<T> {
+    try {
+      return await answer(rpc, userId, body, run);
+    } catch (error) {
+      if (SdkError === HubSdkError || !(error instanceof HubSdkError)) throw error;
+      throw new SdkError(error.code, error.message, error.status, error.capLeft, error.sessionCapLeft, error.dailyCapLeft, error.details);
+    }
+  }
+
+  /** The pretend network: a request takes a moment, and may fail as planned. */
+  async function answer<T>(rpc: string, userId: string, body: Record<string, unknown>, run: () => T): Promise<T> {
     log.push({ rpc, userId, body: copy(body) });
     const how = takeFailure(rpc);
     await Promise.resolve();
