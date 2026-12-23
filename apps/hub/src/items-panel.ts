@@ -17,19 +17,14 @@ export interface ItemsClient {
 export interface ItemsAccess {
   /** This hub has the shared inventory (`items.v1`). */
   supported: boolean;
-  /** The account's own 18+ answer. The one this browser keeps for launching a game does not count. */
-  matureOk: boolean;
 }
 
-export const NO_ITEMS: ItemsAccess = { supported: false, matureOk: false };
+export const NO_ITEMS: ItemsAccess = { supported: false };
 
-/** Reads both answers from `profile.get`. A hub that does not send them has said no. */
+/** Reads it from `profile.get`. A hub that does not send its features has none. */
 export function readItemsAccess(profile: object): ItemsAccess {
-  const { features, account } = profile as { features?: unknown; account?: { matureOk?: unknown } | null };
-  return {
-    supported: Array.isArray(features) && features.includes('items.v1'),
-    matureOk: account?.matureOk === true,
-  };
+  const { features } = profile as { features?: unknown };
+  return { supported: Array.isArray(features) && features.includes('items.v1') };
 }
 
 // ---------- The account's copy
@@ -39,6 +34,8 @@ const REOPEN_MS = 5_000;
 /** The least time between two reads that only look for a title's name. */
 const NAMES_MS = 60_000;
 
+export interface ItemsNotice { target: ItemTarget; slot: string; text: string }
+
 export interface ItemsStore {
   readonly access: ItemsAccess;
   /** The last good answer, or null before the first one. */
@@ -46,9 +43,9 @@ export interface ItemsStore {
   readonly loading: boolean;
   /** Why the last read failed, or ''. */
   readonly problem: string;
-  /** Why the last change was refused, and where. */
-  readonly notice: { target: ItemTarget; slot: string; text: string } | null;
-  /** Another account, or a new 18+ answer: nothing of the old one stays. */
+  /** The changes that were not saved, and why: one for each slot. */
+  readonly notices: readonly ItemsNotice[];
+  /** Another account: nothing of the old one stays. */
   reset(access: ItemsAccess): void;
   /** The Items tab was opened: read the inventory, unless the copy is new. */
   open(): void;
@@ -73,13 +70,15 @@ const codeOf = (error: unknown): string => {
   return typeof code === 'string' ? code : '';
 };
 
-const SESSION_CODES = ['unauthorized', 'session_ended', 'session_closed'];
+/** The hub refuses this visit's login. Nakama itself says so with a bare 401. */
+const sessionIsOver = (error: unknown): boolean =>
+  ['unauthorized', 'session_ended', 'session_closed'].includes(codeOf(error)) || (error as { status?: unknown } | null)?.status === 401;
 
 function readProblem(error: unknown): string {
   const code = codeOf(error);
   if (code === 'rate_limited') return 'That was too many tries. Wait a minute.';
   if (code === 'inventory_unavailable') return 'The hub cannot read your items right now.';
-  if (SESSION_CODES.includes(code)) return 'The hub no longer knows this visit. Load the page again.';
+  if (sessionIsOver(error)) return 'The hub no longer knows this visit. Load the page again.';
   return 'The hub did not answer.';
 }
 
@@ -92,9 +91,9 @@ const REFUSED: Record<NonNullable<EquipResponse['reason']>, string> = {
 
 function equipProblem(error: unknown): { text: string; unsure: boolean } {
   const code = codeOf(error);
-  if (code === 'rate_limited') return { text: 'That was too many changes at once, so the last one was not saved. Wait a minute.', unsure: false };
-  if (SESSION_CODES.includes(code)) return { text: 'The hub no longer knows this visit, so nothing changed. Load the page again.', unsure: false };
-  return { text: 'The hub did not answer, so your last change may not be saved.', unsure: true };
+  if (code === 'rate_limited') return { text: 'That was too many changes at once, so this one was not saved. Wait a minute.', unsure: false };
+  if (sessionIsOver(error)) return { text: 'The hub no longer knows this visit, so nothing changed. Load the page again.', unsure: false };
+  return { text: 'The hub did not answer, so this change may not be saved.', unsure: true };
 }
 
 export function createItemsStore(client: ItemsClient, now: () => number = Date.now): ItemsStore {
@@ -102,7 +101,9 @@ export function createItemsStore(client: ItemsClient, now: () => number = Date.n
   let inventory: Inventory | null = null;
   let rows = new Map<ItemTarget, WornRow>();
   let problem = '';
-  let notice: ItemsStore['notice'] = null;
+  let notices: ItemsNotice[] = [];
+  /** What was said about a slot goes when it is tapped again. */
+  const unsay = ({ target, slot }: EquipInput) => { notices = notices.filter((one) => one.target !== target || one.slot !== slot); };
   /** Titles the last catalog did not have. */
   const asked = new Set<string>();
   const listeners = new Set<() => void>();
@@ -122,6 +123,8 @@ export function createItemsStore(client: ItemsClient, now: () => number = Date.n
   let storedAt = new Map<ItemTarget, number>();
 
   function keep(row: WornRow): void {
+    // A read has already brought what another screen stored after this.
+    if (row.seq < (rows.get(row.target)?.seq ?? 0)) return;
     rows.set(row.target, { target: row.target, slots: row.slots, seq: row.seq, updatedAt: row.updatedAt });
     storedAt.set(row.target, (stores += 1));
   }
@@ -180,7 +183,8 @@ export function createItemsStore(client: ItemsClient, now: () => number = Date.n
         if (mine !== account) return;
         keep(answer);
         if (!answer.ok) {
-          notice = { target: input.target, slot: input.slot, text: REFUSED[answer.reason ?? 'bad_slot'] ?? REFUSED.bad_slot };
+          unsay(input);
+          notices.push({ target: input.target, slot: input.slot, text: REFUSED[answer.reason ?? 'bad_slot'] ?? REFUSED.bad_slot });
           readAgain = answer.reason === 'not_owned';
         }
         // A newer tap on this slot stays, and goes out next.
@@ -188,7 +192,8 @@ export function createItemsStore(client: ItemsClient, now: () => number = Date.n
       } catch (error) {
         if (mine !== account) return;
         const { text, unsure } = equipProblem(error);
-        notice = { target: input.target, slot: input.slot, text };
+        // The other taps that waited would fail the same way. None of them is dropped without a word.
+        for (const { target, slot } of wanted.values()) notices.push({ target, slot, text });
         readAgain = unsure;
         wanted.clear();
       }
@@ -198,14 +203,14 @@ export function createItemsStore(client: ItemsClient, now: () => number = Date.n
     sending = false;
   }
 
-  const shows = (def: ItemDef): boolean => !def.mature || access.matureOk;
+  const shows = (def: ItemDef): boolean => !def.mature || inventory?.matureOk === true;
 
   return {
     get access() { return access; },
     get inventory() { return inventory; },
     get loading() { return settled < started; },
     get problem() { return problem; },
-    get notice() { return notice; },
+    get notices() { return notices; },
     reset(next) {
       account += 1;
       access = next;
@@ -217,22 +222,22 @@ export function createItemsStore(client: ItemsClient, now: () => number = Date.n
       settled = started;
       readAt = -Infinity;
       problem = '';
-      notice = null;
+      notices = [];
       asked.clear();
       client.forget();
       changed();
     },
     open() {
       if (!access.supported) return;
-      notice = null;
-      if (problem || now() - readAt >= REOPEN_MS) read();
+      notices = [];
+      if (now() - readAt >= REOPEN_MS) read();
     },
     retry() {
       if (access.supported && settled === started) read();
     },
     equip(input) {
       if (!inventory) return;
-      notice = null;
+      unsay(input);
       wanted.set(slotKey(input.target, input.slot), input);
       changed();
       void send();
@@ -577,7 +582,7 @@ export function createItemsPanel(options: ItemsPanelOptions): ItemsPanel {
       const row = slotRows[i]!;
       row.status.textContent = slot.status;
       row.row.setAttribute('aria-busy', String(slot.saving));
-      say(row.notice, store.notice?.target === current.id && store.notice.slot === slot.slot ? store.notice.text : '');
+      say(row.notice, store.notices.find((one) => one.target === current.id && one.slot === slot.slot)?.text ?? '');
       for (const { id, node } of row.chips) press(node, id === slot.worn);
     });
   }
@@ -589,7 +594,8 @@ export function createItemsPanel(options: ItemsPanelOptions): ItemsPanel {
       const icon = TYPE_ICONS[card.type];
       return icon ? options.icon(icon) : el('span', 'items-letters', 'Aa');
     };
-    if (!/^\/[^/]/.test(card.icon)) {
+    // Only a file of the plaza itself: `//host` and `/\host` would leave the site.
+    if (!/^(\/[\w.-]+)+$/.test(card.icon)) {
       box.append(drawn());
       return box;
     }
@@ -647,9 +653,8 @@ export function createItemsPanel(options: ItemsPanelOptions): ItemsPanel {
     if (problem) say(status, loading ? 'Trying again…' : view ? `${problem} This is the last copy.` : `${problem} Your items could not be loaded.`);
     else say(status, view ? '' : 'Loading your items…');
     retry.hidden = !problem;
-    const refused = store.notice;
-    const inSlot = refused?.target === target && view?.targets.find(({ id }) => id === target)?.slots.some(({ slot }) => slot === refused.slot);
-    say(notice, refused && !inSlot ? refused.text : '');
+    const slots = view?.targets.find(({ id }) => id === target)?.slots ?? [];
+    say(notice, store.notices.find((one) => one.target !== target || !slots.some(({ slot }) => slot === one.slot))?.text ?? '');
 
     if (!view) {
       for (const host of [wear, owned, earn]) build(host, null, () => []);

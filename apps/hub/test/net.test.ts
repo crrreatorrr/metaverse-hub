@@ -403,6 +403,13 @@ for (const how of ['message', 'kick'] as const) {
   assert.deepEqual(w.players.get(2)?.look, worn);
   w.applyRoster(parseRoster({ upd: [wire(1)] })!);
   assert.deepEqual(w.players.get(1)?.look, {}, 'taken off');
+  // A reconnect sends everyone anew, under the same slots. What changed meanwhile has to be drawn.
+  const joined = (lk: object) => parseSnapshot({ you: 0, shard: 1, p: [], roster: [wire(0), wire(1, { lk }), wire(2)] })!;
+  w.applySnapshot(joined({}), 0);
+  const drawn = w.players.get(1)!.version;
+  w.applySnapshot(joined(worn), 0);
+  assert.deepEqual(w.players.get(1)?.look, worn);
+  assert.notEqual(w.players.get(1)!.version, drawn);
   // Another player on the slot does not get the last one's look.
   w.applyRoster(parseRoster({ add: [{ ...wire(2), u: 'someone-else' }] })!);
   assert.deepEqual(w.players.get(2)?.look, {});

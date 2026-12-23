@@ -134,9 +134,9 @@ They are the items earned in The People's Bitcoin, the only game the registry ma
 | `inventory.get`: `items`, `worn`, `shown` | Mature items are left out. In a session of a mature game nothing is left out |
 | `profile.get`: `worn` | the same |
 | `loadout.equip`: `slots` | Mature items are left out, as in `inventory.get`. The stored row keeps them |
-| `inventory.get`: `catalog` | Not filtered, because it is the same for every account. The panel never draws a mature row for an account without `matureOk` |
+| `inventory.get`: `catalog` | Not filtered, because it is the same for every account. The panel never draws a mature row when `matureOk` of the same answer is false |
 | Ownership, `init().items`, and the Relic and pet fields of `profile.get` | **Never filtered.** Players own and see these today. They must not vanish because a new question was not answered yet |
-| What others see: `lookOf`, and with it `lk` in the plaza roster | Mature items are left out for every target except `peoples-bitcoin`, whoever is looking |
+| What others see: `lookOf`, and with it `lk` in the plaza roster | Mature items are left out for every target except `peoples-bitcoin`, whoever is looking: it is the wearer's answer that counts |
 | What others see: `pt` (pet) and `r` (Relics) in the plaza roster | **Not filtered**, as today. Everyone in the plaza, guests included, sees a Moon Sproto, a Sproto Pup and the Genesis Block Shard on the players who have them. Whether that stays is a question for the owner, §16 |
 
 The account's answer is `account.matureOk` from [sign-in-import.md](sign-in-import.md). If it cannot be read, it counts as no.
@@ -210,9 +210,9 @@ None of the 11 is a key of any hub gate.
 `game.revoke_item(p_user_id uuid, p_item_id text, p_note text) RETURNS jsonb`. For operators, in SQL. It is not an RPC.
 
 1. Take the advisory lock `event:<user>`, the one every grant takes.
-2. If the item is a Relic, a starter or comes with a Relic: `{"error":"not_revocable"}`.
+2. If the item is a Relic, a starter or comes with a Relic: `{"error":"not_revocable"}`. If the id is in no table: `{"error":"unknown_item"}`, because a note for a typing mistake would block nothing.
 3. Delete the `item_owned` row **and** the `item_owned_pending` row.
-4. **Always** write one ledger row: `op = 'admin_revoke'`, `delta` = minus the owned quantity (0 when the account owned nothing), `source = 'admin: ' || p_note`. This row is what blocks later grants, so it is written also when the account has nothing yet.
+4. Then **always** write one ledger row: `op = 'admin_revoke'`, `delta` = minus the owned quantity (0 when the account owned nothing), `source = 'admin: ' || p_note`. This row is what blocks later grants, so it is written also when the account has nothing yet.
 5. Answer `{"revoked": <quantity>, "pending": <true or false>}`.
 
 After that no rule grants the item to that account again, whether the revoke came before or after the goal. The player can still buy it, if it is sold. To undo a revoke, an operator inserts the `item_owned` row (source `meta`) and a `grant_item` ledger row with the same `ref_id`.
@@ -653,6 +653,7 @@ interface InventoryGetResponse {
   ok: true; v: 1;
   catalogVersion: string;
   catalog?: ItemDef[];                            // left out when the client has this version
+  matureOk: boolean;                              // the account's answer, §2.5
   items: OwnedItem[];                             // each id once
   worn: {
     hub: WornRow;

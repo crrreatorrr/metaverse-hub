@@ -201,4 +201,12 @@ for (const item of FIRST) {
   assert.equal(rows(taken, one.item).owned, '0', 'a revoke wins, whichever came first');
 }
 pg.audit();
+{
+  // The audit of this suite and of the duplication suite sees an item that got lost. A deleted account's are gone on purpose.
+  const { id: user } = pg.run("SELECT user_id::text AS id FROM game.item_owned ORDER BY acquired_at DESC, user_id LIMIT 1")[0]! as { id: string };
+  pg.run('DELETE FROM game.item_owned WHERE user_id = $1::uuid', [user]);
+  assert.throws(() => pg.audit(), /item_lost/);
+  pg.run('DELETE FROM users WHERE id = $1::uuid', [user]);
+  pg.audit();
+}
 console.log('inventory grants ok');

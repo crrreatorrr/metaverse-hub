@@ -263,6 +263,18 @@ BEGIN
         GROUP BY o.user_id, o.item_id, o.qty
         HAVING o.qty <> COALESCE(sum(l.delta), 0)
 
+        -- And what was granted is still owned. Deleting an account removes its items and keeps the ledger.
+        UNION ALL
+        SELECT 'item_lost',
+               l.user_id::text,
+               l.item_id || ' ledger=' || sum(l.delta)::text
+        FROM game.item_ledger l
+        WHERE l.op IN ('grant_item', 'purchase', 'admin_revoke')
+          AND EXISTS (SELECT 1 FROM users u WHERE u.id = l.user_id)
+          AND NOT EXISTS (SELECT 1 FROM game.item_owned o WHERE o.user_id = l.user_id AND o.item_id = l.item_id)
+        GROUP BY l.user_id, l.item_id
+        HAVING sum(l.delta) > 0
+
         -- A Relic, and what comes with one, is never stored as an item of its own.
         UNION ALL
         SELECT 'derived_item_owned',

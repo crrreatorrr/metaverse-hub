@@ -61,7 +61,10 @@ export type Look = Record<string, string>;
 
 export interface Inventory {
   catalogVersion: string;
+  /** Every item there is, 18+ ones too: draw those only with `matureOk`. */
   defs: ReadonlyMap<string, ItemDef>;
+  /** The account's own answer about 18+ things, as `items` and `worn` were filtered with. */
+  matureOk: boolean;
   items: OwnedItem[];
   worn: Worn;
   /** What this session's target shows, after the hub has applied the account-wide looks. */
@@ -174,7 +177,7 @@ const emptyRow = (target: ItemTarget): WornRow => ({ target, slots: {}, seq: 0, 
 
 /** What `getInventory` answers without a hub session. */
 export function noSessionInventory(): Inventory {
-  return { catalogVersion: '', defs: new Map(), items: [], worn: { hub: emptyRow('hub'), game: null }, shown: {} };
+  return { catalogVersion: '', defs: new Map(), matureOk: false, items: [], worn: { hub: emptyRow('hub'), game: null }, shown: {} };
 }
 
 /** What `equipItem` answers without a hub session. */
@@ -185,6 +188,7 @@ export function noSessionEquip(input: EquipInput): EquipResponse {
 interface InventoryAnswer {
   catalogVersion: string;
   catalog?: ItemDef[];
+  matureOk?: unknown;
   items: OwnedItem[];
   worn: Worn;
   shown?: unknown;
@@ -206,6 +210,8 @@ export function createInventoryClient(options: { call<T>(id: string, body: objec
   const seqs = new Map<string, number>();
   /** Hub clock minus this page's clock, so a page with a slow clock does not send an old `seq`. */
   let skew = 0;
+  /** Changes go out one after the other: sent together, the older one could arrive last and be refused. */
+  let queue: Promise<unknown> = Promise.resolve();
 
   function note(row: { target: string; seq: number } | null | undefined): void {
     if (row && Number.isSafeInteger(row.seq)) seqs.set(row.target, Math.max(seqs.get(row.target) ?? 0, row.seq));
@@ -229,14 +235,18 @@ export function createInventoryClient(options: { call<T>(id: string, body: objec
       note(answer.worn.hub);
       note(answer.worn.game);
       for (const row of answer.worn.games ?? []) note(row);
-      return { catalogVersion: version, defs, items: answer.items, worn: answer.worn, shown: readLook(answer.shown) };
+      return { catalogVersion: version, defs, matureOk: answer.matureOk === true, items: answer.items, worn: answer.worn, shown: readLook(answer.shown) };
     },
 
-    async equip(input) {
-      const seq = Math.max((seqs.get(input.target) ?? 0) + 1, Math.floor(options.now() + skew));
-      const answer = await options.call<EquipResponse>('loadout.equip', { v: 1, target: input.target, slot: input.slot, itemId: input.itemId, seq });
-      note(answer);
-      return answer;
+    equip({ target, slot, itemId }) {
+      const sent = queue.then(async () => {
+        const seq = Math.max((seqs.get(target) ?? 0) + 1, Math.floor(options.now() + skew));
+        const answer = await options.call<EquipResponse>('loadout.equip', { v: 1, target, slot, itemId, seq });
+        note(answer);
+        return answer;
+      });
+      queue = sent.catch(() => undefined);
+      return sent;
     },
 
     forget() {

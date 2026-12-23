@@ -40,6 +40,8 @@ export function createRemoteWorld(): RemoteWorld {
   let selfSlot: number | null = null;
   let selfRelics: readonly string[] | null = null;
   let shard = 0;
+  /** Never starts again: after a reconnect the same player on the same slot is a new entry, and must be drawn again. */
+  let versions = 0;
   const listeners = new Set<() => void>();
   const notify = () => {
     for (const cb of listeners) cb();
@@ -66,7 +68,7 @@ export function createRemoteWorld(): RemoteWorld {
       if (p.away !== e.away && !e.away) p.interp.clear();
       p.away = e.away;
       p.look = e.lk ?? {};
-      p.version += 1;
+      p.version = (versions += 1);
       return;
     }
     players.set(e.s, {
@@ -81,7 +83,7 @@ export function createRemoteWorld(): RemoteWorld {
       away: e.away,
       look: e.lk ?? {},
       interp: createInterp(),
-      version: 0,
+      version: (versions += 1),
     });
     users.set(e.u, e.s);
   }

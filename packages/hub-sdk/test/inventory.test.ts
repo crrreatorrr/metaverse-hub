@@ -269,6 +269,30 @@ async function reportedCap(): Promise<void> {
   assert.ok(new Set(reachable.map((rule) => rule.itemId)).size <= 12);
 }
 
+/** A game that changes two slots at once. The hub keeps one `seq` per row, so they must arrive in order. */
+async function equipTwoSlotsAtOnce(): Promise<void> {
+  const sent: { slot: string; seq: number; answer: (error?: Error) => void }[] = [];
+  const client = createInventoryClient({
+    now: () => 5_000,
+    call: <T>(_id: string, body: object) => new Promise<T>((resolve, reject) => {
+      const { slot, seq, itemId } = body as { slot: string; seq: number; itemId: string };
+      sent.push({ slot, seq, answer: (error) => (error ? reject(error) : resolve({ ok: true, v: 1, target: 'nobu', slots: { [slot]: itemId }, seq, updatedAt: 0 } as T)) });
+    }),
+  });
+  const turn = () => new Promise((done) => { setTimeout(done, 0); });
+  const all = Promise.allSettled(['trail', 'raft', 'title'].map((slot) => client.equip({ target: 'nobu', slot, itemId: `for_${slot}` })));
+  await turn();
+  assert.deepEqual(sent.map(({ slot }) => slot), ['trail'], 'one at a time');
+  sent[0]!.answer();
+  await turn();
+  sent[1]!.answer(new Error('offline'));
+  await turn();
+  sent[2]!.answer();
+  const done = await all;
+  assert.deepEqual(sent.map(({ slot, seq }) => [slot, seq]), [['trail', 5_000], ['raft', 5_001], ['title', 5_001]]);
+  assert.deepEqual(done.map(({ status }) => status), ['fulfilled', 'rejected', 'fulfilled'], 'one that fails does not stop the next');
+}
+
 /** One session open in two tabs: one change wins, the other tab gets the stored row and can try again. */
 async function equipFromTwoTabs(): Promise<void> {
   const hub = newHub();
@@ -528,6 +552,7 @@ await goalNeverThrows();
 await ticketCapKeepsTheItem();
 await ticketCapBefore017();
 await reportedCap();
+await equipTwoSlotsAtOnce();
 await equipFromTwoTabs();
 await catalogOncePerVersion();
 await plazaLookInGames();

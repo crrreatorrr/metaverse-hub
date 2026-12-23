@@ -189,11 +189,28 @@ async function main(): Promise<void> {
     await yes.target('Sproto Fighter');
     assert.equal(yes.slotText('Nameplate'), 'Nothing.');
 
-    // Only a plain yes from the account counts.
-    for (const account of [undefined, null, {}, { matureOk: false }, { matureOk: 'true' }, { matureOk: 1 }]) {
-      assert.deepEqual(readItemsAccess({ features: ['items.v1'], account }), { supported: true, matureOk: false });
+    // The answer can change in another tab. The hub's word at each read counts.
+    const taken = names(yes, 'items-owned').length;
+    yes.hub.player('ann').matureOk = false;
+    yes.close();
+    yes.wait(10_000);
+    await yes.open();
+    showAll(yes);
+    assert.equal(/Gavel|Genesis|Moon Sproto/.test(await everything(yes)), false, 'a yes that was taken back');
+    yes.hub.player('ann').matureOk = true;
+    yes.close();
+    yes.wait(10_000);
+    await yes.open();
+    showAll(yes);
+    assert.equal(names(yes, 'items-owned').length, taken);
+
+    // Only a plain yes counts.
+    for (const said of [undefined, null, 'true', 1]) {
+      const odd = await world({ matureOk: true, give: ['pb_gavel'], answer: (answer) => { Object.assign(answer, { matureOk: said }); } });
+      await odd.open();
+      showAll(odd);
+      assert.equal(/Gavel/.test(await everything(odd)), false, String(said));
     }
-    assert.deepEqual(readItemsAccess({ features: ['items.v1'], account: { matureOk: true } }), { supported: true, matureOk: true });
   }
 
   // ---------- Only with items.v1
@@ -271,6 +288,11 @@ async function main(): Promise<void> {
     assert.equal(pictures.racer_racing_stripes!.src, '/base/world/items/stripes.png');
     pictures.racer_racing_stripes!.dispatch('error');
     assert.equal(w.root.findAll('pet-card').find((card) => card.dataset.item === 'racer_racing_stripes')!.findAll('pet-icon')[0]!.children[0]!.src, 'icon-helmet', 'a missing file falls back');
+    for (const icon of ['//evil.example/x.png', '/\\evil.example/x.png', '/\t/evil.example/x.png', 'https://evil.example/x.png', '/x.png?y']) {
+      const bad = await world({ give: ['racer_racing_stripes'], answer: (answer) => { answer.catalog?.forEach((def) => { def.art = { icon }; }); } });
+      await bad.open();
+      assert.ok(bad.root.findAll('pet-icon').every((box) => !box.children[0]!.src?.startsWith('/base/')), `${JSON.stringify(icon)} is not loaded`);
+    }
     assert.equal(pictures.tinubu_crown!.src, 'icon-gem');
     assert.equal(pictures.fighter_duelist_title!.textContent, 'Aa');
     const source = readFileSync(new URL('../src/items-panel.ts', import.meta.url), 'utf8');
@@ -340,7 +362,7 @@ async function main(): Promise<void> {
 
     // After a reload of the page the stored rows are back.
     const again = createItemsStore(createInventoryClient({ call: (id, body) => w.hub.plaza('ann').rpc(id, body), now: () => START }), () => START);
-    again.reset({ supported: true, matureOk: false });
+    again.reset({ supported: true });
     again.open();
     await settle();
     assert.equal(again.row('sproto-racer')?.slots.trail, null);
@@ -397,6 +419,19 @@ async function main(): Promise<void> {
       assert.equal(retry(w).hidden, false);
       assert.equal(retry(w).textContent, 'Try again');
     }
+    // Opening and closing the tab on a hub that fails does not ask each time.
+    const asked = w.gets();
+    for (let i = 0; i < 20; i += 1) {
+      w.close();
+      await w.open();
+    }
+    assert.equal(w.gets(), asked);
+    // A login that is over: Nakama's own answer has only a status.
+    w.close();
+    w.wait(10_000);
+    w.hub.fail('inventory.get', { error: 'unauthorized' });
+    await w.open();
+    assert.match(status(w), /^The hub no longer knows this visit\. Load the page again\./);
     retry(w).dispatch('click');
     assert.equal(status(w), 'Trying again…');
     retry(w).dispatch('click');
@@ -424,7 +459,7 @@ async function main(): Promise<void> {
       }, () => START);
       const panel = createItemsPanel({ store: refusing, pet: { active: () => null, set: () => undefined, deployable: [] }, games: { list: [], nameOf: () => undefined }, icon: () => document.createElement('img'), asset: (path) => path });
       const r = { ...w, root: panel.element as unknown as FakeElement };
-      refusing.reset({ supported: true, matureOk: false });
+      refusing.reset({ supported: true });
       panel.setVisible(true);
       await settle();
       const trail = () => r.root.findAll('items-slot').find((node) => node.getAttribute('aria-label') === 'Trail')!;
@@ -452,8 +487,25 @@ async function main(): Promise<void> {
     w.hub.fail('loadout.equip', { error: 'rate_limited' });
     w.chip('Trail', 'Nothing').dispatch('click');
     await settle();
-    assert.match(w.slotText('Trail'), /too many changes at once, so the last one was not saved/);
+    assert.match(w.slotText('Trail'), /too many changes at once, so this one was not saved/);
     assert.equal(on(w.chip('Trail', 'Speed Trail')), true);
+
+    // Several slots tapped quickly: each one that was not saved says so.
+    w.hold.on = true;
+    w.hub.fail('loadout.equip', { error: 'rate_limited' });
+    w.chip('Trail', 'Nothing').dispatch('click');
+    w.chip('Title', 'Nothing').dispatch('click');
+    w.hold.on = false;
+    for (const go of w.hold.queue.splice(0)) go();
+    await settle();
+    for (const slot of ['Trail', 'Title']) assert.match(w.slotText(slot), /so this one was not saved/, slot);
+    assert.deepEqual([on(w.chip('Trail', 'Speed Trail')), on(w.chip('Title', 'Duelist'))], [true, true]);
+    w.chip('Trail', 'Nothing').dispatch('click');
+    await settle();
+    assert.equal(w.slotText('Trail').includes('not saved'), false);
+    assert.equal(w.slotText('Title').includes('not saved'), true, 'a tap on one slot leaves what is said about another');
+    w.chip('Trail', 'Speed Trail').dispatch('click');
+    await settle();
 
     // The answer was lost: the hub did it. The panel asks what is stored.
     const reads = w.gets();
@@ -462,7 +514,7 @@ async function main(): Promise<void> {
     await settle();
     assert.equal(w.gets(), reads + 1);
     assert.equal(on(w.chip('Trail', 'Nothing')), true);
-    assert.match(w.slotText('Trail'), /^Nothing, as you chose\. \| The hub did not answer, so your last change may not be saved\.$/);
+    assert.match(w.slotText('Trail'), /^Nothing, as you chose\. \| The hub did not answer, so this change may not be saved\.$/);
   }
 
   // ---------- Quick taps, and answers in the wrong order
@@ -522,6 +574,20 @@ async function main(): Promise<void> {
     first!();
     await settle();
     assert.ok(names(w, 'items-owned').includes('Scrapjaw'), 'the late, older answer is dropped');
+
+    // A change whose answer is slow, while another screen stores something newer and a read brings that.
+    w.chip('Raft', 'Marina Anchor').dispatch('click');
+    await settle();
+    const [slow] = w.hold.queue.splice(0);
+    await w.hub.plaza('ann').rpc('loadout.equip', { v: 1, target: 'nobu', slot: 'raft', itemId: 'racer_racing_stripes', seq: START + 3_600_000 });
+    w.close();
+    w.wait(10_000);
+    await w.open();
+    for (const go of w.hold.queue.splice(0)) go();
+    await settle();
+    slow!();
+    await settle();
+    assert.equal(on(w.chip('Raft', 'Racing Stripes')), true, 'the newer row stays');
   }
 
   // ---------- Another account
@@ -580,7 +646,7 @@ async function main(): Promise<void> {
     // Signed out, or a hub that went away: the tab is as it was before.
     await w.open();
     assert.ok(w.root.findAll('pet-card').length > 0);
-    w.store.reset({ supported: false, matureOk: false });
+    w.store.reset({ supported: false });
     assert.equal(w.root.hidden, true);
     assert.equal(w.root.findAll('pet-card').length, 0);
   }

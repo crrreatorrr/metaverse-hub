@@ -546,7 +546,7 @@ BEGIN
   EXECUTE 'SELECT array_agg(user_id) FROM game.account_identity WHERE user_id = ANY ($1) AND mature_ok_at IS NOT NULL'
     INTO v_ids USING p_user_ids;
   RETURN COALESCE(v_ids, ARRAY[]::uuid[]);
-EXCEPTION WHEN undefined_table OR undefined_column THEN
+EXCEPTION WHEN OTHERS THEN
   RETURN ARRAY[]::uuid[];
 END
 $fn$`,
@@ -779,7 +779,8 @@ namespace HubInventory {
     "  'mature', u.id = ANY (m.ids)",
     ")), '[]'::json)::text AS result",
     "FROM (SELECT t.id::uuid AS id FROM jsonb_array_elements_text($1::jsonb) AS t(id)) u,",
-    "  (SELECT game.mature_ok_ids(ARRAY(SELECT t.id::uuid FROM jsonb_array_elements_text($1::jsonb) AS t(id))) AS ids) m",
+    // OFFSET 0: asked once for all of them, not once for each.
+    "  (SELECT game.mature_ok_ids(ARRAY(SELECT t.id::uuid FROM jsonb_array_elements_text($1::jsonb) AS t(id))) AS ids OFFSET 0) m",
   ].join("\n");
 
   /** What each account shows at one target, for rosters and lobbies. At most 100 accounts a call. */
@@ -891,6 +892,7 @@ namespace HubInventory {
         ok: true,
         v: 1,
         catalogVersion: ItemCatalog.VERSION,
+        matureOk: matureOk,
         items: items,
         worn: worn,
         shown: look(session, { hub: hubSlots, game: gameSlots, pet: has(pets, userId) ? pets[userId] : null, owned: owned, matureOk: matureOk }),
@@ -1045,6 +1047,13 @@ namespace HubInventory {
     try {
       var unknown = cell(nk, "SELECT COALESCE(string_agg(DISTINCT o.item_id, ', '), '') AS result FROM game.item_owned o WHERE NOT EXISTS (SELECT 1 FROM game.item_def d WHERE d.item_id = o.item_id)", []);
       if (unknown) logger.warn("items without a catalog row stay owned and are not shown: " + String(unknown));
+      // The step above removes no rule, so one that was corrected in items.json still grants under its old key.
+      var left = cell(nk, [
+        "SELECT COALESCE(string_agg(r.game_id || ' ' || r.event_type || ' ' || r.item_id, ', ' ORDER BY r.game_id, r.event_type, r.item_id), '') AS result FROM game.item_rule r",
+        "WHERE r.enabled AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements($1::jsonb) AS j(rule)",
+        "  WHERE j.rule->>'game' = r.game_id AND j.rule->>'event' = r.event_type AND j.rule->>'itemId' = r.item_id)",
+      ].join("\n"), [JSON.stringify(ItemCatalog.RULES)]);
+      if (left) logger.warn("rules that are not in items.json still grant items: " + String(left));
     } catch (e) {
       logger.warn("item catalog check failed: " + String(e));
     }

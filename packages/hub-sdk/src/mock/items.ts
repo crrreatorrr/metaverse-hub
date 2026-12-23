@@ -96,6 +96,7 @@ function inventoryGet(ctx: MockCtx, body: Record<string, unknown>): object {
     ok: true,
     v: 1,
     catalogVersion: CATALOG_VERSION,
+    matureOk: ctx.player.matureOk,
     ...(body.catalogVersion === CATALOG_VERSION ? {} : { catalog: CATALOG }),
     items: ownedItems(ctx.hub.owned(ctx.player.id)).filter(({ id }) => mayShow(ctx, id)),
     worn: {

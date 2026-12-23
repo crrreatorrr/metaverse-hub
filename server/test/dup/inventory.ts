@@ -83,6 +83,8 @@ async function twoDevices(): Promise<void> {
     const seen = (await call('inventory.get', { v: 1 }, hub.token)).body as InventoryBody;
     assert.deepEqual([seen.worn?.hub.slots.held, seen.worn?.hub.seq], [ITEM, seq + n * 2 + 1], 'the later choice stays');
     assert.equal(seen.shown?.held, ITEM);
+    const profile = (await call('profile.get', {}, hub.token)).body as { worn?: Record<string, string> };
+    assert.equal(profile.worn?.held, ITEM, 'profile.get tells the same');
   }
   // Without the plaza's session, or for an item of somebody else: refused, and nothing is written.
   const fromGame = await call('loadout.equip', { v: 1, target: 'hub', slot: 'held', itemId: null, seq: seq + 100 }, session.gameToken);

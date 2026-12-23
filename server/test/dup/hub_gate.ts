@@ -496,7 +496,7 @@ export async function runHubGate(runner: Runner): Promise<void> {
       const open = await profileOf(who.token);
       assertMatchesCheck(open, who.userId);
       assert.equal(gateOf(open, 'qa_any_one').unlocked, true);
-      psql(`DELETE FROM game.item_owned WHERE user_id = '${sqlId(who.userId)}' AND item_id = 'qa_alpha'`);
+      psql(`SELECT game.revoke_item('${sqlId(who.userId)}'::uuid, 'qa_alpha', 'dup suite')`);
       const shut = await profileOf(who.token);
       assertMatchesCheck(shut, who.userId);
       assert.equal(gateOf(shut, 'qa_any_one').unlocked, false);
@@ -737,7 +737,7 @@ export async function runHubGate(runner: Runner): Promise<void> {
     assert.equal(crown.body.granted, 'tinubu_crown', JSON.stringify(crown.body));
     const open = await profileOf(who.token);
     assert.equal(gateOf(open, 'hub_arcade_vcoin_game').unlocked, true);
-    psql(`DELETE FROM game.item_owned WHERE user_id = '${sqlId(who.userId)}' AND item_id = 'hub_v_coin'`);
+    psql(`SELECT game.revoke_item('${sqlId(who.userId)}'::uuid, 'hub_v_coin', 'dup suite')`);
     const shut = await profileOf(who.token);
     assertMatchesCheck(shut, who.userId);
     assert.equal(gateOf(shut, 'hub_arcade_vcoin_game').unlocked, false);

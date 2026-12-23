@@ -39,6 +39,16 @@ assert.deepEqual(counts(), full);
   assert.equal(pg.run("SELECT count(*) AS n FROM game.item_def WHERE item_id = 'from_later'")[0]!.n, '1', 'no row is deleted');
 }
 
+// A rule that is no longer in the bundle goes on granting, so each start says so until an operator switches it off.
+{
+  const warned = (): string[] => pg.reload().logger.lines.filter((line) => line.level === 'warn' && line.message.includes('not in items.json')).map((line) => line.message);
+  assert.deepEqual(warned(), []);
+  pg.run(`INSERT INTO game.item_rule (game_id, event_type, item_id, match) VALUES ('nobu', 'nobu.old_goal', 'pet_kennel_pup', '{"all":true}')`);
+  assert.deepEqual(warned(), ['rules that are not in items.json still grant items: nobu nobu.old_goal pet_kennel_pup']);
+  pg.run("UPDATE game.item_rule SET enabled = false WHERE event_type = 'nobu.old_goal'");
+  assert.deepEqual(warned(), []);
+}
+
 // A bundle with a broken row: the server does not start, and none of that bundle is written.
 {
   const before = written();

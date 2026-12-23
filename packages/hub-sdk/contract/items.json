@@ -83,21 +83,21 @@
     "rpc": "inventory.get", "as": "hub",
     "given": { "player": { "items": ["pb_gavel"] } },
     "request": { "v": 1 },
-    "answer": { "items": [{ "id": "duel_staff_sproto" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_starter" }] }
+    "answer": { "matureOk": false, "items": [{ "id": "duel_staff_sproto" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_starter" }] }
   },
   {
     "name": "an 18+ item is listed for an account that has said yes",
     "rpc": "inventory.get", "as": "hub",
     "given": { "player": { "items": ["pb_gavel"], "matureOk": true } },
     "request": { "v": 1 },
-    "answer": { "items": [{ "id": "duel_staff_sproto" }, { "id": "pb_gavel", "from": "event" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_starter" }] }
+    "answer": { "matureOk": true, "items": [{ "id": "duel_staff_sproto" }, { "id": "pb_gavel", "from": "event" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_starter" }] }
   },
   {
     "name": "the 18+ game hides nothing",
     "rpc": "inventory.get", "as": "game", "game": "peoples-bitcoin",
     "given": { "player": { "items": ["pb_gavel"] } },
     "request": { "v": 1 },
-    "answer": {
+    "answer": { "matureOk": false, 
       "items": [{ "id": "duel_staff_sproto" }, { "id": "pb_gavel" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_starter" }],
       "worn": { "game": { "target": "peoples-bitcoin", "slots": {}, "seq": 0 } }
     }

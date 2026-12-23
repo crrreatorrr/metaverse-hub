@@ -1,5 +1,5 @@
 // Migration 0092 on a database with existing players (docs/contracts/items-rewards.md section 3): every item, pet
-// and Relic is still there afterwards, the old rules answer as before, and the release before it still runs.
+// and Relic is still there afterwards, the old rules answer as before, and a module without 0092 still runs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { addUser, freshPg, hubCtx, type Row } from './rig';
@@ -142,7 +142,7 @@ assert.equal(pg.run("SELECT array_to_json(ARRAY(SELECT unnest(required_item_ids)
   assert.deepEqual(state(), before, 'its statements can run twice');
 }
 {
-  // A rollback: the release before runs on the new database and still grants its own rules.
+  // A rollback: a module without 0092 runs on the new database and still grants the old rules.
   const rolledBack = pg.reload(before0092);
   assert.deepEqual(errors(rolledBack), []);
   const user = player('rollback');

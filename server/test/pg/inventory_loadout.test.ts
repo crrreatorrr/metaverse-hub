@@ -7,7 +7,7 @@ import { give, sayMatureOk } from './items_seed';
 const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 interface Row { target: string; slots: Record<string, string | null>; seq: number; updatedAt: number }
 interface Equip extends Row { ok?: boolean; reason?: string; error?: string }
-interface Get { error?: string; items: { id: string; from: string }[]; worn: { hub: Row; game: Row | null; games?: Row[] }; shown: Record<string, string> }
+interface Get { error?: string; matureOk?: boolean; items: { id: string; from: string }[]; worn: { hub: Row; game: Row | null; games?: Row[] }; shown: Record<string, string> }
 
 const pg = freshPg('inventory_loadout');
 const { mod } = pg;
@@ -119,6 +119,23 @@ pg.run('DROP TABLE IF EXISTS game.account_identity CASCADE');
   Inventory.erase(mod.nk, gone);
   assert.equal(count(pg, 'SELECT 1 FROM game.loadout WHERE user_id = $1::uuid', [gone]), 0);
   assert.equal(count(pg, 'SELECT 1 FROM game.loadout WHERE user_id = $1::uuid', [stays]), 2);
+}
+{
+  // The table with the yes is there and cannot be read: the answer is no, and the rest works.
+  const user = addUser(pg, 'unreadable');
+  give(pg, user, ['pb_gavel', 'arc_the_remote']);
+  sayMatureOk(pg, user);
+  equip(user, 'sproto', 'staff_look', 'pb_gavel', 1000);
+  const slots = (seen: Get) => seen.worn.games?.map((row) => row.slots);
+  assert.deepEqual([get(user).matureOk, slots(get(user)), plain(Inventory.lookOf(mod.nk, [user], 'sproto'))], [true, [{ staff_look: 'pb_gavel' }], { [user]: { staff_look: 'pb_gavel' } }]);
+  pg.run('ALTER TABLE game.account_identity RENAME TO account_identity_away');
+  pg.run('CREATE VIEW game.account_identity AS SELECT user_id, mature_ok_at + (1 / (random() * 0)::int) * interval \'1 day\' AS mature_ok_at FROM game.account_identity_away');
+  const seen = get(user);
+  assert.deepEqual([seen.error, seen.matureOk, slots(seen)], [undefined, false, [{}]]);
+  assert.equal(seen.items.some((item) => item.id === 'pb_gavel'), false);
+  assert.deepEqual(plain(Inventory.lookOf(mod.nk, [user], 'sproto')), { [user]: {} });
+  assert.equal(equip(user, 'hub', 'held', 'arc_the_remote', 1001).ok, true);
+  pg.run('DROP VIEW game.account_identity; ALTER TABLE game.account_identity_away RENAME TO account_identity');
 }
 pg.audit();
 console.log('inventory loadout ok');
