@@ -1025,7 +1025,7 @@ The load test adds beats at this rate before launch. With a second Nakama node, 
 
 ## 13. Tests that prove it
 
-**Server unit** (`server/test/unit/social.test.ts`, `party.test.ts`)
+**Server.** Who may call what, and in which order the checks come: `server/test/unit/social.test.ts`. The behaviour, through the RPCs on Postgres: `server/test/pg/social.test.ts` and `party_rpc.test.ts`. 1, and the live part of 3: `server/test/rt/party.test.ts`
 
 1. On the live stack, because a unit test does not see that Nakama skips a hook: 12 of the 13 stock calls of §9 answer `social_rpc_only` from hub, guest and game sessions. `ImportSteamFriends` answers 400, because no Steam keys are set. First show on the old code that they were open. `server/test/dup/accounts.ts` and `standalone.ts` read the database where they used `GET /v2/account`.
 2. `friends.add`: every row of §4.2; `{}` is passed as metadata; a throw from Nakama undoes the row; the name handed over is clean.
@@ -1067,10 +1067,11 @@ Each later adapter brings its own version of 20 to 24. Fighter is exempt from "r
 
 **SDK and browser**
 
-27. Every sample passes on the mock and on the server.
-28. `runPartyArrival`: each row of §3.2, the 30 s limit, and `already_in_match` for 6 s and then ok.
+27. Every sample passes on the mock (`packages/hub-sdk/test/contract.test.ts`) and on the server (`server/test/pg/social_samples.test.ts`).
+28. `packages/hub-sdk/test/social.test.ts`: `runPartyArrival`, each row of §3.2, the 30 s limit, and `already_in_match` for 6 s and then ok.
 29. A 0.16.1 build runs against the new hub.
 30. On a phone-sized page, two signed-in friends: invite, accept, travel, and both stand in the same Coop Battle room. Phase 2 is not done without this one.
+31. The plaza's screens against the mock hub, two to four pages side by side: `apps/hub/test/social-screens.test.ts`, `social-plaza.test.ts` and `social-texts.test.ts`.
 
 ## 14. Files
 
