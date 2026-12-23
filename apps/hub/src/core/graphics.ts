@@ -208,9 +208,12 @@ export function watchContext(
   });
 }
 
-/** The longest texture side for a model, by where it lives: `world/` holds the scenery and, in `v2/pets/`, the pets. */
+/** Players, pets and staffs live beside the scenery's `v2/web/`, in folders of their own. */
+const CHARACTER_FILES = /\/v2\/(?:avatar|pets|staffs)\//;
+
+/** The longest texture side for a model, by where it lives. */
 export function textureLimit(url: string, tier: GraphicsTier): number {
-  return url.includes('/world/') && !url.includes('/v2/pets/') ? tier.worldTexture : tier.characterTexture;
+  return CHARACTER_FILES.test(url) ? tier.characterTexture : tier.worldTexture;
 }
 
 /** World models come as `name.glb` and a small `name-lod1.glb`. Characters and staffs have one file. */

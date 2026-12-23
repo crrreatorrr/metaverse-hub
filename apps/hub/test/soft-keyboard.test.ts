@@ -7,27 +7,27 @@ const phone: ViewportReading = { layout: 844, full: 844, height: 844, offsetTop:
 
 // ---------- The maths
 {
-  assert.deepEqual(readKeyboard(phone), { open: false, covered: 0, visible: 844 });
+  assert.deepEqual(readKeyboard(phone), { open: false, covered: 0, visible: 844, top: 0 });
 
   // iPhone: the layout keeps its size and the visual viewport shrinks.
   const up = { ...phone, height: 508, typing: true };
-  assert.deepEqual(readKeyboard(up), { open: true, covered: 336, visible: 508 });
+  assert.deepEqual(readKeyboard(up), { open: true, covered: 336, visible: 508, top: 0 });
   // It also slides the page up to show the field, which uncovers that much of the bottom.
-  assert.deepEqual(readKeyboard({ ...up, offsetTop: 100 }), { open: true, covered: 236, visible: 508 });
-  assert.deepEqual(readKeyboard({ ...up, offsetTop: 336 }), { open: true, covered: 0, visible: 508 }, 'still open with nothing covered');
+  assert.deepEqual(readKeyboard({ ...up, offsetTop: 100 }), { open: true, covered: 236, visible: 508, top: 100 });
+  assert.deepEqual(readKeyboard({ ...up, offsetTop: 336 }), { open: true, covered: 0, visible: 508, top: 336 }, 'still open with nothing covered');
   // The field has let go of the focus, and the keyboard is still sliding away.
   assert.equal(readKeyboard({ ...up, typing: false }).open, true);
   // On its side.
-  assert.deepEqual(readKeyboard({ layout: 390, full: 390, height: 181, offsetTop: 0, scale: 1, typing: true }), { open: true, covered: 209, visible: 181 });
+  assert.deepEqual(readKeyboard({ layout: 390, full: 390, height: 181, offsetTop: 0, scale: 1, typing: true }), { open: true, covered: 209, visible: 181, top: 0 });
 
   // Android browsers that shrink the page: nothing is covered, but it is open.
   const shrunk = { layout: 480, full: 780, height: 480, offsetTop: 0, scale: 1, typing: true };
-  assert.deepEqual(readKeyboard(shrunk), { open: true, covered: 0, visible: 480 });
+  assert.deepEqual(readKeyboard(shrunk), { open: true, covered: 0, visible: 480, top: 0 });
   assert.equal(readKeyboard({ ...shrunk, typing: false }).open, false, 'a window made shorter is not a keyboard');
 
   // Pinch zoom, alone and with the keyboard up.
-  assert.deepEqual(readKeyboard({ ...phone, height: 422, offsetTop: 200, scale: 2 }), { open: false, covered: 0, visible: 844 });
-  assert.deepEqual(readKeyboard({ ...phone, height: 254, offsetTop: 90, scale: 2, typing: true }), { open: true, covered: 336, visible: 508 });
+  assert.deepEqual(readKeyboard({ ...phone, height: 422, offsetTop: 200, scale: 2 }), { open: false, covered: 0, visible: 844, top: 0 });
+  assert.deepEqual(readKeyboard({ ...phone, height: 254, offsetTop: 90, scale: 2, typing: true }), { open: true, covered: 336, visible: 508, top: 0 });
 
   // Toolbars, and the shortcut bar an iPad shows above a real keyboard.
   assert.equal(readKeyboard({ ...phone, height: 750, typing: true }).open, false);
@@ -107,6 +107,7 @@ const input = (top: number): FakeField => ({ tagName: 'INPUT', type: 'text', top
   page.view.offsetTop = 250;
   page.view.emit('scroll');
   assert.deepEqual(page.state(), ['open', '86px', '508px']);
+  assert.equal(page.vars.get('--vvt'), '250px', 'panels start where the player can see');
   page.view.emit('resize');
   assert.equal(field.revealed, 1);
 

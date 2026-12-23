@@ -3,6 +3,7 @@
  * - `--kb`: CSS px at the bottom of the layout viewport that the keyboard covers. 0 when it is closed,
  *   and when the browser has already moved or shrunk the page to clear it.
  * - `--vvh`: the height left to see, in CSS px. Pinch zoom does not change it.
+ * - `--vvt`: how far down the layout viewport that part starts. An iPhone slides the page under the keyboard.
  * - `data-keyboard="open"` while it is up.
  */
 
@@ -32,18 +33,19 @@ export interface ViewportReading {
  * visual viewport over it. Other Android browsers shrink the layout too, so only the height it had
  * before gives the keyboard away; a window that is simply resized looks the same, hence `typing`.
  */
-export function readKeyboard(view: ViewportReading): { open: boolean; covered: number; visible: number } {
+export function readKeyboard(view: ViewportReading): { open: boolean; covered: number; visible: number; top: number } {
   // Zooming in shrinks the visual viewport by the scale, so this undoes it.
   const visible = view.height * view.scale;
   const overlaid = view.layout - visible > KEYBOARD_MIN;
   const resized = view.full - view.layout > KEYBOARD_MIN && view.typing;
   // An iPhone may also slide the page up under the keyboard, which uncovers that much of its bottom.
   // Zoomed in, offsetTop says where the player panned instead.
-  const bottom = view.scale > 1.01 ? visible : view.offsetTop + view.height;
+  const top = view.scale > 1.01 ? 0 : view.offsetTop;
   return {
     open: overlaid || resized,
-    covered: overlaid ? Math.max(0, Math.round(view.layout - bottom)) : 0,
+    covered: overlaid ? Math.max(0, Math.round(view.layout - top - visible)) : 0,
     visible: Math.round(visible),
+    top: overlaid ? Math.max(0, Math.round(top)) : 0,
   };
 }
 
@@ -67,6 +69,7 @@ export function trackSoftKeyboard(win: Window = window): () => void {
   let open = false;
   let covered = -1;
   let visible = -1;
+  let top = -1;
   let frame = 0;
 
   function update(): void {
@@ -93,6 +96,10 @@ export function trackSoftKeyboard(win: Window = window): () => void {
     if (next.visible !== visible) {
       visible = next.visible;
       root.style.setProperty('--vvh', `${visible}px`);
+    }
+    if (next.top !== top) {
+      top = next.top;
+      root.style.setProperty('--vvt', `${top}px`);
     }
     if (next.open !== open) {
       open = next.open;
@@ -146,6 +153,7 @@ export function trackSoftKeyboard(win: Window = window): () => void {
     win.cancelAnimationFrame(frame);
     root.style.removeProperty('--kb');
     root.style.removeProperty('--vvh');
+    root.style.removeProperty('--vvt');
     delete root.dataset.keyboard;
   };
 }

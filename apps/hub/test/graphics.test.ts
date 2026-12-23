@@ -170,7 +170,9 @@ assert.deepEqual(modelFiles(small, true), [small]);
 assert.deepEqual(modelFiles(web, false), [small, web]);
 assert.deepEqual(modelFiles(small, false), [small, web], 'art without a small file falls back to the full one');
 assert.deepEqual(modelFiles('/hub/world/v2/pets/pet_new.glb', false), ['/hub/world/v2/pets/pet_new-lod1.glb', '/hub/world/v2/pets/pet_new.glb']);
-assert.deepEqual(modelFiles('/hub/avatars/sproto.glb', false), ['/hub/avatars/sproto.glb'], 'characters have one file');
+const player = `/hub/${CHARACTERS[0]!.asset}`;
+const staff = `/hub/${STAFFS.find((entry) => entry.asset)!.asset}`;
+assert.deepEqual(modelFiles(player, false), [player], 'characters have one file');
 {
   const asked: string[] = [];
   const got = await firstLoaded(modelFiles(web, false), async (file) => {
@@ -186,7 +188,8 @@ assert.deepEqual(modelFiles('/hub/avatars/sproto.glb', false), ['/hub/avatars/sp
 // ---------- Texture sizes
 assert.equal(textureLimit(web, LOW), LOW.worldTexture);
 assert.equal(textureLimit('/hub/world/v2/pets/pet_new.glb', LOW), LOW.characterTexture);
-assert.equal(textureLimit('/hub/avatars/sproto.glb', LOW), LOW.characterTexture);
+assert.equal(textureLimit(player, LOW), LOW.characterTexture, 'the folder characters really live in');
+assert.equal(textureLimit(staff, LOW), LOW.characterTexture);
 assert.equal(textureLimit(web, HIGH), Infinity);
 assert.deepEqual(fitSize(2048, 2048, 512), { width: 512, height: 512 });
 assert.deepEqual(fitSize(2048, 1152, 1024), { width: 1024, height: 576 });
