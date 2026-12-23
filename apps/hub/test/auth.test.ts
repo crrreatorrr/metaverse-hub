@@ -92,7 +92,7 @@ for (const [k, v] of [
   ['other:session', 'keep'],
 ]) tab.set(k, v);
 // HUB-28: the next guest used to chat under the old player's display name.
-const PLAYER = ['hub.look.v1', 'hub:relics:hidden', 'hub:pet', 'hub:last-game'];
+const PLAYER = ['hub.look.v1', 'hub:look-found', 'hub:relics:hidden', 'hub:pet', 'hub:last-game'];
 const DEVICE_SETTINGS = ['hub:audio:muted', 'hub:pad-move-stick', 'hub:look:invert'];
 for (const k of [...PLAYER, ...DEVICE_SETTINGS]) store.set(k, 'x');
 signOut(true);

@@ -438,6 +438,106 @@ for (const marked of [true, false]) {
     assert.equal(tab.session.getItem('hub:trip'), next === 'kenji' ? 'kenji’s' : next === 'guest, then mika' ? 'the guest’s' : null, `${when}, ${next}`);
   }
 }
+// kenji's login has ended, and a guest edits the avatar. That look is the guest's own, there is no other copy.
+for (const [saved, kept] of [
+  [{ v: 1, character: 'nun', name: 'Mika' }, { v: 1, character: 'nun', name: 'Mika' }],
+  // Only the character is new. The name is still kenji's.
+  [{ v: 1, character: 'nun', name: 'Kenji' }, { v: 1, character: 'nun' }],
+  // Nothing is new: all of it is kenji's.
+  [{ v: 1, character: 'king', name: 'Kenji' }, null],
+] as const) {
+  for (const next of ['mika', 'ada'] as const) {
+    const tab = await kenjis(true);
+    tab.local.setItem('hub.look.v1', JSON.stringify({ v: 1, character: 'king', name: 'Kenji' }));
+    tab.backend.endLogins('kenji');
+    await tab.open();
+    await tab.press('Continue as guest');
+    tab.local.setItem('hub.look.v1', JSON.stringify(saved));
+    // Back from a game, then "Sign up or log in", and once more in as a guest: still the same guest.
+    for (let visit = 0; visit < 2; visit += 1) {
+      tab.session.removeItem('hub:guest');
+      await tab.open();
+      if (visit === 0) await tab.press('Continue as guest');
+    }
+    await tab.choose(next === 'mika' ? 'signup' : 'login');
+    if (next === 'mika') await tab.type('Backup email', 'mika@example.test');
+    await tab.type('Username', next);
+    await tab.type('Password', 'password1');
+    await tab.press(next === 'mika' ? 'Create account' : 'Log in');
+    assert.ok(tab.text.includes(`, ${next}`), tab.text);
+    assert.deepEqual(JSON.parse(tab.local.getItem('hub.look.v1') ?? 'null'), kept, `${next} keeps the look the guest made`);
+    assert.equal(tab.local.getItem('hub:pet'), null, `kenji's pet does not go to ${next}`);
+    // From now on it is this account's look, and no longer a guest's.
+    tab.backend.endLogins(next);
+    await tab.open();
+    await tab.choose('login');
+    await tab.type('Username', 'kenji');
+    await tab.type('Password', 'password1');
+    await tab.press('Log in');
+    assert.equal(tab.local.getItem('hub.look.v1'), null, `kenji does not get the look of ${next}`);
+  }
+}
+{
+  // A guest was here once, then kenji again, who has changed the look since. That is not the guest's work.
+  const tab = await kenjis(true);
+  const look = (character: string) => tab.local.setItem('hub.look.v1', JSON.stringify({ v: 1, character, name: 'Kenji' }));
+  const logIn = async (name: string) => {
+    await tab.choose('login');
+    await tab.type('Username', name);
+    await tab.type('Password', 'password1');
+    await tab.press('Log in');
+    assert.ok(tab.text.includes(`, ${name}`), tab.text);
+  };
+  look('king');
+  tab.backend.endLogins('kenji');
+  await tab.open();
+  await tab.press('Continue as guest');
+  tab.session.removeItem('hub:guest');
+  await tab.open();
+  await logIn('kenji');
+  look('nun');
+  tab.backend.endLogins('kenji');
+  await tab.open();
+  await logIn('ada');
+  assert.equal(tab.local.getItem('hub.look.v1'), null, 'ada gets nothing of kenji’s later look');
+}
+for (const how of ['ada logged in there', 'kenji signed out there'] as const) {
+  // Two tabs show the form, and tab 2 is quicker. The plaza of tab 1 has read kenji's look when the page loaded.
+  const tab = await kenjis(true);
+  tab.backend.endLogins('kenji');
+  await tab.open();
+  for (const key of BROWSER) tab.local.removeItem(key);
+  if (how === 'ada logged in there') tab.local.setItem('hub:look-owner', tab.backend.account('ada').userId);
+  else tab.local.removeItem('hub:look-owner');
+  await tab.choose('login');
+  await tab.type('Username', 'ada');
+  await tab.type('Password', 'password1');
+  const downloads = tab.plazaDownloads;
+  await tab.press('Log in');
+  assert.ok(tab.text.includes(', ada'), tab.text);
+  assert.equal(tab.plazaDownloads - downloads, 1, `${how}: the plaza of this tab loads again, once`);
+}
+{
+  // The claim worked, the log-in after it did not, and the guest presses "Create account" again.
+  const tab = await mailHub();
+  await tab.open();
+  await tab.press('Continue as guest');
+  tab.session.setItem('hub:trip', 'the guest’s');
+  tab.session.removeItem('hub:guest');
+  await tab.open();
+  await tab.choose('signup');
+  await tab.type('Username', 'mika');
+  await tab.type('Backup email', 'mika@example.test');
+  await tab.type('Password', 'password1');
+  tab.backend.next('authenticate/email?create=false', 'offline');
+  await tab.press('Create account');
+  assert.equal(tab.local.getItem('hub:account'), null, 'the log-in after the claim failed');
+  const downloads = tab.plazaDownloads;
+  await tab.press('Create account');
+  assert.ok(tab.text.includes(', mika'), tab.text);
+  assert.equal(tab.plazaDownloads, downloads, 'nobody was here before: the plaza behind the form is the right one');
+  assert.equal(tab.session.getItem('hub:trip'), 'the guest’s', 'the trip of the guest who became mika');
+}
 {
   // Tab 1 went to a game as kenji, tab 2 switched the browser to ada, tab 1 comes back. Then the other way round.
   const tab = await kenjis(true);
