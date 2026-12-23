@@ -4,10 +4,11 @@
 // to start it. Plain node, no build step and no packages.
 //
 // Every 10 s it asks Nakama for one mail (account.mail_claim), sends it and says how that went
-// (account.mail_done). After a mail that went out it asks again a second later: a mail that waits longer
-// than 15 minutes is dropped, and one every 10 s would be too slow for a crowd. Only the claim makes the link's token, so the token exists in the mail and here,
-// and nowhere else: a log line never has the token, the address or the key. The `log` provider prints
-// the whole mail, which is what it is for, so it is taken only for a hub on this computer.
+// (account.mail_done). After a mail that went out it asks again a second later: a mail that waits
+// longer than 15 minutes is dropped, and one every 10 s would be too slow for a crowd. Only the claim
+// makes the link's token, so the token exists in the mail and here, and nowhere else: a log line never
+// has the token, the address or the key. The `log` provider prints the whole mail, which is what it is
+// for, so it is taken only for a hub on this computer.
 //
 //   NAKAMA_HTTP_KEY  the runtime HTTP key of this Nakama
 //   PUBLIC_HUB_URL   where the plaza is, https://<domain>/hub. The link in the mail is built from it

@@ -364,7 +364,7 @@ Before a reset, someone with an open hub session can still delete the account, a
 
 `bad_password`: under 8 characters, **or over 72 bytes in UTF-8**. "Passwords are 8 to 72 characters. Accents and emoji count as more than one."
 
-Nakama hashes at most 72 bytes. With more, `nk.linkEmail` reports success and stores no password, so nobody can log in again. One function in `identity.ts` holds the rule for `account.reset_confirm`, `account.claim`, `beforeAuthenticateEmail` (sign-up) and link email (§4.4, rule 3). The sign-up and reset pages check the same and set `maxlength="72"`. The log-in form has no upper limit. An account that is already stuck this way can use a reset, because a reset does not ask for an old password.
+Nakama hashes at most 72 bytes. With more, `nk.linkEmail` reports success and stores no password, so nobody can log in again. One function in `identity.ts` holds the rule for `account.reset_confirm`, `account.claim`, `beforeAuthenticateEmail` (sign-up) and link email (§4.4, rule 3). The sign-up and reset pages check the same, and set no `maxlength`: with one, the browser cuts a pasted password without a word, and the next log-in fails. The log-in form has no upper limit. An account that is already stuck this way can use a reset, because a reset does not ask for an old password.
 
 ### 4.8 The mail worker
 
@@ -448,7 +448,7 @@ The new hint ships in Phase 2 even without a provider. While it is not available
 | **Deleted: boards** | `score_best`, `ranked_score` |
 | **Deleted: reports about the player** | `chat_report` where they are the `target` |
 | **Deleted: rows of the server that name the player** | `storage`: `coop_verified_progress/<user>`, `sproto_sa_rl/sproto:sa:u:<user>`, and every `sproto_coop/ckpt:…` whose `names` has the player |
-| **Kept, without the person** | `feedback`: the text of a bug report stays, `username` becomes "Deleted player", also where they stand in its history (`feedback_event.by_name`), `meta` is emptied, and the picture (`feedback_image`) is deleted. `chat_report` they wrote: `reporter` becomes null |
+| **Kept, without the person** | `feedback`: the text of a bug report stays, `username` becomes "Deleted player", also where they stand in its history (`feedback_event.by_name`), `meta` is emptied, and the picture (`feedback_image`) is deleted. `chat_report` they wrote: `reporter` becomes null, and `channel_id` is emptied for a direct chat, whose id is made of both players' ids |
 | **Kept: money** | `tickets_balance`, `tickets_ledger`, `verse_wallet`, `verse_ledger`, `verse_earned`, `exchange_tx`, `earn_window`, `idempotency`, `sproto_wager`, `shooter_wager`, `shooter_wager_active` |
 | **Kept: history** | `game_session` (closed), `item_ledger`, `relic_claim`, `game_beaten`, `win_record`, `sproto_pvp_result`, `coop_eligibility`, `coop_receipt`, `chat_mute.by` (they muted someone), `server_flags.allowlist` (an operator puts ids there by hand, and the server never writes that table), and the other `shooter_*` tables of the closed game |
 | **Kept for at most 2 days** | `party.leader_id`, `party.kicked`, `party_travel.leader_id`: the clean-up of [social-travel.md §6.7](social-travel.md#67-clean-up) deletes those rows |
@@ -885,7 +885,10 @@ BEGIN
   DELETE FROM game.score_best WHERE user_id = p_user;
   DELETE FROM game.ranked_score WHERE user_id = p_user;
   DELETE FROM game.chat_report WHERE target = p_user;
-  UPDATE game.chat_report SET reporter = NULL WHERE reporter = p_user;
+  -- The channel of a direct chat is made of both players' ids.
+  UPDATE game.chat_report SET reporter = NULL,
+    channel_id = CASE WHEN strpos(channel_id, p_user::text) > 0 THEN '' ELSE channel_id END
+  WHERE reporter = p_user;
   DELETE FROM game.feedback_image WHERE feedback_id IN (SELECT id FROM game.feedback WHERE user_id = p_user);
   -- The history of a report has no id, only the name it was sent under. So before that name goes.
   UPDATE game.feedback_event e SET by_name = 'Deleted player' FROM game.feedback f
@@ -1028,7 +1031,7 @@ Tests that exist and must change:
 
 | `hub-identity` | Files |
 |---|---|
-| New | `server/modules/src/identity.ts` with its migration, `scripts/mail-worker.mjs`, `scripts/mail/`, `deploy/systemd/metaverse-mail.service`, `apps/hub/src/signin.ts`, `apps/hub/src/reset.ts`, `packages/hub-sdk/src/mock/identity.ts`, `packages/hub-sdk/contract/identity.json`, the tests of §12 |
+| New | `server/modules/src/identity.ts` with its migration, `scripts/mail-worker.mjs`, `scripts/mail/`, `deploy/systemd/metaverse-mail.service`, `apps/hub/src/signin.ts`, `apps/hub/src/signin.css`, `apps/hub/src/reset.ts`, `packages/hub-sdk/src/mock/identity.ts`, `packages/hub-sdk/contract/identity.json`, the tests of §12 |
 | Changes | `packages/hub-sdk/src/types.ts`, `createHubSdk.ts` and `server/modules/src/main.ts`, which this session owns. `server/modules/src/features.ts`. `apps/hub/src/{auth,login,boot,travel}.ts`, the login part of `apps/hub/hub/index.html`, `packages/hub-sdk/src/{visit,sessionState,progressImport,progress,live,liveFeatures}.ts`, `nakama.d.ts`, `deploy/Caddyfile`, the rollback runbook |
 | Small changes | `rpcs.ts`: `profile`, `portalEnter`, `recoveryCreate`, `recoveryRedeem`, `accountClaim`, the log-in and refresh hooks, and the existing `hubLoginOnly`, `beforeHubLoginChange` and `beforeLinkDevice` (§4.4), with their tests in `server/test/unit/login_link_scope.test.ts`; `verseBoard` (§4.10). `hub_rpcs.ts`: `champions` (§4.10). `games/sproto_standalone_auth.ts`: the login check |
 | In a file of `hub-touch`, after it has merged | `apps/hub/src/core/shell.ts`: the 18+ question in `launch` and `travel` (§6), and sign-out (§3.6) |
