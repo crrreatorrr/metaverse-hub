@@ -70,6 +70,20 @@ export type { HubVisitEnv, HubVisitStart, SignInOptions } from './visit';
 export { SESSION_ENDED_TEXT } from './sessionState';
 export type { HubSessionState, SessionEndReason } from './sessionState';
 export type { HubFeature } from './features';
+export { reportGoal, usableHere } from './inventory';
+export type {
+  EquipInput,
+  EquipResponse,
+  GoalEvent,
+  Inventory,
+  ItemDef,
+  ItemTarget,
+  ItemType,
+  ItemUse,
+  Look,
+  OwnedItem,
+  WornRow,
+} from './inventory';
 export { HubSdkError } from './errors';
 export type { HubSdkErrorDetails } from './errors';
 export { HUB_OUTBOX_DB, HUB_OUTBOX_DB_SCOPED } from './live';

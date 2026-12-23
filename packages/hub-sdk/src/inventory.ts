@@ -1,4 +1,5 @@
-import type { GameId } from './types';
+import { HubSdkError } from './errors';
+import type { GameId, HubSdk, InitResult } from './types';
 
 export type ItemType = 'relic' | 'pet' | 'wearable' | 'trophy' | 'title' | 'effect';
 /** Where an item can be used: the plaza (`hub`) or one game. */
@@ -84,6 +85,69 @@ export type GoalEvent =
   | 'sproto.gauntlet_complete'
   | 'openworld.boss_defeated'
   | 'arcade.campaign_complete';
+
+/** What each goal sends, and the item it gives. A game names the goal and cannot get the data wrong. */
+export const GOALS: Readonly<Record<GoalEvent, { data: Readonly<Record<string, unknown>>; itemId: string }>> = {
+  'hpos10i.emeralds_complete': { data: { count: 8, godMode: false }, itemId: 'hpos_speed_trail' },
+  'nobu.kennel_complete': { data: { all: true }, itemId: 'pet_kennel_pup' },
+  'sproto.gauntlet_complete': { data: { complete: true, godMode: false }, itemId: 'duel_warlock_robe' },
+  'openworld.boss_defeated': { data: { boss: 'scrapjaw', godMode: false }, itemId: 'pet_scrapjaw' },
+  'arcade.campaign_complete': { data: { complete: true }, itemId: 'arc_the_remote' },
+};
+
+interface GoalSend {
+  key: string;
+  /** No answer came: a later call may send it again, under the same key. */
+  open: boolean;
+}
+
+/** What each SDK has sent in this page load, by player and goal. */
+const goalSends = new WeakMap<object, Map<string, GoalSend>>();
+
+const itemIds = (value: unknown): string[] => (Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && id !== '') : []);
+
+/** Did the request fail before the hub decided? The hub may still have done the work. */
+const undecided = (error: unknown): boolean => !(error instanceof HubSdkError) || error.retryable;
+
+/**
+ * Tells the hub that the player reached `goal`, and resolves with the item ids this call granted.
+ * Never throws. Call it when the goal is reached, and after `init` when the save shows it was reached
+ * before: it sends nothing when `init.items` has the item, without a session, or a second time in one
+ * page load. Only a send that got no answer may go out again.
+ */
+export async function reportGoal(
+  sdk: Pick<HubSdk, 'reportEvent' | 'getSession'>,
+  init: Pick<InitResult, 'playerId' | 'items'>,
+  goal: GoalEvent,
+): Promise<string[]> {
+  let send: GoalSend | undefined;
+  try {
+    const rule = Object.prototype.hasOwnProperty.call(GOALS, goal) ? GOALS[goal] : undefined;
+    if (!rule || init.items?.includes(rule.itemId) || sdk.getSession?.() === null) return [];
+    const sends = goalSends.get(sdk) ?? new Map<string, GoalSend>();
+    goalSends.set(sdk, sends);
+    const id = `${init.playerId}\n${goal}`;
+    // A new key per page load: an answer kept from before the hub had the rule would say "nothing" for good.
+    send = sends.get(id) ?? { key: `goal:${goal}:${crypto.randomUUID()}`, open: true };
+    sends.set(id, send);
+    if (!send.open) return [];
+    send.open = false;
+    return itemIds((await sdk.reportEvent(goal, { ...rule.data }, send.key)).granted_items);
+  } catch (error) {
+    if (send) send.open = undecided(error);
+    // A Ticket cap refuses the Tickets of an event, not its item.
+    return error instanceof HubSdkError ? itemIds(error.details?.granted_items) : [];
+  }
+}
+
+/**
+ * How `target` uses this item now, or null: it has no use there, or it is a perk and the player is in
+ * `competitive` play (ranked, PvP, a time trial, or any run that posts a score).
+ */
+export function usableHere(def: ItemDef | undefined, target: ItemTarget, competitive: boolean): ItemUse | null {
+  const use = def?.uses[target];
+  return use && !(competitive && use.kind === 'perk') ? use : null;
+}
 
 const LOOK_ID = /^[a-z0-9_]{1,48}$/;
 

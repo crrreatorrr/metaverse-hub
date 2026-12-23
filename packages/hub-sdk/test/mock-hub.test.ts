@@ -1,0 +1,178 @@
+// The mock hub's own promises (docs/contracts/registry-sdk-touch.md §5): it never makes a Ticket of
+// SERVER_ONLY_GAME, it fails the ways a real network and hub fail, and the same calls give the same
+// ids. What each RPC answers is in contract/*.json, checked by contract.test.ts.
+import assert from 'node:assert/strict';
+import { IDBFactory } from 'fake-indexeddb';
+import { createMockHub, type MockFailure } from '../src/entry/mock';
+import { GAME_IDS, HubEvent, HubSdkError, createHubSdk, type GameId, type HubSdk } from '../src/index';
+import { SERVER_ONLY_GAME } from '../src/earnRules';
+import { HUB_FEATURES } from '../src/features';
+import { resetOutboxHandle } from '../src/live';
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+function freshBrowser(): void {
+  Object.defineProperty(globalThis, 'indexedDB', { value: new IDBFactory(), configurable: true });
+  resetOutboxHandle();
+}
+
+async function open(hub: ReturnType<typeof createMockHub>, game: GameId): Promise<HubSdk> {
+  const sdk = createHubSdk(hub.page(game, { hash: await hub.enter(game) }).env);
+  await sdk.init(game);
+  assert.ok(sdk.getSession?.(), `${game} has a session`);
+  return sdk;
+}
+
+const codeOf = async (work: Promise<unknown>): Promise<string> => {
+  try {
+    await work;
+    return 'ok';
+  } catch (error) {
+    return error instanceof HubSdkError ? error.code : `not a hub error: ${String(error)}`;
+  }
+};
+
+// No browser call makes a Ticket of the server-only game, with every feature on or none.
+for (const features of [[...HUB_FEATURES], []]) {
+  freshBrowser();
+  const hub = createMockHub({ features });
+  const player = hub.player();
+  const sdk = await open(hub, SERVER_ONLY_GAME);
+  const reasons = ['level_end', 'win', 'duel_win', 'fighter_win', 'arcade_clear', 'race_place', 'boss', 'shop', 'srv_boss', '__proto__', 'constructor'];
+  for (const [i, reason] of reasons.entries()) assert.equal(await codeOf(sdk.earnTickets(1, reason, `earn-${i}`)), 'server_reason', reason);
+  const events = [...Object.values(HubEvent), 'arcade.campaign_complete', 'openworld.boss_defeated', 'srv.boss', 'anything'];
+  for (const [i, event] of events.entries()) {
+    assert.equal(await codeOf(sdk.reportEvent(event, { bossId: 'x', complete: true, count: 8 }, `event-${i}`)), 'server_reason', event);
+  }
+  assert.equal(await codeOf(sdk.spendTickets('shop', 'item', 1, 'spend-1')), 'server_only');
+  assert.equal(await codeOf(sdk.sellItem('shop', 'item', 1, 'sell-1')), 'server_only');
+  assert.equal(await codeOf(sdk.exchange(10, 'swap-1')), 'insufficient_tickets', 'there is nothing to exchange');
+
+  // Not from another game's session either, nor when the answer is lost and the call is sent again.
+  const other = await open(hub, 'sproto-arcade');
+  for (const extra of [{ game: SERVER_ONLY_GAME }, { gameId: SERVER_ONLY_GAME, playerId: player.id }]) {
+    await codeOf(other.rpc!('tickets.earn', { amount: 20, reason: 'arcade_clear', key: `other-${JSON.stringify(extra)}`, ...extra }));
+  }
+  hub.fail('tickets.earn', 'lost_answer');
+  const third = await open(hub, SERVER_ONLY_GAME);
+  await codeOf(third.earnTickets(20, 'arcade_clear', 'lost-1'));
+  await open(hub, SERVER_ONLY_GAME);
+
+  assert.equal(player.tickets[SERVER_ONLY_GAME] ?? 0, 0);
+  assert.deepEqual([...player.items].filter((id) => id.startsWith('pb_')), [], 'and none of its items');
+  assert.equal(player.verse, 0);
+}
+
+// Every other game's Tickets do work, so the refusal above is about that game and not a broken mock.
+{
+  freshBrowser();
+  const hub = createMockHub();
+  assert.equal((await (await open(hub, 'sproto-arcade')).earnTickets(20, 'arcade_clear', 'k')).balance, 20);
+  assert.equal(await codeOf((await open(hub, 'nobu')).earnTickets(21, 'level_end', 'k2')), 'amount_over_rule');
+}
+
+// The ways a call fails: what the hub did, and that the reward arrives exactly once afterwards.
+{
+  const cases: [MockFailure, number][] = [
+    ['timeout', 0],
+    ['offline', 0],
+    ['lost_answer', 20],
+    [{ error: 'maintenance', status: 503 }, 0],
+    [{ error: 'rate_limited' }, 0],
+  ];
+  for (const [how, atOnce] of cases) {
+    freshBrowser();
+    const hub = createMockHub();
+    const page = hub.page('sproto-arcade', { hash: await hub.enter('sproto-arcade') });
+    const sdk = createHubSdk(page.env);
+    await sdk.init('sproto-arcade');
+    hub.fail('tickets.earn', how);
+    const name = JSON.stringify(how);
+    assert.notEqual(await codeOf(sdk.earnTickets(20, 'arcade_clear', 'k')), 'ok', name);
+    assert.equal(hub.player().tickets['sproto-arcade'] ?? 0, atOnce, name);
+    await createHubSdk(page.reload().env).init('sproto-arcade');
+    assert.equal(hub.player().tickets['sproto-arcade'], 20, `${name}: sent again, paid once`);
+  }
+}
+
+// A hub from before 0.17.0: no new fields, and the new functions are missing as they are on that hub.
+{
+  freshBrowser();
+  const hub = createMockHub({ features: [] });
+  const page = hub.page('nobu', { hash: await hub.enter('nobu') });
+  const sdk = createHubSdk(page.env);
+  const init = await sdk.init('nobu');
+  assert.deepEqual([init.features, init.account, init.worn], [undefined, undefined, undefined]);
+  for (const feature of HUB_FEATURES) assert.equal(sdk.supports!(feature), false);
+  await assert.rejects(sdk.rpc!('inventory.get', {}), (e) => e instanceof HubSdkError && e.code === 'rpc_failed' && e.status === 404);
+}
+
+// Time: a ticket lives 60 s and works once, a login 2 hours, a session 6 hours.
+{
+  freshBrowser();
+  const hub = createMockHub();
+  const late = await hub.enter('nobu');
+  hub.advance(61_000);
+  const page = hub.page('nobu', { hash: late });
+  const first = createHubSdk(page.env);
+  await codeOf(first.init('nobu'));
+  assert.equal(first.getSession!(), null, 'the ticket was too old');
+
+  const hash = await hub.enter('nobu');
+  const tab = hub.page('nobu', { hash });
+  const sdk = createHubSdk(tab.env);
+  await sdk.init('nobu');
+  const copied = createHubSdk(hub.page('nobu', { hash }).env);
+  await codeOf(copied.init('nobu'));
+  assert.equal(copied.getSession!(), null, 'a ticket works once');
+
+  hub.advance(3 * HOUR);
+  assert.deepEqual((await sdk.writeSave!({ a: 1 })).data, { a: 1 }, 'the SDK renewed its login');
+  assert.ok(hub.calls('sessionRefresh').length > 0);
+  hub.advance(3 * HOUR + MINUTE);
+  assert.notEqual(await codeOf(sdk.earnTickets(20, 'level_end', 'k')), 'ok', 'the 6 hours are over');
+}
+
+// The same calls give the same ids, and reset() starts over.
+{
+  freshBrowser();
+  const run = async (hub: ReturnType<typeof createMockHub>): Promise<string[]> => [await hub.enter('nobu'), await hub.enter('sproto')];
+  const hub = createMockHub();
+  const first = await run(hub);
+  assert.deepEqual(await run(createMockHub()), first);
+  hub.player().tickets.nobu = 5;
+  hub.reset();
+  assert.deepEqual(await run(hub), first);
+  assert.deepEqual(hub.player().tickets, {});
+}
+
+// Two accounts never see each other's things, and an answer is a copy.
+{
+  freshBrowser();
+  const hub = createMockHub();
+  const a = hub.player('a');
+  hub.player('b').save('nobu', { level: 9 });
+  a.save('nobu', { level: 1 }).data!.level = 99;
+  assert.deepEqual(a.save('nobu').data, { level: 1 });
+  assert.throws(() => a.give('no_such_item'), /no item/);
+}
+
+// A classic page brings its own copy of the SDK: refusals carry that copy's error class.
+{
+  freshBrowser();
+  class OtherError extends Error {
+    constructor(
+      readonly code: string,
+      message: string,
+      readonly status?: number,
+    ) {
+      super(message);
+    }
+  }
+  const hub = createMockHub({ HubSdkError: OtherError as unknown as typeof HubSdkError });
+  await assert.rejects(hub.plaza().rpc('tickets.earn', {}), (e) => e instanceof OtherError && e.code === 'not_game_session');
+}
+
+assert.ok(GAME_IDS.includes(SERVER_ONLY_GAME));
+console.log('hub-sdk mock hub ok');

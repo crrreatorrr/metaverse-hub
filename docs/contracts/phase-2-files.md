@@ -76,7 +76,7 @@ The boot steps go after `SprotoDuel.expireAllHeldAtBoot`, one line each: first i
 |---|---|---|
 | `apps/hub/src/core/` (engine, graphics, touch, keyboard), `src/v2/`, `src/guide/`, `src/style.css`, `src/login.css`, `src/realms/` | `hub-touch` | |
 | `apps/hub/src/core/relics.ts` | `hub-inventory` | |
-| `apps/hub/src/{auth,login,travel,signin,reset}.ts`, the log-in part of `apps/hub/hub/index.html` | `hub-identity` | |
+| `apps/hub/src/{auth,login,travel,signin,reset}.ts`, the log-in part of `apps/hub/hub/index.html` | `hub-identity` | `hub-touch`: the graphics hint in `portalUrl` (`travel.ts`), which merges first |
 | `apps/hub/src/boot.ts` | `hub-identity` | `hub-touch`: its start-up lines, which merge first |
 | `apps/hub/src/menu.ts` | `hub-inventory` | `hub-touch`: its changes merge first. The items panel is a file of its own, `apps/hub/src/items-panel.ts`, and `menu.ts` only mounts it |
 | `apps/hub/src/social/` | `hub-social` | |

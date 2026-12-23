@@ -139,6 +139,8 @@ Types: `packages/hub-sdk/src/sessionState.ts`; `sessionState` and `onSessionStat
 
 Rewards wait on the device in every case (§3.4). A network failure is never an ending.
 
+**One exception, with a hub that cannot say why** (no `identity.v1`). If `init` sends a waiting row on its own session and the hub answers that the session is over, the SDK drops the session, as 0.16.1 does: the reason is `closed`, saves stop, and the game runs standalone until the player enters again. When a call later in the visit finds the ending, the session is kept, as in the table.
+
 `getSession()` keeps answering while saves continue, so today's progress stores keep working.
 
 ### 3.2 How the server decides
@@ -840,7 +842,7 @@ Samples in `packages/hub-sdk/contract/identity.json`, at least:
 | Combination | Result |
 |---|---|
 | Games on 0.16.1, new hub | Works as today. They do not know `signed_out`: a game open during a hub sign-out goes on saving until its login ends |
-| New game, older hub | No `account`, `session` or `features`. Endings are noticed when a call fails, as `closed`. No import question |
+| New game, older hub | No `account`, `session` or `features`. Endings are noticed when a call fails, as `closed`. If that call is a waiting row that `init` sends, the session is dropped (§3.1). No import question |
 | New game, older plaza | `#signin=` is ignored. The player lands in the plaza and enters through the portal. The place they left is lost |
 | Older plaza still open during the release | Works while `portal_mature_gate` is off |
 | Game without `import` | Never asks |
@@ -875,20 +877,14 @@ Tests that compare session variables exactly need `auth_at` added: three in `ser
 
 ## 13. Files and owners
 
-One owner per shared file in Phase 2. Another session that needs a change there asks the owner, or waits until it has merged.
-
-| File | Owner |
-|---|---|
-| `packages/hub-sdk/src/types.ts`, `createHubSdk.ts` | the integrating session |
-| `server/modules/src/main.ts` registrations, migration numbers | the integrating session |
-| `apps/hub/src/core/shell.ts` | `hub-identity`: the 18+ question in `launch` and `travel`, and sign-out. Later sessions branch after its merge |
-| `server/modules/src/features.ts` | `hub-identity`, because it merges first |
+[phase-2-files.md](phase-2-files.md) names the one owner of every shared file. This session is `hub-identity`, with migration 0091.
 
 | `hub-identity` | Files |
 |---|---|
 | New | `server/modules/src/identity.ts` with its migration, `scripts/mail-worker.mjs`, `scripts/mail/`, `deploy/systemd/metaverse-mail.service`, `apps/hub/src/signin.ts`, `apps/hub/src/reset.ts`, `packages/hub-sdk/src/mock/identity.ts`, `packages/hub-sdk/contract/identity.json`, the tests of §12 |
-| Changes | `apps/hub/src/{auth,login,boot,travel}.ts`, the login part of `apps/hub/hub/index.html`, `packages/hub-sdk/src/{visit,sessionState,progressImport,progress,live}.ts`, `nakama.d.ts`, `deploy/Caddyfile`, the rollback runbook |
+| Changes | `packages/hub-sdk/src/types.ts`, `createHubSdk.ts` and `server/modules/src/main.ts`, which this session owns. `server/modules/src/features.ts`. `apps/hub/src/{auth,login,boot,travel}.ts`, the login part of `apps/hub/hub/index.html`, `packages/hub-sdk/src/{visit,sessionState,progressImport,progress,live,liveFeatures}.ts`, `nakama.d.ts`, `deploy/Caddyfile`, the rollback runbook |
 | Small changes | `rpcs.ts`: `profile`, `portalEnter`, `recoveryCreate`, `recoveryRedeem`, `accountClaim`, the log-in, refresh and link hooks. `games/sproto_standalone_auth.ts`: the login check |
+| In a file of `hub-touch`, after it has merged | `apps/hub/src/core/shell.ts`: the 18+ question in `launch` and `travel` (§6), and sign-out (§3.6) |
 
 **Phase 3, per game:**
 

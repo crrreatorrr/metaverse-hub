@@ -837,6 +837,8 @@ The migration is additive: do not register it with `breaksOlder`.
 
 ## 14. Files and order
 
+[phase-2-files.md](phase-2-files.md) names the one owner of every shared file. This session is `hub-inventory`, with migration 0092.
+
 | File | Change |
 |---|---|
 | `server/modules/src/inventory.ts` | **New**, `HubInventory`: both RPCs, `award`, `lookOf`, `sync`, the features, migration 0092. In `tsconfig.json` after `pets.ts`, `features.ts` and `item_catalog.gen.ts` |

@@ -449,6 +449,8 @@ Games run on another host, so they cannot read the plaza's graphics setting. The
 4. `hub-identity` (0091), `hub-inventory` (0092), `hub-social` (0093), in that order. The migration runner refuses an id below the highest one already applied. If a later one is ready first, swap the numbers before merging.
 5. The SDK 0.17.0 release, then one re-vendor PR per game, then the plaza features that need the games.
 
+[phase-2-files.md](phase-2-files.md) names the owner of every shared file. For this area:
+
 | Files | Owner |
 |---|---|
 | `registry/`, its generator, all generated files, `game_registry.ts`, `games/hub_game_ref.ts` | `hub-registry` |
