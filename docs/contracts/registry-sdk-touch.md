@@ -404,8 +404,9 @@ The page itself sets `touch-action: none` on what the player holds or drags, and
 Games run on another host, so they cannot read the plaza's graphics setting. The plaza passes it in the address.
 
 - When the plaza runs in Low, it adds `g=low` to the fragment of every game page it opens: a portal, a cabinet, a party trip and the way back from sign-in. In High it adds nothing.
-- `portalUrl` in `apps/hub/src/travel.ts` replaces the whole fragment today. It must add to it: `#t=<ticket>&g=low`.
+- `portalUrl(page, ticket, graphics)` in `apps/hub/src/travel.ts` writes `#t=<ticket>&g=low`. Portals and cabinets use it (`hub-touch`, pull request #263). The way back from sign-in (`hub-identity`) and the party trip (`hub-social`) must add it too.
 - `graphicsHint(): 'low' | 'high' | null`, in `/touch`, reads `g` and **leaves it in the address**. A phone that drops the page to free memory and loads it again must still get Low. Any other value is null.
+- A game that loads its own page again calls `location.reload()`. Assigning its own address only jumps within the page while a fragment is left in it.
 - It is only a hint. The player's saved choice in the game wins, and each game decides what Low means.
 - A 0.16.1 game ignores it.
 
