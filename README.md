@@ -49,6 +49,8 @@ The camera is **third person**: a spring arm follows behind the avatar and smoot
 
 **Controllers** work everywhere in the hub, including the login gate, the menu and the arcade picker: left stick moves and right stick turns the camera by default, with inverted vertical camera control; Menu → Items → Controller swaps the sticks. A uses a nearby prompt or jumps, B (held) runs, X also uses the prompt, Menu opens the menu, View opens chat. Every game follows the same convention (A confirms, B goes back, Menu pauses, buttons held while a page loads are ignored until released), so a player can walk from the plaza into any game and back on the pad alone. See [docs/controllers.md](docs/controllers.md).
 
+**Phones and tablets** play by touch: a stick under the left thumb, the camera under any other finger, and buttons for jumping, using, emotes, chat and the menu. Menu → Items → Graphics picks Auto, High or Low. See [docs/touch.md](docs/touch.md).
+
 Walk into a portal ring. The hub plays a short wipe and navigates to that game's URL with a one-time ticket in the fragment:
 
 ```

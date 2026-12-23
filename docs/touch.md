@@ -1,0 +1,50 @@
+# Touch and phones
+
+How the plaza works under fingers, and how it picks lighter graphics on a phone. Controllers and the
+keyboard are in [controllers.md](controllers.md); the optional helpers for games are in the
+[SDK README](../packages/hub-sdk/README.md).
+
+Touch controls may differ in every game. The SDK offers helpers (`@metaverse/hub-sdk/touch`), never a
+shared layout, and a game that does not import them pays nothing.
+
+## The plaza
+
+| Action | Touch |
+| --- | --- |
+| Move | Put a finger on the left of the screen and drag. The stick appears where the finger lands; further is faster, and the edge runs |
+| Camera | Drag anywhere else |
+| Jump | Jump button |
+| Cabinet, Sprotel, job board | A button with the prompt's words appears when one is in reach |
+| Enter a game | Walk into its portal, as with any device |
+| Emotes, chat, menu | Buttons at the top |
+
+- `core/touch-controls.ts` turns fingers into the same movement shape the controller makes, so walking,
+  running and the camera behave as they do with a pad. A finger that is cancelled, a page that loses
+  focus and a screen that turns all let go of everything.
+- The last device used decides what shows. `<html data-touch>` is set while that is touch; the phone
+  layout in `core/touch.css` hangs from it. A mouse, a key or a controller button takes it away.
+- Text that names a key goes in a `.key-help` element, which touch hides. A new "Press E" prompt needs
+  nothing: the shell shows it as a button.
+- `core/soft-keyboard.ts` sets `--kb`, `--vvh`, `--vvt` and `<html data-keyboard="open">` while an
+  on-screen keyboard is up. Anything with a text field should fit in `--vvh`.
+- Keep targets at least 44 px, and keep them inside `env(safe-area-inset-*)`.
+
+## Graphics
+
+Menu → Items → Graphics has Auto, High and Low, saved in the browser. The tier is picked once, before
+the engine is built, so a change to the other tier needs a reload.
+
+Auto picks Low on a device whose main input is touch, on one that reports 4 GB of memory or less, and
+after a visit that lost its WebGL context. Anywhere else it picks High. In Auto, ten slow seconds in a
+row also lower the pixel ratio a step. `?graphics=low` or `?graphics=high` in the address wins for that
+visit and is not saved.
+
+The tiers are the two objects at the top of `core/graphics.ts`. Low draws without bloom at pixel ratio 1,
+loads only the small models, caps texture sizes, and draws fewer other players in full.
+
+Nothing in it lists assets. New art works in Low with no extra step:
+
+- A world model or pet `name.glb` uses `name-lod1.glb` when that file exists, and itself when it does not.
+- Textures are shrunk to the cap as they load, by folder: `v2/avatar`, `v2/pets` and `v2/staffs` count as
+  characters, everything else as scenery. This saves graphics memory, not download, so a small `-lod1`
+  still helps on a phone's connection.
