@@ -33,8 +33,6 @@ const release0089: Transform = chain(
   (source) => swap(source, 'MIGRATIONS.concat(REGISTERED)', 'MIGRATIONS.concat(REGISTERED).filter(function (m) { return migrationNumber(m.id) < 90; })'),
   (source) => swap(source, SYNC_CALL, ''),
 );
-/** The release with 0090 and no later migration, whatever has been added since: what is compared with 0089 below. */
-const release0090: Transform = (source) => swap(source, 'MIGRATIONS.concat(REGISTERED)', 'MIGRATIONS.concat(REGISTERED).filter(function (m) { return migrationNumber(m.id) < 91; })');
 /** A later release, with one more game and one more board in its registry. */
 const release0091 = (wallet: boolean): Transform => chain(
   (source) => swap(source, 'GameRegistry.GAMES = [', `GameRegistry.GAMES = [{ id: "new-game", live: true, wallet: ${wallet}, mature: false, seats: 1, trust: "reported", relic: "", prefix: "NEW" },`),
@@ -184,11 +182,11 @@ assert.equal(old.answers['drained'], 'sproto-coop-battle -18,sproto-shooter -17,
 // ---------------------------------------------------------------- the upgrade, with a crash before the sync
 
 {
-  assert.throws(() => pg.reload(chain(release0090, (source) => swap(source, SYNC_CALL, 'throw new Error("killed before the sync");'))), /killed before the sync/);
+  assert.throws(() => pg.reload((source) => swap(source, SYNC_CALL, 'throw new Error("killed before the sync");')), /killed before the sync/);
   assert.equal(ledger(pg)[old.ledger.length]!.id, '0090_game_ref');
   assert.deepEqual(refs(pg), SHIPPED, 'the migration alone holds every game that shipped with it');
 
-  const upgraded = pg.reload(release0090);
+  const upgraded = pg.reload();
   assert.deepEqual(errorsOf(upgraded), []);
   assert.deepEqual(synced(upgraded), [], 'nothing to add');
   assert.deepEqual(refs(pg), SHIPPED);
