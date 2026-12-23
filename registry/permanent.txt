@@ -1,0 +1,54 @@
+# Ids and names that stored rows and live links depend on. `npm run registry` adds lines; nothing removes them.
+feedback sproto-shooter SHOOTER
+slug sproto-shooter sproto-shooter
+id hpos10i
+slug hpos10i hpos10i
+wallet hpos10i
+relic hpos10i hpos10i_core
+feedback hpos10i HPOS
+board hpos10i hpos10i_act_time
+id nobu
+slug nobu nobu
+wallet nobu
+relic nobu cones_tip
+feedback nobu NOBU
+board nobu nobu_trial_time
+id peoples-bitcoin
+slug peoples-bitcoin peoples-bitcoin
+wallet peoples-bitcoin
+relic peoples-bitcoin genesis_shard
+feedback peoples-bitcoin PB
+board peoples-bitcoin pb_total_xp
+id sproto
+slug sproto sproto-duel
+wallet sproto
+relic sproto tinubu_crown
+feedback sproto DUEL
+board sproto sproto_wins
+id sproto-fighter
+slug sproto-fighter sproto-fighter
+wallet sproto-fighter
+relic sproto-fighter tidebreaker_belt
+feedback sproto-fighter FIGHTER
+id sproto-arcade
+slug sproto-arcade sproto-arcade
+wallet sproto-arcade
+relic sproto-arcade breakwater_coin
+feedback sproto-arcade ARCADE
+id vcoin
+id sproto-shooter
+wallet sproto-shooter
+relic sproto-shooter dragon_scale
+board sproto-shooter shooter_story_clear_ms_v1
+id sproto-coop-battle
+slug sproto-coop-battle sproto-coop-battle
+wallet sproto-coop-battle
+relic sproto-coop-battle marina_anchor
+feedback sproto-coop-battle COOP
+board sproto-coop-battle coop_stage_clear_ms_v1
+id sproto-open-world
+slug sproto-open-world sproto-open-world
+feedback sproto-open-world WORLD
+id sproto-racer
+slug sproto-racer sproto-racer
+feedback sproto-racer RACER

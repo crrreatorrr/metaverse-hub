@@ -35,17 +35,19 @@ Builds you produce elsewhere and copy to the VPS:
 - Hub: the complete Vite `dist` directory (`hub/index.html`, `realm/<id>/index.html`, `realm-pages.txt`, and `assets/`).
 - One directory per game, with `index.html` at its root. Asset URLs have to resolve under `/<game-id>/`. A relative base (`./`) does that. An absolute base has to be `/<game-id>/`.
 
+<!-- >>> games (npm run registry) -->
 | Public URL | Directory | Nakama game id in this repo |
 | --- | --- | --- |
 | `https://play.<domain>/hpos10i/` | `/srv/play/hpos10i/current` | `hpos10i` |
 | `https://play.<domain>/nobu/` | `/srv/play/nobu/current` | `nobu` |
 | `https://play.<domain>/peoples-bitcoin/` | `/srv/play/peoples-bitcoin/current` | `peoples-bitcoin` |
 | `https://play.<domain>/sproto-duel/` | `/srv/play/sproto-duel/current` | `sproto` |
-| `https://play.<domain>/sproto-fighter/` | `/srv/play/sproto-fighter/current` | `sproto-fighter` (the Bar's arcade cabinet, no plaza ring) |
-| `https://play.<domain>/sproto-arcade/` | `/srv/play/sproto-arcade/current` | `sproto-arcade` (the Bar's arcade cabinet, no plaza ring) |
-| `https://play.<domain>/sproto-coop-battle/` | `/srv/play/sproto-coop-battle/current` | `sproto-coop-battle` (the Bar's arcade cabinet, no plaza ring) |
-| `https://play.<domain>/sproto-open-world/` | `/srv/play/sproto-open-world/current` | `sproto-open-world` (plaza ring beside the Range) |
-| `https://play.<domain>/sproto-racer/` | `/srv/play/sproto-racer/current` | `sproto-racer` (plaza ring beside Sproutvale) |
+| `https://play.<domain>/sproto-fighter/` | `/srv/play/sproto-fighter/current` | `sproto-fighter` |
+| `https://play.<domain>/sproto-arcade/` | `/srv/play/sproto-arcade/current` | `sproto-arcade` |
+| `https://play.<domain>/sproto-coop-battle/` | `/srv/play/sproto-coop-battle/current` | `sproto-coop-battle` |
+| `https://play.<domain>/sproto-open-world/` | `/srv/play/sproto-open-world/current` | `sproto-open-world` |
+| `https://play.<domain>/sproto-racer/` | `/srv/play/sproto-racer/current` | `sproto-racer` |
+<!-- <<< games -->
 
 Sproto Duel's public path is `sproto-duel`. The game id stored by Nakama in this repo is `sproto`. Portal URLs in `apps/hub/src/config.ts` still point at `/play/<id>/` on the hub origin. Point them at `https://play.<domain>/<path>/` when you build the hub for production. HPOS10I's web build includes a file of about 37.7 MiB. The cache notes below are written for that file.
 
