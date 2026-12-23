@@ -392,10 +392,11 @@ HPOS10I's scan bans the id and name of The People's Bitcoin and allows them only
 
 `scripts/check-sdk-size.mjs`, in `npm test`. These are starting values with room to grow, not measured needs. A PR may raise one and says why.
 
-| What | Today, bytes | Limit |
+| What | 0.16.1, bytes | Limit |
 |---|---|---|
-| `hub-sdk.iife.js` | 267,527 | 320,000 |
-| the same, gzip level 9 | 62,353 | 75,000 |
+| `hub-sdk.iife.js` | 267,527; now 295,216 | 320,000 |
+| the same, gzip level 9 | 62,131; now 70,367 | 75,000 |
+| `createHubSdk` alone from `/core`, minified, gzip level 9 | 14,206; now 16,575 | 20,000 |
 | `entry/touch.js` with its imports | 20,224 (branch) | 24,000 |
 | `hub-touch.iife.js`, minified | about 7,891 (branch) | 14,000 |
 | `registry.gen.js` | 1,287 (branch) | 4,000 |

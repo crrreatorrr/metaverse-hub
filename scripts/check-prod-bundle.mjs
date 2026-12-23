@@ -18,6 +18,10 @@ function walk(dir) {
 }
 
 walk(root);
+if (!files.length) {
+  console.error(`No scripts or pages in ${root}. Is it the folder that is published?`);
+  process.exit(1);
+}
 /** The mock hub's address (`MOCK_HUB_URL`). It stays in the code however the build shortens names. */
 const mockHub = 'https://hub.test/';
 const banned = game ? [] : [/__hub\b/, /__nobu\b/, /__duel\b/];

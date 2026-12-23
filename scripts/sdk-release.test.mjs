@@ -51,6 +51,9 @@ try {
     assert.equal(dirty.status, 1);
     assert.match(dirty.stderr, /The mock hub is in .*game\.js/);
   }
+  // A wrong folder is no pass.
+  mkdirSync(join(tmp, 'empty'));
+  assert.equal(script('check-prod-bundle.mjs', join(tmp, 'empty')).status, 1);
   // A mock that a build loads later is in a file of its own.
   const later = join(tmp, 'later');
   buildSync({ stdin: { contents: "if (location.hash === '#mock') void import('./entry/mock').then((m) => m.createMockHub());", resolveDir: sdk }, outdir: later, bundle: true, splitting: true, minify: true, format: 'esm' });
