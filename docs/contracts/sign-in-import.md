@@ -269,8 +269,10 @@ First the caller's rate, then `bad_password`. Neither uses up the link.
 
 | Set by | Value |
 |---|---|
-| `beforeAuthenticateEmail`, `beforeAuthenticateDevice`, `beforeAuthenticateCustom` | when the hook runs |
+| `beforeAuthenticateEmail`, `beforeAuthenticateDevice`, `beforeAuthenticateCustom` | when the hook starts: its first line reads the clock |
 | `recovery.redeem`, on the login it makes | when the RPC started |
+
+**First the time, then the ticket.** `beforeAuthenticateCustom` reads the clock before it burns the ticket. In the other order, a reset between the two finds the ticket already used and has nothing to burn, and the login then gets a time after the cutoff. That login could be renewed for ever.
 
 A client cannot set it: the hooks replace every variable a request brings, and a refresh drops them.
 
@@ -340,7 +342,7 @@ Rules for the code:
 | An old access token can still make calls that create no login (plaza, chat, pet shop, and `save.put` with a game token) in two cases: the server restarts, or Nakama was still handling a log-in with the old password, or a ticket, at the logout | until it expires, 2 h at most |
 | A Duel session without an account | the same |
 
-Before a reset, someone with an open hub session can still delete the account, as today.
+Before a reset, someone with an open hub session can still delete the account, as today (§4.10).
 
 ### 4.6 Limits
 
@@ -415,6 +417,41 @@ Reset is available when flag `password_reset_email` is on for the caller **and**
 | Hint under the email field | "Used only to reset your password." | "Saved for password reset, which is not available yet. Keep your password safe." |
 
 The new hint ships in Phase 2 even without a provider. While it is not available, `reset_request` answers `reset_unavailable`. `reset_confirm` does not look at the flag: the link may be opened on another device than the one that asked. After the flag is turned off, links already mailed work until they run out, 30 minutes at most.
+
+### 4.10 Deleting an account
+
+`hub-identity` owns this. Today a hub login can delete its account with `DELETE /v2/account`. Nakama then removes its own rows, and every `game.*` row stays. No page of ours has a button for it, and this release adds none.
+
+| Step | Who | What |
+|---|---|---|
+| 1 | `beforeDeleteAccount` | `hubLoginOnly` with `login_ok`, as today and §4.4. Then it writes a row in `game.account_erase`. Nothing is deleted yet, because Nakama can still fail |
+| 2 | Nakama | Deletes the account with its own rows, and ends every login and socket |
+| 3 | `afterDeleteAccount`, new | `HubParty.erase(nk, userId)`, `HubInventory.erase(nk, userId)`, then `game.account_erase_run` (§8). The last one also removes the row of step 1 |
+
+- Every part of step 3 can run twice. Nakama drops an error of an after-hook, so the hook logs it and the row of step 1 stays. Once an hour `portal.enter` runs step 3 again for rows older than a minute, claimed through `game.maint_sweep` (name `account_erase`), the way `sweepExpiredTickets` does it. A row whose account still exists after a day is dropped: that deletion never happened.
+- `game.login_ok` is false for an account that is gone. So an old access token that outlives a server restart opens no session, ticket or code for it.
+
+**What goes and what stays: the default. For the owner to confirm.**
+
+| | Tables |
+|---|---|
+| **Deleted by Nakama** | `users` (name, email, password), `user_device`, `user_edge` (friends, requests and blocks, both ways), `notification`, `message` (their chat lines), and `storage` rows the player owns: cloud saves, pets, the plaza look, The People's Bitcoin character |
+| **Deleted: who the person is** | `account_identity`, `progress_import`, `account_mail`, `recovery_code` |
+| **Deleted: logins and limits** | `auth_ticket`, `portal_attempt`, `play_lease`, `godmode_user`, `chat_mute` where they are muted, `fault_arm` (only tests fill it) |
+| **Deleted: items and look** | `item_owned`, `item_owned_pending`, `relic_claim_pending`; `loadout` (from 0092) |
+| **Deleted: friends and parties** (from 0093) | `social_prefs`, `friend_ask`, `party_member`, `party_invite`, `party_ask`, `party_seat` |
+| **Deleted: boards** | `score_best`, `ranked_score` |
+| **Deleted: reports about the player** | `chat_report` where they are the `target` |
+| **Deleted: rows of the server that name the player** | `storage`: `coop_verified_progress/<user>`, and every `sproto_coop/ckpt:…` whose `names` has the player |
+| **Kept, without the person** | `feedback`: the text of a bug report stays, `username` becomes "Deleted player", `meta` is emptied, and the picture (`feedback_image`) is deleted. `chat_report` they wrote: `reporter` becomes null |
+| **Kept: money** | `tickets_balance`, `tickets_ledger`, `verse_wallet`, `verse_ledger`, `verse_earned`, `exchange_tx`, `earn_window`, `idempotency`, `sproto_wager`, `shooter_wager`, `shooter_wager_active` |
+| **Kept: history** | `game_session` (closed), `item_ledger`, `relic_claim`, `game_beaten`, `win_record`, `sproto_pvp_result`, `coop_eligibility`, `coop_receipt`, `chat_mute.by` (they muted someone), and the other `shooter_*` tables of the closed game |
+| **Kept for at most 2 days** | `party.leader_id`, `party.kicked`, `party_travel.leader_id`: the clean-up of [social-travel.md §6.7](social-travel.md#67-clean-up) deletes those rows |
+
+- **Why money and history stay.** The three ledgers refuse DELETE, and `audit.sql` compares them with the other rows: `relic_claim` must match `item_ledger`, for example. These rows hold the account id and nothing else about the person. After step 2 no table leads from that id to a name or an email.
+- **Two lists read kept rows**: the plaza's champions (`hub_rpcs.ts`) and the Verse board (`verseBoard` in `rpcs.ts`). Both use `JOIN users` in place of `LEFT JOIN users`, so a deleted account is not shown.
+- **What this does not reach:** the player's name in someone else's data (The People's Bitcoin friend and ignore lists, notifications already sent); progress in the browser of their device; database dumps, which are kept for `BACKUP_RETAIN_DAYS` (14), and copies on another host. After a dump is restored, the deletions made since then must be repeated.
+- **A new table with a player's id** goes into one row of this list, and its area deletes it. The `pg` test of §12 reads the columns from the database and fails for a table that is in no row.
 
 ## 5. Importing progress made before sign-in
 
@@ -561,6 +598,7 @@ If the read behind `account` and `session` fails, `profile.get` leaves both out 
 |---|---|
 | On the context | `userSessionExp?: number`, epoch seconds |
 | On `nk` | `sessionLogout(userId, token?, refreshToken?)`, `sessionDisconnect(sessionId, reason?)`, `streamUserList(stream, includeHidden?, includeNotHidden?)`, `base64UrlDecode(text, padding?)`, `binaryToString(data)`, `secureRandomBytes(count)`, `base16Encode(data)` |
+| On the initializer | `registerAfterDeleteAccount(fn)` |
 
 ## 8. SQL: migration 0091 `hub-identity`
 
@@ -603,14 +641,22 @@ CREATE TABLE IF NOT EXISTS game.account_mail (
 CREATE INDEX IF NOT EXISTS account_mail_due ON game.account_mail (created_at) WHERE state IN ('queued', 'claimed');
 CREATE INDEX IF NOT EXISTS account_mail_user ON game.account_mail (user_id, created_at);
 
+-- §4.10: deletions that were asked for and are not finished.
+CREATE TABLE IF NOT EXISTS game.account_erase (
+  user_id uuid PRIMARY KEY,
+  asked_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO game.maint_sweep (name, ran_at) VALUES ('account_erase', now()) ON CONFLICT (name) DO NOTHING;
+
 INSERT INTO game.server_flags (key, state) VALUES
   ('password_reset_email', 'off'), ('portal_mature_gate', 'off')
 ON CONFLICT (key) DO NOTHING;
 
 -- p_login_at: epoch second at which the login started. NULL is refused once there is a cutoff.
+-- False too for an account that no longer exists.
 CREATE OR REPLACE FUNCTION game.login_ok(p_user uuid, p_login_at bigint)
 RETURNS boolean LANGUAGE sql STABLE AS $fn$
-  SELECT NOT EXISTS (
+  SELECT EXISTS (SELECT 1 FROM users WHERE id = p_user) AND NOT EXISTS (
     SELECT 1 FROM game.account_identity
     WHERE user_id = p_user AND sessions_valid_after IS NOT NULL
       AND (p_login_at IS NULL OR p_login_at < extract(epoch FROM sessions_valid_after))
@@ -803,12 +849,49 @@ RETURNS jsonb LANGUAGE sql STABLE AS $fn$
   FROM users u LEFT JOIN game.account_identity i ON i.user_id = u.id
   WHERE u.id = p_user
 $fn$;
+
+-- §4.10. Only once Nakama has deleted the account. A second run changes nothing. False: the account still exists.
+CREATE OR REPLACE FUNCTION game.account_erase_run(p_user uuid)
+RETURNS boolean LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF EXISTS (SELECT 1 FROM users WHERE id = p_user) THEN RETURN false; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('portal:' || p_user::text, 0));
+  PERFORM pg_advisory_xact_lock(hashtextextended('event:' || p_user::text, 0));
+  PERFORM pg_advisory_xact_lock(hashtextextended('economy:' || p_user::text, 0));
+  UPDATE game.game_session SET state = 'closed' WHERE user_id = p_user AND state = 'open';
+  DELETE FROM game.account_identity WHERE user_id = p_user;
+  DELETE FROM game.progress_import WHERE user_id = p_user;
+  DELETE FROM game.account_mail WHERE user_id = p_user;
+  DELETE FROM game.recovery_code WHERE user_id = p_user;
+  DELETE FROM game.auth_ticket WHERE user_id = p_user;
+  DELETE FROM game.portal_attempt WHERE user_id = p_user;
+  DELETE FROM game.play_lease WHERE user_id = p_user;
+  DELETE FROM game.godmode_user WHERE user_id = p_user;
+  DELETE FROM game.fault_arm WHERE user_id = p_user;
+  DELETE FROM game.chat_mute WHERE user_id = p_user;
+  DELETE FROM game.item_owned WHERE user_id = p_user;
+  DELETE FROM game.item_owned_pending WHERE user_id = p_user;
+  DELETE FROM game.relic_claim_pending WHERE user_id = p_user;
+  DELETE FROM game.score_best WHERE user_id = p_user;
+  DELETE FROM game.ranked_score WHERE user_id = p_user;
+  DELETE FROM game.chat_report WHERE target = p_user;
+  UPDATE game.chat_report SET reporter = NULL WHERE reporter = p_user;
+  DELETE FROM game.feedback_image WHERE feedback_id IN (SELECT id FROM game.feedback WHERE user_id = p_user);
+  UPDATE game.feedback SET username = 'Deleted player', meta = '{}'::jsonb, has_image = false WHERE user_id = p_user;
+  -- Rows of the server, not of the player: Nakama leaves them.
+  DELETE FROM storage WHERE user_id = '00000000-0000-0000-0000-000000000000'
+    AND ((collection = 'coop_verified_progress' AND key = p_user::text)
+      OR (collection = 'sproto_coop' AND key LIKE 'ckpt:%' AND jsonb_exists(value->'names', p_user::text)));
+  DELETE FROM game.account_erase WHERE user_id = p_user;
+  RETURN true;
+END;
+$fn$;
 ```
 
 - `account.mail_done` is one `UPDATE` of a `claimed` row: `sent`, `failed`, or unchanged for a retry.
 - `account.mature_set` is one upsert of `mature_ok_at`. A repeated yes keeps the first time. A no clears it.
 - `account.import_decide` is `INSERT … ON CONFLICT DO NOTHING`. `first` is true when a row was written.
-- **Lock order:** `portal:<user>` first, then rows. Nothing that already holds a row or the `event:` or `economy:` lock may ask for `portal:`. Party travel takes `portal:` first as well.
+- **Lock order:** `portal:<user>` first, then `event:`, then `economy:`, then rows. Nothing that already holds a row or the `event:` or `economy:` lock may ask for `portal:`. Party travel takes `portal:` first as well.
 - The heartbeat row needs no seed. Until the worker has run once, reset is not available.
 
 ## 9. The mock
@@ -894,8 +977,8 @@ The tables stay, and older images ignore them.
 | `packages/hub-sdk/test/progress-import.test.ts` | Each condition of §5.1. A stop after every step of §5.3. Cloud read failed. Another device writes during the push. Too large. Shared device. "Not mine" on one device, asked on another |
 | `server/test/unit/identity_reset.test.ts` | Same answer for known, unknown and over the limit. Every error. The order of §4.2. A failure at each step. Passwords of 72 and 73 bytes, with emoji. Token parts of every length modulo 4. The 7200 constant against both config files |
 | `server/test/unit/identity_import.test.ts`, `identity_mature.test.ts` | Game from the token. Guests. Both flag states |
-| `server/test/pg/identity.test.ts` | Two confirms at once, with one link and with two. Expiry. Changed email. Claim and retry. A steady attacker and one request from the owner. Each state of §3.2. `portal_ticket_store` and `recovery_create_checked` against `account_revoke` in both orders. 0091 runs twice |
-| `server/test/dup/identity.ts`, real Nakama | After a reset each row of §4.5 fails, **and again after a server restart**. A socket opened before. A log-in with the old password started before step 1 and answered after step 4. The new password works as soon as the answer is there. A normal `recovery.redeem` still works. Sign-out, then a game in the same browser |
+| `server/test/pg/identity.test.ts` | Two confirms at once, with one link and with two. Expiry. Changed email. Claim and retry. A steady attacker and one request from the owner. Each state of §3.2. `portal_ticket_store` and `recovery_create_checked` against `account_revoke` in both orders. 0091 runs twice. **Deletion (§4.10):** an account with a row in every table is erased twice; the test finds every `uuid` column in schema `game` by itself, and only the tables of the "kept" rows may still have the id; no text or JSON has the name or the email; the other player's rows are untouched; `audit.sql` passes |
+| `server/test/dup/identity.ts`, real Nakama | After a reset each row of §4.5 fails, **and again after a server restart**. A socket opened before. A log-in with the old password started before step 1 and answered after step 4. The new password works as soon as the answer is there. A normal `recovery.redeem` still works. Sign-out, then a game in the same browser. **Deletion:** `DELETE /v2/account` with an item, a Ticket and a friend, then the same email signs up again and starts at zero; the hook throws once, and the hourly run finishes the job; an account deleted while it stands in a world of The People's Bitcoin does not stop the others there from being saved, because that world saves several characters in one write |
 | `server/test/dup/accounts.ts` | An import leaves Tickets, Relics, items and boards as they were |
 | `apps/hub/test/signin.test.ts`, `reset.test.ts` | Each card. No plaza chunk in sign-in mode. Both texts of §4.9. Sign-out when the call fails or hangs. No answer to `reset_confirm`: the text of `reset_failed`, and the link is not sent again |
 | `scripts/caddy-headers.test.mjs` or beside it | 404 for `/v2/rpc/account.mail_claim` on both hosts |
@@ -928,7 +1011,7 @@ Tests that exist and must change:
 |---|---|
 | New | `server/modules/src/identity.ts` with its migration, `scripts/mail-worker.mjs`, `scripts/mail/`, `deploy/systemd/metaverse-mail.service`, `apps/hub/src/signin.ts`, `apps/hub/src/reset.ts`, `packages/hub-sdk/src/mock/identity.ts`, `packages/hub-sdk/contract/identity.json`, the tests of §12 |
 | Changes | `packages/hub-sdk/src/types.ts`, `createHubSdk.ts` and `server/modules/src/main.ts`, which this session owns. `server/modules/src/features.ts`. `apps/hub/src/{auth,login,boot,travel}.ts`, the login part of `apps/hub/hub/index.html`, `packages/hub-sdk/src/{visit,sessionState,progressImport,progress,live,liveFeatures}.ts`, `nakama.d.ts`, `deploy/Caddyfile`, the rollback runbook |
-| Small changes | `rpcs.ts`: `profile`, `portalEnter`, `recoveryCreate`, `recoveryRedeem`, `accountClaim`, the log-in and refresh hooks, and the existing `hubLoginOnly`, `beforeHubLoginChange` and `beforeLinkDevice` (§4.4), with their tests in `server/test/unit/login_link_scope.test.ts`. `games/sproto_standalone_auth.ts`: the login check |
+| Small changes | `rpcs.ts`: `profile`, `portalEnter`, `recoveryCreate`, `recoveryRedeem`, `accountClaim`, the log-in and refresh hooks, and the existing `hubLoginOnly`, `beforeHubLoginChange` and `beforeLinkDevice` (§4.4), with their tests in `server/test/unit/login_link_scope.test.ts`; `verseBoard` (§4.10). `hub_rpcs.ts`: `champions` (§4.10). `games/sproto_standalone_auth.ts`: the login check |
 | In a file of `hub-touch`, after it has merged | `apps/hub/src/core/shell.ts`: the 18+ question in `launch` and `travel` (§6), and sign-out (§3.6) |
 
 **Phase 3, per game:**
@@ -945,4 +1028,5 @@ Tests that exist and must change:
 |---|---|
 | Items | `matureOk` on the account; `game.account_identity.mature_ok_at` in SQL. Nothing reads a cloud save to grant anything |
 | Friends and parties | `account.guest`. Hub sign-out and a reset close the session, so its `sid` is no longer open. Party travel goes through `portal.enter`, so it gets the login check, `mature_required` and `game.portal_ticket_store` |
+| Any new table with a player's id | It is in one row of §4.10, and its area's `erase` deletes it, or the list says why it stays |
 | Any new RPC that makes a login, ticket or code | It calls `HubIdentity.loginAt` and `game.login_ok`, and stores what it made under the `portal:` lock. It also gets a row in §4.5 |

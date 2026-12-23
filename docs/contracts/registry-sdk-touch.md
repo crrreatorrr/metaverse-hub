@@ -5,7 +5,7 @@ Agreed 2026-12-23. The registry and the touch helpers are built on their own bra
 | Part | State | Built by |
 |---|---|---|
 | Game registry, migration 0090 | built, branch `claude/hub-registry-43daf4`, not merged | `hub-registry` |
-| Touch helpers, the plaza on phones | built, branch `claude/hub-touch-df569c`, not merged; the graphics hint (§8.3) is missing | `hub-touch` |
+| Touch helpers, the plaza on phones | built, branch `claude/hub-touch-df569c`, not merged; the graphics hint (§8.3) included | `hub-touch` |
 | SDK types and functions, contract mock, sample runner | being built with this contract | the integrating session |
 | Server features list | not built | `hub-identity`, Phase 2 |
 | The RPCs behind each feature | not built | `hub-identity`, `hub-inventory`, `hub-social`, Phase 2 |
@@ -26,7 +26,7 @@ The other contracts are [sign-in-import.md](sign-in-import.md), [items-rewards.m
 | Call | Answer | Use it for |
 |---|---|---|
 | `isLive(id)` | live games | party travel, presence, feedback, posting scores |
-| `hasSessions(id)` | live games and `vcoin` | sessions, tickets, events, leases |
+| `canOpenSession(id)` | live games and `vcoin` | sessions, tickets, events, leases |
 | `walletIds()` | games with a Ticket wallet, retired `sproto-shooter` included | Tickets, the exchange to Verse |
 | `isKnown(id)` | every id, retired ones too | stored rows only |
 | `get(id)` | `{ id, live, wallet, mature, seats, trust, relic, prefix }` or null | the rest |
@@ -168,7 +168,7 @@ All games are served from `play.<domain>`, so all nine share one browser databas
 
 ### 4.2 What a server answer does to a row
 
-This is `transmit`, `finalRefusal`, `deadSession` and `drain` in `packages/hub-sdk/src/live.ts`. What happens to the row is the same in 0.16.1 and 0.17.0:
+This is `transmit`, `finalRefusal`, `deadSession` and `drain` in `packages/hub-sdk/src/live.ts`. The table is what 0.16.1 does, and what 0.17.0 does with every answer that [sign-in-import.md §3.4](sign-in-import.md#34-rewards-and-spending-after-the-end) does not list. There, 0.17.0 differs: it keeps a `tickets.earn` row that only found the session's cap full, it sends a `too_soon` row again in the same visit, and it deletes a purchase that found the session over.
 
 | Answer | The row |
 |---|---|
@@ -176,7 +176,7 @@ This is `transmit`, `finalRefusal`, `deadSession` and `drain` in `packages/hub-s
 | `rate_limited`, `too_soon`, `maintenance` | kept |
 | an HTTP error status (404 included), an empty answer, or the hub's `{ "error": "rpc_failed", "status": 500 }` | kept |
 | no answer in time | kept, and the rest wait for the next `init` |
-| `session_closed`, `not_game_session`, `unauthorized` | kept for the player's next session. If `init` sent the row on this page's own session, 0.16.1 **ends that session in this tab**, cloud saves included. 0.17.0 asks the hub why first |
+| `session_closed`, `not_game_session`, `unauthorized` | kept for the player's next session. If `init` sent the row on this page's own session, 0.16.1 **ends that session in this tab**, cloud saves included. 0.17.0 asks the hub why first and goes on saving |
 | **any other code** | **deleted: a final refusal** |
 
 ### 4.3 Rules for an RPC that can be queued
@@ -457,7 +457,7 @@ Games run on another host, so they cannot read the plaza's graphics setting. The
 1. `claude/p0-pb-server-only` merges.
 2. `hub-registry`, on its own, before the Phase 2 sessions branch. It includes migration 0090. Its foreign keys do not scan existing rows, so it does not wait for a timing test on production data.
 3. `hub-touch`, and the SDK types, mock and samples of this contract, in either order.
-4. `hub-identity` (0091), `hub-inventory` (0092), `hub-social` (0093), in that order. The migration runner refuses an id below the highest one already applied. If a later one is ready first, swap the numbers before merging.
+4. `hub-identity` (0091), `hub-inventory` (0092), `hub-social` (0093), in that order. The migration runner refuses an id below the highest one already applied. If a later one is ready first, two sessions may swap numbers before merging, but 0093 never goes before 0091 ([phase-2-files.md](phase-2-files.md#order-of-merging)).
 5. The SDK 0.17.0 release, then one re-vendor PR per game, then the plaza features that need the games.
 
 [phase-2-files.md](phase-2-files.md) names the owner of every shared file. For this area:

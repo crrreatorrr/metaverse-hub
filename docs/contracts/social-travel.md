@@ -103,7 +103,16 @@ Bodies and answers are JSON. A refusal is `{ error, message, …details }` with 
 
 **A game session must still be open.** For a game session, every RPC below first checks that `ctx.vars.sid` is the account's session in state `open`, and otherwise answers `session_closed`. Only the state counts, not the 6-hour lease. A game token without a session row counts as closed. This stops a tab that was left open after signing out, or after another game was opened, from reading friends or reporting a wrong place.
 
-**Feature flags.** `friends.v1` covers `friends.*` and `social.*` (flag `social_friends`). `party.v1` covers `party.*` and the `travel` field (flag `social_party`). Off answers `unsupported`.
+**Feature flags.** `friends.v1` covers `friends.*` and `social.*` (flag `social_friends`). `party.v1` covers `party.*` and the `travel` field (flag `social_party`). Off answers `unsupported`, before the scope and everything else about the call is checked. `portal.enter` with `travel` answers it too.
+
+**The wrong kind of session has two names**, and a page treats them alike:
+
+| Code | Who answers it |
+|---|---|
+| `not_hub_session` | Every call that checks with `requireHub` in `rpcs.ts`: `portal.enter`, with `travel` too, `account.*` and `loadout.*`. One exception: `account.mature_set` answers `wrong_scope`, because a `mature` game may call it |
+| `wrong_scope` | Every new `friends.*`, `social.*` and `party.*` call, as `hub.join` and the other calls in `hub_rpcs.ts` do today |
+
+A call that exists keeps its code. A new one takes the code of the file it is built in.
 
 **Any RPC can answer** `unauthorized`, `wrong_scope`, `bad_json`, `unsupported`, `session_closed` (game sessions) and `rate_limited`. `rate_limited` carries `retryAt` (epoch ms) when a stored rule decides it.
 
@@ -299,7 +308,7 @@ A seat is **live** when it is `joined`, or `held` before `enter_by`, or `entered
 
 **The leader starts** (`party.travel`):
 
-1. Check the scope, the flags, `Maint.deny`, and that the caller leads.
+1. Check the flags, the scope, `Maint.deny`, and that the caller leads.
 2. `bad_game` unless `GameRegistry.isLive(game)`. Take the game's room adapter if it has one and its flag is on. Otherwise the room kind is `none`, with places for 6 and a minimum of 1.
 3. Check `options`: at most 256 bytes, only keys the adapter knows. `none` takes no options.
 4. Who goes: the leader, plus `members`, or without `members` everyone who is not away.
@@ -325,7 +334,9 @@ A seat is **live** when it is `joined`, or `held` before `enter_by`, or `entered
 | `mature_required` | the game is `mature` and the account has no `matureOk`. With `travel` this holds even while the flag `portal_mature_gate` is off | asks, then tries again |
 | `not_on_travel` | no seat, or removed from the party | goes back to the party view |
 | `travel_wrong_game` | `game` is not the trip's game | the same |
-| `travel_closed` | the seat was declined or failed, the trip is closed, or `enter_by` has passed, and no room of it is running | says that the trip is over |
+| `travel_closed`, seat `declined` or `failed` | always | says that the trip is over |
+| `travel_closed`, seat `held` | the trip is closed, or `enter_by` has passed. A running room does not help: nobody enters late | the same |
+| `travel_closed`, seat `entered` or `joined` | the trip is closed or `enter_by` has passed, **and** no room of it is running. While the room runs, a player may come back. Without `confirm` the answer is `already_travelling` first | the same |
 | `already_travelling` | the seat has entered on some page already, and there is no `confirm` | shows "Rejoin", which sends `confirm: true` |
 | `in_game` | another game session of this account is in use, and there is no `confirm` | shows "Leave your game and join", which sends `confirm: true` |
 
@@ -511,6 +522,7 @@ The JavaScript runtime has no transaction across statements, so every change wit
 | `game.party_arrived(user, sid, travel, ok, code)` | `party:` | §5.6. Then `party_trip_check` |
 | `game.party_room_claim`, `_store`, `_free`, `_gone` | `party:` | §6.6 |
 | `game.party_clean(party)` | `party:`, only if it is free | §6.7 |
+| `game.social_erase(user)` | `party-user:<user>`, `party:` | For a deleted account ([sign-in-import.md §4.10](sign-in-import.md#410-deleting-an-account)): `party_out`, then deletes the user's rows in `social_prefs`, `friend_ask`, `party_invite` and `party_ask` (both directions) and `party_seat`. A second run changes nothing |
 
 `party_join`, in order: lock `party-user:`; read the caller's current party; lock both parties in ascending order; read the membership again; already in the target party → its view; with an invite: it exists, is for the caller, and has not expired; without: `open_to` is `friends`, the leader is the caller's friend, and the caller is not in `kicked`; no block in either direction with any member; fewer than 6 members; then `party_out` for the old party, insert the member, delete the invite. Any refusal comes before `party_out`, so a failed join never costs the old party.
 
@@ -1076,10 +1088,12 @@ Shared files. [phase-2-files.md](phase-2-files.md) names the owner of each. The 
 |---|---|---|
 | `server/modules/src/main.ts` | `hub-identity` | 18 RPC lines, the 12 JavaScript hooks of §9, and `UPDATE game.party_member SET seen_at = now()` at boot, right after `PbWorld.sweepOnlineAtBoot` |
 | `server/modules/src/rpcs.ts` | `hub-identity` | `portalEnter`: the `travel` branch of §6.4. `sessionClose`: `SocialPresence.sessionClosed(nk, userId, sid)`. After a plain `open_portal`: `SocialPresence.sessionOpened(nk, userId)` |
-| `server/modules/src/identity.ts` | `hub-identity` | `account.sign_out` and `account.reset_confirm` call `SocialPresence.clear(nk, userId)` |
+| `server/modules/src/identity.ts` | `hub-identity` | `account.sign_out` and `account.reset_confirm` call `SocialPresence.clear(nk, userId)`. Deleting an account calls `HubParty.erase(nk, userId)`: `game.social_erase`, the `drop` signals, `SocialPresence.clear`, and 1101 to the party |
 | `server/modules/tsconfig.json` | `hub-identity` | the four server files in `files`, just before `main.ts` |
 | `server/modules/src/nakama.d.ts` | `hub-identity` | `friendsAdd`, `friendsDelete`, `friendsBlock`, `streamCount`, the hook registrations |
 | `server/test/dup/accounts.ts`, `standalone.ts` | `hub-identity` | the one `GET /v2/account` in each reads the database instead, because the new hook refuses that call. `hub-social` makes this change |
+| `server/test/unit/harness.ts` | `hub-identity` | fakes for `friendsAdd`, `friendsDelete`, `friendsBlock`, `streamCount`. They come with the owner's first small pull request |
+| `apps/hub/src/net/plaza.ts` | `hub-inventory` | `PlazaOptions.prefer?: () => string \| undefined`. `placeOnce` asks it before `readLast`, and `shell.ts` gives it the party's `leaderShard`. It counts when the page joins a plaza; a player who already stands in one is not moved |
 | `apps/hub/src/core/shell.ts` | `hub-touch` | mount the social screens; let `travel()` pass `travel` and `confirm`; look for a held seat at start |
 | `docs/CONTRACTS.md`, `docs/migration-allocations.md` | each area its own rows | the 0093 row, notification codes 1100–1119, feature names |
 

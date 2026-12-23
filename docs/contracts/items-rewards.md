@@ -874,7 +874,7 @@ The migration is additive: do not register it with `breaksOlder`.
 | `apps/hub/src/remotes.ts` | The title under the name. `hub-touch` owns this file and merges first |
 | `main.ts`, `tsconfig.json` | Two RPCs, the boot step, the file list |
 | `apps/hub/src/menu.ts` | The panel in the `items` tab, and two pets. It works by tap alone and at phone width |
-| `apps/hub/src/core/relics.ts`, `menu.ts`, and Sproto Duel's `goal` in `registry/games.json` | The neutral names of §16 |
+| `apps/hub/src/core/relics.ts`, `menu.ts`, `config.ts`, `apps/hub/play/sproto/`, `README.md`, and Sproto Duel's `goal` in `registry/games.json` | The neutral names of §16 |
 | `docs/CONTRACTS.md`, `docs/migration-allocations.md` | 0092, the new RPCs |
 
 **Order:** the registry (0090), `hub-identity` (0091), then this migration and server, then the SDK release, then the games one by one. HPOS10I and Coop Battle go first. The migration runner refuses an id below the highest one already applied; if this area is ready before 0091, the two numbers are swapped before merging.
@@ -886,7 +886,7 @@ The migration is additive: do not register it with `breaksOlder`.
 | Area | Agreement |
 |---|---|
 | Sign-in and import | A guest who signs up keeps the same account id, so no item moves. Import never grants an item; the game may send its goal afterwards (§5.2) |
-| | Deleting an account must also cover `item_owned`, `item_owned_pending` and `loadout`. The ledger refuses DELETE |
+| | Deleting an account: `hub-identity` does it, and [sign-in-import.md §4.10](sign-in-import.md#410-deleting-an-account) lists every table. Its function deletes `item_owned` and `item_owned_pending`. This area adds `HubInventory.erase(nk, userId)`, which deletes the `loadout` rows, and its one call there. `item_ledger` and `relic_claim` stay |
 | Friends, parties, travel | They show no worn items in this release. A screen that does so later reads `HubInventory.lookOf`. Travel carries no items: the next game reads them at `init()` |
 | | Party rooms count for Duelist and Racing Stripes like any other room |
 | Registry | `game.game_ref` exists before 0092. Its `trust` is a ceiling, §4.1 |
@@ -906,6 +906,19 @@ The release ships with these values. Each can change later in `items.json`, with
 | `tinubu_crown` | Tinubu's Crown, "Defeat Tinubu." | **Archmage's Crown**, "Beat the last boss of the Boss Gauntlet." |
 | `pet_presidential_sproto` | "Sproto Duel: defeat Obama" | "Win the second fight of the Boss Gauntlet." |
 | `breakwater_coin` | "Beat Fat Head Dave at Tidebreak Marina, the first story boss." | "Beat the first story boss at Tidebreak Marina." |
+
+**Where the hub shows the old Crown name today**, all changed by this session:
+
+| File | Text |
+|---|---|
+| `apps/hub/src/core/relics.ts` | the Relic's name, "Defeat Tinubu.", "Tinubu's Crown aura" |
+| `apps/hub/src/menu.ts` | "Relic: Tinubu's Crown", on two pets |
+| `apps/hub/src/config.ts` | "Requires Tinubu's Crown.", under the Fighter Staff in the menu |
+| `registry/games.json` (`goal`; before the registry merges, `apps/hub/src/game-list.ts`) | "Defeat Tinubu for Tinubu's Crown" |
+| `apps/hub/play/sproto/index.html`, `main.ts` | the practice page: four texts |
+| `README.md` | the list of Relics |
+
+A test in `apps/hub/test` searches `apps/hub/src`, `apps/hub/play` and `registry` for "Tinubu's Crown" and finds nothing. The playable characters called Tinubu in `config.ts` keep their names.
 
 The old Crown name is also written in the games (NOBU's wardrobe, Racer, Arcade, Duel). They change with their own SDK update. Boss names inside Duel are not part of this contract.
 

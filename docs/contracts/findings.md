@@ -127,7 +127,7 @@ Page: [registry-sdk-touch.md](registry-sdk-touch.md)
 
 | Finding | What was wrong | Where it went |
 |---|---|---|
-| platform-attack-1 | Using isKnown for sessions would reopen Sproto Shooter and its Dragon Scale | In `hub-registry`: `hasSessions` in server/modules/src/game_registry.ts, refusal tests kept; contract §1.1 |
+| platform-attack-1 | Using isKnown for sessions would reopen Sproto Shooter and its Dragon Scale | In `hub-registry`: `canOpenSession` in server/modules/src/game_registry.ts, refusal tests kept; contract §1.1 |
 | platform-attack-2 | Later migrations with rows for a new game run before GameRef.sync | In `hub-registry`: docs/CONTRACTS.md §4 "In the database"; contract §1.3 |
 | platform-attack-3 | "New games need no migration" is false for one with a Relic | In `hub-registry`: docs/CONTRACTS.md §4 step 4, server/test/unit/game_registry.test.ts; contract §1.3 |
 | platform-attack-4 | New temporary refusal codes make a 0.16.1 copy delete queued rewards | §4.2, §4.3, §10 |
