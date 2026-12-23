@@ -55,7 +55,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | File | Owner | Others |
 |---|---|---|
 | `src/live.ts`, `liveFeatures.ts`, `visit.ts`, `sessionState.ts`, `progress.ts`, `progressImport.ts`, `ticket.ts`, `storage.ts`, `env.ts`, `features.ts` | `hub-identity` | |
-| `src/index.ts`, `src/entry/core.ts`, `src/entry/progress.ts` | `hub-identity` | |
+| `src/index.ts`, `src/entry/core.ts`, `src/entry/progress.ts` | `hub-identity` | `hub-inventory`: `announceEarned`, `earnedText` and `EarnedItem` in `src/index.ts`, for the games that load the classic script |
 | `src/mock/hub.ts`, `core.ts`, `refuse.ts`, `types.ts`, `src/entry/mock.ts`, `contract/core.json`, `test/contract.test.ts`, `examples/sample-game/` | `hub-identity` | `hub-inventory`, `hub-social`: their own seeding call in `contract.test.ts`, their own steps in the sample game |
 | `src/mock/identity.ts`, `contract/identity.json`, `test/{visit,session-state,progress-import}.test.ts` | `hub-identity` | |
 | `src/inventory.ts`, `src/entry/inventory.ts`, `src/mock/items*.ts`, `contract/items.json`, `test/inventory.test.ts`, `src/earnRules.ts` | `hub-inventory` | |
@@ -91,7 +91,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 
 | File | Owner | Others |
 |---|---|---|
-| `apps/hub/src/core/` (engine, graphics, touch, keyboard), `src/v2/`, `src/guide/`, `src/style.css`, `src/login.css`, `src/realms/` | `hub-touch` | `hub-inventory`: the two new pets in `src/v2/pets.json` and `src/v2/pet-gestures.ts` |
+| `apps/hub/src/core/` (engine, graphics, touch, keyboard), `src/v2/`, `src/guide/`, `src/style.css`, `src/login.css`, `src/realms/` | `hub-touch` | `hub-inventory`: the two new pets in `src/v2/pets.json` and `src/v2/pet-gestures.ts`, their line in the comment of `src/v2/pets.ts`, and the skeleton of Kennel Pup in `apps/hub/test/pet-motion.test.ts` |
 | `apps/hub/src/core/relics.ts` | `hub-inventory` | |
 | `apps/hub/src/{auth,login,travel,signin,reset}.ts`, the log-in part of `apps/hub/hub/index.html` | `hub-identity` | `hub-touch`: the graphics hint in `portalUrl` (`travel.ts`), built in pull request #263. `hub-identity` adds it to the way back from sign-in, `hub-social` to the party trip ([registry-sdk-touch.md §8.3](registry-sdk-touch.md#83-graphics-hint)) |
 | `apps/hub/src/boot.ts` | `hub-identity` | `hub-touch`: its start-up lines, which merge first |

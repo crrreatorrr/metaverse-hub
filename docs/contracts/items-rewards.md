@@ -777,6 +777,7 @@ Types: `packages/hub-sdk/src/inventory.ts` (sub-path `./inventory`) and `src/typ
 - **Once:** what `init` listed (items and Relics), or what was shown before in this page, is not shown again. So it is once per account, with nothing stored on the device. Only two pages that are open at the same time both show it. A player who leaves within the 6 seconds does not see the line; the item is in the plaza's Items page.
 - It does nothing offline, without a session, on a hub without `items.v1`, and when the session ends or another player comes while it waits. An error of the hub never reaches the game.
 - A Relic is an item too. A game with its own Relic message skips `def.type === 'relic'`. The items that come with a Relic are never announced on their own.
+- It is in `@metaverse/hub-sdk/inventory`, in the root import, and on `HubSDK` for the games that load the classic script.
 - After a match it needs `init.account`, to know that this is no guest. That field comes with `hub-identity`; until then nothing is shown.
 
 The server names the features with `HubFeatures.add("items.v1")` and `HubFeatures.add("rewards.v1")` in `inventory.ts`. Neither has a flag; a single reward is switched off on its rule.
@@ -910,6 +911,8 @@ The migration is additive: do not register it with `breaksOlder`.
 **Order:** the registry (0090), `hub-identity` (0091), then this migration and server, then the SDK release, then the games one by one. HPOS10I and Coop Battle go first. The migration runner refuses an id below the highest one already applied; if this area is ready before 0091, the two numbers are swapped before merging.
 
 **Art still needed:** Kennel Pup, a small Scrapjaw (the boss model has about 19,000 triangles), the robe, the trail, The Remote in the hand, the stripes and the icons. None of it blocks the server.
+
+Kennel Pup and Scrapjaw stand on shared bodies until then and have no box in `apps/hub/src/v2/pet-clearance.json`, so an arm can pass through a wall. Whoever adds the final models measures them. `pet_duelist_sproto` and `pet_sproto_pup` have no box either.
 
 ## 15. What the other areas rely on
 

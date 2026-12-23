@@ -1,8 +1,13 @@
 // 0.17.0: items, what is worn, and the goals that games report, through the real SDK on the mock hub.
 // The single RPC answers are in contract/items.json; here is what needs a page, two tabs or a second visit.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { mock } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { runInThisContext } from 'node:vm';
 import { IDBFactory } from 'fake-indexeddb';
 import { announceEarned, earnedText, reportGoal, usableHere, type GoalEvent, type ItemDef, type OwnedItem } from '../src/entry/inventory';
 import { createMockHub, type MockHub, type MockHubOptions } from '../src/entry/mock';
@@ -768,6 +773,33 @@ function perksAndLooks(): void {
   assert.equal(usableHere(defs.get('no_such_item'), 'nobu', false), null);
 }
 
+/** Coop Battle and Sproto Arcade have no bundler: they get these functions from the classic script, and nothing else would notice if one went missing. */
+async function classicScript(): Promise<void> {
+  const out = mkdtempSync(join(tmpdir(), 'hub-sdk-earned-'));
+  try {
+    const file = join(out, 'hub-sdk.iife.js');
+    execFileSync(process.execPath, [fileURLToPath(new URL('../../../scripts/build-sdk-iife.mjs', import.meta.url)), '--unreleased', '--out', file]);
+    runInThisContext(readFileSync(file, 'utf8'));
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+  const { HubSDK } = globalThis as unknown as { HubSDK: typeof import('../src/index') };
+  assert.equal(typeof HubSDK.announceEarned, 'function');
+  assert.equal(typeof HubSDK.earnedText, 'function');
+  assert.notEqual(HubSDK.announceEarned, announceEarned, 'the classic script has its own');
+  assert.equal('createInventoryClient' in HubSDK, false, 'the plaza has an import path of its own');
+  const hub = newHub();
+  const sdk = HubSDK.createHubSdk(hub.page('sproto-arcade', { hash: await hub.enter('sproto-arcade') }).env);
+  const init = await sdk.init('sproto-arcade');
+  const lines: string[] = [];
+  await HubSDK.announceEarned(sdk, init, ({ text }) => lines.push(text), await HubSDK.reportGoal(sdk, init, 'arcade.campaign_complete'));
+  assert.deepEqual(lines, [earnedText(CATALOG.find((def) => def.id === 'arc_the_remote')!, TARGET_NAMES)]);
+  // The mock hub throws the errors of the classic script while there is one.
+  (globalThis as { HubSDK?: unknown }).HubSDK = undefined;
+  resetOutboxHandle();
+}
+
+await classicScript();
 await eachGoalGivesItsItemOnce();
 await twoCallsSendOnce();
 await finishedLongAgo();
