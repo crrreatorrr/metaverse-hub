@@ -14,17 +14,19 @@ server/              Nakama + Postgres + Caddy. TypeScript runtime for tickets a
 
 The games live in their own repos. Game ids are used in code and in `#from=`; slugs are the page paths (`/play/<slug>/` in dev, `https://play.<domain>/<slug>/` in production, see `apps/hub/src/games.ts`):
 
-| Portal | Id | Slug | Repo |
-| --- | --- | --- | --- |
-| HPOS10I | `hpos10i` | `hpos10i` | [crrreatorrr/HPOS10I](https://github.com/crrreatorrr/HPOS10I) |
-| NOBU: Saviour Dog | `nobu` | `nobu` | [crrreatorrr/nobu](https://github.com/crrreatorrr/nobu) |
-| The People's Bitcoin (18+) | `peoples-bitcoin` | `peoples-bitcoin` | [crrreatorrr/peoples-bitcoin](https://github.com/crrreatorrr/peoples-bitcoin) |
-| Sproto Duel | `sproto` | `sproto-duel` | [crrreatorrr/sproto-duel](https://github.com/crrreatorrr/sproto-duel) |
-| Sproto Fighter (Bar arcade cabinet) | `sproto-fighter` | `sproto-fighter` | [crrreatorrr/Sproto-Fighter](https://github.com/crrreatorrr/Sproto-Fighter) |
-| Sproto Arcade (Bar arcade cabinet) | `sproto-arcade` | `sproto-arcade` | [crrreatorrr/Sproto-Arcade](https://github.com/crrreatorrr/Sproto-Arcade) |
-| Sproto Coop Battle (Bar arcade cabinet) | `sproto-coop-battle` | `sproto-coop-battle` | [crrreatorrr/Sproto-Coop-Battle.](https://github.com/crrreatorrr/Sproto-Coop-Battle.) (the repo name ends in a dot; the id does not) |
-| Sproto Open World (ring in front of the Bar) | `sproto-open-world` | `sproto-open-world` | [crrreatorrr/Sproto-Open-World](https://github.com/crrreatorrr/Sproto-Open-World) |
-| Sproto Racer (ring beside Sproutvale) | `sproto-racer` | `sproto-racer` | [crrreatorrr/Sproto-Racer](https://github.com/crrreatorrr/Sproto-Racer) |
+<!-- >>> games (npm run registry) -->
+| Game | Id | Slug | Entered from | Repo |
+| --- | --- | --- | --- | --- |
+| HPOS10I | `hpos10i` | `hpos10i` | plaza ring | [crrreatorrr/HPOS10I](https://github.com/crrreatorrr/HPOS10I) |
+| NOBU: Saviour Dog | `nobu` | `nobu` | plaza ring | [crrreatorrr/nobu](https://github.com/crrreatorrr/nobu) |
+| The People's Bitcoin (18+) | `peoples-bitcoin` | `peoples-bitcoin` | plaza ring | [crrreatorrr/peoples-bitcoin](https://github.com/crrreatorrr/peoples-bitcoin) |
+| Sproto Duel | `sproto` | `sproto-duel` | plaza ring | [crrreatorrr/sproto-duel](https://github.com/crrreatorrr/sproto-duel) |
+| Sproto Fighter | `sproto-fighter` | `sproto-fighter` | Bar arcade cabinet | [crrreatorrr/Sproto-Fighter](https://github.com/crrreatorrr/Sproto-Fighter) |
+| Sproto Arcade | `sproto-arcade` | `sproto-arcade` | Bar arcade cabinet | [crrreatorrr/Sproto-Arcade](https://github.com/crrreatorrr/Sproto-Arcade) |
+| Sproto Coop Battle | `sproto-coop-battle` | `sproto-coop-battle` | Bar arcade cabinet | [crrreatorrr/Sproto-Coop-Battle.](https://github.com/crrreatorrr/Sproto-Coop-Battle.) |
+| Sproto Open World | `sproto-open-world` | `sproto-open-world` | plaza ring | [crrreatorrr/Sproto-Open-World](https://github.com/crrreatorrr/Sproto-Open-World) |
+| Sproto Racer | `sproto-racer` | `sproto-racer` | plaza ring | [crrreatorrr/Sproto-Racer](https://github.com/crrreatorrr/Sproto-Racer) |
+<!-- <<< games -->
 
 ## Run the plaza
 

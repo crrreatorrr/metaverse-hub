@@ -118,7 +118,7 @@ export interface MenuOptions {
   /** Vertical look: true is the plaza's original inverted sense. */
   invertLook: () => boolean;
   setInvertLook: (inverted: boolean) => void;
-  /** The nine games, in Games-tab order. */
+  /** Every game, in Games-tab order. */
   games: readonly GameInfo[];
   /** False when a game's page is not set: its row says "Coming soon". */
   gameAvailable: (id: GameId) => boolean;

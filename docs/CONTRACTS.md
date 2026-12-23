@@ -5,7 +5,7 @@ This page indexes what the hub and the nine games depend on each other for. It l
 - the numbered contracts C1–C14 that code comments cite
 - what each kind of change forces in other repos
 - the migration id ranges
-- the games and their server bundles
+- the game registry, how to add a game, and the games' server bundles
 - names that are easy to mix up
 
 The SDK rows in §2 and the SDK globals in §5 were checked against `main` of the hub and every game repo on 2026-12-08; the rest was last checked on 2026-11-08. When code and this page disagree, the code wins: fix this page in the same PR.
@@ -63,6 +63,22 @@ The SDK is at 0.16.1 (`packages/hub-sdk/package.json`). On 2026-12-08 every game
 In-game feedback (`docs/feedback.md`) lives in the SDK from 0.7.0. Each game calls `installFeedback` with its own pause, context and theme adapter; the window, the screenshot and the transport come from the vendored copy.
 
 Game ids, Relic ids and events are additive too. An older SDK drops ids it does not know, so it hides newer Relics.
+
+### Answers to a queued write → only codes 0.16.1 knows
+
+The SDK keeps `session.event`, `tickets.earn`, `tickets.exchange`, `tickets.spend` and `tickets.sell` in the browser until the server answers. All games on the hub origin share that queue, and the game a player opens next sends the other games' rows too. Every game has SDK 0.16.1 (checked 2026-12-23), which **deletes the row for good** when it gets an error code it does not know. A newer SDK in another game cannot prevent that.
+
+| The server answers | SDK 0.16.1 | Use it when |
+|---|---|---|
+| `rate_limited`, `too_soon`, `maintenance`, or an HTTP error status | keeps the row | the same write can pass later, for example while a feature is switched off |
+| `session_closed`, `not_game_session` or `unauthorized` | keeps the row | the session is the problem |
+| `rpc_failed` | keeps the row | something unexpected failed. `HubRpc.guard` answers this by itself, with `status: 500` |
+| any other code | **deletes the row** | this write must never be paid, for example `amount_over_rule` or `bad_event` |
+
+- The caps (`session_ticket_cap`, `daily_ticket_cap`, `verse_cap`) and `insufficient_tickets` are in the last group on purpose: the player is told at once, and the write is not paid later. So are `server_reason` and `server_only`, because only the game's server may make those writes.
+- The rule covers any RPC a later SDK puts in the queue. Flag codes such as `online_off` or `exchange_off` are fine on other RPCs, never on a queued one.
+- Both outbox databases, `hub-outbox` and `hub-outbox-scoped`, stay at version 1. 0.16.1 opens version 1, and a browser refuses that once a newer SDK has raised it.
+- Tests: `queuedWriteCodes` in `packages/hub-sdk/test/sdk-0.16.test.ts` and the last block of `server/test/unit/ticket_rpc_guards.test.ts`.
 
 ### Game simulation changes → rebuild, vendor, pin, check
 
@@ -136,11 +152,94 @@ Sproto Duel's online 1v1 is hosted, but as a relay and referee (`games/sproto_ar
 | 0086 | sproto-coop-battle | `games/coop_rewards.ts` | `0086_coop_roster_fingerprint` (labels new cooperative clears with the expanded roster fingerprint `3699a753…`) |
 | 0087 | hub | `games/hub_relic_rule_order.ts` | `0087_relic_rule_order` (`game.relic_for_event` orders its rule pick: most match keys, then rule_key, then relic_id; no rule or stored row changes) |
 | 0088 | sproto-coop-battle | `games/coop_rewards.ts` | `0088_coop_full_roster_fingerprint` (labels new cooperative clears with the full-roster fingerprint `215e37df…`; no row or amount changes) |
-| 0089+ | next free | | `docs/migration-allocations.md` is the list of record; check open PRs before taking an id |
+| 0089 | sproto-coop-battle | `games/coop_rewards.ts` | `0089_coop_same_day_best_time` (a faster clear of a boss already paid today lowers the board time; no Ticket or receipt changes) |
+| 0090 | hub | `games/hub_game_ref.ts` | `0090_game_ref` (`game.game_ref` and `game.board_ref`: the SQL lists of games become foreign keys and lookups, §4; no existing row changes) |
+| later | see `docs/migration-allocations.md` | | It is the list of record. Check open PRs before taking an id. |
 
 The game ranges (0013–0029) predate the runner's ordering rule. A game that needs a new migration now takes the next id above the highest recorded one, as 0039–0044 did.
 
 ## 4. The games
+
+### The registry
+
+`registry/games.json` is the one list of games. The hub client, the SDK, the server module, the scripts and the deploy config all read it, or a file generated from it. Never add a game id to a list by hand.
+
+This is not `HubGames.register` (C4), which only routes matchmaking and realtime hooks to a game's server code.
+
+| File | What it is |
+|---|---|
+| `registry/games.json` | The data. Edit this. |
+| `registry/games.schema.json` | Its shape, with a description of each field. |
+| `registry/permanent.txt` | Generated. Every id, slug, wallet, Relic, board and feedback prefix that has ever shipped. Lines are only ever added. |
+| `*.gen.ts`, `*.gen.sh`, and blocks between `>>> … (npm run registry)` and `<<<` | Generated. Never edit these. |
+| `packages/hub-sdk/SOURCE.pin.json` | Generated: the hashes of the SDK's sources, one of which holds the game ids. |
+
+`npm run registry` rebuilds everything. `npm run registry:check` changes nothing and fails when a generated file is stale, the data is invalid or a permanent fact has changed. It is part of `npm test`, so CI runs it; `npm test` also checks the SDK pin. After a merge conflict in a generated file, take either side and run `npm run registry`.
+
+### Fields
+
+| Field | Meaning | Can it change? |
+|---|---|---|
+| `id` | Stored in sessions, wallets, saves, scores and Tickets | **Never** |
+| `status` | `live`, or `retired` for a game that left | `live` → `retired` only |
+| `name`, `shortName` | Shown to players. `shortName` is for tight places and defaults to `name` | Yes |
+| `slug` | Path under `/play/` and on the play host. It also names `VITE_GAME_URL_<SLUG>` and `GAME_COOP_<SLUG>`, in capitals with `_` for `-` | **Never** once deployed |
+| `category` | Genre, for menus | Yes |
+| `entry` | `ring` (a plaza portal) or `cabinet` (a choice in the Bar) | Yes, with the matching placement |
+| `mature` | 18+: the plaza asks once before launching | Yes |
+| `seats` | Most players in one match or world; 1 is single player | Yes |
+| `online` | `null`, or the match name, its `create`, `join` and `resume` RPCs, and the `game.server_flags` key that turns it on | Yes, with the server code |
+| `touch` | What touch alone can do today: `none`, `menus`, `most` or `full` | Yes |
+| `sdkMin` | Oldest SDK that works for this game, not the version it vendors | Yes |
+| `trust` | Highest trust its rewards may use: `none`, `reported` (the client says so) or `verified` (the server saw it). Nothing reads it yet | Yes |
+| `wallet` | Has a Ticket wallet | `false` → `true` only |
+| `relic` | The Relic this game grants, or `null` | **Never** once granted |
+| `boards` | Its leaderboards: `mode` (`asc` keeps the lower value, `desc` the higher, `incr` adds), `writer`, `sdk` (listed in the SDK's `BOARD_IDS`) and `feedsMeta` (counts toward HUB RANKING) | Add boards; retire them, never remove them |
+| `feedbackPrefix` | Stored in feedback ids such as `COOP-0042` | **Never** |
+| `menu` | `order`, the texts (`cabinetBlurb` is the Bar picker's longer line), the color and `boardTab`, the button on the Bar's Verse board | Yes |
+| `source` | Repo, its build artifact, and its GitHub Pages URL | Yes |
+
+The order of `games` is the stored order: wallet and presence answers follow it. Add new games at the end. `menu.order` sets what players see.
+
+On the server, ask `GameRegistry`. Four questions sound alike:
+
+| Call | True for | Use it for |
+|---|---|---|
+| `isLive(id)` | live games | travel, presence, feedback, posting scores |
+| `canOpenSession(id)` | live games and `vcoin` | sessions, tickets, events, leases |
+| `walletIds()` | games with a Ticket wallet, `sproto-shooter` included | Tickets and the exchange to Verse |
+| `isKnown(id)` | every game, retired ones too | stored rows only, **never** a session, ticket, event or lease |
+
+`sproto-shooter` is refused everywhere a session is involved: its reward rule is still in the database, so a session would grant a Relic that was closed on purpose. `vcoin` still opens sessions, as it always has.
+
+Some lists stay handwritten because they hold more than ids: Relic amounts, art and order, item rules, dialogue, ring placement and cabinet art. Types and tests make them fail when a game is missing. Two old lists are left as they were because nothing uses them: the `score_best_board` CHECK (its table is no longer written) and `loadout.ts` (not compiled).
+
+### In the database
+
+`game.game_ref` (`id`, `wallet`) and `game.board_ref` (`id`) hold the ids the database accepts. Foreign keys, `game.claim_play_lease` and the two wallet functions check against them, so a new game with no Relic, Tickets or items needs **no migration**. Any other game needs one for its rules (step 4 below).
+
+- `0090_game_ref` fills both tables with every id the old lists accepted.
+- At each boot, after the migrations, the server adds ids its registry has and the tables lack, and turns a wallet on. It never deletes a row or turns a wallet off, so an older server that starts later removes nothing.
+- When nothing is missing, boot writes nothing. If the step fails, the boot fails, as with a failed migration, and the container starts again.
+- That step runs after **all** migrations. A migration that writes a row for a new game or board (an `item_rule`, a score) must first insert the id itself: `INSERT INTO game.game_ref (id, wallet) VALUES ('…', false) ON CONFLICT (id) DO NOTHING`, and the same for `game.board_ref`. Otherwise the foreign key refuses the row and the server does not start.
+- A later migration that touches the five foreign keys keeps their names (`game_session_game`, `auth_ticket_game`, `game_beaten_game`, `item_rule_game`, `ranked_score_board`) and can run twice: the test suites replay migrations.
+
+### How to add a game
+
+1. Append it to `registry/games.json`. Use an id and slug you can keep forever.
+2. Run `npm run registry`, and commit `registry/permanent.txt` with the other generated files.
+3. Add what is handwritten: a ring in `apps/hub/src/realms/plaza/config.ts` or cabinet art in the Bar, and dialogue. `npm run typecheck` and `npm test` name what is missing.
+4. If it grants a Relic, pays Tickets or grants items, write one migration with its rules in `game.event_rule` and `game.item_rule`. A new Relic also goes into both CHECKs in that migration (`relic_claim_known`, `relic_claim_pending_known`), into `RELIC_IDS` in the SDK, and into `RELIC_ORDER` and the Relic query in `hub_match.ts`. A unit test names the one that is missing. A game that calls `tickets.earn` also needs its reasons in the SDK mock (`MOCK_EARN_RULES` in `createHubSdk.ts`).
+5. If it plays online, add its server code ([realtime.md](realtime.md#adding-a-games-server-code)).
+6. The plaza opens `https://play.<domain>/<slug>/`. Set `VITE_GAME_URL_<SLUG>` in the plaza's build only for a page somewhere else, or empty to show "Coming soon". Set `GAME_COOP_<SLUG>=1` on the server only if the game needs cross-origin isolation.
+7. Bump the SDK, because `GameId` gained an id. Re-vendor it into the new game first; the others can wait, since an older SDK ignores ids it does not know.
+8. Deploy the server before the plaza, so the first ticket finds the id in the database.
+
+### How to retire a game
+
+Replace its entry with `id`, `"status": "retired"`, `wallet`, `relic` and `boards`, and a `name` if it had a wallet. Leave it where it is in the list. It leaves the menus, pages and redirects, and opens no new session. Its stored sessions, Tickets, Relics and scores stay valid, players can still spend its Tickets, and its slug and feedback prefix stay reserved.
+
+### Bundles and hosting
 
 | Game | Game id | Hub entry (slug) | Repo | Server bundle | Hosted on the hub |
 |---|---|---|---|---|---|
@@ -154,7 +253,7 @@ The game ranges (0013–0029) predate the runner's ordering rule. A game that ne
 | Sproto Open World | `sproto-open-world` | ring, Sproutvale in front of the Bar (`sproto-open-world`) | crrreatorrr/Sproto-Open-World | none | no: session, `save.get` / `save.put`, `session.close`, lease, presence and feedback only. No Relic, Tickets or boards |
 | Sproto Racer | `sproto-racer` | ring, The Paddock beside Sproutvale (`sproto-racer`) | crrreatorrr/Sproto-Racer | `racer-sim.js` | **yes, behind the `racer_online` flag (off)**: `sproto_racer` match (online races, six karts, no Tickets), `racer.version`, `racer.room_*`, `racer.online_count`, `racer.metrics` ([games/sproto-racer-online.md](games/sproto-racer-online.md)). No Relic of its own: session, `save.get` / `save.put` (time-trial records, under 16384 bytes), `session.close`, lease, presence and feedback. `profile.get` / `init` return the Relics the account already owns. No Tickets or boards. Car and character unlocks are not mapped here |
 
-Portal pages are resolved in `apps/hub/src/games.ts`. The rings and cabinet choices are in `apps/hub/src/realms/plaza/config.ts`. `scripts/fetch-game-web.mjs` pulls the dev builds.
+Portal pages are resolved in `apps/hub/src/games.ts`. Ring placement is in `apps/hub/src/realms/plaza/config.ts`. `npm run fetch:game -- <slug>` pulls a dev build.
 
 ## 5. Naming traps
 

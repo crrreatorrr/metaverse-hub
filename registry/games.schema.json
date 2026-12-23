@@ -1,0 +1,119 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Metaverse Hub game registry",
+  "description": "The one list of games. Edit games.json, then run `npm run registry`. docs/CONTRACTS.md section 4 explains each field.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "games"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "games": { "type": "array", "description": "Order is stored order: wallets and presence answers follow it. Append new games at the end.", "items": { "oneOf": [{ "$ref": "#/definitions/live" }, { "$ref": "#/definitions/retired" }] } }
+  },
+  "definitions": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,31}$" },
+    "key": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_]{1,63}$" },
+    "rpc": { "type": "string", "pattern": "^[a-z]+(\\.[a-z_]+)+$" },
+    "text": { "type": "string", "pattern": "^\\S[^\\u0000-\\u001f\\u007f]*$" },
+    "live": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "status", "name", "slug", "category", "entry", "mature", "seats", "online", "touch", "sdkMin", "trust", "wallet", "relic", "boards", "feedbackPrefix", "menu", "source"],
+      "properties": {
+        "id": { "$ref": "#/definitions/id", "description": "Permanent. Stored in sessions, wallets, saves and scores. Never shown to players." },
+        "status": { "const": "live" },
+        "name": { "$ref": "#/definitions/text", "description": "Shown to players. May change." },
+        "shortName": { "$ref": "#/definitions/text", "description": "For tight places: the Bar board title and the feedback admin. Defaults to name." },
+        "slug": { "$ref": "#/definitions/id", "description": "Path under /play/ and on play.<domain>. Permanent once deployed. Also names VITE_GAME_URL_<SLUG> and GAME_COOP_<SLUG>." },
+        "category": { "enum": ["platformer", "rpg", "action", "fighter", "shooter", "racer", "arcade", "co-op"] },
+        "entry": { "enum": ["ring", "cabinet"], "description": "A plaza portal ring, or a choice in the Bar's arcade cabinet." },
+        "mature": { "type": "boolean", "description": "18+. The plaza asks once before launching." },
+        "seats": { "type": "integer", "minimum": 1, "description": "Most players in one match or world. 1 = single player." },
+        "online": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["match"],
+              "properties": {
+                "match": { "$ref": "#/definitions/key", "description": "Nakama match handler name." },
+                "create": { "$ref": "#/definitions/rpc", "description": "RPC that opens a private room. Absent: no private rooms." },
+                "join": { "$ref": "#/definitions/rpc" },
+                "resume": { "$ref": "#/definitions/rpc" },
+                "flag": { "$ref": "#/definitions/key", "description": "game.server_flags key that turns online play on, if any." }
+              }
+            }
+          ]
+        },
+        "touch": { "enum": ["none", "menus", "most", "full"], "description": "What a player can do with touch alone today." },
+        "sdkMin": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$", "description": "Oldest SDK that works for this game. Not the vendored version." },
+        "trust": { "enum": ["none", "reported", "verified"], "description": "Highest trust level this game's rewards may use." },
+        "wallet": { "type": "boolean", "description": "Has a Ticket wallet. Never goes back to false: players keep what they hold." },
+        "relic": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/key" }] },
+        "boards": { "type": "array", "items": { "$ref": "#/definitions/board" } },
+        "feedbackPrefix": { "type": "string", "pattern": "^[A-Z0-9]{2,10}$", "description": "Stored in feedback ids such as COOP-0042. Permanent." },
+        "menu": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["order", "blurb", "where", "goal", "color"],
+          "properties": {
+            "order": { "type": "integer", "minimum": 1, "description": "Place in the Games tab, the rings list and the cabinet picker." },
+            "blurb": { "$ref": "#/definitions/text" },
+            "cabinetBlurb": { "$ref": "#/definitions/text", "description": "The Bar picker's line, which has room for more. Defaults to blurb." },
+            "where": { "$ref": "#/definitions/text" },
+            "goal": { "$ref": "#/definitions/text" },
+            "color": { "type": "string", "pattern": "^#[0-9a-f]{6}$" },
+            "boardTab": { "$ref": "#/definitions/text", "description": "Button text on the Bar's Verse board. Absent: no tab." }
+          }
+        },
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repo"],
+          "properties": {
+            "repo": { "type": "string", "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$" },
+            "artifact": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+            "pages": { "type": "string", "pattern": "^https://[^\\s]+/$" }
+          }
+        }
+      }
+    },
+    "retired": {
+      "type": "object",
+      "description": "A game that left. Its stored rows stay valid and it is in no menu. It opens no session, except vcoin (GameRegistry.canOpenSession).",
+      "additionalProperties": false,
+      "required": ["id", "status", "wallet", "relic", "boards"],
+      "properties": {
+        "id": { "$ref": "#/definitions/id" },
+        "status": { "const": "retired" },
+        "name": { "$ref": "#/definitions/text", "description": "Needed when it still has a wallet, which players can see." },
+        "wallet": { "type": "boolean" },
+        "relic": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/key" }] },
+        "boards": { "type": "array", "items": { "$ref": "#/definitions/board" } }
+      }
+    },
+    "board": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "mode", "writer", "sdk", "feedsMeta"],
+          "properties": {
+            "id": { "$ref": "#/definitions/key", "description": "Permanent." },
+            "mode": { "enum": ["asc", "desc", "incr"], "description": "asc keeps the lower value, desc the higher, incr adds." },
+            "writer": { "enum": ["client", "server"], "description": "server: only match or settlement code writes it." },
+            "sdk": { "type": "boolean", "description": "Listed in the SDK's BOARD_IDS, so games can read it." },
+            "feedsMeta": { "type": "boolean", "description": "Counts toward the HUB RANKING board (meta)." }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "status"],
+          "properties": { "id": { "$ref": "#/definitions/key" }, "status": { "const": "retired" } }
+        }
+      ]
+    }
+  }
+}

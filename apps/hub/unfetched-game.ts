@@ -7,7 +7,7 @@ export function unfetchedGamePage(slug: string): string {
   <head><meta charset="UTF-8" /><title>${slug}: not fetched</title></head>
   <body style="margin:0;padding:48px;background:#07060f;color:#eef3ff;font:16px/1.6 ui-sans-serif,system-ui,sans-serif">
     <h1 style="font-size:20px">This game has no local build yet</h1>
-    <p>Dev server only. Run <code>npm run fetch:${slug}</code> in the hub repo, restart the dev server, then enter the portal again.</p>
+    <p>Dev server only. Run <code>npm run fetch:game -- ${slug}</code> in the hub repo, restart the dev server, then enter the portal again.</p>
     <p><a href="/hub/" style="color:#3de1ff">Return to hub</a></p>
     <script>history.replaceState(null, '', location.pathname); // drops the unused ticket</script>
   </body>

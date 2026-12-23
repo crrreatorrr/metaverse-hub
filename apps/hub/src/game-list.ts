@@ -1,9 +1,9 @@
 import { RELIC_BY_GAME, type GameId, type RelicId } from '@metaverse/hub-sdk';
+import { LIVE_GAMES } from './registry.gen';
 
 /**
- * The nine games, for the menu's Games tab, the return card and the 18+ confirm (plan items D3,
- * D4, D5). Pure data: labels and colours repeat the plaza's portal and cabinet config, and
- * apps/hub/test/guide.test.ts fails when they drift.
+ * Every game, for the menu's Games tab, the return card and the 18+ confirm (plan items D3, D4,
+ * D5). The texts, colours and order are in registry/games.json, like the plaza's rings and cabinet.
  */
 export interface GameInfo {
   id: GameId;
@@ -19,17 +19,9 @@ export interface GameInfo {
   mature?: boolean;
 }
 
-export const GAME_LIST: readonly GameInfo[] = [
-  { id: 'hpos10i', label: 'HPOS10I', blurb: 'Momentum platformer · beat your act time', where: 'North gate', color: '#39ff6a', goal: 'Clear Retro Rush Hills, act 1, for the HPOS10I Core' },
-  { id: 'nobu', label: 'NOBU: Saviour Dog', blurb: '3D platformer · time trials on every level', where: 'The Kennel gate', color: '#ff8a1f', goal: "Defeat Cone for Cone's Tip" },
-  { id: 'peoples-bitcoin', label: "The People's Bitcoin", blurb: '18+ satire · online worlds, quests and a Ticket shop', where: 'The White House gate', color: '#ffc233', goal: 'Finish the tutorial quest for the Genesis Block Shard', mature: true },
-  { id: 'sproto', label: 'Sproto Duel', blurb: 'Wizard duels · story bosses and online 1v1', where: 'The Castle gate', color: '#7b5cff', goal: "Defeat Tinubu for Tinubu's Crown" },
-  { id: 'sproto-open-world', label: 'Sproto Open World', blurb: 'Action RPG & shooter · 6 regions, 9 guns, 10 dungeons and 1v1 PvP', where: 'Plaza ring in front of the Bar', color: '#a6ff4d', goal: 'Explore all 6 regions, master all 4 classes, clear L01–L10 and duel in 1v1 PvP' },
-  { id: 'sproto-racer', label: 'Sproto Racer', blurb: 'Kart racer · nine circuits, Quick Race and Time Trial', where: 'Plaza ring by Sproutvale', color: '#19d3c5', goal: 'Set a Time Trial on all nine circuits' },
-  { id: 'sproto-arcade', label: 'Sproto Arcade', blurb: 'The Long Way Home · twelve giant bosses', where: 'Bar cabinet', color: '#ffcc59', goal: 'Beat Fat Head Dave for the Breakwater Coin' },
-  { id: 'sproto-fighter', label: 'Sproto Fighter', blurb: 'Story mode and online 1v1 duels', where: 'Bar cabinet', color: '#ff3d6e', goal: 'Win the first Story fight (Yannix) for the Tidebreaker Belt' },
-  { id: 'sproto-coop-battle', label: 'Sproto Coop Battle', blurb: 'Up to four players across thirteen stages', where: 'Bar cabinet', color: '#5ee0ff', goal: 'Clear stage 1 for the Marina Anchor' },
-];
+export const GAME_LIST: readonly GameInfo[] = [...LIVE_GAMES]
+  .sort((a, b) => a.order - b.order)
+  .map(({ id, name, blurb, where, color, goal, mature }) => ({ id, label: name, blurb, where, color, goal, ...(mature && { mature }) }));
 
 export function gameInfo(id: GameId): GameInfo | undefined {
   return GAME_LIST.find((game) => game.id === id);

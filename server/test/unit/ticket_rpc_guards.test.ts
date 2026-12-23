@@ -76,4 +76,35 @@ for (const state of ['missing', 'off', 'on']) {
   const economy = mod.global.HubEconomy as { earn(nk: unknown, who: { userId: string; sid: string; game: string }, amount: number, reason: string, key: string): { error?: string; balance?: number } };
   assert.equal(economy.earn(mod.nk, { userId: U, sid: SID, game: 'peoples-bitcoin' }, 50, 'pb_drop', 'p8').balance, 20);
 }
+
+// docs/CONTRACTS.md, section 2: the SDK queues these five, and deletes the queued write on a code it does not
+// know. A session problem or a server failure must therefore answer one of the codes it keeps the write for.
+{
+  const shop = { game: 'nobu', shop_id: 'shop', item_id: 'item', packs: 1 };
+  const queued: Record<string, { body: Record<string, unknown>; sql: RegExp }> = {
+    'session.event': { body: { eventId: 'nobu.ready', data: {} }, sql: /game\.apply_event/ },
+    'tickets.earn': { body: { amount: 5, reason: 'level_end' }, sql: /game\.earn_tickets/ },
+    'tickets.exchange': { body: { tickets: 10 }, sql: /game\.exchange_tickets\(/ },
+    'tickets.spend': { body: shop, sql: /game\.spend_tickets/ },
+    'tickets.sell': { body: shop, sql: /game\.sell_tickets/ },
+  };
+  for (const [rpc, { body, sql }] of Object.entries(queued)) {
+    const answer = (ctx: Parameters<ReturnType<typeof load>['call']>[1], sqlAnswer?: () => { result: string }[]) => {
+      const mod = loadModule();
+      mod.nk.onSql(/FROM game\.server_flags/, () => []);
+      if (sqlAnswer) mod.nk.onSql(sql, sqlAnswer);
+      return mod.call<{ error?: string; status?: number }>(rpc, ctx, { ...body, key: 'q1' });
+    };
+    assert.equal(answer({ vars: { scope: 'game', game: 'nobu', sid: SID } }).error, 'unauthorized', rpc);
+    for (const id of ['sproto-shooter', 'a-game-this-server-lacks']) assert.equal(answer(game(id)).error, 'not_game_session', `${rpc} ${id}`);
+    assert.equal(answer(game('nobu'), () => [{ result: JSON.stringify({ error: 'session_closed' }) }]).error, 'session_closed', rpc);
+    // A game id missing from game.game_ref, or a lock timeout: never a code that deletes the write.
+    for (const text of ['violates foreign key constraint "game_beaten_game"', 'violates foreign key constraint "game_session_game"', 'canceling statement due to lock timeout']) {
+      const failed = answer(game('nobu'), () => {
+        throw new Error(text);
+      });
+      assert.deepEqual([failed.error, failed.status], ['rpc_failed', 500], `${rpc}: ${text}`);
+    }
+  }
+}
 console.log('ticket rpc guards ok');

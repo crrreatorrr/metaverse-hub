@@ -1,5 +1,5 @@
 // deploy/scripts/deploy-server.sh against stubbed docker, curl, git, id and sleep (ZK-01).
-// The script and lib.sh are copied into a temp deploy/ tree whose sibling scripts
+// The script, lib.sh and games.gen.sh are copied into a temp deploy/ tree whose sibling scripts
 // (check-env, backup-postgres, deploy-game) are stubs too, so nothing here can reach a
 // real Docker daemon, database or Nakama. Every stub appends one line to a shared log,
 // and the assertions check what ran and in which order.
@@ -32,6 +32,7 @@ function sandbox() {
   mkdirSync(bin);
   copyFileSync(join(root, 'deploy/scripts/deploy-server.sh'), join(scripts, 'deploy-server.sh'));
   copyFileSync(join(root, 'deploy/scripts/lib.sh'), join(scripts, 'lib.sh'));
+  copyFileSync(join(root, 'deploy/scripts/games.gen.sh'), join(scripts, 'games.gen.sh'));
   copyFileSync(join(root, 'deploy/compose.yml'), join(tmp, 'deploy', 'compose.yml'));
   writeFileSync(join(tmp, 'deploy', '.env'), `DOMAIN=example.test\nNAKAMA_HTTP_KEY=${KEY}\n`);
   const log = join(tmp, 'calls.log');

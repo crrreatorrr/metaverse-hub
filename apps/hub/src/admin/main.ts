@@ -4,7 +4,7 @@
 // Notes that are not worth keeping (tests, spam, duplicates) can be ticked and deleted.
 import { HubSdkError, createNakamaClient, getOrCreateDeviceId } from '@metaverse/hub-sdk';
 import './admin.css';
-import { fetchAllNotes, newestOnly, readSession, writeSession } from './notes';
+import { GAME_LABEL, fetchAllNotes, newestOnly, readSession, writeSession } from './notes';
 
 interface Note {
   id: string;
@@ -114,18 +114,6 @@ const CATEGORY_LABEL: Record<string, string> = {
   controls: 'Controls feel off',
   performance: 'Performance issue',
   other: 'Other',
-};
-const GAME_LABEL: Record<string, string> = {
-  hub: 'Hub',
-  hpos10i: 'HPOS10I',
-  nobu: 'NOBU',
-  'peoples-bitcoin': "People's Bitcoin",
-  sproto: 'Sproto Duel',
-  'sproto-fighter': 'Sproto Fighter',
-  'sproto-arcade': 'Sproto Arcade',
-  'sproto-coop-battle': 'Sproto Coop Battle',
-  'sproto-open-world': 'Sproto Open World',
-  'sproto-racer': 'Sproto Racer',
 };
 const TOKEN_KEY = 'hub:feedback-admin';
 

@@ -217,6 +217,7 @@ play.{$DOMAIN} {
 
 	import nakama_proxy
 
+	# >>> game redirects (npm run registry)
 	redir /hpos10i /hpos10i/ 308
 	redir /nobu /nobu/ 308
 	redir /peoples-bitcoin /peoples-bitcoin/ 308
@@ -226,11 +227,13 @@ play.{$DOMAIN} {
 	redir /sproto-coop-battle /sproto-coop-battle/ 308
 	redir /sproto-open-world /sproto-open-world/ 308
 	redir /sproto-racer /sproto-racer/ 308
+	# <<< game redirects
 
 	# A game's Return to Hub defaults to /hub/#from=<id> on the host that served it. The plaza is
 	# on the apex, so send it there; the #from= fragment survives the redirect.
 	redir /hub* https://{$DOMAIN}{uri} 308
 
+	# >>> game pages (npm run registry)
 	import game hpos10i {$GAME_COOP_HPOS10I:0} hpos10i
 	import game nobu {$GAME_COOP_NOBU:0} nobu
 	import game peoples-bitcoin {$GAME_COOP_PEOPLES_BITCOIN:0} peoples_bitcoin
@@ -240,6 +243,7 @@ play.{$DOMAIN} {
 	import game sproto-coop-battle {$GAME_COOP_SPROTO_COOP_BATTLE:0} sproto_coop_battle
 	import game sproto-open-world {$GAME_COOP_SPROTO_OPEN_WORLD:0} sproto_open_world
 	import game sproto-racer {$GAME_COOP_SPROTO_RACER:0} sproto_racer
+	# <<< game pages
 
 	# Character rigs and stage packs for sproto-duel, deployed once under
 	# /srv/play/shared-assets/sproto/current. Names are hand-picked, so nothing is immutable: an hour,

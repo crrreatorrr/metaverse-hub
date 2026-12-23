@@ -1,7 +1,7 @@
 // check-env.sh rejects an `export PUBLIC_LAUNCH=1` line, and check-dist-secrets.sh
 // still refuses dev credential literals and live keys while allowing the login
 // field name "password". check-nakama-drain.sh refuses a restart when a hard
-// match is open unless --allow-open is passed.
+// match is open unless --allow-open is passed. No script runs without games.gen.sh.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -40,6 +40,7 @@ function deployTree(envText) {
   const scripts = join(tmp, 'deploy', 'scripts');
   mkdirSync(scripts, { recursive: true });
   cpSync(join(root, 'deploy/scripts/lib.sh'), join(scripts, 'lib.sh'));
+  cpSync(join(root, 'deploy/scripts/games.gen.sh'), join(scripts, 'games.gen.sh'));
   cpSync(join(root, 'deploy/scripts/check-env.sh'), join(scripts, 'check-env.sh'));
   cpSync(join(root, 'deploy/scripts/check-dist-secrets.sh'), join(scripts, 'check-dist-secrets.sh'));
   cpSync(join(root, 'deploy/scripts/check-nakama-drain.sh'), join(scripts, 'check-nakama-drain.sh'));
@@ -75,6 +76,24 @@ assert.match(bare.stderr, /PUBLIC_LAUNCH/);
 
 const comment = run('check-env.sh', [], validEnv('# export PUBLIC_LAUNCH=1\n').text);
 assert.equal(comment.status, 0, comment.stderr);
+
+// lib.sh without its list of games stops the script. It never goes on with an empty list.
+{
+  const box = deployTree(plain.text);
+  rmSync(join(box.scripts, 'games.gen.sh'));
+  const res = spawnSync('bash', [join(box.scripts, 'check-env.sh')], { encoding: 'utf8' });
+  rmSync(box.tmp, { recursive: true, force: true });
+  assert.notEqual(res.status, 0, res.stdout);
+  assert.match(res.stderr, /games\.gen\.sh: No such file/);
+  assert.equal(res.stdout, '');
+}
+
+// Every game's COOP switch is checked, the last one included.
+for (const key of ['GAME_COOP_HPOS10I', 'GAME_COOP_SPROTO_RACER']) {
+  const bad = run('check-env.sh', [], validEnv(`${key}=yes\n`).text);
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, new RegExp(`^${key} must be 0 or 1$`, 'm'));
+}
 
 function distCase(files, envText) {
   const box = deployTree(envText);

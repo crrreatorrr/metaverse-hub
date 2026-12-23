@@ -5,7 +5,7 @@ import { createArcadePicker } from '../../v2/arcade-picker';
 import { createSprotelTalk } from '../../v2/sprotel-talk';
 import { STORE_DONE, STORE_OPEN_LINE, createSprotelStore } from '../../v2/sprotel-store';
 import { talkContext } from '../../v2/sprotel-lines';
-import { createLiveLeaderboardProvider, verseTotals, type VerseRow } from '../../leaderboards';
+import { BOARD_TABS, createLiveLeaderboardProvider, verseTotals, type BoardTab, type VerseRow } from '../../leaderboards';
 import { parseRealmArrival, parseReturnGame } from '../../travel';
 import { ARCADE_GAMES, PORTALS } from './config';
 import { ARCADE_PROMPT } from './arcade-layout';
@@ -838,7 +838,7 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     );
   }
 
-  /** HUD markers (plan D2): the seven entrances at sign height, and the Bar with its three cabinet games. */
+  /** HUD markers (plan D2): the ring entrances at sign height, and the Bar with its cabinet games. */
   const WAYPOINT_HEIGHT = 5.4;
   const gateWaypoints = PORTALS.map((portal) => {
     const at = portalPosition(portal.angle, portal.distance);
@@ -864,19 +864,18 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
     return allWaypoints;
   }
 
-  type BoardTab = 'hpos10i' | 'nobu' | 'peoples-bitcoin' | 'sproto' | 'total';
   type EarnedRow = VerseRow;
 
-  const TAB_TITLE: Record<BoardTab, string> = {
-    hpos10i: 'HPOS10I',
-    nobu: 'NOBU',
-    'peoples-bitcoin': "PEOPLE'S BITCOIN",
-    sproto: 'SPROTO DUEL',
-    total: 'TOTAL',
-  };
   let boardRows: EarnedRow[] = [];
   let boardTab: BoardTab = 'total';
   const barTabs = document.querySelector<HTMLElement>('#bar-tabs');
+  for (const { id, text } of BOARD_TABS) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.tab = id;
+    button.textContent = text;
+    barTabs?.append(button);
+  }
 
   function formatVerse(value: number): string {
     return value.toLocaleString('en-US');
@@ -896,7 +895,7 @@ export async function createPlazaContent(ctx: RealmContext): Promise<Omit<HubWor
         .slice()
         .sort((a, b) => b[1] - a[1])
         .map((row) => [row[0], formatVerse(row[1])] as const);
-    setBoard(TAB_TITLE[tab], rows);
+    setBoard(BOARD_TABS.find((entry) => entry.id === tab)?.title ?? '', rows);
     for (const button of document.querySelectorAll<HTMLButtonElement>('#bar-tabs button')) {
       button.classList.toggle('on', button.dataset.tab === tab);
     }

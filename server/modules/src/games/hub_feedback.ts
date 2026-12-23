@@ -27,23 +27,16 @@ namespace HubFeedback {
   export var MAX_DELETE = 100;
   var PASS_SALT = "hub-feedback-admin:";
 
-  var PREFIX: { [game: string]: string } = {
-    hub: "HUB",
-    hpos10i: "HPOS",
-    nobu: "NOBU",
-    "peoples-bitcoin": "PB",
-    sproto: "DUEL",
-    "sproto-fighter": "FIGHTER",
-    "sproto-arcade": "ARCADE",
-    "sproto-coop-battle": "COOP",
-    "sproto-open-world": "WORLD",
-    "sproto-racer": "RACER",
-  };
+  /** Note id prefix of the hub or a live game, or "" when notes are not taken for it. */
+  function prefixOf(game: string | undefined): string {
+    if (game === "hub") return "HUB";
+    var row = GameRegistry.get(game);
+    return row && row.live ? row.prefix : "";
+  }
 
+  /** The hub, then every live game in registry order: the admin panel's game filter. */
   export function games(): string[] {
-    var out: string[] = [];
-    for (var k in PREFIX) if (Object.prototype.hasOwnProperty.call(PREFIX, k)) out.push(k);
-    return out;
+    return ["hub"].concat(GameRegistry.liveIds());
   }
 
   function fail(code: string, message?: string): string {
@@ -83,7 +76,7 @@ namespace HubFeedback {
   function gameOf(ctx: nkruntime.Context): string | null {
     var vars = ctx.vars || {};
     var scope = vars.scope || "";
-    if (scope === "game") return vars.game && PREFIX[vars.game] ? vars.game : null;
+    if (scope === "game") return vars.game && prefixOf(vars.game) ? vars.game : null;
     if (scope === "hub" || scope === "") return "hub";
     return null;
   }
@@ -165,7 +158,7 @@ namespace HubFeedback {
        SELECT public_id FROM f`,
       [
         game,
-        PREFIX[game],
+        prefixOf(game),
         userId,
         username,
         source,
@@ -303,7 +296,7 @@ namespace HubFeedback {
     var args: unknown[] = [];
     var game = text(body.game, 64);
     if (game) {
-      if (!PREFIX[game]) return fail("bad_game");
+      if (!prefixOf(game)) return fail("bad_game");
       args.push(game);
       where.push("game = $" + args.length);
     }

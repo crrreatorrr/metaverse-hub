@@ -6,15 +6,7 @@
  * production build leaves them out: production serves games from play.<domain>.
  *
  * Usage:
- *   node scripts/fetch-game-web.mjs hpos10i
- *   node scripts/fetch-game-web.mjs nobu
- *   node scripts/fetch-game-web.mjs peoples-bitcoin
- *   node scripts/fetch-game-web.mjs sproto-duel   (or: sproto)
- *   node scripts/fetch-game-web.mjs sproto-fighter (the Bar's arcade cabinet)
- *   node scripts/fetch-game-web.mjs sproto-arcade  (the cabinet's second game)
- *   node scripts/fetch-game-web.mjs sproto-coop-battle (Bar cabinet game; no separate portal)
- *   node scripts/fetch-game-web.mjs sproto-open-world (the ring beside the Range)
- *   node scripts/fetch-game-web.mjs sproto-racer (the ring past Open World)
+ *   node scripts/fetch-game-web.mjs <slug or game id>...
  *   node scripts/fetch-game-web.mjs --all
  *
  * Games without a "Web build" artifact are cloned. A clone whose package.json
@@ -32,36 +24,20 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statS
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { liveGames } from './registry.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** Keyed by URL slug. @type {Record<string, { repo: string; artifact?: string; pages?: string; entry: 'ring' | 'cabinet' }>} */
-export const GAMES = {
-  hpos10i: {
-    repo: 'crrreatorrr/HPOS10I',
-    artifact: 'web-build',
-    pages: 'https://crrreatorrr.github.io/HPOS10I/',
-    entry: 'ring',
-  },
-  nobu: { repo: 'crrreatorrr/nobu', artifact: 'web-build', entry: 'ring' },
-  'peoples-bitcoin': { repo: 'crrreatorrr/peoples-bitcoin', artifact: 'web-build', entry: 'ring' },
-  'sproto-duel': { repo: 'crrreatorrr/sproto-duel', artifact: 'web-build', entry: 'ring' },
-  'sproto-fighter': { repo: 'crrreatorrr/Sproto-Fighter', artifact: 'web-build', entry: 'cabinet' },
-  'sproto-arcade': { repo: 'crrreatorrr/Sproto-Arcade', artifact: 'web-build', entry: 'cabinet' },
-  // Cloned and built from source. No web-build artifact, no Pages fallback.
-  // Pages is static practice hosting only. Online play needs the hub Nakama.
-  // The trailing dot is part of the GitHub repo name. The public slug has no dot.
-  // Cabinet game: the fetch path is /play/sproto-coop-battle/, not a plaza ring.
-  // No Pages fallback: a banked match is the hub's sproto_coop, not a static export.
-  'sproto-coop-battle': { repo: 'crrreatorrr/Sproto-Coop-Battle.', entry: 'cabinet' },
-  // Cloned and built from source (a Vite build with a relative base). No web-build artifact.
-  'sproto-open-world': { repo: 'crrreatorrr/Sproto-Open-World', entry: 'ring' },
-  // Cloned and built from source (a Vite build). No web-build artifact.
-  'sproto-racer': { repo: 'crrreatorrr/Sproto-Racer', entry: 'ring' },
-};
+const live = liveGames();
+
+/**
+ * Keyed by URL slug. A game with no `artifact` is cloned and built from source.
+ * @type {Record<string, { repo: string; artifact?: string; pages?: string; entry: 'ring' | 'cabinet' }>}
+ */
+export const GAMES = Object.fromEntries(live.map((game) => [game.slug, { ...game.source, entry: game.entry }]));
 
 /** Nakama game ids that differ from their slug. */
-const ALIASES = { sproto: 'sproto-duel' };
+export const ALIASES = Object.fromEntries(live.filter((game) => game.id !== game.slug).map((game) => [game.id, game.slug]));
 
 /** Prefer an explicit PAT so private game repos work even when the Cloud Agent install token is scoped to metaverse-hub only. */
 function ghEnv() {

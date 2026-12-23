@@ -34,6 +34,7 @@ import { createPlanarSpeed } from './planar-speed';
 import { createFallGuard } from './fall-guard';
 import { DEFAULT_PET_ID, EQUIPPABLE_PET_IDS, isFreePet } from '../v2/pets';
 import { GAME_URLS, gameUrl, type GameUrlContext } from '../games';
+import { gameUrlEnv } from '../game-url-env.gen';
 import { buyErrorText, storeFromAnswer, type Bought, type BuyAnswer, type BuyResult, type StoreAnswer, type StoreState } from '../v2/sprotel-store';
 import { createExchangeKeys, exchangeErrorText, serverAnswered, settleWhenAnswered, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletGameId, type WalletState } from '../wallet';
 import { portalPosition } from '../layout';
@@ -1497,16 +1498,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   const gameUrls: GameUrlContext = {
     dev: import.meta.env.DEV,
     playDomain: playDomain(),
-    overrides: {
-      hpos10i: import.meta.env.VITE_GAME_URL_HPOS10I,
-      nobu: import.meta.env.VITE_GAME_URL_NOBU,
-      'peoples-bitcoin': import.meta.env.VITE_GAME_URL_PEOPLES_BITCOIN,
-      sproto: import.meta.env.VITE_GAME_URL_SPROTO_DUEL,
-      'sproto-fighter': import.meta.env.VITE_GAME_URL_SPROTO_FIGHTER,
-      'sproto-arcade': import.meta.env.VITE_GAME_URL_SPROTO_ARCADE,
-      'sproto-open-world': import.meta.env.VITE_GAME_URL_SPROTO_OPEN_WORLD,
-      'sproto-racer': import.meta.env.VITE_GAME_URL_SPROTO_RACER,
-    },
+    overrides: gameUrlEnv(),
   };
 
   // Warm DNS + TLS to the game host (play.<domain>) now, so entering a portal does not pay for it.
