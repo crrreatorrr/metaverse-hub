@@ -372,7 +372,7 @@ Nakama hashes at most 72 bytes. With more, `nk.linkEmail` reports success and st
 |---|---|
 | Talks to | `http://127.0.0.1:7350` only. It refuses to start with any other address |
 | Key | The HTTP key as Basic auth, never in the address, because addresses are logged |
-| Loop | `account.mail_claim` every 10 s, send, `account.mail_done` |
+| Loop | `account.mail_claim` every 10 s, and 1 s after a mail that went out. Send, `account.mail_done` |
 | Settings | `PUBLIC_HUB_URL`, the HTTP key, the provider's key, in its own environment file. The provider's key never reaches Nakama |
 
 Caddy answers 404 for the worker's RPCs on both hosts, so a leaked key is no use from outside:
@@ -393,7 +393,7 @@ The provider is one file behind an interface:
 ```ts
 // scripts/mail/provider.ts
 export interface OutgoingMail {
-  /** Mail row id. Also the provider's idempotency key, where it has one. */
+  /** Mail row id. As an idempotency key only together with a hash of `text`: every try has a new link. */
   id: string;
   to: string;
   subject: string;

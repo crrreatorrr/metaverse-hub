@@ -1,0 +1,25 @@
+# Password reset mail (deploy/README.md, "Password reset mail"). No script installs, enables or starts
+# this unit: reset by email stays off until the owner has chosen an email provider.
+[Unit]
+Description=Send password reset mail
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+# Mode 600, owned by root: systemd reads it before it gives up root.
+EnvironmentFile=/etc/metaverse/mail.env
+ExecStart=/usr/bin/node @DEPLOY_ROOT@/../scripts/mail-worker.mjs
+# An account of its own that can write nowhere. The worker needs only the network.
+DynamicUser=yes
+ProtectHome=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+# Exit 2 is a setting the worker refuses, and trying again does not mend it.
+Restart=always
+RestartSec=10
+RestartPreventExitStatus=2
+# SIGTERM lets it finish the mail in hand, 73 s at most.
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

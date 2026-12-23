@@ -9,6 +9,7 @@ when merging; do not edit an applied migration's ID or statement body.
 | Prefix | Reserved for |
 | --- | --- |
 | 0090 | `hub-registry`: `0090_game_ref`, branch `claude/hub-registry-43daf4` |
+| 0091 | `0091_hub_identity` (`identity.ts`): one login everywhere, password reset by email, the one-time import and the clean-up after a deleted account ([sign-in-import.md](contracts/sign-in-import.md)). Creates `game.account_identity` (checked email, the time before which logins no longer count, the 18+ answer), `game.progress_import`, `game.account_mail` and `game.account_erase`, and functions of its own: `login_ok`, `account_revoke`, `account_sign_out`, `portal_ticket_store`, `recovery_create_checked`, `recovery_move_device`, `account_reset_request`, `account_mail_claim`, `account_reset_consume`, `account_view`, `account_erase_run`. Adds the flags `password_reset_email` and `portal_mature_gate`, both `off`, and the hourly job `account_erase`. Replaces no function and changes no stored row; an account without a row in `account_identity` works as before. Merges before 0092 and 0093. Branch `claude/hub-identity` |
 | 0091 | `hub-identity`: accounts, password reset, import ([contract](contracts/sign-in-import.md)) |
 | 0092 | `hub-inventory`: items and reward rules ([contract](contracts/items-rewards.md)) |
 | 0093 | `hub-social`: friends, parties, travel ([contract](contracts/social-travel.md)) |

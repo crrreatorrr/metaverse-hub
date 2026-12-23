@@ -70,6 +70,8 @@ deploy/scripts/backup-postgres.sh
 deploy/scripts/restore-postgres.sh   load a dump into a new database, then swap it in
 deploy/scripts/check-env.sh
 deploy/scripts/godmode.sh          owner godmode for The People's Bitcoin Tickets
+deploy/systemd/metaverse-mail.service  password reset mail; no script installs it (see Password reset mail)
+deploy/mail.env.example            its settings
 ```
 
 On the server:
@@ -87,6 +89,7 @@ On the server:
 /etc/caddy/metaverse.env            DOMAIN and the COOP toggles, no secrets
 /etc/caddy/certs/origin.pem
 /etc/caddy/certs/origin.key         mode 600
+/etc/metaverse/mail.env             settings of the mail worker, mode 600; only once a provider exists
 ```
 
 `current` is a relative symlink. A deploy writes a new release directory, precompresses it, then `mv -Tf` the symlink into place. Readers see the old tree or the new tree. The previous three releases stay on disk.
@@ -261,6 +264,29 @@ docker compose --env-file .env -f compose.yml start nakama
 
 The script loads the dump into a new database and renames it into place; the old one is kept as `nakama_before_<stamp>`. Do not run `pg_restore --clean` on the live database: over a newer schema it stops part way and mixes new accounts with old wallets.
 
+**After a restore, repeat the account deletions made since the dump.** The dump brings those players back, with their email and password. Every account that is in the restored database and not in the one it replaced was deleted in between:
+
+```bash
+ids() { docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres -d "$1" -Atc 'SELECT id FROM users' | LC_ALL=C sort; }
+LC_ALL=C comm -13 <(ids nakama_before_<stamp>) <(ids nakama)
+```
+
+For each id, write the note first, then delete the account in the Nakama console (`127.0.0.1:7351`, Accounts) within a day. The console deletes only Nakama's own rows. The note makes the hourly run remove the rest, at the first portal entry after it is due.
+
+```bash
+docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres -d nakama -c \
+  "INSERT INTO game.account_erase (user_id) VALUES ('<id>') ON CONFLICT (user_id) DO UPDATE SET asked_at = now()"
+```
+
+Do this before you drop `nakama_before_<stamp>`: it is the only list. After a lost server there is none, and you can repeat only the deletions you know of.
+
+**Password resets made since the dump are undone as well.** The old password works again, and so do logins that the reset had ended. Change both login keys, as under "Rollback" in [Upgrading Nakama](#upgrading-nakama-without-killing-live-matches), restart Nakama, and tell the players it concerns to reset once more. This lists them:
+
+```bash
+docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres -d nakama_before_<stamp> -Atc \
+  "SELECT user_id, sessions_valid_after FROM game.account_identity WHERE sessions_valid_after > '<time of the dump>'"
+```
+
 `POSTGRES_PASSWORD` is applied when the data volume is created. To rotate it, put the new hex in `.env`, then on the server:
 
 ```bash
@@ -344,6 +370,26 @@ docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres 
 IMAGE_TAG=<previous sha> deploy/scripts/deploy-server.sh --no-drain
 ```
 
+**If anyone has reset a password, change both login keys in the same rollback.** Ask first:
+
+```bash
+docker compose --project-directory deploy --env-file deploy/.env -f deploy/compose.yml exec -T postgres psql -U postgres -d nakama -Atc \
+  "SELECT count(*) FROM game.account_identity WHERE sessions_valid_after IS NOT NULL"
+```
+
+`0`, or an error that the table does not exist, means nobody has. Otherwise write new keys into `deploy/.env` before the rollback command above. It reads them from there:
+
+```bash
+for key in NAKAMA_SESSION_ENCRYPTION_KEY NAKAMA_REFRESH_ENCRYPTION_KEY; do
+  sed -i "s/^${key}=.*/${key}=$(openssl rand -hex 32)/" deploy/.env
+done
+```
+
+- **Why:** after a reset the server refuses every login from before it, and only this release and later ones do that check. An older image takes an old refresh token again, so whoever the player locked out would be back in.
+- **What it costs:** it signs everyone out. Passwords and remembered guest devices still work, so players log in again. Nothing else is lost.
+- If Postgres is down and you cannot ask, change the keys.
+- Copy the new `deploy/.env` to where you keep it off the server.
+
 This works when Nakama is down: with `IMAGE_TAG` and `--no-drain`, the match check passes when the connection is refused. Any other failure (a timeout, a reset, an empty reply) stops the rollback, because a server that hangs can still have matches on it. Docker can also hold the port open while Nakama crash-loops, which looks the same. Read `docker compose logs nakama`; if no match can be running, add `--allow-open`. A server that does answer is still checked, and a live hard match stops the rollback unless you add `--allow-open`.
 
 A rollback only swaps the image. It does not undo database migrations, which is why migrations must be additive: the previous image has to run on the new schema. At boot the module accepts recorded migrations numbered above its own (they came from the newer release) and leaves them alone. It still refuses to start when:
@@ -405,6 +451,83 @@ session ref, so it bypasses the 200-per-session and 1000-per-day earn caps and t
 sums to the balance. Exchanging Tickets for Verse keeps its own cap. `off` stops the top-ups and
 leaves the Tickets in the wallet. Only this script writes `game.godmode_user`; no RPC can, so
 turning it on needs root on the server.
+
+## Password reset mail
+
+Off until you have chosen an email provider. Until then "Forgot password?" says that reset by email is not available yet, no script installs or starts the worker, and there is nothing to do here.
+
+`scripts/mail-worker.mjs` runs on the VPS, outside Docker. Every 10 s it asks Nakama for one mail, sends it and reports back; after a mail that went out it asks again a second later. A request that waits longer than 15 minutes is dropped. It talks only to `http://127.0.0.1:7350`. Caddy answers 404 for its RPCs (`/v2/rpc/account.mail_*`) on both hosts, because with the HTTP key they hand out reset links.
+
+### Settings
+
+`/etc/metaverse/mail.env`, owner root, mode `600`, copied from [`mail.env.example`](mail.env.example). It is not part of `deploy/.env`, so the provider's key never reaches Nakama's container.
+
+| Setting | Value |
+| --- | --- |
+| `NAKAMA_HTTP_KEY` | The same as in `deploy/.env`. When you change it there, change it here |
+| `PUBLIC_HUB_URL` | `https://<domain>/hub`. The link in the mail is `<PUBLIC_HUB_URL>/#reset=<token>`. The bare domain works too: Caddy redirects `/` to `/hub/`, and browsers keep the `#` part |
+| `MAIL_PROVIDER` | The provider's name in `scripts/mail/providers.mjs` |
+| `MAIL_PROVIDER_KEY` | The provider's own key |
+
+The worker refuses to start (exit code 2, and systemd does not retry) with another Nakama address, with a `PUBLIC_HUB_URL` that is not `https://`, and with the providers `log` and `memory`, which send nothing. Its log never has an address, a link or a key.
+
+### Adding the provider
+
+One new file in `scripts/mail/`, written to the interface in `provider.ts`, and one line in `PROVIDERS` in `providers.mjs`. At the provider:
+
+- **Turn click tracking off, and open tracking too.** Click tracking rewrites the link to go through the provider's server, and the provider then sees the token.
+- Add the DNS records it asks for (SPF, DKIM, DMARC) in Cloudflare, not proxied.
+- If it takes an idempotency key, do not use the mail's `id` alone. Every new try of a mail has a new link, and the older link stops working. With the same key the provider would drop the second mail, and the player would be left with the dead link. Use the `id` with a hash of the text.
+
+### Starting it
+
+The server has no Node, and Ubuntu 24.04's own package is too old. As root:
+
+```bash
+cd /opt/metaverse
+curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --batch --yes --dearmor -o /usr/share/keyrings/nodesource.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+apt-get update && apt-get install -y nodejs
+/usr/bin/node --version                       # v22 or newer
+
+deploy/scripts/install-caddy.sh               # the 404 below comes with the Caddyfile
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<domain>/v2/rpc/account.mail_claim        # 404. A 401 is Nakama: stop here
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://play.<domain>/v2/rpc/account.mail_claim   # 404
+
+install -d -m 755 /etc/metaverse
+install -m 600 deploy/mail.env.example /etc/metaverse/mail.env   # then fill it in
+chmod -R o+rX scripts                         # the unit runs under an account of its own
+sed "s|@DEPLOY_ROOT@|/opt/metaverse/deploy|g" deploy/systemd/metaverse-mail.service > /etc/systemd/system/metaverse-mail.service
+systemctl daemon-reload
+systemctl enable --now metaverse-mail
+journalctl -u metaverse-mail -n 20 --no-pager   # "started, provider <name>", and no line after it
+```
+
+`deploy-server.sh` does not touch the worker. After a `git pull` that changes `scripts/mail*`, run `systemctl restart metaverse-mail`.
+
+### Turning reset on and off
+
+Players can ask for a reset when the flag is on **and** the worker has asked for mail in the last 5 minutes.
+
+```bash
+cd /opt/metaverse/deploy
+docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres -d nakama -c \
+  "UPDATE game.server_flags SET state = 'on', updated_at = now() WHERE key = 'password_reset_email'"
+```
+
+It works within seconds. Reset the password of an account of your own right away, and check that the link in the mail starts with your own domain. If it does not, click tracking is still on: turn the flag off.
+
+To turn it off, run the same command with `'off'`. Links already mailed work until they run out, 30 minutes at most, and mails already asked for still go out. To stop those too: `systemctl disable --now metaverse-mail`.
+
+Use only `on` and `off`. The flag is looked up for the browser's guest login, not for the account that is being reset, so `allowlist` and `percent` do not pick the players you mean.
+
+### Trying it on your own computer
+
+With the local Nakama and `npm run dev` running, the `log` provider prints the mail in place of sending it:
+
+```bash
+NAKAMA_HTTP_KEY="$(sed -n 's/^NAKAMA_HTTP_KEY=//p' server/.env)" PUBLIC_HUB_URL=http://127.0.0.1:5173/hub MAIL_PROVIDER=log node scripts/mail-worker.mjs
+```
 
 ## Realm pages (prepared; deploy only when the owner asks)
 
