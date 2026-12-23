@@ -118,7 +118,7 @@ export interface MockHubCore {
   openSession(userId: string): MockSession | null;
   sessions(userId: string): readonly MockSession[];
   closeSession(session: MockSession): void;
-  /** Refuses every token this account got before now, as a password reset or a sign-out does. */
+  /** Refuses every token this account got before now, as a password reset does. */
   revokeTokens(userId: string, scope?: MockScope): void;
   notify(userId: string, notification: { code: number; subject: string; content: Record<string, unknown> }): void;
   /** One area's own state. Made on first use, dropped by `reset()`. */

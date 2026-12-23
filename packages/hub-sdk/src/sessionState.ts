@@ -11,7 +11,10 @@ export type HubSessionState =
   | { status: 'none' }
   /** `leaseUntil`: this page's clock (epoch ms) when the session reaches its limit. Absent from an older server. */
   | { status: 'live'; leaseUntil?: number }
-  /** `savesContinue`: cloud saves still work, only earning stopped. False only for `signed_out`. */
+  /**
+   * `savesContinue`: cloud saves still work, only earning stopped. False for `signed_out`, and for `closed`
+   * when a hub older than 0.17.0 refused a waiting reward during `init`: the game then runs standalone.
+   */
   | { status: 'ended'; reason: SessionEndReason; savesContinue: boolean };
 
 /** The words every game shows when the session ends. `device`: cloud saves have stopped too. */

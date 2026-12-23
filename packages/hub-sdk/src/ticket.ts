@@ -97,13 +97,21 @@ export function readHashParam(hash: string, key: string): string | null {
   return new URLSearchParams(hash.replace(/^#/, '')).get(key);
 }
 
-/** The fragment without those keys. Everything else stays as it was written, `#level-3` included. */
+/**
+ * The fragment without those keys. Everything else stays as it was written, `#level-3` included.
+ * `readHashParam` finds none of them in the result: names are compared as it reads them (`%74` is `t`,
+ * and a `?` before the first one does not count), or a ticket could be read and never removed.
+ */
 export function dropHashParams(hash: string, keys: readonly string[]): string {
+  const named = (part: string, before: '#' | '#&'): boolean => keys.some((key) => readHashParam(before + part, key) !== null);
   const rest = hash
     .replace(/^#/, '')
     .split('&')
-    .filter((part) => part !== '' && !keys.includes(part.split('=', 1)[0]!));
-  return rest.length ? `#${rest.join('&')}` : '';
+    .filter((part) => part !== '' && !named(part, '#&'));
+  // Only the first part is read without its `?`, and with each one removed the next is first.
+  let first = 0;
+  while (first < rest.length && named(rest[first]!, '#')) first += 1;
+  return first < rest.length ? `#${rest.slice(first).join('&')}` : '';
 }
 
 export function readTicketParam(hash: string): string | null {

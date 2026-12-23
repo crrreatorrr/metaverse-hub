@@ -100,7 +100,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | `server/test/dup/migrations.ts` | `hub-identity`: splits `POST_PB_TABLES` into one name per line and adds `progress_import` | `hub-inventory`: its own changes. `hub-social`: adds `party_travel`. Both new tables have a `game_id` column, and `test:dup` fails in CI until they are in this list |
 | `server/test/dup/{pets,hub_gate,hold}.ts` | `hub-inventory` | |
 | `server/test/pg/rig.ts` | `hub-social`: a stand-in for Nakama's `user_edge` table | |
-| `server/test/dup/{accounts,standalone}.ts` | `hub-identity`: `auth_at` in the four exact comparisons | `hub-social`: the one `GET /v2/account` in each reads the database instead, because its new hook refuses that call |
+| `server/test/dup/{accounts,standalone}.ts` | `hub-identity`: `auth_at` in the four exact comparisons, and unlinking an email is now `account_claimed` | `hub-social`: the one `GET /v2/account` in each reads the database instead, because its new hook refuses that call |
 | `deploy/Caddyfile`, `deploy/systemd/metaverse-mail.service`, `scripts/mail-worker.mjs`, `scripts/mail/` | `hub-identity` | |
 | `docs/CONTRACTS.md` | the session that releases 0.17.0 | Each area: its own rows |
 | `docs/migration-allocations.md` | | Each area: its own row |

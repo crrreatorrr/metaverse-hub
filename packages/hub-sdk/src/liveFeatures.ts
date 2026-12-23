@@ -36,17 +36,24 @@ export interface LiveFeatures {
   opened(): void;
   /** The session is over for `reason`. */
   end(reason: SessionEndReason, savesContinue: boolean): void;
-  /** The hub refused an economy call because the session is closed. Finds out why, where the hub can say. */
+  /** The session may be over: asks a hub that can say. No answer changes nothing. */
+  look(): void;
+  /** The hub refused an economy call because the session is over. Finds out why, where the hub can say. */
   closed(): Promise<void>;
+  /**
+   * The same for a waiting row that `init` sent. False when this hub cannot say why (older than 0.17.0,
+   * or not reached yet): then nothing has changed, and the caller decides.
+   */
+  explain(): Promise<boolean>;
   /** Did the hub say this session can no longer earn? Its rows then wait for the next session. */
   isOver(): boolean;
-  /** Can this hub say why a session ended? */
-  explains(): boolean;
   /** The page is leaving the hub session. */
   stop(): void;
 }
 
 const NONE: HubSessionState = { status: 'none' };
+/** A page that becomes visible asks the hub at most this often. */
+const LOOK_AGAIN_MS = 60_000;
 const SERVER_REASONS: Record<string, SessionEndReason> = { expired: 'expired', superseded: 'superseded', signed_out: 'signed_out', closed: 'closed' };
 
 function readAccount(value: unknown): HubAccountView | undefined {
@@ -63,6 +70,13 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
   let state: HubSessionState = NONE;
   let leaseTimer: ReturnType<typeof setTimeout> | null = null;
   let asking: Promise<void> | null = null;
+  /** Counts `init` calls, so an answer about the session before is not taken for this one. */
+  let visit = 0;
+  /** When the hub was last asked, on this page's clock. */
+  let askedAt = 0;
+  /** Did the last answer say anything about the session? The hub leaves it out when it could not read it. */
+  let told = false;
+  let watching = false;
   const listeners = new Set<(state: HubSessionState) => void>();
   const inventory = createInventoryClient({ call: (id, body) => link.call(id, body), now: () => link.resolved.now() });
 
@@ -94,14 +108,25 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     if (typeof setTimeout !== 'function') return;
     leaseTimer = setTimeout(() => {
       leaseTimer = null;
-      if (link.active()) void ask().catch(() => end('expired', true));
+      if (!link.active()) return;
+      const asked = visit;
+      void ask().catch(() => {
+        // Unless the refresh was refused meanwhile: that is a sign-out, and it is already said.
+        if (asked === visit && link.active() && state.status !== 'ended') end('expired', true);
+      });
     }, Math.max(0, leaseUntil - link.resolved.now()) + 1000);
     (leaseTimer as { unref?: () => void }).unref?.();
   }
 
   function readSession(value: unknown, serverTime: unknown): void {
     const row = value && typeof value === 'object' ? (value as { state?: unknown; leaseUntil?: unknown }) : null;
-    const reason = typeof row?.state === 'string' ? SERVER_REASONS[row.state] : undefined;
+    told = typeof row?.state === 'string';
+    if (!row) {
+      // Nothing new: an ending stays an ending.
+      if (state.status === 'none') setState({ status: 'live' });
+      return;
+    }
+    const reason = typeof row.state === 'string' ? SERVER_REASONS[row.state] : undefined;
     if (reason === 'signed_out') {
       end(reason, false);
       link.signedOut();
@@ -111,7 +136,7 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
       end(reason, true);
       return;
     }
-    if (typeof row?.leaseUntil !== 'number' || typeof serverTime !== 'number') {
+    if (typeof row.leaseUntil !== 'number' || typeof serverTime !== 'number') {
       setState({ status: 'live' });
       return;
     }
@@ -127,23 +152,61 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
 
   function read(profile: object): void {
     const body = profile as Record<string, unknown>;
+    askedAt = link.resolved.now();
     features = readFeatures(body.features);
-    account = readAccount(body.account);
+    if (body.account !== undefined) account = readAccount(body.account);
     worn = body.worn === undefined ? undefined : readLook(body.worn);
     readSession(body.session, body.serverTime);
   }
 
   /** Reads the profile again. One request at a time. */
   function ask(): Promise<void> {
-    asking ??= link
+    if (asking) return asking;
+    const asked = visit;
+    askedAt = link.resolved.now();
+    const request = link
       .call<object>('profile.get', {})
       .then((profile) => {
-        if (link.active()) read(profile);
+        if (asked === visit && link.active()) read(profile);
       })
       .finally(() => {
-        asking = null;
+        if (asking === request) asking = null;
       });
-    return asking;
+    asking = request;
+    return request;
+  }
+
+  const explains = (): boolean => features?.includes('identity.v1') === true;
+
+  function look(): void {
+    if (!link.active() || (features !== null && !explains())) return;
+    void ask().catch(() => undefined);
+  }
+
+  /** Back from another tab, or the phone woke up: the session may have ended meanwhile. */
+  function onVisible(): void {
+    if (document.visibilityState === 'visible' && Math.abs(link.resolved.now() - askedAt) >= LOOK_AGAIN_MS) look();
+  }
+
+  function watchPage(on: boolean): void {
+    if (on === watching || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    watching = on;
+    if (on) document.addEventListener('visibilitychange', onVisible);
+    else document.removeEventListener('visibilitychange', onVisible);
+  }
+
+  function endClosed(): void {
+    if (link.active() && state.status !== 'ended') end('closed', true);
+  }
+
+  async function explain(): Promise<boolean> {
+    if (features !== null && !explains()) return false;
+    const asked = visit;
+    told = false;
+    await ask().catch(() => undefined);
+    // Without an answer about the session, the refusal itself says that it is over.
+    if (!told && explains() && asked === visit) endClosed();
+    return explains();
   }
 
   /** Rejects unless the hub has `feature`. When `init` could not read the profile, it is read now. */
@@ -156,8 +219,9 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     supports: (feature) => link.active() && features !== null && features.includes(feature),
 
     async rpc<T>(id: string, body: object = {}): Promise<T> {
+      const asked = visit;
       const answer = await link.call<T>(id, body);
-      if (id === 'profile.get' && answer && typeof answer === 'object' && link.active()) read(answer);
+      if (id === 'profile.get' && answer && typeof answer === 'object' && asked === visit && link.active()) read(answer);
       return answer;
     },
 
@@ -215,6 +279,9 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
   return {
     members,
     begin() {
+      visit += 1;
+      asking = null;
+      askedAt = 0;
       features = null;
       account = undefined;
       worn = undefined;
@@ -231,23 +298,22 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     },
     opened() {
       if (state.status === 'none') setState({ status: 'live' });
+      watchPage(true);
     },
     end,
+    look,
     async closed() {
-      if (features?.includes('identity.v1')) {
-        try {
-          await ask();
-          return;
-        } catch {
-          // Fall through: the refusal itself says the session is closed.
-        }
-      }
-      if (link.active() && state.status !== 'ended') end('closed', true);
+      // An older hub is not asked, so the state is right as soon as the call has failed.
+      if (features !== null && !explains()) return endClosed();
+      const asked = visit;
+      if (!(await explain()) && asked === visit) endClosed();
     },
+    explain,
     isOver: () => state.status === 'ended',
-    explains: () => features?.includes('identity.v1') === true,
     stop() {
+      visit += 1;
       clearLease();
+      watchPage(false);
       setState(NONE);
     },
   };

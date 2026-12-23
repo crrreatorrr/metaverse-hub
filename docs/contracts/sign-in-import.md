@@ -12,6 +12,7 @@ What exists today:
 | Password reset | None. The sign-up form says the email is "Only used to recover your account.", which is not true yet |
 | Progress made before sign-in | Stays on the device. The SDK never moves it into an account |
 | 18+ answer | One value per browser on the hub's host. Games and the server cannot see it |
+| Linking or unlinking an email or device, deleting the account | Only a login with hub scope (`hubLoginOnly` in `rpcs.ts`). A game page gets `not_hub_session` |
 
 The other contracts are [registry-sdk-touch.md](registry-sdk-touch.md), [items-rewards.md](items-rewards.md) and [social-travel.md](social-travel.md).
 
@@ -74,7 +75,10 @@ The port is part of the host. A referrer that is not an http(s) address counts a
 | This page's own host, when that is not the hub | `portal`, `verified: false` |
 | Empty | `portal`, `verified: false` |
 | Another host, hub host unknown | `portal`, `verified: false`. Never refused, or local play would break |
-| Another host, hub host known | `refused`, reason `origin`. The ticket is removed unread |
+| Another host, hub host known | `refused`, reason `origin`. The ticket is removed, and nothing redeems it |
+
+- **Names in the fragment are compared decoded**, both to read a key and to remove it: `#%74=` and `#?t=` are a `t` too. All other keys keep their exact text.
+- `init` and `redeemTicket` both ask `beginHubVisit` before they use a ticket. After `refused` they take none. A refused ticket that is put into the address again is refused and removed again.
 
 `verified: false` plays normally. The only difference is that no import is offered (§5).
 
@@ -97,7 +101,7 @@ The port is part of the host. A referrer that is not an http(s) address counts a
 - **A `g` key in the arriving address is kept** when the player's address is put back. Otherwise a phone would lose the Low hint after every sign-in.
 - The verdict is kept in `sessionStorage` as `hub:<game>:visit` = `{ t, kind, verified }`, so a reload cannot turn an unverified visit into a verified one. A session without a mark counts as unverified.
 - If the fragment gets a new ticket without a page load, that ticket is judged anew.
-- After `cancelled` or `refused`, `init` goes on with the session this tab already had, if any.
+- After `cancelled` or `refused`, `init` goes on with the session this tab already had, if any. `redeemTicket` answers `ticket_invalid`.
 
 **Arcade.** `index.html` sends a visit on to `legacy.html`, so `legacy.html` sees Arcade itself as the referrer. Before it forwards, `index.html` saves `document.referrer` in `sessionStorage` as `hub:sproto-arcade:referrer`. `legacy.html` reads it once, deletes it and passes it as `env.referrer`. `index.html` forwards `#signin=cancelled&…` as well as `#t=`.
 
@@ -149,14 +153,15 @@ Rewards wait on the device in every case (§3.4). A network failure is never an 
 
 | State | When |
 |---|---|
-| `signed_out` | `opened_at <= games_signed_out_at` of the account |
 | `open` | the row is open and the 6 hours are not over |
+| `signed_out` | `opened_at <= games_signed_out_at` of the account |
 | `expired` | the 6 hours are over |
 | `superseded` | the row is closed and the player has another open one |
 | `closed` | anything else |
 
 - `games_signed_out_at` is in `game.account_identity`. Hub sign-out and a password reset set it. Without it the server could not tell a sign-out from a session closed by the next game.
-- `signed_out` comes first, because a signed-out session may also be past its 6 hours, and only `signed_out` stops saves.
+- `open` comes first. A sign-out closes every open row, so an open row is always from after it. Its `opened_at` may still be the older time: that is when its transaction began, and it may have waited for the lock behind the sign-out.
+- `signed_out` comes before `expired`, because a signed-out session may also be past its 6 hours, and only `signed_out` stops saves.
 - `session` is absent when the token has no `game_session` row (Duel without an account).
 
 ### 3.3 When the SDK asks
@@ -164,7 +169,7 @@ Rewards wait on the device in every case (§3.4). A network failure is never an 
 - At `init`.
 - When the 6 hours should be over. The delay is `leaseUntil − serverTime`, both from the same answer, because the player's clock may be wrong.
 - When the page becomes visible, at most once a minute.
-- After any `session_closed`, `session_superseded` or `not_game_session` answer.
+- After any `session_closed`, `session_superseded` or `not_game_session` answer, whichever call got it.
 
 The state changes from the hub's answer. Only when the 6 hours are over and the hub cannot be reached does the SDK say `expired` by itself. An older hub sends no `session`: the ending is noticed when a call fails, with the reason `closed`.
 
@@ -177,15 +182,19 @@ The state changes from the hub's answer. Only when the 6 hours are over and the 
 | The same three, when this very call finds out | The hub answers `session_closed` or `session_superseded`, or the refresh is refused before the first send: the SDK **deletes the outbox row** and rejects with `details.queued: false` |
 | The same three, when an earlier send of that key got no answer | The row stays: the first send may have worked, and the same key gives its answer. `details.queued: true` |
 
+The session is known to be over once `sessionState()` says `ended`. From then on the SDK sends only a key that was sent before, and only while it still has the session, because the hub looks the key up before the session and gives the first answer.
+
+A page that **loads** after the login is gone (`signed_out`) plays standalone: rewards answer `no_session` and are not stored, as in 0.16.1. What waited before stays for the player's next session.
+
 A purchase must not happen by itself days later. A game that says "will be sent later" reads `details.queued`. Duel's `stillQueued` follows it.
 
-**Sending what waits.** `init` sends the rows only when the session is open. A refused row never drops the session any more, because that would also stop the saves.
+**Sending what waits.** `init` sends the rows only when the session is open. A refused row does not drop the session any more, because that would also stop the saves. The exception is an older hub (§3.1).
 
 | Answer to a waiting row | The SDK |
 |---|---|
 | `session_ticket_cap` on `tickets.earn` | Keeps the row for the player's next session, unless its amount alone is over the cap (200). Then it can never fit and is deleted |
 | `session_ticket_cap` or `daily_ticket_cap` on `session.event` | Deletes the row. The server stores that refusal under the key, so asking again cannot change it. The Relic or item is granted; only the Tickets are lost |
-| `too_soon` | Keeps it, and sends the waiting rows once more at the error's `retryAt` |
+| `too_soon` | Keeps it, and sends the waiting rows once more at the error's `retryAt`, counted on the hub's clock |
 | anything else | [registry-sdk-touch.md §4.2](registry-sdk-touch.md) |
 
 `init` answers `waiting` (absent when 0), so the game can say "2 rewards are waiting".
@@ -224,7 +233,7 @@ A game that was open elsewhere shows `signed_out`. Progress after that stays on 
 | 4 | The mail has the username and the link `<PUBLIC_HUB_URL>/#reset=<token>`. The worker builds it from its own setting, never from a request header. The provider's click tracking must be off, or the provider sees the token |
 | 5 | The page removes the fragment at once and asks for a new password. Opening the link does not use it up, so a mail scanner cannot spoil it |
 | 6 | `account.reset_confirm` (§4.2) |
-| 7 | The page fills in the username and asks the player to log in. The button works after 1 s (§4.3) |
+| 7 | The page fills in the username and asks the player to log in. That works at once (§4.3) |
 
 A reset needs only an email on the account. Unverified emails may get one, or almost no account of today could recover. Finishing a reset proves the mailbox, so it marks the email verified.
 
@@ -237,10 +246,11 @@ First the caller's rate, then `bad_password`. Neither uses up the link.
 | 1 | One SQL transaction, `game.account_reset_consume`: use up the token and run `game.account_revoke` | Two confirms at once: exactly one goes on. From here every old login is refused, even if the server stops |
 | 2 | Unlink every device | A linked device would log in without a password |
 | 3 | `nk.linkEmail(userId, email, newPassword)`. For the account's own email this replaces the password | |
-| 4 | `game.account_revoke` again. Unlink any device linked since step 2; if there was one, revoke once more. `nk.sessionLogout(userId)`. Then `nk.streamUserList({ mode: 0, subject: userId })` and `nk.sessionDisconnect` for each session | Cuts off a login with the old password made between 1 and 3. Logout comes before the disconnects, so a dropped socket cannot come back with its old token |
+| 4 | `game.account_revoke` again. Unlink any device linked since step 2; if there was one, revoke once more. **Wait until `sessions_valid_after` has passed** (`pg_sleep` in SQL, 1 s at most). `nk.sessionLogout(userId)`. Then `nk.streamUserList({ mode: 0, subject: userId })` and `nk.sessionDisconnect` for each session | Cuts off a login with the old password made between 1 and 3. Nakama's logout does not stop a token made in the same second, hence the wait. Logout comes before the disconnects, so a dropped socket cannot come back with its old token |
 
 - `reset_invalid`: unknown, used, expired or replaced token, a changed email, or a banned account. One message for all.
 - If anything after step 1 fails, the answer is `reset_failed`: "Your password may have changed. Ask for a new link to finish." A new link repeats everything.
+- No answer at all: the page shows the text of `reset_failed` and does not send the same link again. The password may have changed, and the used link would answer `reset_invalid`.
 - The answer never contains a login.
 
 `game.account_revoke` does all of this in one transaction, under the lock `portal:<user>`:
@@ -253,7 +263,7 @@ First the caller's rate, then `bad_password`. Neither uses up the link.
 
 ### 4.3 The cutoff
 
-`sessions_valid_after` is the next whole second: `date_trunc('second', clock_timestamp()) + interval '1 second'`, read after the lock is held. Login times are whole seconds, so a login made earlier in the same second must not pass. That is why the page waits 1 s before the player can log in.
+`sessions_valid_after` is the next whole second: `date_trunc('second', clock_timestamp()) + interval '1 second'`, read after the lock is held. Login times are whole seconds, so a login made earlier in the same second must not pass. Step 4 waits until the cutoff has passed, so the player can log in as soon as the page has its answer.
 
 **`auth_at`.** Every login gets one more session variable, `auth_at`: the epoch second at which the login **started**, as a string. A refresh keeps it.
 
@@ -284,14 +294,16 @@ A login is refused when its time is before the cutoff. An account without a cuto
 | Place | When refused |
 |---|---|
 | `portal.enter`, `recovery.create`, `sproto.standalone_session`, `account.sign_out`, `account.mature_set` | `unauthorized` |
-| `hubLoginOnly`: the hooks for link email, unlink email, link device, unlink device, delete account | code 16 |
+| `hubLoginOnly`. `beforeHubLoginChange` (link email, unlink email, delete account) and `beforeLinkDevice` (link device, unlink device) already call it for the hub scope. The check goes into it, so all five get it | code 16 |
 | `beforeSessionRefresh` | code 16 |
 
 Rules for the code:
 
 1. **Check and write together.** `portal.enter` stores its ticket with `game.portal_ticket_store`, and `recovery.create` its code with `game.recovery_create_checked`. Both take the lock that `account_revoke` holds and check again inside it. So a ticket or code is either refused, or already there when the reset removes it. The early check at the start of the RPC only saves work. It must run before `game.open_portal`, so that a refused call closes nothing.
-2. **`recovery.redeem`** checks `game.login_ok(original account, RPC start)` after `nk.linkDevice` and before it makes a login. If a reset came in between, it unlinks the device from the account, gives it back to the guest and answers `restore_failed`.
-3. **An account with an email takes no new login from a client.** The hooks for link email and link device refuse it with `account_claimed`. Otherwise someone with an open session could replace the password without knowing it, and a link that is halfway through could land after the reset. No page of ours uses either call. A guest may still link, as today, and unlinking stays as it is.
+2. **`recovery.redeem`** moves the device with `game.recovery_move_device` in place of `nk.unlinkDevice` and `nk.linkDevice`. It takes the `portal:` lock of the original account, checks `login_ok(original, RPC start)` and moves the row in the same transaction. So nobody can log in with the device before the check is done. `nk.linkCustom(guest, "hold…")` stays before it, so that the guest is never without a login.
+   - True: the RPC makes the login, as today.
+   - False: `restore_failed`, and the device never left the guest. There is nothing to link back. If a reset was the reason, it has deleted the recovery code too: the new password is the way in. If `login_ok` still holds, the device had left the guest meanwhile: `game.recovery_release` makes the code usable again, as today.
+3. **A client cannot add a login to an account with an email, or take the email away.** Link email and link device refuse it with `account_claimed`, after `hubLoginOnly`. Otherwise someone with an open session could replace the password without knowing it, and a link that is halfway through could land after the reset. No page of ours uses either call. A guest may still link, as today. **Unlink email is refused in the same way.** Otherwise a stolen session could remove the email and then claim the account as if it were a guest's, and an unlink that is halfway through could remove the new password. The check is **not** for unlinking a device or deleting the account. So `main.ts` registers link email **and unlink email** with a function of their own, which calls `beforeHubLoginChange` and then checks, and unlink device with `beforeHubLoginChange`. The hub scope is always checked first: a game page gets `not_hub_session`.
 4. **`beforeSessionRefresh`** reads `uid`, `iat` and `vrs.auth_at` from the middle part of the refresh token with `nk.base64UrlDecode(part, false)`. The `false` matters: with padding expected, two of three token lengths fail. A token that cannot be read is code 16. Nakama checks the signature right after, so a changed token gains nothing. A database error is a server error, never a refusal, or one hiccup would sign players out.
 
 ### 4.5 Every way back in, and what refuses it
@@ -300,7 +312,7 @@ Rules for the code:
 |---|---|
 | Old password | Replaced in step 3 |
 | Log-in with the old password while the reset runs | `auth_at` is before the cutoff: `login_ok` and the refresh hook |
-| Access token over HTTP | Nakama's session cache (`sessionLogout`). After a server restart the cache is empty, and `login_ok` refuses everything that makes a login |
+| Access token over HTTP | Nakama's session cache (`sessionLogout`). It stops only tokens made in an earlier second than the logout, so step 4 waits for the cutoff first. After a server restart the cache is empty, and `login_ok` refuses everything that makes a login |
 | Refresh token, hub or game | `beforeSessionRefresh`, also after a restart |
 | Refresh halfway through | The new token keeps the old `auth_at` |
 | Open socket | Disconnected in step 4. A socket checks its token only when it opens, so a missed one is still refused by `login_ok` |
@@ -308,11 +320,11 @@ Rules for the code:
 | `portal.enter`, for a party trip too | `login_ok`, twice |
 | `recovery.create` | `login_ok`, twice |
 | Recovery code made earlier | Deleted. `recovery.redeem` answers `recovery_invalid` |
-| `recovery.redeem` halfway through | Rule 2 above. A device linked before the last revoke is unlinked in step 4 |
+| `recovery.redeem` halfway through | Rule 2 above: the device does not move. One that moved before step 1 is unlinked in step 2, and the login that came with it has an old `auth_at` |
 | `sproto.standalone_session` | `login_ok` |
 | Linked device | Unlinked in steps 2 and 4 |
-| Linking a device or an email | `login_ok`, and rule 3 above |
-| Unlinking a login, deleting the account | `login_ok` |
+| Linking a device or an email, unlinking an email | `login_ok`, in `hubLoginOnly`, and rule 3 above |
+| Unlinking a device, deleting the account | `login_ok`, in `hubLoginOnly` |
 | `account.claim` | `account_claimed`: the account has an email |
 | Ticket not used yet | Burned |
 | Ticket halfway through | Its game login has an old `auth_at`, so it cannot be renewed, and its session is closed |
@@ -325,10 +337,10 @@ Rules for the code:
 
 | After a reset | How long |
 |---|---|
-| If the server restarts, an old access token can still make calls that create no login: plaza, chat, pet shop, and `save.put` with a game token | until it expires, 2 h at most |
+| An old access token can still make calls that create no login (plaza, chat, pet shop, and `save.put` with a game token) in two cases: the server restarts, or Nakama was still handling a log-in with the old password, or a ticket, at the logout | until it expires, 2 h at most |
 | A Duel session without an account | the same |
 
-Before a reset, someone with an open hub session can still remove the email or delete the account, as today.
+Before a reset, someone with an open hub session can still delete the account, as today.
 
 ### 4.6 Limits
 
@@ -336,17 +348,17 @@ Before a reset, someone with an open hub session can still remove the email or d
 |---|---|---|
 | `reset_request`, per calling user | 5 per hour | `rate_limited` |
 | `reset_request`, per IP | 20 per hour | `rate_limited` |
-| Mails per account | 3 per 30 min, counting rows `queued`, `claimed` or `sent` | Nothing. The answer stays the same |
+| Mails per account | 3 per 30 min, counting mails that were sent and rows that can still be sent | Nothing. The answer stays the same |
 | `reset_confirm`, per calling user / IP | 10 / 30 per 10 min | `rate_limited` |
 
 - The first two and the last use `HubRealtimeRpc.allow` with `ctx.clientIp`. The mail limit is in SQL.
-- 30 minutes is how long a link works. So the owner's request is dropped only while links that work are already in their mailbox. An hour would let an attacker lock the owner out of resets.
+- 30 minutes is how long a link works. A row that ran out of tries or time without being sent does not count, so an outage of the mail service does not use up the limit. The owner's request is dropped only while links that work are in their mailbox or on their way. An hour would let an attacker lock the owner out of resets.
 
 ### 4.7 Passwords
 
 `bad_password`: under 8 characters, **or over 72 bytes in UTF-8**. "Passwords are 8 to 72 characters. Accents and emoji count as more than one."
 
-Nakama hashes at most 72 bytes. With more, `nk.linkEmail` reports success and stores no password, so nobody can log in again. One function in `identity.ts` holds the rule for `account.reset_confirm`, `account.claim`, `beforeAuthenticateEmail` (sign-up) and the link email hook. The sign-up and reset pages check the same and set `maxlength="72"`. The log-in form has no upper limit. An account that is already stuck this way can use a reset, because a reset does not ask for an old password.
+Nakama hashes at most 72 bytes. With more, `nk.linkEmail` reports success and stores no password, so nobody can log in again. One function in `identity.ts` holds the rule for `account.reset_confirm`, `account.claim`, `beforeAuthenticateEmail` (sign-up) and link email (§4.4, rule 3). The sign-up and reset pages check the same and set `maxlength="72"`. The log-in form has no upper limit. An account that is already stuck this way can use a reset, because a reset does not ask for an old password.
 
 ### 4.8 The mail worker
 
@@ -432,10 +444,10 @@ Buttons: "Add it", "Not mine". Closing it stores nothing, and it comes back next
 |---|---|---|
 | 1 | Runs `from()` on the account's copy as it is **now**, not as it was when the question opened | nothing changed |
 | 2 | Checks the size. Too large: `'failed'` | nothing changed |
-| 3 | Writes the result into the account's copy on this device and marks the device copy as added to this account | next visit asks again |
-| 4 | Pushes to the cloud. No success: `'pending'` | next visit asks again |
+| 3 | Writes the result into the account's copy on this device and marks the device copy as added to this account | next visit sends it and records it, without asking |
+| 4 | Pushes to the cloud. No success: `'pending'` | the same |
 | 5 | Runs `from()` once more on the merged copy. Not null: `'pending'`. Another device wrote meanwhile and the game's `merge` dropped something | next visit asks again |
-| 6 | `account.import_decide {decision: 'imported'}`, then `'imported'` | `'pending'`; next visit sees there is nothing to add and records it without asking |
+| 6 | `account.import_decide {decision: 'imported'}`, then `'imported'` | `'pending'`; next visit sees there is nothing to add and records it, without asking |
 
 Doing it twice changes nothing. **The device copy is never changed or deleted.**
 
@@ -445,7 +457,7 @@ Doing it twice changes nothing. **The device copy is never changed or deleted.**
 |---|---|---|
 | Hub, `game.progress_import` | user, game | `imported`. No other value exists in the types, the RPCs, the table or the mock |
 | Device, `localStorage` | `<key>:imported-by` | the player id that took this device's progress |
-| Device, `localStorage` | `<key>:not-mine` | list of player ids that said "Not mine" |
+| Device, `localStorage` | `<key>:not-mine` | the last 50 player ids that said "Not mine" |
 
 `<key>` is the progress store's key. "Not mine" stays on the device, so the player's real progress on another device can still be offered.
 
@@ -528,7 +540,7 @@ New file `server/modules/src/identity.ts`, namespace `HubIdentity`. Bodies are J
 - `sign_in_required`: the player is a guest.
 - `import_*` takes the game from the token, never from the body. The first answer stays. A repeat gets it again with `first: false`.
 - `expiresAt` is epoch ms.
-- `mail_done` with `ok: false, retry: true` leaves the row claimed, so the next try is 2 minutes later. Without `retry` the row is `failed`. After 3 tries, or 15 minutes, a row is not tried again. Each try makes a new token, and the link of an earlier try stops working.
+- `mail_done` with `ok: false, retry: true` leaves the row claimed, so the next try is 2 minutes later. Without `retry` the row is `failed`. After 3 tries, or 15 minutes, or once its link has been used, a row is not tried again. Each try makes a new token, and the link of an earlier try stops working.
 
 **Additions to what exists**
 
@@ -539,7 +551,7 @@ New file `server/modules/src/identity.ts`, namespace `HubIdentity`. Bodies are J
 | `profile.get` | `features` ([registry-sdk-touch.md §3.1](registry-sdk-touch.md)). This area adds `identity.v1` and `import.v1`, without a flag |
 | `portal.enter` | `mature_required`; `unauthorized` for a login from before a reset |
 | `account.claim`, sign-up | the password rule (§4.7) |
-| Link email, link device | `account_claimed` for an account with an email |
+| Link email, unlink email, link device | `account_claimed` for an account with an email |
 
 If the read behind `account` and `session` fails, `profile.get` leaves both out and logs it. The rest of the profile still works.
 
@@ -552,7 +564,7 @@ If the read behind `account` and `session` fails, `profile.get` leaves both out 
 
 ## 8. SQL: migration 0091 `hub-identity`
 
-Additive. It runs after 0090, which creates `game.game_ref`. This SQL has not been run yet.
+Additive. It runs after 0090, which creates `game.game_ref`. This SQL was run on Postgres 16.8, twice in a row, on top of every migration up to 0090.
 
 ```sql
 CREATE TABLE IF NOT EXISTS game.account_identity (
@@ -671,7 +683,19 @@ BEGIN
 END;
 $fn$;
 
--- p_identifier is already trimmed, lowercased and checked for shape. A username never contains '@'.
+-- Moves the guest's device to the recovered account. False: a reset came after p_started_at, or the device is not the guest's any more.
+CREATE OR REPLACE FUNCTION game.recovery_move_device(p_original uuid, p_guest uuid, p_device text, p_started_at bigint)
+RETURNS boolean LANGUAGE plpgsql AS $fn$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('portal:' || p_original::text, 0));
+  IF NOT game.login_ok(p_original, p_started_at) THEN RETURN false; END IF;
+  UPDATE user_device SET user_id = p_original WHERE id = p_device AND user_id = p_guest;
+  RETURN FOUND;
+END;
+$fn$;
+
+-- p_identifier is already trimmed, lowercased and checked for shape. With '@' it is an email, else a username:
+-- a device guest can give itself any username, somebody's email included.
 CREATE OR REPLACE FUNCTION game.account_reset_request(p_id uuid, p_identifier text)
 RETURNS void LANGUAGE plpgsql AS $fn$
 DECLARE
@@ -680,15 +704,17 @@ DECLARE
   v_recent integer;
 BEGIN
   SELECT id, email INTO v_user, v_email FROM users
-  WHERE (email = p_identifier OR username = p_identifier)
+  WHERE CASE WHEN position('@' IN p_identifier) > 0 THEN email = p_identifier ELSE username = p_identifier END
     AND COALESCE(email, '') <> ''
     AND disable_time = '1970-01-01 00:00:00+00'
   LIMIT 1;
   IF v_user IS NOT NULL THEN
     PERFORM pg_advisory_xact_lock(hashtextextended('account-mail:' || v_user::text, 0));
+    -- Sent, or account_mail_claim may still send it.
     SELECT count(*) INTO v_recent FROM game.account_mail
-    WHERE user_id = v_user AND state IN ('queued', 'claimed', 'sent')
-      AND created_at > now() - interval '30 minutes';
+    WHERE user_id = v_user AND created_at > now() - interval '30 minutes'
+      AND (state = 'sent' OR (state IN ('queued', 'claimed')
+        AND created_at > now() - interval '15 minutes' AND (attempts < 3 OR claimed_until > now())));
     IF v_recent >= 3 THEN
       v_user := NULL;
       v_email := NULL;
@@ -711,7 +737,7 @@ BEGIN
   DELETE FROM game.account_mail WHERE created_at < now() - interval '1 day';
   SELECT * INTO v_row FROM game.account_mail
   WHERE (state = 'queued' OR (state = 'claimed' AND claimed_until < now()))
-    AND attempts < 3 AND created_at > now() - interval '15 minutes'
+    AND attempts < 3 AND token_used_at IS NULL AND created_at > now() - interval '15 minutes'
   ORDER BY created_at
   LIMIT 1
   FOR UPDATE SKIP LOCKED;
@@ -767,8 +793,8 @@ RETURNS jsonb LANGUAGE sql STABLE AS $fn$
     'session', (
       SELECT jsonb_build_object(
         'state', CASE
-          WHEN i.games_signed_out_at IS NOT NULL AND s.opened_at <= i.games_signed_out_at THEN 'signed_out'
           WHEN s.state = 'open' AND s.lease_until > now() THEN 'open'
+          WHEN i.games_signed_out_at IS NOT NULL AND s.opened_at <= i.games_signed_out_at THEN 'signed_out'
           WHEN s.lease_until <= now() THEN 'expired'
           WHEN EXISTS (SELECT 1 FROM game.game_session o WHERE o.user_id = u.id AND o.state = 'open') THEN 'superseded'
           ELSE 'closed' END,
@@ -827,6 +853,9 @@ Samples in `packages/hub-sdk/contract/identity.json`, at least:
 | The database leaks | Only peppered hashes of tokens |
 | A login, socket or ticket from before a reset | §4.5 |
 | Changing the password with a stolen session | `account_claimed` |
+| Unlinking the email with a stolen session, then claiming the account as a guest's | `account_claimed`, both times |
+| A guest that takes somebody's email as its username, to get their reset mail | The mail goes to the owner: an identifier with `@` is only ever an email |
+| Refreshing all the time while the owner resets | Every token made before the logout is refused (§4.2, step 4) |
 | Forged `Host` header | No effect: the link comes from the worker's setting |
 | Leaked HTTP key, used from outside | 404 from Caddy |
 | Edited device progress is imported | Changes only that player's own story. No Ticket, Relic, item or board row |
@@ -860,20 +889,36 @@ The tables stay, and older images ignore them.
 
 | Where | Shows |
 |---|---|
-| `packages/hub-sdk/test/visit.test.ts` | Every row of §2.3 and §2.4. The default `hubUrl` on `play.<domain>` with the apex as referrer is `verified`. `?room=ABCD` and a fragment survive the trip, and so does `g=low`. 15 minutes. Blocked storage. A second call. Reload. Arcade's forward |
+| `packages/hub-sdk/test/visit.test.ts` | Every row of §2.3 and §2.4. The default `hubUrl` on `play.<domain>` with the apex as referrer is `verified`. `?room=ABCD` and a fragment survive the trip, and so does `g=low`. 15 minutes. Blocked storage. A second call. Reload. Arcade's forward. A refused ticket written as `#t=`, `#%74=` and `#?t=`, and put back a second time, through `init` and `redeemTicket` |
 | `packages/hub-sdk/test/session-state.test.ts` | Each reason. A network error is no ending. Saves go on after `expired`, `superseded` and `closed`, and stop after `signed_out`. A wrong device clock. A reward after the end arrives exactly once. The purchase that finds the ending leaves no row; one whose first answer was lost does. Caps and `too_soon` while sending |
 | `packages/hub-sdk/test/progress-import.test.ts` | Each condition of §5.1. A stop after every step of §5.3. Cloud read failed. Another device writes during the push. Too large. Shared device. "Not mine" on one device, asked on another |
 | `server/test/unit/identity_reset.test.ts` | Same answer for known, unknown and over the limit. Every error. The order of §4.2. A failure at each step. Passwords of 72 and 73 bytes, with emoji. Token parts of every length modulo 4. The 7200 constant against both config files |
 | `server/test/unit/identity_import.test.ts`, `identity_mature.test.ts` | Game from the token. Guests. Both flag states |
 | `server/test/pg/identity.test.ts` | Two confirms at once, with one link and with two. Expiry. Changed email. Claim and retry. A steady attacker and one request from the owner. Each state of §3.2. `portal_ticket_store` and `recovery_create_checked` against `account_revoke` in both orders. 0091 runs twice |
-| `server/test/dup/identity.ts`, real Nakama | After a reset each row of §4.5 fails, **and again after a server restart**. A socket opened before. A log-in with the old password started before step 1 and answered after step 4. The new password works after 1 s. Sign-out, then a game in the same browser |
+| `server/test/dup/identity.ts`, real Nakama | After a reset each row of §4.5 fails, **and again after a server restart**. A socket opened before. A log-in with the old password started before step 1 and answered after step 4. The new password works as soon as the answer is there. A normal `recovery.redeem` still works. Sign-out, then a game in the same browser |
 | `server/test/dup/accounts.ts` | An import leaves Tickets, Relics, items and boards as they were |
-| `apps/hub/test/signin.test.ts`, `reset.test.ts` | Each card. No plaza chunk in sign-in mode. Both texts of §4.9. Sign-out when the call fails or hangs |
+| `apps/hub/test/signin.test.ts`, `reset.test.ts` | Each card. No plaza chunk in sign-in mode. Both texts of §4.9. Sign-out when the call fails or hangs. No answer to `reset_confirm`: the text of `reset_failed`, and the link is not sent again |
 | `scripts/caddy-headers.test.mjs` or beside it | 404 for `/v2/rpc/account.mail_claim` on both hosts |
 | Each game | §5.6 |
 | By hand | Safari and Chrome on a phone: there and back, the referrer, a tab the phone closed and restored |
 
-Tests that compare session variables exactly need `auth_at` added: three in `server/test/dup/accounts.ts`, one in `server/test/dup/standalone.ts`.
+**Attacks with a test of their own.** `pg` is `server/test/pg/identity.test.ts`, `dup` is `server/test/dup/identity.ts`.
+
+| Attack | Test | What must happen |
+|---|---|---|
+| Unlink the email with a stolen hub session, then `account.claim` | `dup` | `account_claimed` twice. The owner's password still works. A guest can still link an email, and the owner can still delete the account |
+| Unlink email held across a reset | `dup` | Sent before, during and after the reset, it is refused every time. The email and the new password are there afterwards |
+| Device log-in between link and check in `recovery.redeem` | `pg`, `dup` | `recovery_move_device` against `account_revoke`, in both orders. Then log-ins with the device without a pause while a redeem and a reset run: none of them can enter a game, refresh or make a recovery code afterwards |
+| Guest named like an email | `pg` | The mail goes to the owner's address, whichever of the two rows was written last |
+| Token refreshed in the same second as the reset | `dup` | 12 resets against a client that refreshes all the time. Its last token is refused every time, without a restart |
+| Request after a mail outage | `pg` | Three rows that used up their tries do not count: the next request is `queued`. The fourth of four quick requests is still dropped |
+| Used link claimed again | `pg` | The link was used and `mail_done` was lost: `account_mail_claim` does not give the row out again |
+| Sign-out and entry waiting for one lock | `pg` | A third transaction holds `portal:`, then sign-out and `portal.enter` wait for it. The new session is `open` |
+
+Tests that exist and must change:
+
+- `auth_at` is added where session variables are compared exactly: three times in `server/test/dup/accounts.ts`, once in `server/test/dup/standalone.ts`.
+- `server/test/dup/accounts.ts`, "a hub session still links and unlinks devices and email": unlinking the email is now `account_claimed`.
 
 ## 13. Files and owners
 
@@ -883,7 +928,7 @@ Tests that compare session variables exactly need `auth_at` added: three in `ser
 |---|---|
 | New | `server/modules/src/identity.ts` with its migration, `scripts/mail-worker.mjs`, `scripts/mail/`, `deploy/systemd/metaverse-mail.service`, `apps/hub/src/signin.ts`, `apps/hub/src/reset.ts`, `packages/hub-sdk/src/mock/identity.ts`, `packages/hub-sdk/contract/identity.json`, the tests of §12 |
 | Changes | `packages/hub-sdk/src/types.ts`, `createHubSdk.ts` and `server/modules/src/main.ts`, which this session owns. `server/modules/src/features.ts`. `apps/hub/src/{auth,login,boot,travel}.ts`, the login part of `apps/hub/hub/index.html`, `packages/hub-sdk/src/{visit,sessionState,progressImport,progress,live,liveFeatures}.ts`, `nakama.d.ts`, `deploy/Caddyfile`, the rollback runbook |
-| Small changes | `rpcs.ts`: `profile`, `portalEnter`, `recoveryCreate`, `recoveryRedeem`, `accountClaim`, the log-in, refresh and link hooks. `games/sproto_standalone_auth.ts`: the login check |
+| Small changes | `rpcs.ts`: `profile`, `portalEnter`, `recoveryCreate`, `recoveryRedeem`, `accountClaim`, the log-in and refresh hooks, and the existing `hubLoginOnly`, `beforeHubLoginChange` and `beforeLinkDevice` (§4.4), with their tests in `server/test/unit/login_link_scope.test.ts`. `games/sproto_standalone_auth.ts`: the login check |
 | In a file of `hub-touch`, after it has merged | `apps/hub/src/core/shell.ts`: the 18+ question in `launch` and `travel` (§6), and sign-out (§3.6) |
 
 **Phase 3, per game:**

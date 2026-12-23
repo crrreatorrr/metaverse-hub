@@ -410,7 +410,8 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
 
   function readNotMine(): string[] {
     const list = readRaw(notMineKey);
-    return [...heldNotMine, ...(Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string') : [])];
+    // The newest last: the stored list keeps the last 50.
+    return [...(Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string') : []), ...heldNotMine];
   }
 
   function writeMark(k: string, mark: unknown): void {

@@ -15,7 +15,7 @@ export type HubVisitStart =
   | { kind: 'signed_in' }
   /** Came back from `signIn()` without signing in. The address the player left is restored. */
   | { kind: 'cancelled' }
-  /** Another site sent this ticket. It was removed unread. */
+  /** Another site sent this ticket. It was removed, and nothing redeems it. */
   | { kind: 'refused'; reason: 'origin' };
 
 /** Everything has a browser default. Tests and unusual hosts pass their own. */
@@ -143,7 +143,9 @@ export function beginHubVisit(gameId: GameId, env: HubVisitEnv = {}): HubVisitSt
   const before = answers.get(location);
   const ticket = readHashParam(location.hash, 't');
   // A page can get a new ticket without loading again: only its fragment changed. That one is judged anew.
-  if (before && before.game === game && (!ticket || ticket === before.ticket)) return { ...before.start };
+  // So is a refused one that is put back, because judging is what removes it.
+  const same = ticket === null || (ticket === before?.ticket && before.start.kind !== 'refused');
+  if (before && before.game === game && same) return { ...before.start };
   const start = judge(game, env, location, ticket);
   answers.set(location, { game, ticket, start });
   return { ...start };
@@ -193,7 +195,7 @@ function judge(game: GameId, env: HubVisitEnv, location: NonNullable<HubVisitEnv
   }
   if (ticket === null) {
     if (cancelled || state !== null) show(location.search, own, null);
-    return session.getItem(`hub:${game}:session`) ? { kind: 'resume' } : { kind: 'none' };
+    return { kind: readJson(session, `hub:${game}:session`) ? 'resume' : 'none' };
   }
 
   const known = readMark(session, game);

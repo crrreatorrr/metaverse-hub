@@ -17,8 +17,9 @@ export interface ImportOffer {
   accountName: string;
   summary: string[];
   /**
-   * `imported`: added and in the cloud. `pending`: added here, not in the cloud yet; the offer
-   * returns next visit. `failed`: nothing changed.
+   * `imported`: added and in the cloud. `pending`: added here, but the hub does not have all of it
+   * yet; the next visit finishes the job, and asks again only if something is still missing.
+   * `failed`: nothing changed.
    */
   accept(): Promise<'imported' | 'pending' | 'failed'>;
   /** "Not mine": this device does not ask this account again. Nothing is stored on the account. */
