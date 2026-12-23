@@ -148,9 +148,10 @@ export function coreRpcs(host: CoreHost): Record<string, MockRpc> {
       if (body.ranked !== undefined && typeof body.ranked !== 'boolean') throw refuse('bad_json', 'ranked must be boolean');
       const request: MockPortalRequest = { game, ranked: body.ranked === true, confirm: body.confirm === true };
       // A hub without parties ignores a field it does not know.
-      if (body.travel !== undefined && ctx.hub.has('party.v1')) {
+      if (body.travel !== undefined && (ctx.hub.has('party.v1') || ctx.hub.isOff('party.v1'))) {
         if (typeof body.travel !== 'string' || !body.travel || request.ranked) throw refuse('bad_json', 'travel is not valid here');
         if (body.confirm !== undefined && typeof body.confirm !== 'boolean') throw refuse('bad_json', 'confirm must be boolean');
+        if (ctx.hub.isOff('party.v1')) throw refuse('unsupported', 'Parties are switched off');
         request.travel = body.travel;
       }
       const session = host.openPortal(ctx, request);

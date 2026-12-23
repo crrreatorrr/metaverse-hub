@@ -174,6 +174,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     now,
     nextId,
     has: (feature) => features.includes(feature),
+    isOff: (feature) => features.length > 0 && !features.includes(feature) && areas.some((area) => area.switched?.includes(feature)),
     // The main player is there from the start: others can find them before a test has named them.
     find: (id) => (id === mainId ? account(id) : accounts.get(id))?.player ?? null,
     owned: (id) => account(id).owned,
@@ -258,11 +259,17 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
   };
   const base = coreRpcs(host);
 
+  const switchedOff: MockRpc = () => {
+    throw refuse('unsupported', 'This is switched off');
+  };
+
   function find(id: string): MockRpc | null {
     if (Object.prototype.hasOwnProperty.call(base, id)) return base[id]!;
     for (const area of areas) {
       for (const [feature, rpcs] of Object.entries(area.rpcs)) {
-        if (features.includes(feature) && rpcs && Object.prototype.hasOwnProperty.call(rpcs, id)) return rpcs[id]!;
+        if (!rpcs || !Object.prototype.hasOwnProperty.call(rpcs, id)) continue;
+        if (core.has(feature)) return rpcs[id]!;
+        if (core.isOff(feature)) return switchedOff;
       }
     }
     return null;

@@ -129,7 +129,7 @@ namespace HubFeatures {
 - `list` asks `Flags.on(nk, flag, userId, logger)` for each feature that has a flag. A flag in state `allowlist` or `percent` is decided per user, so without the user id a chosen tester would never see the feature.
 - Every RPC behind a flagged feature checks the same flag for the same user. The list only hides menus. It is not a permission.
 - A flag that cannot be read counts as off, in the list and in the RPC.
-- With the flag off, an RPC answers `unsupported`. An RPC that can be in the outbox answers `maintenance` instead (§4).
+- With the flag off, an RPC answers `unsupported`, before it checks anything else about the call. An RPC that can be in the outbox answers `maintenance` instead (§4).
 - A feature is about the server, not the account. A guest gets the same list, and the RPC refuses guests itself.
 
 ### 3.2 SDK
@@ -214,8 +214,9 @@ await sdk.init('nobu');
 | Lifetimes | ticket 60 s, once; session 6 h; access token 2 h; login 7 days |
 | Same key, same body | the first answer again |
 | Same key, other body | `idempotency_mismatch` |
-| Unknown RPC, or its feature is off | HTTP 404 `rpc_failed`, as on a hub that does not have it |
-| `features: []` | a hub from before 0.17.0: no `features` field, none of the new RPCs |
+| Unknown RPC, or one of a feature that is not in `features` and has no flag | HTTP 404 `rpc_failed`, as on a hub that does not have it |
+| An RPC of `friends.v1` or `party.v1`, when `features` lists others but not that one | `unsupported`, as on a hub whose flag is off (§3.1) |
+| `features: []` | a hub from before 0.17.0: no `features` field, and 404 for all the new RPCs |
 | Who is calling | the token's player and game, never the body's |
 
 `fail(rpc, how, times = 1)` makes the next calls fail. `*` means any RPC.
@@ -444,7 +445,7 @@ Games run on another host, so they cannot read the plaza's graphics setting. The
 | Outbox, each answer | after each "kept" answer of §4.2 the 0.16.1 copy still has the row |
 | Types | a class with only the 0.16.1 members still satisfies `HubSdk` |
 | Features | list with a flag off, on, `allowlist` and `percent`; the RPC agrees with the list; one failed `profile.get`, then a feature method that works |
-| Mock | replay, mismatch, `lost_answer` then a retry pays once, unknown RPC, `features: []`, no People's Bitcoin Tickets |
+| Mock | replay, mismatch, `lost_answer` then a retry pays once, unknown RPC, a feature that is switched off, `features: []`, no People's Bitcoin Tickets |
 | Samples | every case on the mock; each area's file on the server when it is built |
 | `entries.test.ts` | the root, `/core` and `/realtime` contain nothing from `/touch` or `src/mock/` |
 | Vendor command | the same hash from any folder, each refusal, `src/` replaced for Fighter, a second run changes nothing |

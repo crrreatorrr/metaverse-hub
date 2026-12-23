@@ -103,7 +103,7 @@ Bodies and answers are JSON. A refusal is `{ error, message, …details }` with 
 
 **A game session must still be open.** For a game session, every RPC below first checks that `ctx.vars.sid` is the account's session in state `open`, and otherwise answers `session_closed`. Only the state counts, not the 6-hour lease. A game token without a session row counts as closed. This stops a tab that was left open after signing out, or after another game was opened, from reading friends or reporting a wrong place.
 
-**Feature flags.** `friends.v1` covers `friends.*` and `social.*` (flag `social_friends`). `party.v1` covers `party.*` and the `travel` field (flag `social_party`). Off answers `unsupported`, before the scope and everything else about the call is checked. `portal.enter` with `travel` answers it too.
+**Feature flags.** `friends.v1` covers `friends.*` and `social.*` (flag `social_friends`). `party.v1` covers `party.*` and the `travel` field (flag `social_party`). Off answers `unsupported`, before the scope and everything else about the call is checked. `portal.enter` with `travel` answers it too, at the place given in §6.4.
 
 **The wrong kind of session has two names**, and a page treats them alike:
 

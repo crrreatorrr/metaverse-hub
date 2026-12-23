@@ -84,12 +84,15 @@ export interface MockEvent {
 }
 
 /**
- * One area of the mock. An RPC belongs to a feature: with the feature off, the mock answers as a hub
- * without that function does (HTTP 404), and the area adds nothing to `profile.get`.
+ * One area of the mock. An RPC belongs to a feature. Without the feature the area adds nothing to
+ * `profile.get`, and the RPC answers as a hub that does not have it: HTTP 404, or `unsupported` when
+ * the feature has a switch on the server and that is off.
  */
 export interface MockArea {
   name: string;
   rpcs: Partial<Record<HubFeature, Record<string, MockRpc>>>;
+  /** The features of this area that a `game.server_flags` row switches on and off. */
+  switched?: readonly HubFeature[];
   /** Fields this area adds to `profile.get`. */
   profile?(ctx: MockCtx): Record<string, unknown>;
   /** Runs before `portal.enter` opens anything. Throw to refuse: nothing has changed yet. */
@@ -110,6 +113,8 @@ export interface MockHubCore {
   /** Counted ids: `sid-1`, `party-2`. The same calls give the same ids. */
   nextId(kind: string): string;
   has(feature: HubFeature): boolean;
+  /** This hub was built with the feature, and its switch is off. False on a hub from before 0.17.0. */
+  isOff(feature: HubFeature): boolean;
   /** Null when there is no such account. `player()` on the hub makes one; this never does. */
   find(userId: string): MockPlayer | null;
   owned(userId: string): MockOwned;
@@ -126,7 +131,11 @@ export interface MockHubCore {
 }
 
 export interface MockHubOptions {
-  /** Default: every feature. `[]` acts as a hub from before 0.17.0: no `features` field, no new functions. */
+  /**
+   * Default: every feature. `[]` acts as a hub from before 0.17.0: no `features` field, no new functions.
+   * In a list with other features, a missing `friends.v1` or `party.v1` is switched off: its functions
+   * answer `unsupported`. The functions of any other missing feature are not there (HTTP 404).
+   */
   features?: HubFeature[];
   /** Default: `Date.now`. */
   now?: () => number;

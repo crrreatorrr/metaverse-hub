@@ -108,6 +108,32 @@ for (const features of [[...HUB_FEATURES], []]) {
   await assert.rejects(sdk.rpc!('inventory.get', {}), (e) => e instanceof HubSdkError && e.code === 'rpc_failed' && e.status === 404);
 }
 
+// A hub whose switches for friends and parties are off has the functions and says so, before it looks
+// at anything else in the call. A feature without a switch is just not built yet: HTTP 404.
+{
+  freshBrowser();
+  const hub = createMockHub({ features: ['identity.v1'] });
+  const sdk = await open(hub, 'nobu');
+  const refused = async (rpc: string, body: object = {}): Promise<unknown> => {
+    const error = await sdk.rpc!(rpc, body).catch((e: unknown) => e);
+    assert.ok(error instanceof HubSdkError, rpc);
+    return [error.code, error.status];
+  };
+  assert.deepEqual(await refused('friends.list'), ['unsupported', undefined]);
+  assert.deepEqual(await refused('party.get'), ['unsupported', undefined]);
+  // Only a plaza page may call this one, but the switch comes first.
+  assert.deepEqual(await refused('party.travel', { game: 'nobu' }), ['unsupported', undefined]);
+  assert.deepEqual(await refused('inventory.get'), ['rpc_failed', 404]);
+  assert.deepEqual(await refused('no.such_rpc'), ['rpc_failed', 404]);
+
+  const plaza = hub.plaza();
+  assert.equal(await codeOf(plaza.rpc('portal.enter', { game: 'nobu', travel: 'travel-1' })), 'unsupported');
+  assert.equal(await codeOf(plaza.rpc('portal.enter', { game: 'nobu', travel: 7 })), 'bad_json');
+  assert.equal(await codeOf(hub.realtime.connect({ userId: 'bob' }).rpc('party.get', {})), 'unsupported');
+  // A hub that never heard of parties ignores the field.
+  assert.equal(await codeOf(createMockHub({ features: [] }).plaza().rpc('portal.enter', { game: 'nobu', travel: 'travel-1' })), 'ok');
+}
+
 // Time: a ticket lives 60 s and works once, a login 2 hours, a session 6 hours.
 {
   freshBrowser();

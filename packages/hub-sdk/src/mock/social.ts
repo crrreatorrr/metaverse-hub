@@ -915,6 +915,7 @@ const partyRpcs: Record<string, MockRpc> = {
 export const socialArea: MockArea = {
   name: 'social',
   rpcs: { 'friends.v1': friendRpcs, 'party.v1': partyRpcs },
+  switched: ['friends.v1', 'party.v1'],
   beforePortal(ctx, request) {
     if (request.travel) serverOf(ctx.hub).mayEnter(ctx, request);
   },

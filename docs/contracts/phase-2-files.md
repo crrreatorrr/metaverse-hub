@@ -19,7 +19,7 @@ Four sessions build at the same time: `hub-identity`, `hub-inventory`, `hub-soci
 | 7 | SDK 0.17.0, then one re-vendor pull request per game | |
 
 - The migration runner refuses an id below the highest one already applied, so 0091 to 0093 merge and deploy in this order. If a later one is ready first, the two sessions swap numbers in [migration-allocations.md](../migration-allocations.md) before either merges. Which swaps are allowed is below.
-- The three server sessions start after step 3: the SDK types, the mock and the samples they edit arrive with these contracts. `hub-identity` first merges a small pull request with `server/modules/src/features.ts`, its line in `tsconfig.json` the `features` field in `profile`, the typings in `nakama.d.ts` and the fakes in `server/test/unit/harness.ts` that all three need, because `inventory.ts` and social call `HubFeatures.add`. After that they work at the same time and only merge in order.
+- The three server sessions start after step 3: the SDK types, the mock and the samples they edit arrive with these contracts. `hub-identity` first merges a small pull request with `server/modules/src/features.ts`, its line in `tsconfig.json`, the `features` field in `profile`, the typings in `nakama.d.ts` and the fakes in `server/test/unit/harness.ts` that all three need, because `inventory.ts` and social call `HubFeatures.add`. After that they work at the same time and only merge in order.
 - `hub-social` calls `game.login_ok` from 0091. Until `hub-identity` has merged, it works on a branch that contains 0091.
 
 **Swapping numbers**
