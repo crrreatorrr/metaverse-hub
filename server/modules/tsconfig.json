@@ -30,6 +30,7 @@
     "src/server_economy.ts",
     "src/flags.ts",
     "src/features.ts",
+    "src/identity.ts",
     "src/shards.ts",
     "src/leaderboard.ts",
     "src/effects.ts",

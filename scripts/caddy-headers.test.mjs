@@ -1,15 +1,17 @@
-// Serves a sample tree with deploy/Caddyfile and checks precompression and
-// Cache-Control on both hosts. Needs a caddy binary: CADDY_BIN, or caddy on
+// Serves a sample tree with deploy/Caddyfile and checks precompression,
+// Cache-Control and the closed mail RPCs on both hosts. Needs a caddy binary: CADDY_BIN, or caddy on
 // PATH. Without one it prints a skip line and exits 0, so `npm test` still
 // runs on machines without Caddy.
 //
 // The deploy file is used as is, except: the Cloudflare import is dropped,
 // the origin-cert tls lines are dropped, the two site addresses become plain
-// http on a local port, and /srv is pointed at a temp dir.
+// http on a local port, Nakama's address becomes a stand-in's, and /srv is
+// pointed at a temp dir.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { request } from 'node:http';
+import { createServer as createHttpServer, request } from 'node:http';
+
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -32,6 +34,16 @@ export const CSP = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'";
   const hubRedir = play.indexOf('\tredir /hub* https://{$DOMAIN}{uri} 308\n');
   assert.ok(hubRedir > 0, 'the play host redirects /hub* to the apex');
   assert.ok(hubRedir < play.indexOf('respond "play host" 404'), 'the /hub redirect comes before the play host 404');
+  // account.mail_claim hands out reset links to whoever has the HTTP key, so no host may proxy it. Both
+  // get the 404 from the snippet they share, and nothing outside it reaches Nakama. It has to be a path
+  // matcher: a regexp, even with (?i), lets account.ma%C4%B0l_claim through, which Nakama takes.
+  const snippet = /^\(nakama_proxy\) \{\n([\s\S]*?)\n\}/m.exec(text)?.[1] ?? '';
+  const closed = snippet.search(/^\thandle \/v2\/rpc\/account\.mail_\* \{\n(\t\theader .*\n)?\t\trespond 404\n\t\}$/m);
+  assert.ok(closed >= 0, 'the mail RPCs answer 404');
+  assert.ok(closed < snippet.indexOf('handle /v2* {'), 'the 404 comes before the /v2 proxy');
+  assert.equal(text.split('\timport nakama_proxy\n').length - 1, 2, 'the apex and play hosts both import it');
+  const proxies = (part) => part.match(/^\s*reverse_proxy /gm)?.length;
+  assert.equal(proxies(text), proxies(snippet), 'no other block proxies to Nakama');
 }
 
 if (spawnSync(caddy, ['version'], { stdio: 'ignore' }).status !== 0) {
@@ -80,6 +92,15 @@ put('play/hpos10i/current/index.Ab12cd.wasm', `\0asm${filler}`);
 put('play/shared-assets/sproto/current/rigs/wizard.glb', `glTF${filler}`);
 put('play/shared-assets/sproto/current/rigs/wizard-Ab3dE9xQ.glb', `glTF${filler}`);
 
+// Stands in for Nakama and notes what reaches it.
+const reached = [];
+const nakama = createHttpServer((req, res) => {
+  reached.push(req.url);
+  req.resume();
+  res.end('nakama');
+});
+await new Promise((resolve) => nakama.listen(0, '127.0.0.1', resolve));
+
 const port = await freePort();
 let cf = readFileSync(join(root, 'deploy/Caddyfile'), 'utf8');
 cf = cf
@@ -88,6 +109,7 @@ cf = cf
   .replace(/^\{\$DOMAIN\} \{/m, `http://hub.test:${port} {`)
   .replace(/^www\.\{\$DOMAIN\} \{/m, `http://www.hub.test:${port} {`)
   .replace(/^play\.\{\$DOMAIN\} \{/m, `http://play.hub.test:${port} {`)
+  .replaceAll('127.0.0.1:7350', `127.0.0.1:${nakama.address().port}`)
   .replaceAll('/srv/', `${srv}/`);
 cf = `{\n\tadmin off\n\tauto_https off\n}\n${cf.replace(/^\{\n[\s\S]*?\n\}\n/m, '')}`;
 const cfPath = join(tmp, 'Caddyfile');
@@ -103,9 +125,9 @@ let log = '';
 child.stderr.on('data', (d) => { log += d; });
 
 // fetch() drops a Host header, so use node:http.
-function once(host, path, enc) {
+function once(host, path, enc, method = 'GET') {
   return new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port, path, headers: { Host: `${host}:${port}`, 'Accept-Encoding': enc } }, (res) => {
+    const req = request({ host: '127.0.0.1', port, method, path, headers: { Host: `${host}:${port}`, 'Accept-Encoding': enc } }, (res) => {
       res.resume();
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers }));
     });
@@ -124,6 +146,30 @@ async function get(host, path, enc = 'br, gzip') {
   }
   throw new Error(`caddy did not start\n${log}`);
 }
+
+// Every way to write the claim's address that Nakama 3.41 runs, or redirects to one it runs (tried
+// against a real one). %C4%B0 is a capital I with a dot: Go lowercases it to a plain i.
+const MAIL_RPCS = [
+  '/v2/rpc/account.mail_claim',
+  '/v2/rpc/account.mail_done?unwrap=true',
+  '/v2/rpc/ACCOUNT.Mail_Claim',
+  '/v2/rpc/account.ma%C4%B0l_claim',
+  '/v2/rpc/account%2email_claim',
+  '/v2/rpc/account%2Email%5Fclaim',
+  '/v2/rpc/%61ccount.mail%5fclaim',
+  '/v2/%72pc/account.mail_claim',
+  '/%76%32/rpc/account.mail_claim',
+  '/v2%2frpc%2Faccount.mail_claim',
+  '//v2/rpc/account.mail_claim',
+  '/v2//rpc///account.mail_claim',
+  '/v2/rpc/%2faccount.mail_claim',
+  '/v2/rpc/account.mail_claim/',
+  '/v2/rpc/account.mail_claim/x/..',
+  '/v2/./rpc/x/../account.mail_claim',
+  '/v2/rpc/x/%2e%2e/account.mail_claim',
+  '/ws/../v2/rpc/account.mail_claim',
+  '/ws%2f..%2fv2/rpc/account.mail_claim',
+];
 
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 const cases = [
@@ -173,11 +219,30 @@ try {
     if (!ok) failed++;
     console.log(`${ok ? 'ok  ' : 'FAIL'} play.hub.test${path} -> ${res.status} ${res.headers.location ?? null}${ok ? '' : ` want 308 ${location}`}`);
   }
+  // The mail worker's RPCs stop at Caddy on both hosts, however they are written.
+  for (const host of ['hub.test', 'play.hub.test']) {
+    for (const path of [...MAIL_RPCS, `http://${host}:${port}/v2/rpc/account.mail_claim`]) {
+      for (const method of ['POST', 'GET']) {
+        reached.length = 0;
+        const res = await once(host, path, 'gzip', method);
+        const ok = res.status === 404 && reached.length === 0;
+        if (!ok) failed++;
+        if (!ok || method === 'POST') console.log(`${ok ? 'ok  ' : 'FAIL'} ${method} ${host} ${path} -> ${res.status}${reached.length ? ', reached Nakama' : ''}`);
+      }
+    }
+    // The page's own RPCs still get through.
+    reached.length = 0;
+    const res = await once(host, '/v2/rpc/account.reset_request?unwrap=true', 'gzip', 'POST');
+    const ok = res.status === 200 && reached.length === 1;
+    if (!ok) failed++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'} POST ${host} /v2/rpc/account.reset_request -> ${res.status}${ok ? '' : ' want 200 from Nakama'}`);
+  }
   const gz = await get('hub.test', '/world/v2/pet.glb', 'gzip');
   assert.equal(gz.headers['content-encoding'], 'gzip');
   assert.match(gz.headers.vary ?? '', /Accept-Encoding/i);
 } finally {
   child.kill();
+  nakama.close();
   rmSync(tmp, { recursive: true, force: true });
 }
 assert.equal(failed, 0, `${failed} header case(s) failed`);

@@ -147,9 +147,9 @@ function withFlags(rows: Record<string, Row>): { mod: LoadedModule; Flags: Flags
   assert.equal(Flags.on(mod.nk, 'relic_unhold', U1, mod.logger, { onReadError: true }), false, 'a missing row stays off');
 }
 
-// Apart from the registered default-off seeds and the two openers (0062_hub_exchange_open and
-// 0084_pet_ticket_store, one migration statement each, applied once), runtime code never writes
-// game.server_flags.
+// Apart from the seeds, which add missing rows as 'off' and change no row that exists, and the two
+// openers (0062_hub_exchange_open and 0084_pet_ticket_store, one migration statement each, applied
+// once), nothing writes game.server_flags.
 {
   const mod = loadModule();
   const HubSchema = mod.global.HubSchema as { all(): { id: string; statements: string[] }[] };
@@ -158,12 +158,22 @@ function withFlags(rows: Record<string, Row>): { mod: LoadedModule; Flags: Flags
   assert.deepEqual(plain(duelSeeds[0].statements), [
     "INSERT INTO game.server_flags (key, state) VALUES ('sproto_duel_wager', 'off') ON CONFLICT (key) DO NOTHING",
   ], 'Duel wagers seed off without overriding an existing flag');
-  const runtimeSource = mod.source
+  // One or more flags, each 'off', and an existing row is left alone.
+  const SEED = /^INSERT INTO game\.server_flags \(key, state\) VALUES\s+(\('[a-z0-9_]+', 'off'\)(,\s*|\s+))+ON CONFLICT \(key\) DO NOTHING$/;
+  assert.ok(SEED.test("INSERT INTO game.server_flags (key, state) VALUES ('a', 'off'), ('b', 'off') ON CONFLICT (key) DO NOTHING"));
+  assert.ok(!SEED.test("INSERT INTO game.server_flags (key, state) VALUES ('a', 'off'), ('b', 'on') ON CONFLICT (key) DO NOTHING"));
+  let runtimeSource = mod.source
     .replace(/0042_server_flags[\s\S]*?ON CONFLICT \(key\) DO NOTHING/, '')
     .replace(/0049_sproto_duel_wager_flag[\s\S]*?ON CONFLICT \(key\) DO NOTHING/, '')
     .replace(/0062_hub_exchange_open[\s\S]*?ON CONFLICT \(key\) DO UPDATE SET state = 'on', updated_at = now\(\)/, '')
     .replace(/0084_pet_ticket_store[\s\S]*?ON CONFLICT \(key\) DO UPDATE SET state = 'on', updated_at = now\(\)/, '');
-  const opens = HubSchema.all().filter((migration) => /server_flags/.test(migration.statements.join('\n')) && !/^004[29]_/.test(migration.id));
+  const opens = [];
+  for (const migration of HubSchema.all().filter((row) => !/^004[29]_/.test(row.id))) {
+    const writes = migration.statements.filter((statement) => /server_flags/.test(statement));
+    if (writes.some((statement) => !SEED.test(statement))) opens.push(migration);
+    // As the compiler writes it: one quoted string, with \n for a line break.
+    else for (const statement of writes) runtimeSource = runtimeSource.replace(JSON.stringify(statement).slice(1, -1), '');
+  }
   assert.deepEqual(plain(opens.map((migration) => migration.id)), ['0062_hub_exchange_open', '0084_pet_ticket_store'], 'only 0062 and 0084 change a flag after its seed');
   assert.ok(!/(INSERT INTO|UPDATE|DELETE FROM) game\.server_flags/.test(runtimeSource), 'no runtime writes to server_flags');
 }

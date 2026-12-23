@@ -14,6 +14,14 @@
 # host that served them. reverse_proxy upgrades /ws when the client sends
 # Connection: Upgrade. Production builds leave serverUrl unset.
 (nakama_proxy) {
+	# The mail worker's RPCs, for this machine only (scripts/mail-worker.mjs calls 127.0.0.1:7350):
+	# with a leaked HTTP key, account.mail_claim would hand out reset links. Keep this a `path`
+	# matcher. It decodes the path, merges slashes, resolves dots and lowercases with the function
+	# Nakama uses for an RPC's name, so a spelling that reaches the RPC is stopped here too.
+	handle /v2/rpc/account.mail_* {
+		header Cache-Control "no-store"
+		respond 404
+	}
 	handle /v2* {
 		header Cache-Control "no-store"
 		reverse_proxy 127.0.0.1:7350

@@ -64,6 +64,8 @@ const list = (mod: LoadedModule, features: FeaturesNs, user = U1) => plain(featu
   assert.throws(() => features.add('once.v1'), /once\.v1/);
   assert.throws(() => features.add('once.v1', 't_flag'), /once\.v1/);
   assert.throws(() => features.add('No Version'), /No Version/);
+  // An area that names its flag before that line has run passes undefined. That must not mean "no flag".
+  for (const flag of [undefined, '', 'Not A Key']) assert.throws(() => features.add('unset.v1', flag as string), /flag.*unset\.v1/);
 }
 
 // profile.get carries the list, for a hub session and a game session, and for its own caller.

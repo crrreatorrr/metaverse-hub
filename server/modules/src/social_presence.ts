@@ -276,8 +276,7 @@ namespace SocialPresence {
   /** The account has said it is 18 or older. No answer, or no way to read it, is a no. */
   export function matureOk(nk: nkruntime.Nakama, logger: nkruntime.Logger, userId: string): boolean {
     try {
-      var rows = nk.sqlQuery("SELECT 1 AS ok FROM game.account_identity WHERE user_id = $1::uuid AND mature_ok_at IS NOT NULL", [userId]);
-      return !!(rows && rows.length);
+      return HubIdentity.matureOk(nk, userId);
     } catch (e) {
       logger.warn("18+ answer not read " + String(e));
       return false;
