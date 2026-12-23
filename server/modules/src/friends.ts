@@ -10,6 +10,8 @@ namespace HubFriends {
   var BLOCKS_MAX = 500;
   var RECEIVED_SHOWN = 100;
   var LISTS_CACHE_S = 30;
+  /** Longer than any call runs. */
+  var BLOCKING_S = 60;
   var REASONS = ["harassment", "hate", "sexual", "spam", "cheating", "name", "other"];
   var REPORT_TEXT = 512;
   var REPORT_CHANNEL = 128;
@@ -29,6 +31,14 @@ namespace HubFriends {
   function edge(nk: nkruntime.Nakama, me: string, other: string): number | null {
     var rows = nk.sqlQuery("SELECT state FROM user_edge WHERE source_id = $1::uuid AND destination_id = $2::uuid", [me, other]);
     return rows && rows.length ? Number(rows[0].state) : null;
+  }
+
+  /**
+   * After a friendsDelete. The caller's own page in another tab may have blocked this person since the
+   * state was read, and Nakama's delete lifts a block too. Its friendsAdd does not.
+   */
+  function keepBlock(nk: nkruntime.Nakama, me: string, other: string): void {
+    if (nk.localcacheGet("soc:bk:" + me + ":" + other) === "1") nk.friendsBlock(me, nameOf(nk, me), [other]);
   }
 
   function exists(nk: nkruntime.Nakama, id: string): boolean {
@@ -176,6 +186,7 @@ namespace HubFriends {
     // A broken game page must not be able to empty a friends list.
     if (state === FRIEND && call.who.scope !== "hub") throw SocialCall.refuse("wrong_scope");
     nk.friendsDelete(me, nameOf(nk, me), [other]);
+    keepBlock(nk, me, other);
     changed(nk, call.logger, [me, other]);
     return { ok: true };
   });
@@ -186,17 +197,31 @@ namespace HubFriends {
     var other = SocialCall.idIn(call.body, "userId");
     if (other === me) throw SocialCall.refuse("self");
     if (!exists(nk, other)) throw SocialCall.refuse("not_found");
-    var state = edge(nk, me, other);
+    var found = nk.sqlQuery(
+      "SELECT now()::text AS at, COALESCE((SELECT state FROM user_edge WHERE source_id = $1::uuid AND destination_id = $2::uuid), -1) AS state",
+      [me, other],
+    );
+    if (!found || !found.length) throw new Error("empty_result");
+    var state = Number(found[0].state);
     if (state !== BLOCKED) {
       var blocks = nk.sqlQuery("SELECT count(*)::integer AS n FROM user_edge WHERE source_id = $1::uuid AND state = 3", [me]);
       if (blocks && blocks.length && Number(blocks[0].n) >= BLOCKS_MAX) throw SocialCall.refuse("blocks_full");
     }
     var name = nameOf(nk, me);
-    var knew = state !== null && state !== BLOCKED;
+    var knew = state >= 0 && state !== BLOCKED;
+    nk.localcachePut("soc:bk:" + me + ":" + other, "1", BLOCKING_S);
     // First a removal: a block alone sends the other person nothing, and they could tell the two apart.
     if (knew) nk.friendsDelete(me, name, [other]);
     nk.sqlExec("UPDATE game.friend_ask SET hidden = false WHERE from_user = $1::uuid AND to_user = $2::uuid AND hidden", [me, other]);
     nk.friendsBlock(me, name, [other]);
+    // A request of theirs that came since the state was read went with the block, and they were told
+    // nothing. It has to look like one that waits.
+    if (!knew) {
+      nk.sqlExec(
+        "UPDATE game.friend_ask SET hidden = true WHERE from_user = $1::uuid AND to_user = $2::uuid AND NOT hidden AND asked_at > $3::timestamptz - interval '2 seconds'",
+        [other, me, found[0].at],
+      );
+    }
     // Last: from here on nobody can join past the block, and whoever did before is taken out.
     HubParty.settle(call, SocialCall.sql(nk, "SELECT game.party_block($1::uuid, $2::uuid)::text AS result", [me, other]) || {});
     SocialPresence.forget(nk, [me, other]);
@@ -208,6 +233,7 @@ namespace HubFriends {
   export var unblock = SocialCall.serve({ rpc: "friends.unblock", flag: "social_friends", scope: "hub", limit: 30, windowMs: SocialCall.HOUR_MS }, function (call) {
     var other = SocialCall.idIn(call.body, "userId");
     if (!other || edge(call.nk, call.who.userId, other) !== BLOCKED) throw SocialCall.refuse("not_found");
+    call.nk.localcacheDelete("soc:bk:" + call.who.userId + ":" + other);
     call.nk.friendsDelete(call.who.userId, nameOf(call.nk, call.who.userId), [other]);
     call.nk.localcacheDelete("soc:x:" + other);
     changed(call.nk, call.logger, [call.who.userId]);
@@ -223,7 +249,7 @@ namespace HubFriends {
       if (!set || typeof set !== "object" || Object.prototype.toString.call(set) === "[object Array]") throw SocialCall.refuse("bad_json");
       var patch = set as SocialCall.Json;
       for (var key in patch) {
-        if (!Object.prototype.hasOwnProperty.call(PREFS, key) || PREFS[key].indexOf(String(patch[key])) < 0) throw SocialCall.refuse("bad_json");
+        if (!Object.prototype.hasOwnProperty.call(PREFS, key) || PREFS[key].indexOf(patch[key] as string) < 0) throw SocialCall.refuse("bad_json");
       }
       call.nk.sqlExec(
         "INSERT INTO game.social_prefs AS p (user_id, presence, invites, dms)"
@@ -254,7 +280,8 @@ namespace HubFriends {
   /** Stores a report. Shares its hourly limit with chat.report. Throws a refusal. */
   export function report(nk: nkruntime.Nakama, logger: nkruntime.Logger, input: Report): void {
     var cut = function (value: unknown, max: number): string {
-      return typeof value === "string" ? value.slice(0, max) : "";
+      // PostgreSQL has no NUL character: it would throw, and Nakama would log the text.
+      return typeof value === "string" ? value.replace(/\u0000/g, "").slice(0, max) : "";
     };
     if (input.target === input.from || !exists(nk, input.target)) throw SocialCall.refuse("bad_target");
     if (REASONS.indexOf(input.reason) < 0) throw SocialCall.refuse("bad_reason");

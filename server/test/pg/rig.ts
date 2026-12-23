@@ -198,17 +198,24 @@ function writeEdges(run: Pg['run'], friends: Friends, users: string[]): void {
   );
 }
 
-/** The module's own friend calls write user_edge too, as Nakama's do. Every module of a rig shares one map. */
+/**
+ * The module's own friend calls write user_edge too, as Nakama's do. Every module of a rig shares one map.
+ * Who exists is what the table users says: the fake learns it before each call, as an account without an email.
+ */
 function mirrorFriends(run: Pg['run'], mod: LoadedModule, friends: Friends): void {
   mod.nk.friends = friends;
+  const { accounts } = mod.nk;
+  const list = (value: unknown) => (Array.isArray(value) ? value as string[] : []);
   const nk = mod.nk as unknown as Record<string, (...args: unknown[]) => unknown>;
   for (const name of ['friendsAdd', 'friendsDelete', 'friendsBlock']) {
     const real = nk[name]!;
     nk[name] = (...args) => {
+      const [ids, names] = [list(args[2]), list(args[3])];
+      const known = run('SELECT id, username FROM users WHERE id::text = ANY ($1::text[]) OR username = ANY ($2::text[])', [`{${ids.join(',')}}`, `{${names.map((n) => JSON.stringify(n)).join(',')}}`]);
+      for (const { id, username } of known) if (!accounts.has(id!)) accounts.set(id!, { user: { userId: id, username } });
       real(...args);
-      const call = mod.nk.friendCalls.at(-1)!;
-      const named = call.usernames.length ? (nk.usersGetUsername!(call.usernames) as { userId: string }[]).map((u) => u.userId) : [];
-      writeEdges(run, friends, [...new Set([call.userId, ...call.ids, ...named])]);
+      const named = [...accounts].filter(([, account]) => names.includes((account as { user: { username: string } }).user.username)).map(([id]) => id);
+      writeEdges(run, friends, [...new Set([args[0] as string, ...ids, ...named])]);
     };
   }
 }

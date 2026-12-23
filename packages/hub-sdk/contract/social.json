@@ -863,7 +863,7 @@
       {"rpc": "portal.enter", "request": {"game": "sproto-coop-battle", "travel": "travel-1"}, "answer": {"ticket": "*"}}
     ],
     "request": {"game": "sproto-coop-battle", "travel": "travel-1"},
-    "answer": {"error": "already_travelling"}
+    "answer": {"error": "already_travelling", "inUse": false}
   },
   {
     "name": "a seat that is taken needs a click: confirm is false",
@@ -874,7 +874,7 @@
       {"rpc": "portal.enter", "request": {"game": "sproto-coop-battle", "travel": "travel-1"}, "answer": {"ticket": "*"}}
     ],
     "request": {"game": "sproto-coop-battle", "travel": "travel-1", "confirm": false},
-    "answer": {"error": "already_travelling"}
+    "answer": {"error": "already_travelling", "inUse": false}
   },
   {
     "name": "a seat that is taken needs a click: confirm is true",
@@ -886,6 +886,18 @@
     ],
     "request": {"game": "sproto-coop-battle", "travel": "travel-1", "confirm": true},
     "answer": {"ticket": "*", "sessionId": "*", "expiresAt": "*"}
+  },
+  {
+    "name": "a seat that is taken, and another game is in use",
+    "rpc": "portal.enter", "as": "hub",
+    "given": {"others": {"ann": {"name": "Ann", "friend": true}}, "party": {"leader": "player-1", "members": ["player-1", "ann"]}},
+    "steps": [
+      {"rpc": "party.travel", "request": {"game": "sproto-coop-battle"}, "answer": {"party": {"travel": {"travelId": "*"}}}},
+      {"rpc": "portal.enter", "request": {"game": "sproto-coop-battle", "travel": "travel-1"}, "answer": {"ticket": "*"}},
+      {"rpc": "social.beat", "as": "game", "game": "nobu", "request": {}, "answer": {"nextMs": 45000}}
+    ],
+    "request": {"game": "sproto-coop-battle", "travel": "travel-1"},
+    "answer": {"error": "in_game"}
   },
   {
     "name": "a trip closes no game in use: no confirm",

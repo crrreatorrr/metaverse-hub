@@ -424,8 +424,8 @@ function InitModule(
   SprotoDuel.expireAllHeldAtBoot(nk, logger);
   // Same reason: no People's Bitcoin world survives a restart, so its pb_online rows are released.
   PbWorld.sweepOnlineAtBoot(nk, logger);
-  // Nobody loses a party or its lead because the hub was away.
-  nk.sqlExec("UPDATE game.party_member SET seen_at = now()", []);
+  // Nobody loses a party, its lead or a running game because the hub was away.
+  SocialPresence.booted(nk);
   initializer.registerRpc("healthcheck", rpcHealthcheck);
   initializer.registerRpc("maint.begin", rpcMaintBegin);
   initializer.registerRpc("maint.live", rpcMaintLive);

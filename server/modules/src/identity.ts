@@ -529,11 +529,13 @@ namespace HubIdentity {
         [userId],
       );
       dropSessions(nk, logger, userId);
-      SocialPresence.clear(nk, userId);
     } catch (e) {
       // The link is used and the old logins are cut off. A new link repeats everything.
       logger.error("password reset did not finish for " + userId + ": " + String(e));
       return HubRpc.fail("reset_failed", RESET_FAILED_TEXT);
+    } finally {
+      // Also when it did not finish: the old logins are cut off either way.
+      SocialPresence.clear(nk, userId);
     }
     logger.info("password reset for " + userId);
     return JSON.stringify({ reset: true, username: String(consumed.username) });
@@ -588,7 +590,7 @@ namespace HubIdentity {
     var userId = HubRpc.requireHub(ctx);
     requireLogin(ctx, nk);
     nk.sqlExec("SELECT game.account_sign_out($1::uuid)", [userId]);
-    SocialPresence.clear(nk, userId);
+    SocialPresence.signedOut(ctx, nk, userId);
     return JSON.stringify({ ok: true });
   }
 

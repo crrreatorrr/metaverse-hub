@@ -11,6 +11,8 @@ namespace HubParty {
   interface Change {
     notify?: { partyId: string; rev: number; users: string[] }[];
     drops?: { matchId: string; game: string; userId: string }[];
+    /** Whose invite went away because of a block. Nothing tells them: their next beat counts one less. */
+    invites?: string[];
   }
 
   export interface Seat {
@@ -59,6 +61,7 @@ namespace HubParty {
         SocialPresence.push(at.nk, at.logger, notify[i].users[u], 1101, "party_changed", { partyId: notify[i].partyId, rev: notify[i].rev });
       }
     }
+    SocialPresence.forget(at.nk, change.invites || []);
     var drops = change.drops || [];
     for (var d = 0; d < drops.length; d++) PartyTravel.drop(at, drops[d].game, drops[d].matchId, drops[d].userId);
   }
@@ -197,8 +200,8 @@ namespace HubParty {
         + " AND EXISTS (SELECT 1 FROM user_edge e WHERE e.source_id = $1::uuid AND e.destination_id = p.leader_id AND e.state = 0)"
         // Joining through someone who hides their place would tell what they hide.
         + " AND NOT EXISTS (SELECT 1 FROM game.social_prefs s WHERE s.user_id = m.user_id AND s.presence = 'nobody')"
-        + " AND NOT EXISTS (SELECT 1 FROM game.party_member x WHERE x.party_id = p.party_id AND (x.user_id = $1::uuid OR EXISTS ("
-        + "SELECT 1 FROM user_edge b WHERE b.state = 3 AND ((b.source_id = $1::uuid AND b.destination_id = x.user_id) OR (b.source_id = x.user_id AND b.destination_id = $1::uuid)))))",
+        + " AND NOT EXISTS (SELECT 1 FROM game.party_member x WHERE x.party_id = p.party_id AND x.user_id = $1::uuid)"
+        + " AND NOT game.party_blocks(p.party_id, $1::uuid)",
       [viewer, SocialCall.uuids(ids)],
     ) || [];
     var out: { [friendId: string]: OpenParty } = {};

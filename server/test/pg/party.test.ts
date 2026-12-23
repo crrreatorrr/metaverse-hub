@@ -13,26 +13,6 @@ type Call = [name: string, ...args: unknown[]];
 const COOP = 'sproto-coop-battle';
 const RACER = 'sproto-racer';
 
-// ---------------------------------------------------------------- stand-in for game.account_revoke (0091)
-//
-// The text of docs/contracts/sign-in-import.md §8, without the recovery codes and the mails. It steps
-// aside once the real one is part of the module.
-function revokeStandIn(at: Pg): void {
-  if (at.run("SELECT to_regprocedure('game.account_revoke(uuid,text)') IS NULL AS missing")[0]!.missing !== 't') return;
-  at.run(`CREATE FUNCTION game.account_revoke(p_user uuid, p_email text) RETURNS void LANGUAGE plpgsql AS $fn$
-    DECLARE v_now timestamptz;
-    BEGIN
-      PERFORM pg_advisory_xact_lock(hashtextextended('portal:' || p_user::text, 0));
-      v_now := clock_timestamp();
-      INSERT INTO game.account_identity AS i (user_id, verified_email, email_verified_at, sessions_valid_after, games_signed_out_at)
-      VALUES (p_user, p_email, v_now, date_trunc('second', v_now) + interval '1 second', v_now)
-      ON CONFLICT (user_id) DO UPDATE SET verified_email = EXCLUDED.verified_email, email_verified_at = EXCLUDED.email_verified_at,
-        sessions_valid_after = EXCLUDED.sessions_valid_after, games_signed_out_at = EXCLUDED.games_signed_out_at, updated_at = v_now;
-      UPDATE game.game_session SET state = 'closed' WHERE user_id = p_user AND state = 'open';
-      UPDATE game.auth_ticket SET used_at = v_now WHERE user_id = p_user AND used_at IS NULL;
-    END $fn$`);
-}
-
 // ---------------------------------------------------------------- the upgrade of a database in use
 
 function swap(source: string, from: string, to: string): string {
@@ -47,7 +27,8 @@ const pg = freshPg('party', undefined, release0092);
 {
   const errorsOf = (mod: Pg['mod']) => mod.logger.lines.filter((line) => line.level === 'error').map((line) => line.message);
   // Without seen_at, which every boot sets.
-  const digest = (table: string) => pg.run(`SELECT count(*) || ' ' || md5(string_agg(j, '|' ORDER BY j)) AS d FROM (SELECT (to_jsonb(t) - 'seen_at')::text AS j FROM game.${table} t) q`)[0]!.d!;
+  // Without what every boot writes: seen_at, and the row that says when the hub started.
+  const digest = (table: string) => pg.run(`SELECT count(*) || ' ' || md5(string_agg(j, '|' ORDER BY j)) AS d FROM (SELECT (to_jsonb(t) - 'seen_at')::text AS j FROM game.${table} t WHERE to_jsonb(t)->>'name' IS DISTINCT FROM 'social_boot') q`)[0]!.d!;
   const catalog = () => pg.run(`
     SELECT conrelid::regclass || ' ' || conname || ' ' || pg_get_constraintdef(oid) AS line FROM pg_constraint WHERE connamespace = 'game'::regnamespace
     UNION ALL SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace = 'game'::regnamespace AND prokind = 'f'
@@ -73,7 +54,6 @@ const pg = freshPg('party', undefined, release0092);
   assert.equal(count(pg, "SELECT 1 FROM game.maint_sweep WHERE name = 'social' AND ran_at > now() - interval '1 hour'"), 1);
 
   // Again on a database that has it and uses it.
-  revokeStandIn(pg);
   befriend(pg, ann, bob);
   pg.run("UPDATE game.server_flags SET state = 'on' WHERE key = 'social_party'");
   pg.run("UPDATE game.maint_sweep SET ran_at = now() - interval '3 days' WHERE name = 'social'");
@@ -123,7 +103,11 @@ const pool = Array.from({ length: 10 }, () => pg.session());
 const literal = (arg: unknown) => (Array.isArray(arg) ? `{${arg.join(',')}}` : arg);
 const text = ([name, ...args]: Call): [string, unknown[]] => [`SELECT game.${name}(${args.map((_, i) => `$${i + 1}`).join(', ')})::text`, args.map(literal)];
 const json = (lines: string[]): Json => (lines.length ? JSON.parse(lines[0]!) : null);
-const send = async (at: PgSession, call: Call): Promise<Json> => json(await at.run(...text(call)));
+/** A call may refuse. It may not raise: a deadlock or a broken key is a mistake in the function. */
+async function answerTo([name]: Call, lines: Promise<string[]>): Promise<Json> {
+  return json(await lines.catch((error: Error) => assert.fail(`${name} raised ${error.message}`)));
+}
+const send = (at: PgSession, call: Call): Promise<Json> => answerTo(call, at.run(...text(call)));
 const sql = (name: string, ...args: unknown[]) => send(db, [name, ...args]);
 
 /** The rows of a SELECT, each cell as text. */
@@ -147,7 +131,7 @@ async function race(first: Call, second: Call, lock = 'advisory'): Promise<[Json
   await waiter.waits(...text(second));
   assert.deepEqual(await rows("SELECT wait_event FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"), [{ wait_event: lock }]);
   await holder.run('COMMIT');
-  const answer: [Json, Json] = [a, json(await waiter.done())];
+  const answer: [Json, Json] = [a, await answerTo(second, waiter.done())];
   await sound();
   return answer;
 }
@@ -159,7 +143,7 @@ async function together(locks: string[], calls: Call[]): Promise<Json[]> {
   const used = pool.slice(0, calls.length);
   await Promise.all(calls.map((call, i) => used[i]!.waits(...text(call))));
   await holder.run('COMMIT');
-  return (await Promise.all(used.map((at) => at.done()))).map(json);
+  return Promise.all(calls.map((call, i) => answerTo(call, used[i]!.done())));
 }
 
 /** What must hold at any moment, in one statement and so on one snapshot. */
@@ -225,7 +209,8 @@ async function invite(party: string, from: string, to: string, expires = '10 min
   return id;
 }
 /** Every row of this area, to show that a refusal changed nothing. */
-const TABLES = ['party', 'party_member', 'party_invite', 'party_ask', 'party_travel', 'party_seat', 'friend_ask', 'social_prefs', 'game_session', 'auth_ticket'];
+const OURS = ['party', 'party_member', 'party_invite', 'party_ask', 'party_travel', 'party_seat', 'friend_ask', 'social_prefs'];
+const TABLES = [...OURS, 'game_session', 'auth_ticket'];
 const state = async () => (await rows(`SELECT ${TABLES.map((table) => `(SELECT md5(string_agg(to_jsonb(t)::text, '|' ORDER BY to_jsonb(t)::text)) FROM game.${table} t) AS ${table}`).join(', ')}`))[0];
 async function refused(call: Call, error: string, details: object = {}): Promise<void> {
   const before = await state();
@@ -442,7 +427,7 @@ async function room(travel: string): Promise<string> {
   const old = await partyOf([bob, ...await people(1)]);
   const travel = await trip(old);
   const [first, second] = await race(['party_join', ann, five.id, a], ['party_join', bob, five.id, b]);
-  assert.deepEqual(first, { partyId: five.id, notify: told(five.id, 2, [...five.users, ann]), drops: [] });
+  assert.deepEqual(first, { partyId: five.id, invites: [], notify: told(five.id, 2, [...five.users, ann]), drops: [] });
   assert.deepEqual(second, { error: 'party_full' });
   assert.equal(await partyOfUser(bob), old.id, 'the old party is not lost');
   assert.equal(await seat(travel, bob), 'held ', 'nor the seat');
@@ -451,7 +436,7 @@ async function room(travel: string): Promise<string> {
   const [p, q, solo] = [await partyOf(2), await partyOf(2), (await people(1))[0]!];
   const [toP, toQ] = [await invite(p.id, p.users[0]!, solo), await invite(q.id, q.users[0]!, solo)];
   const [inP, inQ] = await race(['party_join', solo, p.id, toP], ['party_join', solo, q.id, toQ]);
-  assert.deepEqual(inP, { partyId: p.id, notify: told(p.id, 2, [...p.users, solo]), drops: [] });
+  assert.deepEqual(inP, { partyId: p.id, invites: [], notify: told(p.id, 2, [...p.users, solo]), drops: [] });
   assert.deepEqual(inQ.partyId, q.id);
   assert.deepEqual(inQ.notify, [...told(p.id, 3, [...p.users, solo]), ...told(q.id, 2, [...q.users, solo])].sort((x, y) => (x.partyId < y.partyId ? -1 : 1)), 'the old party hears of it too');
   assert.equal(await one('SELECT count(*) FROM game.party_member WHERE user_id = $1', [solo]), '1');
@@ -525,7 +510,12 @@ async function room(travel: string): Promise<string> {
   const target = await partyOf(1);
   const [kick, joined] = await race(['party_kick', party.users[0], me], ['party_join', me, target.id, await invite(target.id, target.users[0]!, me)]);
   assert.deepEqual(kick.notify[0].users, by([...party.users, me]));
-  assert.deepEqual(joined, { partyId: target.id, notify: told(target.id, 2, [...target.users, me]), drops: [] });
+  assert.deepEqual(joined, { partyId: target.id, invites: [], notify: told(target.id, 2, [...target.users, me]), drops: [] });
+  // Kicked out of the very party the join is for, which the caller was still in when it began.
+  const both = await partyOf(2);
+  const [, back] = await race(['party_kick', both.users[0], both.users[1]], ['party_join', both.users[1], both.id, null]);
+  assert.deepEqual(back, { error: 'invite_invalid' });
+  assert.equal(await partyOfUser(both.users[1]!), null);
   // The party goes away while the join waits.
   const gone = await partyOf(1);
   const [, late2] = await race(['party_leave', gone.users[0]], ['party_join', me, gone.id, await invite(gone.id, gone.users[0]!, me)]);
@@ -658,6 +648,12 @@ async function room(travel: string): Promise<string> {
   await friends(a, b);
   const [, after] = await race(['party_invite_send', a, b, uuid(4), uuid(5), true], ['party_block', b, a]);
   assert.deepEqual(after.invites, [b]);
+  // The same for a first invite, whose party nobody else can see yet.
+  const [g, h] = await people(2) as [string, string];
+  await friends(g, h);
+  const [first, blocked] = await race(['party_invite_send', g, h, uuid(4), uuid(5), true], ['party_block', h, g]);
+  assert.deepEqual([first.made, blocked.invites], [true, [h]]);
+  assert.equal(await one('SELECT count(*) FROM game.party_invite WHERE to_user = $1', [h]), '0');
   // Nakama has the block before party_block runs, so an invite that waited for it finds no friend.
   await blocks(b, a);
   await write('DELETE FROM game.party_ask');
@@ -669,6 +665,64 @@ async function room(travel: string): Promise<string> {
   const [, undone] = await race(['party_join', f, pair.id, await invite(pair.id, e, f)], ['party_block', e, f]);
   assert.deepEqual(undone.notify, told(pair.id, 3, [e, f]));
   assert.deepEqual(await members(pair.id), [e]);
+}
+{
+  // An invite that a block with any member makes useless would show the block. It is not delivered, and
+  // one that waits goes away. Whichever of the two blocked, and in every order of the three changes.
+  const invitesTo = (id: string) => one('SELECT count(*) FROM game.party_invite WHERE to_user = $1', [id]);
+  for (const byMember of [true, false]) {
+    const [lea, bea, ann, joe] = await people(4) as [string, string, string, string];
+    for (const friend of [bea, ann, joe]) await friends(lea, friend);
+    const block = (): Promise<void> => (byMember ? blocks(bea, ann) : blocks(ann, bea));
+    const blockCall: Call = byMember ? ['party_block', bea, ann] : ['party_block', ann, bea];
+    const send_ = (to: string): Call => ['party_invite_send', lea, to, uuid(4), uuid(5), true];
+    const party = await partyOf([lea, bea]);
+
+    // The invite waits, then the block.
+    assert.equal((await sql(...send_(ann))).delivered, true);
+    assert.equal((await sql(...send_(joe))).delivered, true);
+    await block();
+    const blocked = await sql(...blockCall);
+    assert.deepEqual([blocked.invites, blocked.notify], [[ann], []]);
+    assert.deepEqual([await invitesTo(ann), await invitesTo(joe)], ['0', '1'], 'only the invite of the blocked person');
+    // The block, then the invite. The leader is told the same as ever.
+    await write('DELETE FROM game.party_ask');
+    const silent = await sql(...send_(ann));
+    assert.deepEqual([silent.error, silent.delivered, silent.size], [undefined, false, 2]);
+    // At the same moment: the block is stored before party_block runs.
+    await write('DELETE FROM game.party_ask');
+    const [, late] = await race(blockCall, send_(ann));
+    assert.equal(late.delivered, false);
+
+    // The invite waits, then the person with the block joins. Joe's invite stays.
+    await sql('party_leave', bea);
+    await write('DELETE FROM game.party_ask');
+    assert.equal((await sql(...send_(ann))).delivered, true, 'without Bea nothing is in the way');
+    const joined = await sql('party_join', bea, party.id, await invite(party.id, lea, bea));
+    assert.deepEqual(joined.invites, [ann]);
+    assert.deepEqual([await invitesTo(ann), await invitesTo(joe)], ['0', '1']);
+  }
+  await sound();
+}
+{
+  // Leaving while a join of the same account is under way: it leaves the new party, and waits for that
+  // party's lock, which someone else has by then.
+  const [old, next] = [await partyOf(2), await partyOf(2)];
+  const me = old.users[1]!;
+  const coming = await invite(next.id, next.users[0]!, me);
+  await holder.run('BEGIN');
+  await send(holder, ['party_join', me, next.id, coming]);
+  await pool[0]!.waits('BEGIN; ' + LOCK, [`party:${next.id}`]);
+  await waiter.waits(...text(['party_leave', me]));
+  await holder.run('COMMIT');
+  await pool[0]!.done();
+  let over = false;
+  const leaving = waiter.done().finally(() => { over = true; });
+  while (!over && await one(`SELECT count(*) FROM pg_locks WHERE NOT granted AND locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`) !== '1') await pause(5);
+  assert.equal(over, false, 'no party is changed without its lock');
+  await pool[0]!.run('COMMIT');
+  assert.deepEqual(json(await leaving), { partyId: next.id, notify: told(next.id, 3, [...next.users, me]), drops: [] });
+  await sound();
 }
 {
   // A beat takes no lock and waits for nobody who holds the party.
@@ -751,6 +805,22 @@ async function room(travel: string): Promise<string> {
   assert.deepEqual(await sql('party_travel_cancel', a), { partyId: party.id, notify: told(party.id, now + 1, [a, b, c]), drops: [] });
   assert.deepEqual(await sql('party_travel_cancel', a), { partyId: party.id, ...NONE });
 }
+{
+  // The leader ends a trip whose room runs. Who has not entered cannot do so any more, so the room is told
+  // not to wait for them. The seats that entered or joined stay, and so does a room of another trip.
+  const party = await partyOf(4);
+  const [a, b, c, d] = party.users as [string, string, string, string];
+  for (const end of ['cancel', 'another'] as const) {
+    const travel = await trip(party);
+    const match = await room(travel);
+    await enter(a, travel, { confirm: true });
+    await sql('party_arrived', b, await enter(b, travel, { confirm: true }), travel, true, null);
+    const { drops } = end === 'cancel' ? await sql('party_travel_cancel', a) : await sql('party_travel_open', a, party.id, uuid(9), COOP, 'private', 1, {}, [a, b, c, d], {});
+    assert.deepEqual(drops.map((drop: Json) => [drop.matchId, drop.game, drop.userId]).sort(), by([c, d]).map((user) => [match, COOP, user]), end);
+  }
+  // Without a room nobody has to hear of it.
+  assert.deepEqual((await sql('party_travel_cancel', a)).drops, []);
+}
 
 // ---------------------------------------------------------------- what a page and a member read
 
@@ -808,7 +878,7 @@ async function room(travel: string): Promise<string> {
   const page = await openSession(a) as string;
   assert.deepEqual(await sql('party_arrival_read', a, page), {
     travelId: second, partyId: party.id, leaderId: a, game: COOP, room: 'private', matchId: match2, options: {}, enterBy: await ms('enter_by', second),
-    closed: true, closedCode: '', rooms: 1, state: 'entered', code: '', roster: by([a, b]),
+    closed: true, closedCode: '', rooms: 1, state: 'entered', code: '', roster: [a],
   });
   assert.equal(await sql('party_arrival_read', b, page), null);
   assert.equal(await sql('party_arrival_read', a, uuid(3)), null);
@@ -843,8 +913,20 @@ async function room(travel: string): Promise<string> {
   assert.equal(await one('SELECT sid FROM game.party_seat WHERE travel_id = $1 AND user_id = $2', [travel, a]), sidOf(call));
 
   // `confirm` missing is "no", for a seat in use and for a game in use.
-  await refused(entry(a, travel, { confirm: null }), 'already_travelling');
-  await refused(entry(a, travel, { confirm: false }), 'already_travelling');
+  const taken = async (inUse: boolean, ...call: Call) => {
+    assert.deepEqual(await sql(...call), { error: 'already_travelling', inUse });
+    await sound();
+  };
+  for (const confirm of [null, false]) await taken(false, ...entry(a, travel, { confirm }));
+  // The page that has the seat still runs: the player is asked before it ends.
+  await redeem(sidOf(call), '1 minute');
+  await taken(true, ...entry(a, travel));
+  await taken(true, ...entry(a, travel, { beat: sidOf(call) }));
+  await taken(false, ...entry(a, travel, { quiet: sidOf(call) }));
+  // Another game runs by now. That one would end, not the trip's.
+  const other = await playing(a, 'nobu', '1 minute');
+  await refused(entry(a, travel), 'in_game');
+  await taken(false, ...entry(a, travel, { quiet: other }));
 
   // In use: a beat in the last 150 s, or without any beat a ticket redeemed in the last two hours.
   const old = await playing(b, 'nobu', '1 hour 59 minutes');
@@ -889,12 +971,12 @@ async function room(travel: string): Promise<string> {
     else await past(travel);
     for (const live of [match, null]) for (const confirm of [false, true]) await refused(entry(c, travel, { live, confirm }), 'travel_closed');
     for (const [user, was] of [[a, 'entered '], [b, 'joined ']] as const) {
-      await refused(entry(user, travel, { live: match }), 'already_travelling');
+      assert.deepEqual(await sql(...entry(user, travel, { live: match })), { error: 'already_travelling', inUse: true });
       const back = await enter(user, travel, { live: match, confirm: true });
       assert.equal(await seat(travel, user), was);
       assert.equal((await sql('party_arrival_read', user, back)).matchId, match);
-      await refused(entry(user, travel, { live: null }), 'already_travelling');
-      for (const live of [null, `${uuid(8)}.nakama`]) await refused(entry(user, travel, { live, confirm: true }), 'travel_closed');
+      // Nobody is asked about a seat that leads nowhere.
+      for (const live of [null, `${uuid(8)}.nakama`]) for (const confirm of [false, true]) await refused(entry(user, travel, { live, confirm }), 'travel_closed');
     }
   }
   // A closed trip that never had a room takes nobody back.
@@ -922,7 +1004,7 @@ async function room(travel: string): Promise<string> {
   const phone = entry(a, travel);
   const [first, second] = await race(phone, entry(a, travel));
   assert.equal(first.sessionId, sidOf(phone));
-  assert.deepEqual(second, { error: 'already_travelling' });
+  assert.deepEqual(second, { error: 'already_travelling', inUse: false });
   assert.equal(await openSession(a), sidOf(phone));
 
   // Two devices enter with `confirm`: the last one has the session and the seat.
@@ -1037,19 +1119,19 @@ for (const way of ['kick', 'leave', 'block'] as const) {
     for (const login of [LOGIN, null]) await refused(entry(user, travel, { login, confirm: true }), 'unauthorized');
   };
   const game = await playing(a);
-  const [, refusedEntry] = await race(['account_revoke', a, 'a@example.test'], entry(a, travel, { confirm: true }));
+  const [, refusedEntry] = await race(['account_revoke', a], entry(a, travel, { confirm: true }));
   assert.deepEqual(refusedEntry, { error: 'unauthorized' });
   assert.equal(await one('SELECT state FROM game.game_session WHERE session_id = $1', [game]), 'closed', 'by the reset itself');
   assert.equal(await seat(travel, a), 'held ');
   await after(a);
 
   const enters = entry(b, travel);
-  const [entered] = await race(enters, ['account_revoke', b, 'b@example.test']);
+  const [entered] = await race(enters, ['account_revoke', b]);
   assert.equal(entered.sessionId, sidOf(enters));
   assert.equal(await seat(travel, b), 'entered ', 'the seat waits for the new login');
   await after(b);
   const login = Math.floor(Date.now() / 1000) + 5;
-  await refused(entry(b, travel, { login }), 'already_travelling');
+  assert.equal((await sql(...entry(b, travel, { login }))).error, 'already_travelling');
   await enter(b, travel, { login, confirm: true });
   await enter(a, travel, { login });
 }
@@ -1288,7 +1370,7 @@ for (const way of ['kick', 'leave', 'block'] as const) {
 // ---------------------------------------------------------------- 19. clean-up and erasing
 
 {
-  const list = () => sql('social_clean_list', 500) as Promise<string[]>;
+  const list = async () => by(await sql('social_clean_list', 500));
   const cleaned = async () => { for (const id of await list()) assert.equal(await sql('party_clean', id), true); };
   await cleaned();
   assert.deepEqual(await list(), [], 'nothing is left for a second run');
@@ -1342,6 +1424,13 @@ for (const way of ['kick', 'leave', 'block'] as const) {
   assert.deepEqual([await closed(q), await closed(travel)], [null, null], 'two days after its start, open or not');
   assert.equal(await one('SELECT count(*) FROM game.social_prefs'), prefs, 'a missing row would open a closed setting');
 }
+/** Every uuid and uuid[] column of this area that holds the id. */
+async function holding(id: string): Promise<string[]> {
+  const columns = await rows(`SELECT table_name AS t, column_name AS c, data_type AS d FROM information_schema.columns
+    WHERE table_schema = 'game' AND udt_name IN ('uuid', '_uuid') AND table_name = ANY ($1::text[]) ORDER BY 1, 2`, [OURS]);
+  assert.deepEqual([...new Set(columns.map((column) => column.t))], [...OURS].sort(), 'every table has such a column');
+  return (await rows(columns.map(({ t, c, d }) => `SELECT '${t}.${c}' AS place FROM game.${t} WHERE '${id}' = ${d === 'ARRAY' ? `ANY (${c})` : c} GROUP BY 1`).join(' UNION ALL '))).map((row) => row.place!);
+}
 {
   // A deleted account leaves its party and nothing of its own.
   const party = await partyOf(3);
@@ -1360,20 +1449,45 @@ for (const way of ['kick', 'leave', 'block'] as const) {
   await sql('friend_ask_claim', a, e, true); await sql('friend_ask_claim', d, a, false);
   await write('INSERT INTO game.party_ask (from_user, to_user) VALUES ($1, $2), ($2, $1), ($2, $3)', [a, d, e]);
   await sql('friend_ask_claim', d, e, false);
+  // Another party it was kicked from. And a party it once led: only its trip is left.
+  const kicker = await partyOf([...await people(1), ...await people(1)]);
+  await write('UPDATE game.party SET kicked = $2::uuid[] WHERE party_id = $1', [kicker.id, [d, a]]);
+  const ended = uuid(6);
+  await write("INSERT INTO game.party_travel (travel_id, party_id, leader_id, game_id, room, enter_by, closed_at) VALUES ($1, gen_random_uuid(), $2, $3, 'none', now(), now())", [ended, a, COOP]);
   const at = await rev(party.id);
+  assert.ok((await holding(a)).length >= 10, 'the id is in nearly every column before');
   const answer = await sql('social_erase', a);
+  assert.deepEqual(await holding(a), []);
+  assert.deepEqual(answer.notify.filter((n: Json) => n.partyId === kicker.id), told(kicker.id, 2, kicker.users));
+  assert.equal(await one('SELECT kicked FROM game.party WHERE party_id = $1', [kicker.id]), JSON.stringify([d]), 'only this one is taken off');
+  assert.equal(await one('SELECT count(*) FROM game.party_travel WHERE leader_id = $1', [b]), '0', 'the new leader has started no trip');
   assert.deepEqual(answer.drops, [drop(match, a)]);
   assert.deepEqual(answer.notify.find((n: Json) => n.partyId === party.id).users.includes(c), true);
   assert.ok(answer.notify.find((n: Json) => n.partyId === party.id).rev > at);
   assert.equal(await leader(party.id), b);
-  const left = ['party_member', 'party_seat', 'social_prefs'].map((t) => `SELECT 1 FROM game.${t} WHERE user_id = '${a}'`)
-    .concat(['friend_ask', 'party_invite', 'party_ask'].map((t) => `SELECT 1 FROM game.${t} WHERE '${a}' IN (from_user, to_user)`));
-  assert.equal(count(pg, left.join(' UNION ALL ')), 0);
   assert.equal(count(pg, `SELECT 1 FROM game.party_ask WHERE from_user = '${d}'`), 1, "other people's rows stay");
   const before = await state();
   assert.deepEqual(await sql('social_erase', a), NONE);
   assert.deepEqual(await state(), before, 'a second run changes nothing');
   await sound();
+
+  // The last member, with an open trip and a closed one that somebody else still has a seat in.
+  const alone = await partyOf(2);
+  const [z, gone] = alone.users as [string, string];
+  const shared = await trip(alone);
+  const place = await room(shared);
+  const page = await enter(gone, shared);
+  await sql('party_arrived', gone, page, shared, true, null);
+  const open = await trip(alone, { users: [z] });
+  await sql('party_leave', gone);
+  const next = await rev(alone.id) + 1;
+  assert.deepEqual(await sql('social_erase', z), { notify: told(alone.id, next, [z]), drops: [drop(place, z)] });
+  assert.deepEqual(await holding(z), []);
+  assert.deepEqual([await leader(alone.id), await closed(open), await seat(shared, gone)], [null, 'closed ', 'joined ']);
+  assert.equal((await sql('party_arrival_read', gone, page)).matchId, place, 'who is in the room still finds it');
+  const end = await state();
+  assert.deepEqual(await sql('social_erase', z), NONE);
+  assert.deepEqual(await state(), end);
 }
 
 // ---------------------------------------------------------------- 15. everything at once

@@ -42,6 +42,8 @@ if (social) {
 - A game without a shared room needs only `social.start()`. Its players still travel together.
 - `social.onParty` tells an open game page that the party goes somewhere else. "Go" calls `hub.exit()`,
   "Stay here" calls `social.party.stay(travelId)`.
+- `runPartyArrival` always ends: after 30 s without a room, and after 60 s in `join`. In a room that starts
+  its match, `join` should return when the player is in the lobby, not when the match begins.
 - A game page cannot invite, kick, lead or start a trip. That is for the plaza.
 - A page on SDK 0.16.1 keeps working. Friends see its player as long as the game holds a hub socket.
 

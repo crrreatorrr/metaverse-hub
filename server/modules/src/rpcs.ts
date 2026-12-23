@@ -540,7 +540,12 @@ namespace HubRpc {
         ticketHash: nk.sha256Hash(tripTicket),
         loginAt: HubIdentity.loginAt(ctx),
       });
-      if (entered.error) return fail(String(entered.error), String(entered.error));
+      if (entered.error) {
+        var refusal: { [key: string]: unknown } = { error: entered.error, message: entered.error };
+        // Only for `already_travelling`: is the page that has the seat still running?
+        if (entered.inUse !== undefined) refusal.inUse = entered.inUse;
+        return ok(refusal);
+      }
       logger.info("portal enter " + game + " user " + userId + " with a party");
       return ok({ ticket: tripTicket, sessionId: sessionId, expiresAt: Number(entered.exp), serverTime: serverTime });
     }

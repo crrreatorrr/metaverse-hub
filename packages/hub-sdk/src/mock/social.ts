@@ -2,7 +2,8 @@
 //
 // The sizes, times and per-person rules are the server's (§8). Left out: calls per minute, the gates and
 // 18+ answers of games other than SERVER_ONLY_GAME, maintenance, the `drop` message to a room, Nakama's
-// own notifications, and a place known only from a socket. For a refusal that needs one of those, use `hub.fail`.
+// own notifications, a place known only from a socket, and that a login is refused here after its
+// `account.sign_out`. For a refusal that needs one of those, use `hub.fail`.
 import { SERVER_ONLY_GAME } from '../earnRules';
 import type { FriendState } from '../realtime/types';
 import type { PartyArrival, PartyInvite, PartyView, Place, ReportReason, RoomKind, SeatState, SocialFriend, SocialPrefs, TravelView } from '../social';
@@ -158,6 +159,8 @@ function createServer(hub: MockHubCore) {
 
   const nameOf = (id: string): string => hub.find(id)?.name ?? '';
   const blocked = (a: string, b: string): boolean => person(a).blocks.has(b) || person(b).blocks.has(a);
+  /** Somebody in the party has blocked this person, or the other way round. */
+  const blockedIn = (party: Party, id: string): boolean => party.members.some((member) => blocked(member.id, id));
   const requestsTo = (id: string): string[] => [...people].filter(([, other]) => other.sent.has(id)).map(([other]) => other);
   const friendsChanged = (...ids: string[]): void => ids.forEach((id) => hub.notify(id, { code: 1104, subject: 'friends_changed', content: {} }));
   const isAlive = (matchId: string | null): boolean => matchId !== null && hub.realtime.matchesByLabel().some((match) => match.matchId === matchId);
@@ -232,7 +235,8 @@ function createServer(hub: MockHubCore) {
 
     for (const party of parties.values()) {
       for (const [id, invite] of party.invites) {
-        if ([invite.from, invite.to].every((who) => who === me || who === other)) party.invites.delete(id);
+        // Also an invite from somebody else, into a party that the other one is in: it could not be accepted.
+        if (blocked(invite.from, invite.to) || blockedIn(party, invite.to)) party.invites.delete(id);
       }
     }
     const party = partyOf(me);
@@ -256,7 +260,7 @@ function createServer(hub: MockHubCore) {
     const party = partyOf(friend);
     if (!party || party.open !== 'friends' || person(friend).prefs.presence === 'nobody') return null;
     if (!person(viewer).friends.has(friend) || !person(viewer).friends.has(party.leader)) return null;
-    if (party.kicked.has(viewer) || party.members.some((member) => blocked(member.id, viewer))) return null;
+    if (party.kicked.has(viewer) || blockedIn(party, viewer)) return null;
     return party;
   }
 
@@ -432,24 +436,24 @@ function createServer(hub: MockHubCore) {
     person(me).invited.set(other, { at: now, refusedAt: -INVITE_AFTER_NO });
     party.kicked.delete(other);
     if (!mine) changed(party);
-    // The answer is the same either way, so nobody learns that a friend takes no invites.
-    if (memberOf(party, other) || person(other).prefs.invites === 'nobody') return;
+    // The answer is the same either way, so nobody learns that a friend takes no invites, or of a block.
+    if (memberOf(party, other) || person(other).prefs.invites === 'nobody' || blockedIn(party, other)) return;
     for (const [id, old] of party.invites) if (old.to === other) party.invites.delete(id);
     const inviteId = hub.nextId('invite');
     party.invites.set(inviteId, { from: me, to: other, expiresAt: now + INVITE_TTL });
-    const content = invitesOf(other).find((one) => one.inviteId === inviteId)!;
-    hub.notify(other, { code: 1102, subject: 'party_invite', content: { ...content } });
+    const { from, ...rest } = invitesOf(other).find((one) => one.inviteId === inviteId)!;
+    hub.notify(other, { code: 1102, subject: 'party_invite', content: { ...rest, from: from.userId, name: from.name } });
   }
 
   /** Every refusal comes before the old party is left. */
   function join(me: string, party: Party): Party {
     if (memberOf(party, me)) return party;
-    if (party.members.some((member) => blocked(member.id, me))) throw refuse('invite_invalid');
+    if (blockedIn(party, me)) throw refuse('invite_invalid');
     if (party.members.length >= PARTY_MAX) throw refuse('party_full');
     const old = partyOf(me);
     if (old) leave(old, me);
     party.members.push({ id: me, seenAt: hub.now() });
-    for (const [id, open] of party.invites) if (open.to === me) party.invites.delete(id);
+    for (const [id, open] of party.invites) if (open.to === me || blocked(open.to, me)) party.invites.delete(id);
     changed(party);
     return party;
   }
@@ -470,7 +474,7 @@ function createServer(hub: MockHubCore) {
   // --- Trips (§5.5, §5.6) ---
 
   const isLive = (seat: Seat, trip: Trip): boolean =>
-    seat.state === 'joined' || (seat.state === 'entered' && (seat.code === '' || hub.now() < trip.enterBy)) || (seat.state === 'held' && hub.now() < trip.enterBy);
+    seat.state === 'joined' || (seat.state === 'entered' && (seat.code === '' || hub.now() < trip.enterBy)) || (seat.state === 'held' && trip.closedAt === null && hub.now() < trip.enterBy);
   const roster = (trip: Trip): string[] => [...trip.seats].filter(([, seat]) => isLive(seat, trip)).map(([id]) => id);
 
   function close(trip: Trip, code = ''): void {
@@ -588,18 +592,21 @@ function createServer(hub: MockHubCore) {
     if (trip.game !== game) throw refuse('travel_wrong_game');
     if (seat.state === 'failed' || seat.state === 'declined') throw refuse('travel_closed');
     const open = trip.closedAt === null && hub.now() < trip.enterBy;
-    if (seat.state === 'held') {
-      if (!open) throw refuse('travel_closed');
-    } else {
-      if (!confirm) throw refuse('already_travelling');
-      if (!open && !isAlive(trip.matchId)) throw refuse('travel_closed');
-    }
-    const session = hub.openSession(me);
-    if (confirm || !session || session.redeemedAt === null) return;
-    const { play, beatSid } = person(me);
+    if (!open && (seat.state === 'held' || !isAlive(trip.matchId))) throw refuse('travel_closed');
+    if (confirm) return;
+    const used = sessionInUse(ctx);
+    if (used !== null && used !== seat.sid) throw refuse('in_game');
+    if (seat.state !== 'held') throw refuse('already_travelling', undefined, { inUse: used !== null });
+  }
+
+  /** The player's open game, unless its page has stopped sending beats. */
+  function sessionInUse(ctx: MockCtx): string | null {
+    const session = hub.openSession(ctx.player.id);
+    if (!session || session.redeemedAt === null) return null;
+    const { play, beatSid } = person(ctx.player.id);
     const beats = play !== null && play.sid === session.sid && ctx.now - play.at < AWAY;
     const mayPlay = beatSid !== session.sid && ctx.now - session.redeemedAt < IN_USE;
-    if (beats || mayPlay) throw refuse('in_game');
+    return beats || mayPlay ? session.sid : null;
   }
 
   function enter(ctx: MockCtx, request: MockPortalRequest, session: MockSession): void {
@@ -791,6 +798,7 @@ const friendRpcs: Record<string, MockRpc> = {
 
   'friends.unblock': plazaOnly((ctx, body) => {
     if (!serverOf(ctx.hub).person(ctx.player.id).blocks.delete(otherIn(body))) throw refuse('not_found');
+    ctx.hub.notify(ctx.player.id, { code: 1104, subject: 'friends_changed', content: {} });
     return { ok: true };
   }),
 
@@ -861,7 +869,9 @@ const partyRpcs: Record<string, MockRpc> = {
     signedIn(ctx);
     const server = serverOf(ctx.hub);
     server.sweepAll();
-    const party = server.openPartyOf(otherIn(body, 'friendId'), ctx.player.id);
+    const friend = otherIn(body, 'friendId');
+    const theirs = server.partyOf(friend);
+    const party = theirs && server.memberOf(theirs, ctx.player.id) ? theirs : server.openPartyOf(friend, ctx.player.id);
     if (!party) throw refuse('invite_invalid');
     return { party: server.viewOf(server.join(ctx.player.id, party), ctx) };
   }),

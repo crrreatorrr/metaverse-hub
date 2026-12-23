@@ -8,8 +8,10 @@
 namespace SocialCall {
   var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   var BODY_MAX = 4096;
-  /** How long an open session is believed without reading its row. */
+  /** How long a good login or an open session is believed without asking the database. */
   export var SESSION_CHECK_S = 10;
+  /** Longer than anything that carries a mark is kept. */
+  var MARK_S = 7200;
   export var MINUTE_MS = 60000;
   export var HOUR_MS = 3600000;
 
@@ -35,6 +37,8 @@ namespace SocialCall {
     ctx: nkruntime.Context;
     who: Who;
     body: Json;
+    /** The mark of the caller's login or session from before it was checked. */
+    mark: string;
   }
 
   export interface Rule {
@@ -65,17 +69,46 @@ namespace SocialCall {
     throw refuse(String(result.error), details);
   }
 
+  /**
+   * What the cache keeps about someone counts only under the mark it was read with. Without one, a call
+   * that read just before a change could store its old answer just after it.
+   */
+  export function mark(nk: nkruntime.Nakama, kind: "login" | "counts", userId: string): string {
+    var found = nk.localcacheGet("soc:m:" + kind + ":" + userId);
+    return typeof found === "string" ? found : "";
+  }
+
+  /** Everything kept of this kind about them is out of date. */
+  export function remark(nk: nkruntime.Nakama, kind: "login" | "counts", userId: string): void {
+    nk.localcachePut("soc:m:" + kind + ":" + userId, nk.uuidv4(), MARK_S);
+  }
+
   /** The caller's session is still the account's open one. Only its state counts, not the lease. */
-  function sessionOpen(nk: nkruntime.Nakama, userId: string, sid: string): boolean {
+  function sessionOpen(nk: nkruntime.Nakama, userId: string, sid: string, at: string): boolean {
     if (!UUID.test(sid)) return false;
     // The entry may only confirm. A stale one would otherwise stop a new page for good.
-    if (nk.localcacheGet("soc:open:" + userId) === sid) return true;
+    if (nk.localcacheGet("soc:open:" + userId) === sid + at) return true;
     var rows = nk.sqlQuery(
       "SELECT 1 AS open FROM game.game_session WHERE session_id = $1::uuid AND user_id = $2::uuid AND state = 'open'",
       [sid, userId],
     );
     if (!rows || !rows.length) return false;
-    nk.localcachePut("soc:open:" + userId, sid, SESSION_CHECK_S);
+    nk.localcachePut("soc:open:" + userId, sid + at, SESSION_CHECK_S);
+    return true;
+  }
+
+  /** One login of an account, as part of a key. A token refresh keeps it, and a new log-in has its own. */
+  export function loginKey(ctx: nkruntime.Context, userId: string): string {
+    return userId + ":" + String(HubIdentity.loginAt(ctx));
+  }
+
+  /** No password reset since this login started, and nobody has signed out with it. */
+  function loginGood(ctx: nkruntime.Context, nk: nkruntime.Nakama, userId: string, at: string): boolean {
+    var key = loginKey(ctx, userId);
+    if (nk.localcacheGet("soc:out:" + key) === "1") return false;
+    if (nk.localcacheGet("soc:login:" + key) === "ok" + at) return true;
+    if (!HubIdentity.loginOk(nk, userId, HubIdentity.loginAt(ctx))) return false;
+    nk.localcachePut("soc:login:" + key, "ok" + at, SESSION_CHECK_S);
     return true;
   }
 
@@ -87,7 +120,7 @@ namespace SocialCall {
     return data as Json;
   }
 
-  /** The checks in the order of the contract: login, flag, scope, open session, body, counter. */
+  /** The checks in the order of the contract: login, flag, scope, open session or good login, body, counter. */
   export function serve(rule: Rule, run: (call: Call) => Json): nkruntime.RpcFunction {
     return function (ctx, logger, nk, payload) {
       try {
@@ -99,16 +132,17 @@ namespace SocialCall {
         if (scope !== "hub" && scope !== "game") throw refuse("wrong_scope");
         if (rule.scope !== "any" && rule.scope !== scope) throw refuse("wrong_scope");
         var who: Who = { userId: userId, scope: scope, sid: "", game: "" };
+        var at = mark(nk, "login", userId);
         if (scope === "game") {
           who.sid = String(vars.sid || "").toLowerCase();
           who.game = String(vars.game || "");
-          if (!sessionOpen(nk, userId, who.sid)) throw refuse("session_closed");
-        }
+          if (!sessionOpen(nk, userId, who.sid, at)) throw refuse("session_closed");
+        } else if (!loginGood(ctx, nk, userId, at)) throw refuse("unauthorized");
         var body = parse(payload);
         if (!HubRealtimeRpc.allow(nk, "soc:r:" + rule.rpc + ":" + userId, rule.limit, rule.windowMs || MINUTE_MS, Date.now())) {
           throw refuse("rate_limited");
         }
-        return JSON.stringify(run({ who: who, body: body, ctx: ctx, logger: logger, nk: nk }));
+        return JSON.stringify(run({ who: who, body: body, mark: at, ctx: ctx, logger: logger, nk: nk }));
       } catch (e) {
         var mine = e as Refusal | null;
         if (mine && typeof mine === "object" && mine.refusal) return JSON.stringify(mine.refusal);
@@ -153,6 +187,8 @@ namespace SocialPresence {
   export var BEAT_MS = 45000;
   var LAST_BEAT_S = 7200;
   var COUNTS_S = 3600;
+  /** As long as a login can live without a new log-in (Nakama's session.refresh_token_expiry_sec). */
+  var SIGNED_OUT_S = 2592000;
   /** A match id on the live hub. Anything else is not kept. */
   var SHARD = /^[A-Za-z0-9_.-]{1,128}$/;
 
@@ -175,6 +211,7 @@ namespace SocialPresence {
     requests: number;
     /** Epoch ms. The count is wrong once the first invite runs out. */
     nextInvite: number;
+    mark: string;
   }
 
   function read<T>(nk: nkruntime.Nakama, key: string): T | null {
@@ -191,22 +228,38 @@ namespace SocialPresence {
 
   /** portal.enter has opened a session. The one before it is closed, and its page is nowhere now. */
   export function sessionOpened(nk: nkruntime.Nakama, userId: string): void {
+    // First: a beat that is on its way sees either this or its own entry gone.
+    SocialCall.remark(nk, "login", userId);
     nk.localcacheDelete("soc:g:" + userId);
     nk.localcacheDelete("soc:b:" + userId);
-    nk.localcacheDelete("soc:open:" + userId);
   }
 
   /** A page closed its session. A newer game's entry stays. */
   export function sessionClosed(nk: nkruntime.Nakama, userId: string, sid: string): void {
-    nk.localcacheDelete("soc:open:" + userId);
+    SocialCall.remark(nk, "login", userId);
     var game = read<Beat>(nk, "soc:g:" + userId);
     if (game && game.sid === sid.toLowerCase()) nk.localcacheDelete("soc:g:" + userId);
   }
 
-  /** Signed out everywhere, a new password, or a deleted account: the player is offline at once. */
+  /** Signed out, a new password, or a deleted account: the player is offline at once. */
   export function clear(nk: nkruntime.Nakama, userId: string): void {
     sessionOpened(nk, userId);
     nk.localcacheDelete("soc:h:" + userId);
+  }
+
+  /**
+   * The player has signed out. Another tab with the same login may not know yet, and would put them back
+   * in the plaza with its next beat. A login on another device goes on.
+   */
+  export function signedOut(ctx: nkruntime.Context, nk: nkruntime.Nakama, userId: string): void {
+    nk.localcachePut("soc:out:" + SocialCall.loginKey(ctx, userId), "1", SIGNED_OUT_S);
+    clear(nk, userId);
+  }
+
+  /** The hub has started and has heard from no page yet: nobody is away, and playing() has to ask. */
+  export function booted(nk: nkruntime.Nakama): void {
+    nk.sqlExec("UPDATE game.party_member SET seen_at = now()", []);
+    nk.sqlExec("INSERT INTO game.maint_sweep (name, ran_at) VALUES ('social_boot', now()) ON CONFLICT (name) DO UPDATE SET ran_at = now()", []);
   }
 
   /** For game.party_travel_enter: the session that beats now, and one that sent beats and stopped. */
@@ -214,7 +267,14 @@ namespace SocialPresence {
     var game = fresh(nk, "soc:g:" + userId);
     if (game) return { beatSid: game.sid || null, quietSid: null };
     var last = nk.localcacheGet("soc:b:" + userId);
-    return { beatSid: null, quietSid: typeof last === "string" && last ? last : null };
+    if (typeof last === "string" && last) return { beatSid: null, quietSid: last };
+    // Right after a start every page is silent, so a session that is open counts as one that beats.
+    var open = nk.sqlQuery(
+      "SELECT session_id::text AS sid FROM game.game_session WHERE user_id = $1::uuid AND state = 'open' AND ticket_redeemed_at IS NOT NULL"
+        + " AND EXISTS (SELECT 1 FROM game.maint_sweep WHERE name = 'social_boot' AND ran_at > now() - make_interval(secs => $2::integer))",
+      [userId, AWAY_S],
+    );
+    return { beatSid: open && open.length ? String(open[0].sid) : null, quietSid: null };
   }
 
   // ---------------------------------------------------------------- where players are
@@ -296,12 +356,13 @@ namespace SocialPresence {
 
   /** Their party, invites or requests have changed: the next beat reads them again. */
   export function forget(nk: nkruntime.Nakama, userIds: string[]): void {
-    for (var i = 0; i < userIds.length; i++) nk.localcacheDelete("soc:c:" + userIds[i]);
+    for (var i = 0; i < userIds.length; i++) SocialCall.remark(nk, "counts", userIds[i]);
   }
 
   function counts(nk: nkruntime.Nakama, userId: string): Counts {
+    var at = SocialCall.mark(nk, "counts", userId);
     var known = read<Counts>(nk, "soc:c:" + userId);
-    if (known && !(known.nextInvite && Date.now() >= known.nextInvite)) return known;
+    if (known && known.mark === at && !(known.nextInvite && Date.now() >= known.nextInvite)) return known;
     var found = SocialCall.sql(
       nk,
       "SELECT jsonb_build_object("
@@ -311,6 +372,7 @@ namespace SocialPresence {
         + "'requests', (SELECT count(*) FROM user_edge WHERE source_id = $1::uuid AND state = 2))::text AS result",
       [userId],
     ) as unknown as Counts;
+    found.mark = at;
     nk.localcachePut("soc:c:" + userId, JSON.stringify(found), COUNTS_S);
     return found;
   }
@@ -327,6 +389,11 @@ namespace SocialPresence {
       nk.localcachePut("soc:b:" + me, call.who.sid, LAST_BEAT_S);
     } else {
       nk.localcachePut("soc:h:" + me, JSON.stringify({ at: Date.now(), shard: shard && SHARD.test(shard) ? shard : "" }), AWAY_S);
+    }
+    if (SocialCall.mark(nk, "login", me) !== call.mark) {
+      // The login or the session ended while this beat was on its way. It leaves nothing behind.
+      nk.localcacheDelete((call.who.scope === "game" ? "soc:g:" : "soc:h:") + me);
+      if (call.who.scope === "game") nk.localcacheDelete("soc:b:" + me);
     }
     SocialCleanup.maybe(nk, call.logger);
 

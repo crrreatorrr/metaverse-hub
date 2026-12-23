@@ -29,7 +29,7 @@ const chain = (...steps: Transform[]): Transform => (source) => steps.reduce((te
 
 const SYNC_CALL = 'GameRef.sync(nk, logger);';
 /** Boot steps that need a later migration. */
-const LATER_STEPS: string[] = ['nk.sqlExec("UPDATE game.party_member SET seen_at = now()", []);'];
+const LATER_STEPS: string[] = ['SocialPresence.booted(nk);'];
 const upTo = (last: number): Transform => chain(
   (source) => swap(source, 'MIGRATIONS.concat(REGISTERED)', `MIGRATIONS.concat(REGISTERED).filter(function (m) { return migrationNumber(m.id) <= ${last}; })`),
   ...LATER_STEPS.map((step): Transform => (source) => swap(source, step, '')),
@@ -337,7 +337,11 @@ pg.audit();
 {
   const again = freshPg('game_ref_replay');
   // Without server_flags: 0062 stamps its flag's updated_at each time it runs.
-  const all = () => ({ ledger: ledger(again), catalog: catalog(again), rows: { ...rowsOf(again), server_flags: null }, refs: refs(again) });
+  const all = () => {
+    // Every boot writes this row: when the hub started.
+    again.run("DELETE FROM game.maint_sweep WHERE name = 'social_boot'");
+    return { ledger: ledger(again), catalog: catalog(again), rows: { ...rowsOf(again), server_flags: null }, refs: refs(again) };
+  };
   const before = all();
   assert.deepEqual(before.refs, SHIPPED);
   again.run("DELETE FROM game.schema_migrations WHERE split_part(id, '_', 1)::int >= 59");

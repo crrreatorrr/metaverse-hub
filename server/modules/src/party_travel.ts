@@ -34,6 +34,7 @@ namespace PartyTravel {
   }
 
   var OPTIONS_BYTES = 256;
+  var SEAT_CODE = /^[a-z0-9_]{1,40}$/;
   /** A game without rooms: everyone plays their own run. */
   var NO_ROOM_SEATS = 6;
   /** How long a page waits before it asks again, while someone else makes the room. */
@@ -355,7 +356,7 @@ namespace PartyTravel {
     var travelId = SocialCall.idIn(call.body, "travelId");
     if (!travelId) throw SocialCall.refuse("not_on_travel");
     HubParty.change(call, "game.party_arrived($1::uuid, $2::uuid, $3::uuid, $4::boolean, $5::text)", [
-      call.who.userId, call.who.sid, travelId, call.body.ok, typeof call.body.code === "string" ? call.body.code : "",
+      call.who.userId, call.who.sid, travelId, call.body.ok, SEAT_CODE.test(String(call.body.code)) ? String(call.body.code) : "failed",
     ]);
     return { ok: true };
   });
