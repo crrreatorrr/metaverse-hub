@@ -7,7 +7,7 @@ Agreed 2026-12-23. The registry and the touch helpers are built on their own bra
 | Game registry, migration 0090 | built | `hub-registry` |
 | Touch helpers, the plaza on phones | built, the graphics hint (§8.3) included | `hub-touch` |
 | SDK types and functions, contract mock, sample runner | built | the integrating session |
-| Server features list | not built | `hub-identity`, Phase 2 |
+| Server features list | built. Each area adds its features with its own RPCs | `hub-identity` |
 | The RPCs behind each feature | not built | `hub-identity`, `hub-inventory`, `hub-social`, Phase 2 |
 | Vendor command, size check, the 0.17.0 release | not built. Today's command already refuses unreleased source (§7.1) | the integrating session, end of Phase 2 |
 
