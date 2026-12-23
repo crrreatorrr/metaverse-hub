@@ -60,6 +60,8 @@ namespace RacerProto {
   export var LOBBY_MAX_S = 900;
   /** A public lobby starts this long after its first player is in, ready or not. */
   export var PUBLIC_START_S = 45;
+  /** How long a forced start (that one, or a rematch that waited long enough) holds back for somebody whose HELLO is still on its way. */
+  export var START_GRACE_S = 5;
   /** A race every player has left ends after this long. A player who comes back sooner keeps the seat. */
   export var ABANDON_S = 30;
   /** A finished race stays open this long, so a player who reconnects still gets the result. */

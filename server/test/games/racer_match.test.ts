@@ -836,12 +836,17 @@ const racerMatches = (mod: LoadedModule) => [...mod.nk.matches.values()].filter(
   const next = JSON.parse(started[0]!.text!) as Rematch;
   assert.equal(next.phase, 'started');
   assert.equal(next.name, 'bob');
+  assert.equal(next.waitS, 30, 'how long that match waits for the group');
   assert.ok(next.matchId && next.matchId !== made.matchId, 'a race of its own, so nothing keyed by match id is ever given twice');
   // Alice says yes too: the same room, told to her alone.
   sent.length = 0;
   m.loop([{ sender: a, opCode: OP_REMATCH, data: { yes: true } }, { sender: a, opCode: OP_REMATCH, data: { yes: true } }]);
   assert.equal(racerMatches(mod), 2, 'a second yes makes nothing');
   assert.deepEqual(sent.filter((s) => s.opCode === OP_REMATCH_STATE).map((s) => [users(s).join(), (JSON.parse(s.text!) as Rematch).matchId]), [[A, next.matchId], [A, next.matchId]]);
+  assert.ok(m.ticks(10 * RATE));
+  sent.length = 0;
+  m.loop([{ sender: a, opCode: OP_REMATCH, data: { yes: true } }]);
+  assert.deepEqual(json<Rematch>(sent, OP_REMATCH_STATE).map((r) => [r.phase, r.waitS]), [['started', 20]], 'the seconds that are really left');
   // A page that will not stop asking gets no more answers.
   sent.length = 0;
   for (let i = 0; i < 100; i++) m.loop([{ sender: b, opCode: OP_REMATCH, data: { yes: true } }]);
@@ -963,6 +968,169 @@ const racerMatches = (mod: LoadedModule) => [...mod.nk.matches.values()].filter(
   n.loop([{ sender: b, opCode: OP.HELLO, data: hello() }]);
   bothReady(n, b);
   assert.equal(stateOf(n).phase, 'starting');
+}
+
+// A start that is forced (45 s in a quick race, 30 s in a rematch) does not go over the head of somebody
+// who was let in and whose HELLO is still on its way: after the start the host turns them away.
+{
+  const mod = load('on');
+  const props = { ...versions, mode: 'race' };
+  const a = presence(A, 'alice', 'a1a1a1a1-1111-4111-8111-111111111111');
+  const b = presence(B, 'bob', 'b1b1b1b1-2222-4222-8222-222222222222');
+  const c = presence(C, 'carol', 'c1c1c1c1-3333-4333-8333-333333333333');
+  const quick = () => {
+    const m = mod.driver(mod.matchmake([{ presence: a, properties: props }, { presence: b, properties: props }])!);
+    const sent = tap(m);
+    assert.equal(m.join([a], session(A))[0]!.accept, true);
+    m.loop([{ sender: a, opCode: OP.HELLO, data: hello() }]);
+    assert.ok(m.ticks(43 * RATE));
+    return { m, sent };
+  };
+  // Bob has a slow line: let in at 43 s, his socket is there at 46 s, his HELLO at 47 s.
+  const { m, sent } = quick();
+  assert.equal(m.joinAttempt(b, session(B)).accept, true);
+  assert.ok(m.ticks(3 * RATE));
+  assert.equal(stateOf(m).phase, 'lobby', 'let in, not here yet');
+  assert.equal(m.join([b], session(B))[0]!.accept, true);
+  assert.ok(m.ticks(RATE));
+  assert.equal(stateOf(m).phase, 'lobby', 'here, no HELLO yet');
+  m.loop([{ sender: b, opCode: OP.HELLO, data: hello() }]);
+  assert.ok(m.ticks(RATE));
+  assert.equal(stateOf(m).phase, 'starting', 'and then it does not wait any longer');
+  assert.deepEqual(json<{ race: { seats: { kind: string; name: string }[] } }>(sent, OP.START)[0]!.race.seats.filter((s) => s.kind === 'remote').map((s) => s.name), ['alice', 'bob']);
+  assert.equal(json(sent, OP.ERROR).length, 0);
+
+  // Somebody who never says HELLO holds the others up for five seconds, and nobody after them for longer.
+  const late = quick();
+  assert.equal(late.m.join([b], session(B))[0]!.accept, true);
+  assert.ok(late.m.ticks(6 * RATE));
+  assert.equal(stateOf(late.m).phase, 'lobby');
+  assert.equal(late.m.join([c], session(C))[0]!.accept, true);
+  assert.ok(late.m.ticks(2 * RATE));
+  assert.equal(stateOf(late.m).phase, 'starting');
+}
+{
+  const mod = shortRace(load('on'));
+  const { m, sent, a, b } = pairRoom(mod);
+  bothReady(m, a, b);
+  toTheFlag(m);
+  sent.length = 0;
+  m.loop([{ sender: a, opCode: OP_REMATCH, data: { yes: true } }]);
+  const n = mod.driver(json<Rematch>(sent, OP_REMATCH_STATE)[0]!.matchId!);
+  const nsent = tap(n);
+  assert.equal(n.join([a], session(A))[0]!.accept, true);
+  n.loop([{ sender: a, opCode: OP.HELLO, data: hello() }]);
+  bothReady(n, a);
+  assert.ok(n.ticks(29 * RATE));
+  assert.equal(n.join([b], session(B))[0]!.accept, true);
+  assert.ok(n.ticks(3 * RATE));
+  assert.equal(stateOf(n).phase, 'lobby', 'the wait is over, but Bob is just coming in');
+  n.loop([{ sender: b, opCode: OP.HELLO, data: hello() }]);
+  assert.ok(n.ticks(RATE));
+  bothReady(n, b);
+  assert.equal(stateOf(n).phase, 'starting');
+  assert.deepEqual(json<{ race: { seats: { name: string }[] } }>(nsent, OP.START)[0]!.race.seats.map((s) => s.name), ['alice', 'bob']);
+  assert.equal(json(nsent, OP.ERROR).length, 0);
+}
+
+// The node slot and the room code move to the next match each by itself, and what the database did not
+// take is written again while the old room is open.
+for (const broken of ['slot:', 'code:']) {
+  const mod = shortRace(load('on'));
+  const { made, m, sent, a, b } = pairRoom(mod);
+  bothReady(m, a, b);
+  toTheFlag(m);
+  const rowOf = (kind: string) => [...mod.nk.storage.entries()].filter(([key]) => key.startsWith(`sproto_racer/${kind}`)).map(([, row]) => row.value.matchId);
+  const write = mod.nk.storageWrite as (objects: { key: string }[]) => unknown;
+  let failing = true;
+  mod.nk.storageWrite = ((objects: { key: string }[]) => {
+    if (failing && objects.some((o) => o.key.startsWith(broken))) throw new Error('database away');
+    return write(objects);
+  }) as typeof mod.nk.storageWrite;
+  sent.length = 0;
+  m.loop([{ sender: a, opCode: OP_REMATCH, data: { yes: true } }]);
+  const next = json<Rematch>(sent, OP_REMATCH_STATE)[0]!.matchId!;
+  const other = broken === 'slot:' ? 'code:' : 'slot:';
+  assert.deepEqual([rowOf(broken), rowOf(other)], [[made.matchId], [next]], `only the ${broken} row waits`);
+  assert.ok(m.ticks(2 * RATE));
+  assert.deepEqual(rowOf(broken), [made.matchId]);
+  failing = false;
+  assert.ok(m.ticks(2 * RATE));
+  assert.deepEqual([rowOf(broken), rowOf(other)], [[next], [next]], 'written once the database is back');
+  assert.deepEqual(mod.call<{ matchId?: string }>('racer.room_join', session(C), { ...versions, code: made.code }).matchId, next, 'a friend with the code gets to the next race');
+}
+// The write failed and the next match closed: what was never passed on is still this room's.
+{
+  const mod = shortRace(load('on'));
+  const { made, m, sent, a, b } = pairRoom(mod);
+  bothReady(m, a, b);
+  toTheFlag(m);
+  const slots = () => [...mod.nk.storage.entries()].filter(([key]) => key.startsWith('sproto_racer/slot:')).map(([key, row]) => [key.split('/')[1], row.value.matchId]);
+  const write = mod.nk.storageWrite as (objects: { key: string }[]) => unknown;
+  mod.nk.storageWrite = (() => { throw new Error('database away'); }) as typeof mod.nk.storageWrite;
+  sent.length = 0;
+  m.loop([{ sender: a, opCode: OP_REMATCH, data: { yes: true } }]);
+  assert.equal(mod.driver(json<Rematch>(sent, OP_REMATCH_STATE)[0]!.matchId!).ticks(32 * RATE), false);
+  assert.deepEqual(slots(), [['slot:0', made.matchId]], 'it frees only what names it');
+  mod.nk.storageWrite = write as typeof mod.nk.storageWrite;
+  sent.length = 0;
+  m.loop([{ sender: a, opCode: OP_REMATCH, data: { yes: true } }]);
+  assert.deepEqual(slots(), [['slot:0', json<Rematch>(sent, OP_REMATCH_STATE).at(-1)!.matchId]], 'the same place, not a second one');
+}
+
+// The next match may close while the old room is still open (the one who asked went away again). Nobody
+// is sent there any more, and the next yes makes another one, with the same code.
+{
+  const mod = shortRace(load('on'));
+  const { made, m, sent, a, b } = pairRoom(mod);
+  bothReady(m, a, b);
+  toTheFlag(m);
+  const rowOf = (kind: string) => [...mod.nk.storage.entries()].filter(([key]) => key.startsWith(`sproto_racer/${kind}`)).map(([, row]) => row.value.matchId);
+  const ask = (who: Presence) => {
+    sent.length = 0;
+    m.loop([{ sender: who, opCode: OP_REMATCH, data: { yes: true } }]);
+    return json<Rematch>(sent, OP_REMATCH_STATE, who.userId);
+  };
+  const first = ask(b)[0]!.matchId!;
+  const close = (id: string) => { assert.equal(mod.driver(id).ticks(32 * RATE), false, 'nobody came'); };
+  close(first);
+  assert.deepEqual([rowOf('slot:'), rowOf('code:')], [[], []], 'it gave both back');
+  sent.length = 0;
+  assert.ok(m.ticks(RATE));
+  const again = sent.filter((s) => s.opCode === OP_REMATCH_STATE);
+  assert.deepEqual(again.map((s) => [users(s), (JSON.parse(s.text!) as Rematch).phase]), [[[A, B], 'open']], 'everyone who is still here is told once');
+  const second = ask(a).at(-1)!;
+  assert.equal(second.phase, 'started');
+  assert.ok(second.matchId && second.matchId !== first);
+  assert.equal(second.waitS, 30);
+  assert.deepEqual([rowOf('slot:'), rowOf('code:')], [[second.matchId], [second.matchId]]);
+  assert.equal(stateOf(mod.driver(second.matchId)).code, made.code);
+
+  // Asked in the same second as it closes: no detour over the room that is gone.
+  close(second.matchId);
+  const third = ask(b).at(-1)!;
+  assert.equal(third.phase, 'started');
+  assert.ok(third.matchId && third.matchId !== second.matchId);
+
+  // The code or the last room of the node went to somebody else meanwhile: no race now, but the offer stands.
+  close(third.matchId);
+  const codeKey = `sproto_racer/code:${made.code}/00000000-0000-0000-0000-000000000000`;
+  const elsewhere = mod.call<{ matchId: string }>('racer.room_create', session(C), versions).matchId;
+  mod.nk.storage.set(codeKey, { value: { matchId: elsewhere, expiresAt: 9e15 }, version: 'x', permissionRead: 0, permissionWrite: 0 });
+  assert.deepEqual(ask(a).at(-1), { phase: 'closed', waitS: 0, reason: 'room_failed' });
+  assert.equal(mod.nk.storage.get(codeKey)!.value.matchId, elsewhere, 'their room keeps it');
+  mod.nk.storage.delete(codeKey);
+  const rooms = mod.global.RacerProto as { MAX_ROOMS: number };
+  rooms.MAX_ROOMS = 1;
+  assert.deepEqual(ask(a).at(-1), { phase: 'closed', waitS: 0, reason: 'room_failed' });
+  rooms.MAX_ROOMS = 12;
+  const fourth = ask(a).at(-1)!;
+  assert.equal(fourth.phase, 'started');
+  assert.deepEqual(rowOf('code:').includes(fourth.matchId), true);
+  // And the old room frees nothing that is not its own when it closes.
+  m.leave([a, b]);
+  assert.equal(m.ticks(62 * RATE), false);
+  assert.deepEqual(rowOf('slot:').sort(), [elsewhere, fourth.matchId!].sort());
 }
 
 console.log('racer_match tests ok');

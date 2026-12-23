@@ -75,17 +75,22 @@ yes makes a **new match**; the rest are told where it is. `REMATCH_STATE` (op 21
 
 | `phase` | Sent | Means |
 |---|---|---|
-| `open` | to everyone when the race ends, and to a player who says HELLO after that; `waitS` is the time left | A yes is accepted. |
-| `started` | to everyone after the first yes, and to a player who says HELLO after that; `matchId`, `name` of who asked | Join that match. |
+| `open` | to everyone when the race ends, and to a player who says HELLO after that; again to everyone if the next match closed because nobody stayed in it; `waitS` is the time left | A yes is accepted. |
+| `started` | to everyone after the first yes, and to a player who says HELLO after that; `matchId`, `name` of who asked, and `waitS`, the time that match still waits for the group | Join that match. |
 | `closed` | to everyone when the time is up; to the asker alone with `reason` (`online_off`, `maintenance`, `room_failed`) | No race from here. |
 
 - The new match has the same circuit, size and kind of room, and a new seed. Everybody who held a seat
   may join it; the places of those still connected are kept for 15 s.
 - It takes over the old match's node slot and, for a private room, its code. A rematch therefore never
-  counts as another room, and friends can still come in with the code they have.
+  counts as another room, and friends can still come in with the code they have. A row the database did
+  not take is written again every second while the old room is open.
+- If the next match closes while the old room is still open, the old room takes a slot and the same code
+  again at the next yes. If either went to somebody else, the answer is `room_failed` and the offer stands.
 - It starts when everyone who was still connected at the first yes is in, and everyone in the lobby is
   ready. Somebody else who comes in with the code does not count for one of them. After 30 s (`waitS`)
   it no longer waits for those who are missing.
+- This start and the one after 45 s in a quick race hold back for up to 5 s for somebody who was let in
+  and whose HELLO has not arrived. After the start the race takes nobody new.
 - An account may send 20 requests in one match. More are dropped, and so is anything but `{"yes":true}`.
 - The flag and `maint.begin` are checked at the first yes.
 - One race is one match id. Anything paid per match can be paid once per match id and no more: a match

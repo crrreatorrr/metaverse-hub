@@ -248,6 +248,14 @@ namespace RacerMatch {
     emptyLoops: number;
     /** The loop a public lobby first had a player in, or 0. */
     lobbySince: number;
+    /** The loop a forced start was first due, or 0. */
+    startDue: number;
+    /** The loop the next match was made on, or 0. */
+    nextLoop: number;
+    /** The room code the next match took over, or "". */
+    nextCode: string;
+    /** What does not name the next match yet, because the write failed: the node slot (or -1) and the room code (or ""). */
+    unbound: { slot: number; code: string };
     /** The loop the race finished on, or 0. */
     finishedLoop: number;
     /** Messages with nobody to send them to, or from a socket that is not the account's current one. */
@@ -390,6 +398,10 @@ namespace RacerMatch {
       loops: 0,
       emptyLoops: 0,
       lobbySince: 0,
+      startDue: 0,
+      nextLoop: 0,
+      nextCode: "",
+      unbound: { slot: -1, code: "" },
       finishedLoop: 0,
       dropped: 0,
       hostErrors: 0,
@@ -587,6 +599,18 @@ namespace RacerMatch {
     return here.length > 0;
   }
 
+  /**
+   * Starts without whoever is missing, but not over the head of somebody who was let in and whose
+   * HELLO is still on its way: the host takes nobody after the start. Never holds back for longer
+   * than START_GRACE_S, whoever else comes in meanwhile.
+   */
+  function forceStart(room: Room): void {
+    if (!room.startDue) room.startDue = room.loops;
+    var coming = count(room.present) + count(room.joining) > room.host.lobby().length;
+    if (coming && room.loops - room.startDue < RacerProto.START_GRACE_S * RacerProto.TICK_RATE) return;
+    room.host.start();
+  }
+
   /** The timers the host does not have. Returns the reason the match should end, or "". */
   function clocks(state: State, room: Room, logger: nkruntime.Logger, matchId: string): string {
     var rate = RacerProto.TICK_RATE;
@@ -599,13 +623,16 @@ namespace RacerMatch {
       if (room.emptyLoops > RacerProto.EMPTY_LOBBY_S * rate) return "empty";
       if (room.loops > RacerProto.LOBBY_MAX_S * rate) return "lobby_timeout";
       // Looked at twice a second: the lobby list is a fresh array each time.
-      if (!state.privateRoom && room.loops % 30 === 0) {
+      if (room.loops % 30 !== 0) return "";
+      // With everyone expected here, READY starts it (minPlayers). This is for when someone is missing.
+      var due = state.waitS > 0 && room.loops > state.waitS * rate && allReady(room);
+      if (!state.privateRoom) {
         if (!room.host.lobby().length) room.lobbySince = 0;
         else if (!room.lobbySince) room.lobbySince = room.loops;
-        else if (room.loops - room.lobbySince >= RacerProto.PUBLIC_START_S * rate) room.host.start();
+        else if (room.loops - room.lobbySince >= RacerProto.PUBLIC_START_S * rate) due = true;
       }
-      // With everyone expected here, READY starts it (minPlayers). This is for when someone is missing.
-      if (state.waitS && room.loops % 30 === 0 && room.loops > state.waitS * rate && allReady(room)) room.host.start();
+      if (due) forceStart(room);
+      else room.startDue = 0;
       return "";
     }
     if (phase === "finished") {
@@ -642,11 +669,20 @@ namespace RacerMatch {
     return out;
   }
 
-  /** What a player is told about racing again: that they can, where the next race is, or why there is none. */
+  /** What is left of `seconds` that began on loop `since`, in whole seconds. */
+  function secondsLeft(room: Room, seconds: number, since: number): number {
+    return Math.max(0, Math.ceil(seconds - (room.loops - since) / RacerProto.TICK_RATE));
+  }
+
+  /**
+   * What a player is told about racing again: that they can, where the next race is, or why there is none.
+   * `waitS` is how long the offer stands, or how long the next match still waits for the group.
+   */
   function rematchView(state: State, room: Room): { [key: string]: unknown } {
-    if (state.rematch === "started") return { phase: "started", waitS: 0, matchId: state.nextMatchId, name: room.rematchBy };
-    var left = Math.ceil(RacerProto.REMATCH_S - (room.loops - room.finishedLoop) / RacerProto.TICK_RATE);
-    return { phase: "open", waitS: Math.max(0, left) };
+    if (state.rematch === "started") {
+      return { phase: "started", waitS: secondsLeft(room, RacerProto.REMATCH_WAIT_S, room.nextLoop), matchId: state.nextMatchId, name: room.rematchBy };
+    }
+    return { phase: "open", waitS: secondsLeft(room, RacerProto.REMATCH_S, room.finishedLoop) };
   }
 
   function tellRematch(room: Room, userId: string, body: { [key: string]: unknown }): void {
@@ -655,12 +691,70 @@ namespace RacerMatch {
     else if (everyone(room).length) sendAll(room, RacerProto.OP_REMATCH_STATE, text);
   }
 
+  /**
+   * The node slot and the room code get the next match's name, each by itself. What the database does
+   * not take stays in `unbound`, and rematchClock tries it again while this room is open. Until then
+   * the row names this match, so nobody else can take it.
+   */
+  function bindNext(logger: nkruntime.Logger, nk: nkruntime.Nakama, state: State, room: Room): void {
+    var left = room.unbound;
+    try {
+      RacerRooms.bindSlot(nk, left.slot, state.nextMatchId);
+      left.slot = -1;
+    } catch (e) {
+      logger.error("sproto_racer rematch slot " + state.nextMatchId + " " + String(e).slice(0, 200));
+    }
+    try {
+      if (left.code) RacerRooms.bindCode(nk, left.code, state.nextMatchId, Date.now() + RacerProto.CODE_TTL_S * 1000);
+      left.code = "";
+    } catch (e) {
+      logger.error("sproto_racer rematch code " + state.nextMatchId + " " + String(e).slice(0, 200));
+    }
+  }
+
+  /** The next match closed while this room is still open (nobody stayed in it): the offer stands again, and everyone is told. */
+  function reopen(nk: nkruntime.Nakama, state: State, room: Room): void {
+    if (state.rematch !== "started" || nk.matchGet(state.nextMatchId)) return;
+    state.rematch = "open";
+    state.nextMatchId = "";
+    // A slot that was never passed on is still this room's. The code is looked up again when it is needed.
+    state.slot = room.unbound.slot;
+    room.unbound = { slot: -1, code: "" };
+    tellRematch(room, "", rematchView(state, room));
+  }
+
+  /** The next match gave the slot and the code back when it closed. This room takes both again, to pass them on once more. */
+  function takeBack(logger: nkruntime.Logger, nk: nkruntime.Nakama, matchId: string, state: State, room: Room): boolean {
+    try {
+      if (room.nextCode && !state.code) {
+        var holder = RacerRooms.lookupCode(nk, room.nextCode);
+        if (holder ? holder !== matchId : !RacerRooms.reserveCode(nk, room.nextCode)) return false;
+        RacerRooms.bindCode(nk, room.nextCode, matchId, Date.now() + RacerProto.CODE_TTL_S * 1000);
+        state.code = room.nextCode;
+      }
+      if (state.slot < 0) {
+        var slot = RacerRooms.claimSlot(nk);
+        if (slot < 0) return false;
+        RacerRooms.bindSlot(nk, slot, matchId);
+        state.slot = slot;
+      }
+      return true;
+    } catch (e) {
+      logger.error("sproto_racer rematch take back " + matchId + " " + String(e).slice(0, 200));
+      return false;
+    }
+  }
+
   /** After the timers, on every loop: the offer opens with the finish and ends with the match. */
-  function rematchClock(state: State, room: Room, over: string): void {
+  function rematchClock(logger: nkruntime.Logger, nk: nkruntime.Nakama, state: State, room: Room, over: string): void {
     if (!room.finishedLoop) return;
     if (!state.rematch) {
       state.rematch = "open";
       tellRematch(room, "", rematchView(state, room));
+    }
+    if (room.loops % RacerProto.TICK_RATE === 0) {
+      reopen(nk, state, room);
+      if (state.rematch === "started") bindNext(logger, nk, state, room);
     }
     if (over && state.rematch === "open") {
       state.rematch = "closed";
@@ -686,6 +780,7 @@ namespace RacerMatch {
       room.dropped += 1;
       return;
     }
+    reopen(nk, state, room);
     if (state.rematch !== "open") {
       tellRematch(room, userId, rematchView(state, room));
       return;
@@ -704,6 +799,10 @@ namespace RacerMatch {
       if (!owner) continue;
       group.push(owner);
       if (room.present[owner]) here.push(owner);
+    }
+    if (room.nextLoop && !takeBack(logger, nk, matchId, state, room)) {
+      tellRematch(room, userId, { phase: "closed", waitS: 0, reason: "room_failed" });
+      return;
     }
     var next = "";
     try {
@@ -726,17 +825,13 @@ namespace RacerMatch {
     state.rematch = "started";
     state.nextMatchId = next;
     room.rematchBy = room.names[userId] || "Racer";
-    var slot = state.slot;
-    var code = state.code;
+    room.nextLoop = room.loops;
+    room.nextCode = state.code;
+    room.unbound = { slot: state.slot, code: state.code };
     state.slot = -1;
     state.code = "";
-    try {
-      RacerRooms.bindSlot(nk, slot, next);
-      if (code) RacerRooms.bindCode(nk, code, next, Date.now() + RacerProto.CODE_TTL_S * 1000);
-    } catch (e) {
-      // The race can go ahead. A slot row left with this match's name is taken over once this match is gone.
-      logger.error("sproto_racer rematch bind " + next + " " + String(e).slice(0, 200));
-    }
+    // The race goes ahead whether or not the database takes this at once.
+    bindNext(logger, nk, state, room);
     logger.info("sproto_racer rematch " + next + " from " + matchId);
     tellRematch(room, "", rematchView(state, room));
   }
@@ -886,7 +981,7 @@ namespace RacerMatch {
         }
         room.host.tick();
         var over = clocks(state, room, logger, matchId);
-        rematchClock(state, room, over);
+        rematchClock(logger, nk, state, room, over);
         if (over) {
           if (over !== "finished") logger.info("sproto_racer closed " + matchId + " " + over);
           endMatch(d, state, room, over);
