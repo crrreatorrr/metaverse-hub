@@ -148,7 +148,7 @@ Page: [registry-sdk-touch.md](registry-sdk-touch.md)
 | platform-fit-11 | Generated modules too loosely typed; wallet label and server trust missing | In `hub-registry`: apps/hub/src/registry.gen.ts, server/modules/src/game_registry.gen.ts |
 | platform-fit-12 | Not said what happens when GameRef.sync fails | In `hub-registry`: server/modules/src/games/hub_game_ref.ts logs and throws; contract §1.3 |
 | platform-fit-13 | One order and one blurb cannot reproduce today's menu and picker | In `hub-registry`: `menu.order` and `menu.cabinetBlurb` in registry/games.json, apps/hub/test/registry.test.ts |
-| platform-fit-15 | graphicsHint removes `g`, so a reload loses the Low setting | §8.3. Not applied there: `hub-touch` has no `graphicsHint`, and the plaza never sends `g=low` |
+| platform-fit-15 | graphicsHint removes `g`, so a reload loses the Low setting | §8.3. Built in pull request #263: `graphicsHint` leaves `g` in the address |
 | platform-fit-16 | holdButton had no way to accept the mouse | In `hub-touch`: packages/hub-sdk/src/touch/buttons.ts; contract §8.2 |
 | platform-fit-17 | Re-vendoring Fighter leaves the old SDK source, which later downgrades it | §7.1 step 4 |
 | platform-fit-18 | Wrong facts: `t` first, Bar tabs as score boards, missed lists | `t` anywhere: 8.4. Tabs and lists applied by `hub-registry`: `menu.boardTab`, server/modules/src/leaderboard.ts, docs/CONTRACTS.md §4 |
