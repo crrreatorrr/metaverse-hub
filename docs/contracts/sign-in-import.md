@@ -145,7 +145,7 @@ Types: `packages/hub-sdk/src/sessionState.ts`; `sessionState` and `onSessionStat
 
 Rewards wait on the device in every case (§3.4). A network failure is never an ending.
 
-**One exception, with a hub that cannot say why** (no `identity.v1`). If `init` sends a waiting row on its own session and the hub answers that the session is over, the SDK drops the session, as 0.16.1 does: the reason is `closed`, saves stop, and the game runs standalone until the player enters again. When a call later in the visit finds the ending, the session is kept, as in the table.
+**One exception, with a hub that cannot say why** (no `identity.v1`). If `init` sends a waiting row on its own session and the hub answers that the session is over, the SDK drops the session, as 0.16.1 does: the reason is `closed`, saves stop, and the game runs standalone until the player enters again. When a call later in the visit finds the ending, or the timer that sends a waiting row once more (§3.4), the session is kept, as in the table.
 
 `getSession()` keeps answering while saves continue, so today's progress stores keep working.
 
@@ -992,7 +992,7 @@ The tables stay, and older images ignore them.
 | Where | Shows |
 |---|---|
 | `packages/hub-sdk/test/visit.test.ts` | Every row of §2.3 and §2.4. The default `hubUrl` on `play.<domain>` with the apex as referrer is `verified`. `?room=ABCD` and a fragment survive the trip, and so does `g=low`. 15 minutes. Blocked storage. A second call. Reload. Arcade's forward. A refused ticket written as `#t=`, `#%74=` and `#?t=`, and put back a second time, through `init` and `redeemTicket` |
-| `packages/hub-sdk/test/session-state.test.ts` | Each reason. A network error is no ending. Saves go on after `expired`, `superseded` and `closed`, and stop after `signed_out`. A wrong device clock. A reward after the end arrives exactly once. The purchase that finds the ending leaves no row; one whose first answer was lost does. Caps and `too_soon` while sending |
+| `packages/hub-sdk/test/session-state.test.ts` | Each reason. A network error is no ending. Saves go on after `expired`, `superseded` and `closed`, and stop after `signed_out`. A wrong device clock. A reward after the end arrives exactly once. The purchase that finds the ending leaves no row; one whose first answer was lost does. Caps and `too_soon` while sending. An older hub, where `init`, a call or the timer finds the ending |
 | `packages/hub-sdk/test/progress-import.test.ts` | Each condition of §5.1. A stop after every step of §5.3. Cloud read failed. Another device writes during the push. Too large. Shared device. "Not mine" on one device, asked on another |
 | `server/test/unit/identity_reset.test.ts` | Same answer for known, unknown and over the limit. Every error. The order of §4.2. A failure at each step. Passwords of 72 and 73 bytes, with emoji. Token parts of every length modulo 4. The 7200 constant against both config files |
 | `server/test/unit/identity_import.test.ts`, `identity_mature.test.ts` | Game from the token. Guests. Both flag states |

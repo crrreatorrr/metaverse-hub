@@ -426,6 +426,27 @@ for (const wrongBy of [0, -3 * HOUR]) {
   assert.deepEqual([tickets(hub), await rows()], [5, []]);
 }
 
+// The same ending, found by the timer that sends a waiting row once more: the visit goes on, so the session stays.
+{
+  const hub = newHub({ features: [] });
+  const tab = await enter(hub);
+  hub.fail('tickets.earn', 'offline');
+  await assert.rejects(earn(tab, 'r1'));
+  hub.fail('tickets.earn', { error: 'too_soon', retryAt: hub.now() + 300 });
+  const again = await reload(tab);
+  assert.deepEqual([again.init.playerId, again.init.waiting], ['player-1', 1]);
+  await hub.enter('sproto');
+  await until(() => again.seen.length > 0, 'the timer finds the ending');
+  assert.deepEqual(again.seen, [{ status: 'ended', reason: 'closed', savesContinue: true }]);
+  assert.notEqual(again.sdk.getSession!(), null);
+  assert.deepEqual((await again.sdk.writeSave!({ level: 3 })).data, { level: 3 });
+  await over(earn(again, 'r2'), { queued: true, waiting: 2 });
+  again.sdk.exit('return');
+  assert.ok(again.page.left(), 'the way back to the hub still works');
+  await enter(hub);
+  assert.deepEqual([tickets(hub), await rows()], [10, []]);
+}
+
 // `init` could not read the profile, then a waiting row comes back dead: a hub that can say why still gets asked.
 {
   const hub = newHub();

@@ -104,7 +104,7 @@ Fighter escrow is not part of the new check.
 
 Local Caddy (`server/Caddyfile`, port 8080) answered `OPTIONS /v2/healthcheck` with `204` and `Access-Control-Allow-Origin: *`, and a hub realtime socket connected through it. That is HTTP on localhost, not the production certificate.
 
-`deploy/scripts/check-dist-secrets.sh` refuses the dev credential literals (`defaultkey`, `localhttpkey`, `localdb`, and the rest of that list), a PEM or OpenSSH private key, and, when `deploy/.env` is present, the live HTTP key, console password, and console signing key. It does not treat the English words `password` and `changeme` as dist secrets: the login UI contains the field name `password`. `check-env.sh` still rejects a secret whose value is one of those words. `deploy-game.sh` does not write `game.server_flags`.
+`deploy/scripts/check-dist-secrets.sh` refuses the dev credential literals (`defaultkey`, `localhttpkey`, `localdb`, and the rest of that list), a PEM or OpenSSH private key, the SDK's mock hub, and, when `deploy/.env` is present, the live HTTP key, console password, and console signing key. It does not treat the English words `password` and `changeme` as dist secrets: the login UI contains the field name `password`. `check-env.sh` still rejects a secret whose value is one of those words. `deploy-game.sh` does not write `game.server_flags`.
 
 ## Rollback operators
 
