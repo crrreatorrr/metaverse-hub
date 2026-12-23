@@ -244,6 +244,7 @@ A browser can never make them, here or on the live hub. The live hub enforces it
 ### 5.4 Where it may be
 
 - Only in the `/mock` sub-path. For Arcade and Coop Battle there is a classic build, `dist/hub-mock.iife.js`, global `HubSDKMock`.
+- Load it after `hub-sdk.iife.js`. The SDK checks the class of an error, so the mock refuses with `HubSDK.HubSdkError`. For any other SDK copy, pass that copy's class: `createMockHub({ HubSdkError })`. One hub has one class.
 - For tests and local play. A game's published build never contains it.
 - There is one mock server. An area does not write a second one.
 - `createMockRealtimeServer` stays exported, and the contract mock uses it. The standalone mode of `createHubSdk()`, for a game opened outside the hub, stays too.

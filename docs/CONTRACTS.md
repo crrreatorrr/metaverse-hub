@@ -10,6 +10,8 @@ This page indexes what the hub and the nine games depend on each other for. It l
 
 The SDK rows in §2 and the SDK globals in §5 were checked against `main` of the hub and every game repo on 2026-12-08; the rest was last checked on 2026-11-08. When code and this page disagree, the code wins: fix this page in the same PR.
 
+The contracts for accounts, items, friends, parties, SDK 0.17.0 and touch are in [contracts/](contracts/README.md), one page per area. They were agreed on 2026-12-23. Until an area's session has merged, its page describes a plan, not the server.
+
 ## 1. Contracts C1–C14
 
 The numbers come from the frozen "CONTRACT" section of the hub's realtime plan. That plan is not in this repo. [realtime.md](realtime.md) restates the rules without the numbers. The meanings below are taken from the comments that cite them. Every file path is in metaverse-hub unless a repo is named.
