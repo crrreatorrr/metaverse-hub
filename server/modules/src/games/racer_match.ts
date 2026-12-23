@@ -27,7 +27,7 @@
 //   finishes within 15 minutes all close.
 // - A room holds one of twelve storage slots from before it is created until it closes, so the
 //   node limit holds even while a new room is not yet listed.
-// - The winner of a race against another signed-in player gets an item, the Racing Stripes (awardStripes).
+// - The winner of a race against another signed-in player gets an item, the Racing Stripes (stripesOf).
 //
 // Every message goes to an explicit list of presences. Nothing is broadcast with an empty list,
 // which Nakama would send to the whole match.
@@ -239,10 +239,6 @@ namespace RacerMatch {
     lobbySince: number;
     /** The loop the race finished on, or 0. */
     finishedLoop: number;
-    /** The loop each account last sent an INPUT in. */
-    heard: { [userId: string]: number };
-    /** How many race ticks each account has driven its own kart. */
-    driven: { [userId: string]: number };
     /** The RESULT message, from the tick that ends the race until the award has run. */
     result: Uint8Array | string | null;
     /** Messages with nobody to send them to, or from a socket that is not the account's current one. */
@@ -371,8 +367,6 @@ namespace RacerMatch {
       emptyLoops: 0,
       lobbySince: 0,
       finishedLoop: 0,
-      heard: {},
-      driven: {},
       result: null,
       dropped: 0,
       hostErrors: 0,
@@ -553,50 +547,55 @@ namespace RacerMatch {
     return out;
   }
 
-  /** Seconds a player must have driven, start countdown included, to count as an opponent. */
-  var STRIPES_AFTER_S = 30;
-  /** A player who sent no INPUT for this long is not driving. A phone that is locked sends none. */
-  var SILENT_AFTER_S = 3;
-  /** NET_OP.INPUT of the vendored host. A page in the foreground sends it all the time, also with nothing pressed. */
-  var OP_INPUT = 5;
+  /** A line of a race result, as far as the rule below reads it. An older race version has no ticks in it. */
+  interface StripesRow {
+    place: number;
+    seat: number;
+    human: boolean;
+    finishUs: number | null;
+    /** Ticks from GO to this kart's finish, or to the end of the race. */
+    raceTicks?: number;
+    /** How many of those the seat's player drove. */
+    drivenTicks?: number;
+  }
 
-  /**
-   * One race tick for everyone who drives their own kart. The time while a player is gone or silent does not
-   * count, and the time before and after it does.
-   */
-  function countDriving(room: Room): void {
-    var seats = room.host.seats;
-    for (var i = 0; i < seats.length; i++) {
-      var owner = seats[i].owner;
-      if (!owner || !seats[i].human || !seats[i].connected || !room.heard[owner]) continue;
-      if (room.loops - room.heard[owner] <= SILENT_AFTER_S * RacerProto.TICK_RATE) room.driven[owner] = (room.driven[owner] || 0) + 1;
-    }
+  function droveHalf(row: StripesRow): boolean {
+    return typeof row.raceTicks === "number" && typeof row.drivenTicks === "number" && row.raceTicks > 0 && row.drivenTicks * 2 >= row.raceTicks;
   }
 
   /**
-   * The Racing Stripes for the winner (items contract, section 5.4): a signed-in player who drove their own
-   * kart over the line first, in a race with at least one other signed-in player. Never throws.
+   * The rule for the Racing Stripes (items contract, section 5.4): who won them, and the other accounts that
+   * really raced. The winner drove over the line first. Winner and rivals each drove at least half of their
+   * own race. Null when nobody won them. Exported for tests.
    */
+  export function stripesOf(rows: StripesRow[], seats: { id: number; owner: string | null }[]): { winner: string; rivals: string[] } | null {
+    var winner = "";
+    var drivers: string[] = [];
+    for (var i = 0; i < rows.length; i++) {
+      var owner = "";
+      for (var s = 0; s < seats.length; s++) if (seats[s].id === rows[i].seat) owner = seats[s].owner || "";
+      if (!owner || !droveHalf(rows[i])) continue;
+      if (rows[i].place === 1 && rows[i].human && typeof rows[i].finishUs === "number") winner = owner;
+      if (drivers.indexOf(owner) < 0) drivers.push(owner);
+    }
+    var rivals = drivers.filter(function (id) { return id !== winner; });
+    return winner && rivals.length ? { winner: winner, rivals: rivals } : null;
+  }
+
+  /** The Racing Stripes for the winner, when the winner and a rival are signed in. Never throws. */
   function awardStripes(nk: nkruntime.Nakama, logger: nkruntime.Logger, room: Room, matchId: string): void {
+    var won = room.host.results ? stripesOf(room.host.results.standings, room.host.seats) : null;
+    if (!won) return;
     try {
-      var standings = room.host.results ? room.host.results.standings : [];
-      var winner = "";
-      for (var i = 0; i < standings.length; i++) {
-        var row = standings[i];
-        if (row.place !== 1 || !row.human || row.finishUs === null) continue;
-        var seats = room.host.seats;
-        for (var s = 0; s < seats.length; s++) if (seats[s].id === row.seat) winner = seats[s].owner || "";
-      }
-      if (!winner || HubChat.isGuest(nk, logger, winner)) return;
-      for (var rival in room.driven) {
-        if (!Object.prototype.hasOwnProperty.call(room.driven, rival) || rival === winner) continue;
-        if (room.driven[rival] < STRIPES_AFTER_S * RacerProto.TICK_RATE || HubChat.isGuest(nk, logger, rival)) continue;
-        HubInventory.award(nk, logger, { userId: winner, game: RacerProto.GAME_ID }, "srv.racer.race_won", { online: true },
+      if (!HubInventory.mayWin(nk, logger, won.winner)) return;
+      for (var i = 0; i < won.rivals.length; i++) {
+        if (!HubInventory.mayWin(nk, logger, won.rivals[i])) continue;
+        HubInventory.award(nk, logger, { userId: won.winner, game: RacerProto.GAME_ID }, "srv.racer.race_won", { online: true },
           "srv:racer_racing_stripes:" + nk.sha256Hash(matchId).slice(0, 16));
         return;
       }
     } catch (e) {
-      logger.error("sproto_racer stripes failed " + matchId + " " + String(e).slice(0, 200));
+      logger.error("sproto_racer " + matchId + " racer_racing_stripes not given to " + won.winner + ": " + String(e).slice(0, 200));
     }
   }
 
@@ -631,7 +630,6 @@ namespace RacerMatch {
       if (room.loops - room.finishedLoop > RacerProto.LINGER_S * rate) return "finished";
       return "";
     }
-    if (phase === "race") countDriving(room);
     if (room.emptyLoops > RacerProto.ABANDON_S * rate) return "abandoned";
     // The host ends a race 25 s after the first kart finishes. If no kart ever does, this does.
     if (room.host.raceTick > RacerProto.MAX_RACE_S * rate) return "race_timeout";
@@ -778,7 +776,6 @@ namespace RacerMatch {
             room.dropped += 1;
             continue;
           }
-          if (message.opCode === OP_INPUT) room.heard[sender.userId] = room.loops;
           var data = message.opCode === RacerProto.OP_HELLO ? helloOf(nk, room, sender.userId, message.data) : RacerProto.bytesOf(message.data);
           // A player back after the finish gets RESULT with the welcome back: the vendored host
           // sends it (match-host.js, Sproto-Racer bd45b0f), so the shell no longer does.

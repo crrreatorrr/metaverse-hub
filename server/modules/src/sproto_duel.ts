@@ -285,11 +285,11 @@ namespace SprotoDuel {
   function awardDuelist(nk: nkruntime.Nakama, logger: nkruntime.Logger, ctx: nkruntime.Context, state: DuelState, winnerSeat: number, reason: string): void {
     try {
       if (!winsTitle(state, winnerSeat, reason)) return;
-      if (HubChat.isGuest(nk, logger, state.players[0]) || HubChat.isGuest(nk, logger, state.players[1])) return;
+      if (!HubInventory.mayWin(nk, logger, state.players[0]) || !HubInventory.mayWin(nk, logger, state.players[1])) return;
       HubInventory.award(nk, logger, { userId: state.players[winnerSeat], game: GAME_ID }, "srv.fighter.duel_won", { online: true },
         "srv:fighter_duelist_title:" + nk.sha256Hash(String(ctx.matchId)).slice(0, 16));
     } catch (e) {
-      logger.error("sproto duel " + ctx.matchId + " title failed " + String(e));
+      logger.error("sproto duel " + ctx.matchId + " fighter_duelist_title not given to " + state.players[winnerSeat] + ": " + String(e));
     }
   }
 

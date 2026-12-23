@@ -382,6 +382,8 @@ namespace HubInventory {
   /** Server code only. Never throws: an error is logged and returned. */
   export function award(nk: nkruntime.Nakama, logger: nkruntime.Logger, who: AwardWho,
     eventId: string, data: { [k: string]: unknown }, key: string): { granted_items?: string[]; error?: string };
+  /** May this account win an item? Guests may not. Throws when the account cannot be read. */
+  export function mayWin(nk: nkruntime.Nakama, logger: nkruntime.Logger, userId: string): boolean;
   /** What each account shows at one target, for rosters and lobbies. At most 100 accounts a call. */
   export function lookOf(nk: nkruntime.Nakama, userIds: string[], target: string): { [userId: string]: { [slot: string]: string } };
 }
@@ -517,11 +519,25 @@ When the hub is older than this migration, step 3 answers with an empty list. Th
 
 **Racing Stripes**, `games/racer_match.ts`:
 
-- On every race tick, count one for the owner of every seat that is `human` and `connected`, when that player sent an `INPUT` in the last 3 s. The clock includes the start countdown.
-- In `clocks()`, in the block that runs once when the race has finished (it needs `nk` as a new argument): take the standing with place 1. Award its seat's owner when it is `human`, `finishUs` is not null, the owner is signed in, and at least one **other** signed-in account has 1,800 ticks (30 s) or more.
-- Hold the `RESULT` message until this has run, in the same loop. A game that reads the inventory on `RESULT` then finds the item.
+The rule is one function, `RacerMatch.stripesOf(rows, seats)`. It reads the result rows of the race host. Each row says how many ticks the kart raced (`raceTicks`, from GO to its finish or to the end of the race) and how many of those its player drove (`drivenTicks`). Both must be true:
 
-An opponent counts after 30 s at the wheel, at any time of the race. So a phone that locks near the end, or a player who leaves then, does not take the win away. Time after they left, or after 3 s without an `INPUT`, does not count, so an account that only joins is no opponent. A newer race host also gives such a kart to the computer. The rule does not need that host. Computer drivers never count. `racer_online` is off, so nobody can earn the Stripes until the owner turns it on.
+- **The winner drove.** The row with place 1 is `human` and has a `finishUs`, and its player drove at least half of its ticks.
+- **Somebody else raced.** At least one other row belongs to another account, and that player drove at least half of its ticks. This player may be too slow to finish, or leave near the end.
+
+A row without the two numbers, from an older race version, does not count. A second seat of the winner's own account does not count either, and computer drivers never do.
+
+In `clocks()`, in the block that runs once when the race has finished (it needs `nk` as a new argument), the match asks this rule and awards the winner. The winner and at least one of the others must be signed in. The `RESULT` message is held until this has run, in the same loop, so a game that reads the inventory on `RESULT` finds the item.
+
+| Case | Stripes |
+|---|---|
+| The computer drove the race, and the player came back for the last stretch | no |
+| A phone locked for a few seconds | yes |
+| The other player joined and never drove | no |
+| Two seats of the same account | no |
+
+**Known limit:** a page that is open with hands off counts as driving, while its kart stands still. So a second account that only sits there counts. That is the same as two people who agree who loses, which §12 accepts: the prize is a look. `racer_online` is off, so nobody can earn the Stripes until the owner turns it on.
+
+**When an account cannot be read** at the end of a race or duel, `HubChat.isGuest` says "guest". `HubInventory.mayWin` asks again and throws, so the log names the player and the item that was not given.
 
 **The Gavel**, live: the existing quest report from the People's Bitcoin world matches the new rule. No change.
 
@@ -826,7 +842,8 @@ The migration is additive: do not register it with `breaksOlder`.
 | `"godMode": true` for HPOS10I, Duel or Open World | `granted_items: []`. NOBU and Arcade: granted, §5.2 |
 | Many goals from a script | 12 reported items a day per account. Gates stay locked for guests |
 | Two accounts trade instant forfeits for Duelist | No award before 30 s of play |
-| A loser quits to deny the title or the Stripes | The winner still gets it after 30 s, if ahead on hp (Fighter) |
+| A loser quits to deny the title | The winner still gets it after 30 s, if ahead on hp |
+| A loser quits to deny the Stripes | The winner still gets them when the loser drove half of the race. In a race with others, any one of them is enough |
 | A race against computers, or against one's own second seat | No award |
 | Two real accounts agree who loses | Possible, and accepted: the prize is a look |
 | Equip something not owned, or in a wrong slot | `not_owned` or `bad_slot`. The stored row does not change |
@@ -879,7 +896,7 @@ The migration is additive: do not register it with `breaksOlder`.
 | `unit/hub_match.test.ts`, `apps/hub/test/net.test.ts` | `lk` at join, without the pet and without mature items; the `look` signal changes it for everyone in the shard; `lookOf` fails: the player joins without a look; an entry with no `lk` |
 | `unit/item_catalog.test.ts` | the rules of §2.2; no name or how-to text contains a word from a list of real people |
 | `unit/sproto_duel_*.test.ts` | awards for `verified`, `time_up`, and `forfeit` after 30 s with more hp; none for an early forfeit, one with less hp, a draw, a cancel, a guest |
-| `games/racer_match.test.ts` | the conditions of §5.4, an opponent who leaves after 30 s, one award per race |
+| `games/racer_match.test.ts` | the rule of §5.4 on its own, case by case; one award per race, before the `RESULT`; an account that cannot be read |
 | `games/pb_world.test.ts` | the catch-up grants once, and changes nothing in the profile when it fails |
 | SDK | every case of `contract/items.json` on the mock; `reportGoal` never throws; `usableHere` drops perks |
 | Each game | with every shared item equipped, a ranked, PvP or time-trial run gives the same result as with none |

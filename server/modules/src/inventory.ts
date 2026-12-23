@@ -1019,6 +1019,16 @@ namespace HubInventory {
     return { error: code };
   }
 
+  /**
+   * May this account win an item? Guests may not. HubChat.isGuest also says "guest" when it could not read the
+   * account. This asks again then and throws, so that the caller can log which item a player missed.
+   */
+  export function mayWin(nk: nkruntime.Nakama, logger: nkruntime.Logger, userId: string): boolean {
+    if (!HubChat.isGuest(nk, logger, userId)) return true;
+    var account = nk.accountGetId(userId);
+    return !!(account && account.email);
+  }
+
   /** Deletes what the account wears, for the deletion of an account. Its items are deleted by hub-identity's function. */
   export function erase(nk: nkruntime.Nakama, userId: string): void {
     if (!UUID.test(userId)) return;

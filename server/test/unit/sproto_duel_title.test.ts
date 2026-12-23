@@ -157,6 +157,27 @@ for (const guest of [0, 1]) {
   assert.deepEqual(winners(), [], `seat ${guest} is a guest, forfeit`);
 }
 
+// An account cannot be read as the duel ends. HubChat.isGuest says "guest" then. The log names the player and
+// the item. A player who was read before still gets it, and the players are told the result either way.
+{
+  const { accountGetId } = mod.nk;
+  const { isGuest } = mod.global.HubChat as { isGuest(nk: unknown, logger: unknown, userId: string): boolean };
+  for (const known of [false, true]) {
+    const run = playing();
+    for (const id of [U0, U1]) {
+      mod.nk.localcache.delete(`guest:${id}`);
+      if (known) assert.equal(isGuest(mod.nk, mod.logger, id), false);
+    }
+    mod.nk.accountGetId = () => { throw new Error('accounts down'); };
+    forfeit(run, 1800, [700, 400]);
+    mod.nk.accountGetId = accountGetId;
+    assert.deepEqual(winners(), known ? [U0] : []);
+    const lost = mod.logger.lines.filter((l) => l.level === 'error' && l.message.includes('fighter_duelist_title') && l.message.includes(U0) && l.message.includes('accounts down'));
+    assert.equal(lost.length, known ? 0 : 1);
+    assert.equal(run.m.dispatcher.sent(OP.OUTCOME).length, 1);
+  }
+}
+
 // A wager is settled before the award, exactly as without it, also when the award fails.
 {
   const award = (mod.global.HubInventory as { award: unknown }).award;
