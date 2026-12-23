@@ -503,6 +503,12 @@ The JavaScript runtime has no transaction across statements, so every change wit
 
 ### 6.3 Functions
 
+The code is `server/modules/src/games/hub_social_schema.ts`. The SQL in this chapter shows the rules. The built functions keep them, and also:
+
+- A function that a player's own action calls answers with a refusal as `{ error, retryAt? }`, or with its result. `retryAt` is missing where waiting does not help.
+- Every function that can change a party adds `notify` and `drops` to its answer: `notify` is one entry per party, `{ partyId, rev, users }`, for the 1101 messages, and `drops` is `{ matchId, game, userId }` for each room that must be told. The RPC sends both after the commit.
+- `party_trip_check` answers `{ changed, drops }`, and `party_room_gone` answers `{ result: 'retry' | 'ended' }`. A held seat that runs out at `enter_by` gets a `drop`. An entered seat with a code gets none, because its page may still come back while the room runs.
+
 | Function | Locks | Does |
 |---|---|---|
 | `game.friend_ask_claim(from, to, moved)` | `friend-ask:<from>` | Reads both edges and answers per §4.2. For a new request it checks, in this order: 24 h since `asked_at` for this person; 10 rows with `asked_at` in the last hour and not `moved`; 50 waiting (own state-1 edges plus hidden rows); 200 friends and waiting together. Then it writes the row, with `hidden` when the other person blocked the sender. `moved` counts `social_prefs.pb_moved` up to 50 instead of the hourly 10 |
@@ -516,13 +522,17 @@ The JavaScript runtime has no transaction across statements, so every change wit
 | `game.party_set(leader, new_leader, open)` | `party:` | Hands over the lead or changes `open_to` |
 | `game.party_sweep(party, with_socket uuid[])` | `party:` | The rules of §5.4, then `party_trip_check`. `with_socket` names the members the server found a socket for; it looks only for those over 30 min |
 | `game.party_travel_open(leader, party, travel, game, room, min, options, users)` | `party:` | Checks the leader again, counts their trips (4/min, 30/h), skips people who left meanwhile, checks the minimum again. Closes the open trip, inserts the trip and its seats, sets `blocked_*` |
+| `game.party_blocked_set(leader, party, game, blocked)` | `party:` | For a trip that did not start, because the leader named someone who cannot come: sets `blocked_*` of those members |
 | `game.party_travel_cancel(leader)` | `party:` | Closes the open trip |
 | `game.party_stay(user, travel)` | `party:` | `held` or `entered` → `declined`. `joined` stays. Then `party_trip_check` |
 | `game.party_travel_enter(…)` | `portal:<user>`, `party:` | §6.4 |
 | `game.party_arrived(user, sid, travel, ok, code)` | `party:` | §5.6. Then `party_trip_check` |
+| `game.party_seat_code(user, sid, travel, code)` | `party:` | Sets the code of the caller's `entered` seat, or clears it with an empty one. Then `party_trip_check` |
 | `game.party_room_claim`, `_store`, `_free`, `_gone` | `party:` | §6.6 |
+| `game.party_read(user)`, `game.party_arrival_read(user, sid)` | | The party as its members see it, and the seat bound to a session. One statement each, so members, trips and seats are from the same moment |
+| `game.social_clean_list(limit)` | | The parties with something to clean up |
 | `game.party_clean(party)` | `party:`, only if it is free | §6.7 |
-| `game.social_erase(user)` | `party-user:<user>`, `party:` | For a deleted account ([sign-in-import.md §4.10](sign-in-import.md#410-deleting-an-account)): `party_out`, then deletes the user's rows in `social_prefs`, `friend_ask`, `party_invite` and `party_ask` (both directions) and `party_seat`. A second run changes nothing |
+| `game.social_erase(user)` | `party-user:<user>`, `party:` | For a deleted account ([sign-in-import.md §4.10](sign-in-import.md#410-deleting-an-account)): `party_out`, then deletes the user's rows in `social_prefs`, `friend_ask`, `party_invite` and `party_ask` (both directions) and `party_seat`, takes them off every `kicked` list, and writes zeros as the leader of the trips they led. Afterwards none of these tables has their id. A second run changes nothing |
 
 `party_join`, in order: lock `party-user:`; read the caller's current party; lock both parties in ascending order; read the membership again; already in the target party → its view; with an invite: it exists, is for the caller, and has not expired; without: `open_to` is `friends`, the leader is the caller's friend, and the caller is not in `kicked`; no block in either direction with any member; fewer than 6 members; then `party_out` for the old party, insert the member, delete the invite. Any refusal comes before `party_out`, so a failed join never costs the old party.
 
@@ -533,6 +543,9 @@ Internal helpers. The caller holds the `party:` lock:
 | `game.party_out(party, user)` | Deletes the member, runs `party_seats_drop`, hands over the lead by §5.4, runs `party_trip_check`. Without members left, closes the open trip and deletes the party |
 | `game.party_seats_drop(party, user)` | The user's `held` and `entered` seats in every trip of the party → `failed`, `removed`. Also returns the user's `joined` seats of trips with a room, unchanged, so that the RPC sends their `drop` |
 | `game.party_trip_check(party)` | Closes the open trip by §5.5 |
+| `game.party_settle(party, …)` | The last step of a change: `party_trip_check`, a new `rev` if anything changed, and the answer with `notify` and `drops` |
+| `game.party_end(party, users)` | Closes the open trip and deletes the party. Seats stay as they are: a room that runs goes on without its party |
+| `game.party_led(leader, party)` | Takes the `party:` lock itself. Answers `not_in_party` or `not_leader`, or which party it is |
 
 - Every function that changes what `PartyView` shows adds 1 to `rev` and sets `changed_at`.
 - Every function that ends a live seat, or takes someone with a `joined` seat out of the party, also returns `{ matchId, game, userId }` for each trip with a room. The RPC sends the `drop` signals after the commit.
@@ -760,6 +773,7 @@ END;
 $fn$;
 ```
 
+- When someone was faster, or the match is not known, `party_room_gone` answers `retry`.
 - `game.party_room_free(travel)` sets `creating_at` to null where `match_id` is null.
 - Six arrivals at the same moment get one `create`. A creator whose request dies frees the claim after 10 s. If two creators ever overlap, the second stores nothing and uses the stored room.
 - A beat or `party.get` from a member also checks a trip's match with `nk.matchGet` and calls `party_room_gone`, so the party bar does not show a trip that is over.
