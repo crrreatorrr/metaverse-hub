@@ -120,7 +120,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | `server/test/unit/game_registry.test.ts` | `hub-registry` | `hub-social`: `party` in the list of prefixes that are no game's, because `party.join` is no game's room |
 | `server/test/dup/{accounts,standalone}.ts` | `hub-identity`: `auth_at` in the four exact comparisons, and unlinking an email is now `account_claimed` | `hub-social`: the one `GET /v2/account` in each reads the database instead, because its new hook refuses that call |
 | `deploy/Caddyfile`, `deploy/systemd/metaverse-mail.service`, `scripts/mail-worker.mjs`, `scripts/mail/` | `hub-identity` | |
-| `scripts/restore-postgres.test.mjs` | nobody | `hub-identity`: the list of deleted accounts in `deploy/README.md` |
+| `deploy/scripts/list-deleted-accounts.sh` | `hub-identity`, with its test in `scripts/restore-postgres.test.mjs`, a file without an owner | |
 | `docs/CONTRACTS.md` | the session that releases 0.17.0 | Each area: its own rows |
 | `docs/migration-allocations.md` | | Each area: its own row |
 | `docs/contracts/<area>.md` | the area's session | A change that another area relies on needs that session's yes |

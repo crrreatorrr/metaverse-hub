@@ -356,6 +356,9 @@ export interface LeaderboardTop {
   me: LeaderboardRow | null;
 }
 
+/** The one act HPOS10I's board takes, in seconds. The same numbers as `server/modules/src/leaderboard.ts`. */
+export const HPOS_ACT_TIME = { zone: 'z1_retro_rush_hills', act: 1, least: 23, most: 1800 } as const;
+
 /** NOBU time-trial floors per Classic level, versioned layout or Chapter 2 level, integer ms (Contract C13). */
 export const NOBU_TRIAL_FLOOR_MS: Readonly<Record<'1' | '2' | '3' | '1v2' | '2v2' | '3v2' | '4' | '6' | '5', number>> = {
   '1': 15000, '2': 15000, '3': 12000,
