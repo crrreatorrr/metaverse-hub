@@ -1664,6 +1664,7 @@ button:disabled {
 .menu-stage {
   position: relative;
   flex: 1;
+  touch-action: none;
   cursor: grab;
 }
 

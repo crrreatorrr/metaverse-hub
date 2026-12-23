@@ -33,7 +33,7 @@ export interface TouchControlsOptions {
 
 export interface TouchControls {
   readonly active: boolean;
-  /** Once per frame: refreshes the Use button and visibility, returns movement. Allocates nothing. */
+  /** Once per frame: refreshes the Use button and visibility, returns movement. */
   frame(): TouchMove;
   /** A controller was used: hides the controls until the next touch. */
   padUsed(): void;
@@ -438,6 +438,11 @@ export function createTouchControls(options: TouchControlsOptions): TouchControl
     useButton.hidden = label === null;
     if (label !== null) useText.textContent = touchPrompt(label);
   }
+
+  // Pinching zooms the menu and the cards, and the page stays zoomed when they close. Until it is back
+  // to its normal size, two fingers on the canvas zoom it too, or there would be no way out.
+  const zoomed = window.visualViewport;
+  if (zoomed) listen(zoomed, 'resize', () => { canvas.style.touchAction = zoomed.scale > 1.01 ? 'pinch-zoom' : ''; });
 
   // Jump answers the press itself. A mouse press is followed by a click, which must not jump again.
   let clickOwed = false;

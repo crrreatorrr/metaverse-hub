@@ -17,10 +17,8 @@ const pick = (change: Partial<GraphicsInput>) => {
 };
 assert.equal(pick({}), 'high default auto');
 assert.equal(pick({ touchFirst: true }), 'low touch auto');
-assert.equal(pick({ deviceMemory: 4 }), 'low memory auto');
-assert.equal(pick({ deviceMemory: 8 }), 'high default auto');
-assert.equal(pick({ lostContext: true, touchFirst: true }), 'low lost auto');
-assert.equal(pick({ saved: 'high', lostContext: true, touchFirst: true, deviceMemory: 2 }), 'high saved');
+assert.equal(pick({ lostContext: true }), 'low lost auto');
+assert.equal(pick({ saved: 'high', lostContext: true, touchFirst: true }), 'high saved');
 assert.equal(pick({ saved: 'low' }), 'low saved');
 assert.equal(pick({ search: '?shot=1&graphics=high', saved: 'low', touchFirst: true }), 'high link');
 assert.equal(pick({ search: '?graphics=low', saved: 'high' }), 'low link');
@@ -60,11 +58,11 @@ saveChoice('low');
 assert.equal(stores.local.getItem(GRAPHICS_KEY), 'low');
 assert.equal(loadChoice(), 'low');
 
-// ---------- A lost context counts for the next visit only
+// ---------- "Reload in Low" counts for the next visit only
 stores = useStores();
 assert.equal(takeContextLost(), false);
 markContextLost();
-assert.equal(takeContextLost(), true, 'the visit after the loss');
+assert.equal(takeContextLost(), true, 'the visit it starts');
 assert.equal(stores.local.getItem(LOST_KEY), null, 'the mark is used up');
 assert.equal(takeContextLost(), true, 'the same tab, back from a game');
 Object.defineProperty(world, 'sessionStorage', { value: new MemoryStore(), configurable: true });
@@ -75,40 +73,29 @@ function contextWatch() {
   const canvas = new EventTarget();
   const page = new EventTarget();
   const seen: string[] = [];
-  const tab = { hidden: false };
-  watchContext(canvas, page, () => tab.hidden, { lost: () => seen.push('lost'), restored: () => seen.push('restored') });
+  watchContext(canvas, page, { lost: () => seen.push('lost'), restored: () => seen.push('restored') });
   const lose = () => {
     const event = new Event('webglcontextlost', { cancelable: true });
     canvas.dispatchEvent(event);
     return event;
   };
-  return { canvas, page, seen, tab, lose, marked: () => stores.local.getItem(LOST_KEY) === '1' };
+  return { canvas, page, seen, lose, marked: () => stores.local.getItem(LOST_KEY) === '1' };
 }
 {
   const watch = contextWatch();
   assert.equal(watch.lose().defaultPrevented, true, 'the browser may give the context back');
   assert.deepEqual(watch.seen, ['lost']);
-  assert.equal(watch.marked(), true);
   watch.canvas.dispatchEvent(new Event('webglcontextrestored'));
   assert.deepEqual(watch.seen, ['lost', 'restored']);
-  assert.equal(watch.marked(), true, 'a restored context still failed once');
+  assert.equal(watch.marked(), false, 'only the player moves a computer to Low');
 }
 {
   const watch = contextWatch();
   watch.page.dispatchEvent(new Event('pagehide'));
   watch.lose();
-  assert.equal(watch.marked(), false, 'closing the page is not a failure');
-  assert.deepEqual(watch.seen, []);
+  assert.deepEqual(watch.seen, [], 'closing the page is not a failure');
   watch.page.dispatchEvent(new Event('pageshow'));
   assert.deepEqual(watch.seen, ['lost'], 'a page brought back without its context says so');
-  assert.equal(watch.marked(), false);
-}
-{
-  const watch = contextWatch();
-  watch.tab.hidden = true;
-  watch.lose();
-  assert.equal(watch.marked(), false, 'phones take the context from a tab in the background');
-  assert.deepEqual(watch.seen, ['lost']);
 }
 
 // ---------- The menu's choice

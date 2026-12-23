@@ -80,7 +80,7 @@ export async function createEngine(opts: EngineOptions, initialLook?: AvatarLook
     scene.environmentIntensity = opts.environmentIntensity;
   }
   const stopped = createStoppedNotice();
-  watchContext(renderer.domElement, window, () => document.hidden, {
+  watchContext(renderer.domElement, window, {
     lost: () => stopped.show(),
     // Three.js uploads models and textures again. The sky's reflections were drawn on the lost
     // context, so they are the one thing to draw again.
@@ -199,11 +199,11 @@ export async function createEngine(opts: EngineOptions, initialLook?: AvatarLook
       return rigMoving;
     },
     /**
-     * Once per frame with the real frame time. In Auto it lowers the pixel ratio while the plaza
-     * stays slow. `playing` is false while something covers the plaza.
+     * Once per frame with the real frame time. In Auto's Low it lowers the pixel ratio while the
+     * plaza stays slow. `playing` is false while something covers the plaza.
      */
     pace(delta: number, playing: boolean) {
-      const ratio = stepper.step(delta, playing && graphicsState().auto && !document.hidden && !modelsLoading());
+      const ratio = stepper.step(delta, playing && tier.id === 'low' && graphicsState().auto && !document.hidden && !modelsLoading());
       if (ratio === null) return;
       renderer.setPixelRatio(ratio);
       composer?.setSize(window.innerWidth, window.innerHeight);

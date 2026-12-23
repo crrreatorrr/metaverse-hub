@@ -34,9 +34,9 @@ shared layout, and a game that does not import them pays nothing.
 Menu → Items → Graphics has Auto, High and Low, saved in the browser. The tier is picked once, before
 the engine is built, so a change to the other tier needs a reload.
 
-Auto picks Low on a device whose main input is touch, on one that reports 4 GB of memory or less, and
-after a visit that lost its WebGL context. Anywhere else it picks High. In Auto, ten slow seconds in a
-row also lower the pixel ratio a step. `?graphics=low` or `?graphics=high` in the address wins for that
+Auto picks Low on a device whose main input is touch and High on any other, so nothing changes on a
+computer until somebody picks Low. While Auto is in Low, ten slow seconds in a row also lower the pixel
+ratio a step. If the browser takes the graphics away, a notice offers to reload in Low. `?graphics=low` or `?graphics=high` in the address wins for that
 visit and is not saved.
 
 The tiers are the two objects at the top of `core/graphics.ts`. Low draws without bloom at pixel ratio 1,

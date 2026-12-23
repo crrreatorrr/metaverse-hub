@@ -38,16 +38,16 @@ export const LOW: GraphicsTier = {
 };
 
 export const GRAPHICS_KEY = 'hub:graphics';
-/** Set when a visit loses its WebGL context, read once by the next one. */
+/** Set by "Reload in Low" after a lost WebGL context, read once by the next visit. */
 export const LOST_KEY = 'hub:graphics:lost';
 
 /** What decided the tier: the address, the saved choice, or one of Auto's reasons. */
-export type GraphicsReason = 'link' | 'saved' | 'lost' | 'touch' | 'memory' | 'default';
+export type GraphicsReason = 'link' | 'saved' | 'lost' | 'touch' | 'default';
 
 export interface GraphicsState {
   tier: GraphicsTier;
   reason: GraphicsReason;
-  /** Nobody picked this tier, so the pixel ratio may drop while frames stay slow. */
+  /** Nobody picked this tier. In Low the pixel ratio may then drop while frames stay slow. */
   auto: boolean;
 }
 
@@ -56,15 +56,13 @@ export interface GraphicsInput {
   saved: string | null;
   lostContext: boolean;
   touchFirst: boolean;
-  /** `navigator.deviceMemory` in GB. Safari and Firefox do not report it. */
-  deviceMemory?: number;
 }
 
 export function parseChoice(stored: string | null): GraphicsChoice {
   return stored === 'high' || stored === 'low' ? stored : 'auto';
 }
 
-/** First match wins: the address (never saved), the saved choice, then the device. */
+/** First match wins: the address (never saved), the saved choice, then the device. A computer stays in High. */
 export function chooseGraphics(input: GraphicsInput): GraphicsState {
   const link = parseChoice(new URLSearchParams(input.search).get('graphics'));
   if (link !== 'auto') return { tier: link === 'low' ? LOW : HIGH, reason: 'link', auto: false };
@@ -72,7 +70,6 @@ export function chooseGraphics(input: GraphicsInput): GraphicsState {
   if (saved !== 'auto') return { tier: saved === 'low' ? LOW : HIGH, reason: 'saved', auto: false };
   if (input.lostContext) return { tier: LOW, reason: 'lost', auto: true };
   if (input.touchFirst) return { tier: LOW, reason: 'touch', auto: true };
-  if (input.deviceMemory !== undefined && input.deviceMemory <= 4) return { tier: LOW, reason: 'memory', auto: true };
   return { tier: HIGH, reason: 'default', auto: true };
 }
 
@@ -96,13 +93,13 @@ export function saveChoice(choice: GraphicsChoice): void {
   stored('localStorage', (store) => store.setItem(GRAPHICS_KEY, choice), undefined);
 }
 
-/** This visit lost its WebGL context: Auto starts the next one in Low. */
+/** The player asked for Low after a lost context: Auto starts the next visit in it. */
 export function markContextLost(): void {
   stored('localStorage', (store) => store.setItem(LOST_KEY, '1'), undefined);
 }
 
 /**
- * Whether the last visit lost its context. The mark is used up here, and moves to this tab's
+ * Whether the last visit ended that way. The mark is used up here, and moves to this tab's
  * session: coming back from a game loads the plaza again, and that is still the same visit.
  */
 export function takeContextLost(): boolean {
@@ -131,7 +128,6 @@ export function graphicsState(): GraphicsState {
     saved: loadChoice(),
     lostContext: takeContextLost(),
     touchFirst: touchFirst(),
-    deviceMemory: typeof navigator === 'undefined' ? undefined : (navigator as { deviceMemory?: number }).deviceMemory,
   };
   return state = chooseGraphics(input);
 }
@@ -181,12 +177,10 @@ function reload(graphics: 'low' | null): void {
 }
 
 /**
- * Follow the canvas's WebGL context. `page` is the window. A context that goes away with the page,
- * or while the tab is hidden, says nothing about this device, so only the others are remembered.
+ * Follow the canvas's WebGL context. `page` is the window: a context that goes away with the page
+ * is not reported, unless the browser brings that page back.
  */
-export function watchContext(
-  canvas: EventTarget, page: EventTarget, hidden: () => boolean, on: { lost(): void; restored(): void },
-): void {
+export function watchContext(canvas: EventTarget, page: EventTarget, on: { lost(): void; restored(): void }): void {
   let gone = false;
   let leaving = false;
   page.addEventListener('pagehide', () => { leaving = true; });
@@ -198,9 +192,7 @@ export function watchContext(
   canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault(); // or the browser never gives the context back
     gone = true;
-    if (leaving) return;
-    if (!hidden()) markContextLost();
-    on.lost();
+    if (!leaving) on.lost();
   });
   canvas.addEventListener('webglcontextrestored', () => {
     gone = false;

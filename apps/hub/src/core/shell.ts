@@ -49,6 +49,7 @@ import { createCameraArm, createCameraPitch, createCameraPreview, createCameraTa
 import { PAD, PAD_TUNING, createPadReader, loadMoveStick, padPrompt, rumble, saveMoveStick, stickClicks, type MoveStick, type PadFrame } from './gamepad';
 import { createPadFocus } from './pad-focus';
 import { createTouchControls, touchPrompt } from './touch-controls';
+import { isTouchFirst } from '@metaverse/hub-sdk/touch';
 import { loadInvertLook, lookVertical, saveInvertLook } from './look-settings';
 import { GAME_LIST, LAST_GAME_KEY, MATURE_OK_KEY, MATURE_QUESTION, gameInfo, needsMatureConfirm, parseLastGame, relicOfGame } from '../game-list';
 import { createHudGuide } from '../guide/hud';
@@ -330,7 +331,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       overheads.show(senderId, parsed);
     },
   });
-  chat.system(definition.welcome);
+  chat.system(isTouchFirst() ? touchPrompt(definition.welcome) : definition.welcome);
 
   // Other players: the shard's RemoteWorld (fed by net/plaza.ts) drawn by remotes.ts.
   const hudRoot = document.querySelector('#hud');
@@ -2018,7 +2019,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
 
   // Press N twice: feedback about the hub itself (docs/feedback.md). The plaza is shared, so it
   // keeps running behind the window; held movement keys are released instead.
-  installFeedback({
+  const feedback = installFeedback({
     title: 'Metaverse Hub',
     version: __HUB_BUILD__,
     transport: {
@@ -2067,6 +2068,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       radius: '12px',
     },
   });
+  guide.onFeedback(() => feedback.open());
 
   function createDebug(): HubDebugState & { element: HTMLElement } {
     const element = document.querySelector('#debug');

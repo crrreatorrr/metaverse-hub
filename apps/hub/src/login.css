@@ -840,7 +840,7 @@ body.gated #hud {
   }
 }
 
-/* On its side: no ribbon, and the guest button beside the load status. */
+/* On its side: no ribbon and tighter margins, so the form and the guest button fit. */
 @media (pointer: coarse) and (max-height: 499px) {
   .login-panel {
     margin-block: calc(var(--login-t) + 6px) calc(var(--login-b) + 6px);

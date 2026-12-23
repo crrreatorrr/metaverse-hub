@@ -9,7 +9,6 @@ const WHY: Record<GraphicsReason, string> = {
   saved: 'your choice',
   lost: 'graphics stopped last time',
   touch: 'on this device',
-  memory: 'on this device',
   default: 'on this device',
 };
 
