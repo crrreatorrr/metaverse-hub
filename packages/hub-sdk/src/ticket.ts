@@ -92,23 +92,30 @@ export async function verifyMockTicket(token: string): Promise<TicketClaims | nu
   }
 }
 
+/** One `key=value` part of a fragment, or null. */
+export function readHashParam(hash: string, key: string): string | null {
+  return new URLSearchParams(hash.replace(/^#/, '')).get(key);
+}
+
+/** The fragment without those keys. Everything else stays as it was written, `#level-3` included. */
+export function dropHashParams(hash: string, keys: readonly string[]): string {
+  const rest = hash
+    .replace(/^#/, '')
+    .split('&')
+    .filter((part) => part !== '' && !keys.includes(part.split('=', 1)[0]!));
+  return rest.length ? `#${rest.join('&')}` : '';
+}
+
 export function readTicketParam(hash: string): string | null {
-  const raw = hash.startsWith('#') ? hash.slice(1) : hash;
-  if (!raw) return null;
-  return new URLSearchParams(raw).get('t');
+  return readHashParam(hash, 't');
 }
 
 /** Puts `ticket` back into a fragment, next to whatever else it holds. */
 export function withTicketParam(hash: string, ticket: string): string {
-  const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
-  params.set('t', ticket);
-  return `#${params.toString()}`;
+  const rest = dropHashParams(hash, ['t']).slice(1);
+  return `#${rest ? `${rest}&` : ''}t=${encodeURIComponent(ticket)}`;
 }
 
 export function stripTicketParam(hash: string): string {
-  const raw = hash.startsWith('#') ? hash.slice(1) : hash;
-  const params = new URLSearchParams(raw);
-  params.delete('t');
-  const next = params.toString();
-  return next ? `#${next}` : '';
+  return dropHashParams(hash, ['t']);
 }

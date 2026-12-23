@@ -344,8 +344,16 @@ async function main(): Promise<void> {
     const h = harness('peoples-bitcoin');
     h.setHash(`#t=${await ticket('peoples-bitcoin')}`);
     await h.sdk.init('peoples-bitcoin');
-    const hit = await h.sdk.reportEvent(HubEvent.PbQuestComplete, { questId: 'quest_tutorial', tick: 3 }, 'q');
-    assert.equal(hit.granted, 'genesis_shard');
+    // Like the hub: this game's events, Tickets and shop belong to its server. A browser gets a refusal, and nothing is stored.
+    const refusal = (code: string) => (error: unknown) => error instanceof HubSdkError && error.code === code;
+    await assert.rejects(h.sdk.reportEvent(HubEvent.PbQuestComplete, { questId: 'quest_tutorial', tick: 3 }, 'q'), refusal('server_reason'));
+    for (const reason of ['pb_bank', 'pb_drop', 'pb_lobby', 'pb_sell', 'pb_quest', 'level_end']) {
+      await assert.rejects(h.sdk.earnTickets(1, reason, `earn-${reason}`), refusal('server_reason'), reason);
+    }
+    await assert.rejects(h.sdk.spendTickets('pepes', 'chicken_tendies', 1, 'buy'), refusal('server_only'));
+    await assert.rejects(h.sdk.sellItem('pepes', 'chicken_tendies', 1, 'sell'), refusal('server_only'));
+    assert.equal((await h.sdk.getTicketBalance()).balance, 0);
+    assert.equal(h.local.getItem('hub:relics'), null);
   }
 
   {
@@ -388,26 +396,27 @@ async function main(): Promise<void> {
   }
 
   {
-    // People's Bitcoin: from 0.16.0 the mock applies the hub's earn rules, and `sproto` `win` pays nothing.
-    const h = harness('peoples-bitcoin');
-    h.setHash(`#t=${await ticket('peoples-bitcoin')}`);
-    await h.sdk.init('peoples-bitcoin');
-    const first = await h.sdk.earnTickets(40, 'pb_bank', 'earn-1');
-    assert.equal(first.balance, 40);
+    // From 0.16.0 the mock applies the hub's earn rules: an Arcade clear pays at most 20, a session at most 200.
+    const h = harness('sproto-arcade');
+    h.setHash(`#t=${await ticket('sproto-arcade')}`);
+    await h.sdk.init('sproto-arcade');
+    const first = await h.sdk.earnTickets(20, 'arcade_clear', 'earn-1');
+    assert.equal(first.balance, 20);
     assert.equal(first.capped, false);
-    const replay = await h.sdk.earnTickets(40, 'pb_bank', 'earn-1');
+    const replay = await h.sdk.earnTickets(20, 'arcade_clear', 'earn-1');
     assert.deepEqual(replay, first);
+    await h.sdk.earnTickets(20, 'arcade_clear', 'earn-2');
     const exchanged = await h.sdk.exchange(25, 'ex-1');
     assert.equal(exchanged.verse, 2);
     assert.equal(exchanged.ticketsLeft, 20);
     const same = await h.sdk.exchange(25, 'ex-1');
     assert.equal(same.receiptId, exchanged.receiptId);
-    assert.equal(h.local.getItem('hub:tickets:peoples-bitcoin'), '20');
-    // At most 200 Tickets per session, so filling the Verse cap takes several visits.
+    assert.equal(h.local.getItem('hub:tickets:sproto-arcade'), '20');
+    // Filling the Verse cap takes several visits.
     for (let visit = 0; visit < TICKETS_FOR_CAP() / 200; visit++) {
-      h.setHash(`#t=${await ticket('peoples-bitcoin')}`);
-      await h.sdk.init('peoples-bitcoin');
-      await h.sdk.earnTickets(200, 'pb_bank', `earn-cap-${visit}`);
+      h.setHash(`#t=${await ticket('sproto-arcade')}`);
+      await h.sdk.init('sproto-arcade');
+      for (let clear = 0; clear < 10; clear++) await h.sdk.earnTickets(20, 'arcade_clear', `earn-cap-${visit}-${clear}`);
     }
     const filled = await h.sdk.exchange(500, 'ex-fill');
     assert.equal(filled.verse, 2 + (VERSE_DAILY_CAP - 2));

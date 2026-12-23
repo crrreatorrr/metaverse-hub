@@ -358,9 +358,10 @@ async function mockRefusals(): Promise<void> {
   assert.deepEqual(await sdk.earnTickets(20, 'level_end', 'm1'), { balance: 20, capped: false }, 'a refusal does not use up the key');
   await launch('sproto', 'two');
   await assert.rejects(sdk.earnTickets(20, 'win', 'm2'), isCode('amount_over_rule'));
-  await launch('peoples-bitcoin', 'three');
-  await sdk.earnTickets(190, 'pb_bank', 'm3');
-  await assert.rejects(sdk.earnTickets(20, 'pb_bank', 'm4'), (e: unknown) => e instanceof HubSdkError && e.code === 'session_ticket_cap' && e.capLeft === 10);
+  await launch('sproto-arcade', 'three');
+  for (let clear = 0; clear < 9; clear += 1) await sdk.earnTickets(20, 'arcade_clear', `m3-${clear}`);
+  await sdk.earnTickets(10, 'arcade_clear', 'm3');
+  await assert.rejects(sdk.earnTickets(20, 'arcade_clear', 'm4'), (e: unknown) => e instanceof HubSdkError && e.code === 'session_ticket_cap' && e.capLeft === 10);
   assert.equal((await sdk.getTicketBalance()).balance, 190);
 
   let ran = 0;

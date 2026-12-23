@@ -1,4 +1,8 @@
+import type { HubFeature } from './features';
 import type { FeedbackAccess, FeedbackSubmission } from './feedback';
+import type { EquipInput, EquipResponse, Inventory, Look } from './inventory';
+import type { HubSessionState } from './sessionState';
+import type { SignInOptions } from './visit';
 /** Game ids stored on the server and used in `/hub#from=<game>` and `play/<game>`. */
 export const GAME_IDS = [
   'hpos10i',
@@ -113,6 +117,29 @@ export interface InitResult {
    * Never includes the server's missing-item list.
    */
   gates?: HubGateView[];
+  /** What this hub can do (0.17.0). Absent from an older server and standalone. Ask `supports()`. */
+  features?: string[];
+  /** Who is signed in (0.17.0). Absent from an older server and standalone. */
+  account?: HubAccountView;
+  /** Slot to item id: what this player wears here (0.17.0). Absent from an older server and standalone. */
+  worn?: Look;
+}
+
+export interface HubAccountView {
+  /** The account name, or null for a guest. */
+  name: string | null;
+  guest: boolean;
+  /** The player has said they are 18 or older. */
+  matureOk: boolean;
+}
+
+/** Stored once per game on the account. "Not mine" is never stored there, only on the device. */
+export type ImportDecision = 'imported';
+
+export interface ImportStatus {
+  decision: ImportDecision | null;
+  /** Shown in the question, so a player on a shared computer sees whose account it is. */
+  accountName: string;
 }
 
 export interface EarnResult {
@@ -278,6 +305,30 @@ export interface HubSdk {
    * `HubSdkError` (`standalone`, `sign_in_required`, `rate_limited`, `empty`, `bad_image`).
    */
   submitFeedback?(input: FeedbackSubmission): Promise<{ id: string }>;
+
+  // --- 0.17.0. Every member below is optional, so an older test double still typechecks. ---
+
+  /** Does this hub have `feature`? False before `init`, standalone and on an older server. Never throws. */
+  supports?(feature: HubFeature): boolean;
+  /**
+   * One RPC on this session, with the SDK's own token refresh. Rejects with `no_session` standalone.
+   * It is never queued: rewards go through `reportEvent` and `earnTickets`, which survive a lost answer.
+   */
+  rpc?<T = unknown>(id: string, body?: object): Promise<T>;
+  /** Goes to the hub to sign in and comes back to this page. Works standalone, as a guest and after an ending. */
+  signIn?(gameId: GameId, opts?: SignInOptions): void;
+  sessionState?(): HubSessionState;
+  /** Fires on every change. Returns an unsubscribe function. */
+  onSessionState?(listener: (state: HubSessionState) => void): () => void;
+  /** Stores the 18+ answer on the account. Rejects with `no_session` standalone. */
+  setMatureOk?(ok: boolean): Promise<{ matureOk: boolean }>;
+  /** For the progress store. Null when it cannot tell (older server, offline, guest, unverified visit): do not ask. */
+  importStatus?(): Promise<ImportStatus | null>;
+  recordImport?(decision: ImportDecision): Promise<void>;
+  /** The item catalog and what this account owns and wears. Standalone resolves an empty inventory. */
+  getInventory?(): Promise<Inventory>;
+  /** Puts an item in a slot, or empties it. `ok: false` carries the reason and the stored row. */
+  equipItem?(input: EquipInput): Promise<EquipResponse>;
 }
 
 /**

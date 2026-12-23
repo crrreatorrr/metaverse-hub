@@ -34,6 +34,11 @@ function fallbackStore(kind: 'local' | 'session'): KeyValue {
   return store;
 }
 
+/** True for the in-memory stand-in: what it holds is gone when the page navigates (0.17.0). */
+export function isPageOnly(store: KeyValue): boolean {
+  return store === fallbackStores.local || store === fallbackStores.session;
+}
+
 export function browserKeyValue(kind: 'local' | 'session'): KeyValue {
   if (typeof window === 'undefined') return fallbackStore(kind);
   try {
