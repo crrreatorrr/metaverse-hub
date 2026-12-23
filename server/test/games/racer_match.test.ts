@@ -663,10 +663,10 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
       sentBefore.push(sent.filter((s) => s.opCode === OP.RESULT).length);
       return [{ result: JSON.stringify({ granted_items: ['racer_racing_stripes'] }) }];
     });
-    const sim = mod.global.RacerSim as { createMatchHost(options: object): Host };
+    const sim = mod.global.RacerSim as { createMatchHost(options: object): Host; api(): { controlsToIntentFrame(tick: number, controls: object): object; encodeIntentFrame(frame: object, out: Uint8Array, at: number): void } };
     const make = sim.createMatchHost;
     let host: Host | null = null;
-    /** Seats the computer drives for a player who went silent. A newer host does this by itself after 3 s. */
+    /** Seats of players who went silent. A newer host gives their karts to the computer after 3 s; here it is at once. */
     const silent = new Set<number>();
     sim.createMatchHost = (options) => {
       const real = make(options);
@@ -684,20 +684,33 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
     m.loop(here.map((p) => ({ sender: p, opCode: OP.HELLO, data: hello() })));
     m.loop(here.map((p) => ({ sender: p, opCode: OP.READY, data: { ready: true } })));
     assert.equal(stateOf(m).phase, 'starting');
-    const until = (raceTick: number) => { while (host!.raceTick < raceTick) assert.ok(m.loop([])); };
+    const RealmBytes = vm.runInContext('Uint8Array', mod.global as vm.Context) as Uint8ArrayConstructor;
+    /** One tick. Twice a second everyone who is not silent sends what they steer: nothing, but they are there. */
+    const step = (): void => {
+      const { raceTick } = host!;
+      assert.ok(m.loop(raceTick % 30 ? [] : here.flatMap((sender, seat) => {
+        if (silent.has(seat)) return [];
+        const bytes = new RealmBytes(14);
+        bytes[0] = seat;
+        bytes[1] = 1;
+        sim.api().encodeIntentFrame(sim.api().controlsToIntentFrame(raceTick + 2, { throttle: 0, steer: 0 }), bytes, 2);
+        return [{ sender, opCode: OP.INPUT, data: new Uint8Array(bytes) }];
+      })));
+    };
+    const until = (raceTick: number) => { while (host!.raceTick < raceTick) step(); };
     /** Everyone crosses the line, `first` ahead of the rest. Returns the standing with place 1. */
     const finish = (first: number) => {
       const { track, state } = host!.world;
       state.actors.forEach((a, seat) => { a.kart.s = track.length * 3 - (seat === first ? 2 : 20 + seat * 8); a.kart.speed = 60; });
-      for (let i = 0; i < 30 * RATE && stateOf(m).phase !== 'finished'; i += 1) assert.ok(m.loop([]));
+      for (let i = 0; i < 30 * RATE && stateOf(m).phase !== 'finished'; i += 1) step();
       assert.equal(stateOf(m).phase, 'finished');
       const standing = json<{ standings: { seat: number; human: boolean; finishUs: number | null }[] }>(sent, OP.RESULT).at(-1)!.standings[0]!;
       assert.equal(standing.seat, first, 'the kart the test put in front won');
       return standing;
     };
-    /** The linger after a finished race, to the end of the match. */
+    /** To the end of the match, however long the room stays open after a race. */
     const close = () => {
-      assert.ok(m.ticks(20 * RATE + 1));
+      for (let i = 0; i < 300 * RATE && stateOf(m).endReason !== 'finished'; i += 1) assert.ok(m.loop([]));
       assert.equal(stateOf(m).endReason, 'finished');
       assert.equal(m.loop([]), false);
       assert.equal(sent.filter((s) => s.opCode === OP.ERROR).length, 0);
