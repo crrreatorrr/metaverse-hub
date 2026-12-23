@@ -67,6 +67,7 @@ deploy/scripts/deploy-game.sh
 deploy/scripts/deploy-server.sh    zero-kill Nakama upgrade (see Upgrades)
 deploy/scripts/check-dist-secrets.sh
 deploy/scripts/backup-postgres.sh
+deploy/scripts/restore-postgres.sh   load a dump into a new database, then swap it in
 deploy/scripts/check-env.sh
 deploy/scripts/godmode.sh          owner godmode for The People's Bitcoin Tickets
 ```
@@ -246,16 +247,19 @@ Then open `http://127.0.0.1:7351` and use `NAKAMA_CONSOLE_USERNAME` / `NAKAMA_CO
 
 `metaverse-backup.timer` runs `deploy/scripts/backup-postgres.sh` daily at 03:17 UTC. The dump is `pg_dump --format=custom` at `/var/backups/metaverse/nakama-<stamp>.dump`, kept for `BACKUP_RETAIN_DAYS` (default 14). A local disk is not a backup. Set `BACKUP_RSYNC_TARGET` when you have a second host.
 
-Restore, with Nakama stopped so it is not writing:
+`deploy/.env` is not in the dump. Keep a copy off the server: without the same `RECOVERY_PEPPER`, players' recovery codes stop working.
+
+Restore, with Nakama stopped so it is not writing. The full runbook, including a lost server, is [`docs/operations/live-state-and-restore.md`](../docs/operations/live-state-and-restore.md).
 
 ```bash
 cd /opt/metaverse/deploy
+scripts/restore-postgres.sh --check /var/backups/metaverse/nakama-<stamp>.dump   # optional: tries the dump, changes nothing
 docker compose --env-file .env -f compose.yml stop nakama
-docker compose --env-file .env -f compose.yml exec -T postgres \
-  pg_restore -U postgres -d nakama --clean --if-exists --no-owner \
-  < /var/backups/metaverse/nakama-<stamp>.dump
+scripts/restore-postgres.sh /var/backups/metaverse/nakama-<stamp>.dump
 docker compose --env-file .env -f compose.yml start nakama
 ```
+
+The script loads the dump into a new database and renames it into place; the old one is kept as `nakama_before_<stamp>`. Do not run `pg_restore --clean` on the live database: over a newer schema it stops part way and mixes new accounts with old wallets.
 
 `POSTGRES_PASSWORD` is applied when the data volume is created. To rotate it, put the new hex in `.env`, then on the server:
 
