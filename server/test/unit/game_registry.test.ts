@@ -151,6 +151,9 @@ const sorted = (ids: readonly string[]) => [...ids].sort();
   mod.nk.onSql(/claim_portal_rate/, () => [{ result: JSON.stringify({ ok: true }) }]);
   mod.nk.onSql(/open_portal/, () => [{ result: JSON.stringify({ exp: 1_700_000_060 }) }]);
   mod.nk.onSql(/hub_gate/, () => [{ result: '[]' }]);
+  mod.nk.onSql(/FROM game\.verse_wallet/, () => [{ result: JSON.stringify({ balance: 0, earned: [] }) }]);
+  // Scripted before the first call: the server caches a flag for five seconds.
+  mod.nk.onSql('FROM game.server_flags', (args) => (args[0] === 'hub_exchange' ? [{ result: JSON.stringify({ state: 'on', allowlist: [], percent: 0 }) }] : []));
   mod.nk.onSql(/game\.claim_play_lease/, () => [{ result: JSON.stringify({ ok: true, leaseId: SID }) }]);
   assert.deepEqual(accepted((game) => mod.call<Answer>('portal.enter', hub, { game }).error !== 'bad_game'), sorted(OLD.sessionGames), 'portal.enter');
   assert.deepEqual(accepted((game) => mod.call<Answer>('save.get', session(game), {}).error !== 'not_game_session'), sorted(OLD.sessionGames), 'in-game RPCs');
@@ -183,6 +186,7 @@ const sorted = (ids: readonly string[]) => [...ids].sort();
   mod.nk.sqlCalls.length = 0;
   try { mod.call('tickets.balances', hub, {}); } catch { /* the scripted database has no answer */ }
   assert.ok(mod.nk.sqlCalls.some((call) => call.args.includes(OLD.WALLET_GAMES.join(','))), 'tickets.balances asks for the same wallets');
+  mod.nk.onSql(/exchange_tickets_hub/, () => [{ result: JSON.stringify({ gained: 1 }) }]);
   const refused = every.filter((game) => mod.call<Answer>('verse.exchange', hub, { game, tickets: 10, key: `k-${game}` }).error === 'bad_game');
   assert.deepEqual(sorted(refused), sorted(every.filter((id) => !OLD.WALLET_GAMES.includes(id))));
 }
@@ -240,7 +244,7 @@ const sorted = (ids: readonly string[]) => [...ids].sort();
   });
   assert.deepEqual(prefixes, OLD.PREFIX);
   mod.nk.accounts.set(USER, { user: { userId: USER, username: 'alice' }, email: 'alice@example.test' });
-  assert.deepEqual(accepted((game) => mod.call<Answer>('feedback.can', session(game), {}).ok === true), sorted(LIVE));
+  assert.deepEqual(accepted((game) => mod.call<Answer>('feedback.can', session(game), {}).ok === true), sorted(OLD.PREFIX.map(([game]) => game)));
 }
 
 // Which game grants each Relic. A session never gets its own game's Relic effects.

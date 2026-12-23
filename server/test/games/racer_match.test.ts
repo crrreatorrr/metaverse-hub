@@ -368,8 +368,8 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
   assert.ok(result.standings[0]!.finishUs! > 0);
   assert.deepEqual(result.standings.filter((s) => s.human).map((s) => s.name).sort(), ['alice', 'bob b']);
   assert.ok(on.logger.lines.some((l) => l.level === 'info' && l.message.includes(`sproto_racer finished ${made.matchId}`) && l.message.includes(result.hash)));
-  // No Ticket, score or Relic statement ran for any of it.
-  assert.equal(on.nk.sqlCalls.filter((c) => !/server_flags/.test(c.sql) && /ticket|ledger|score|relic|wallet/i.test(c.sql)).length, 0);
+  // No Ticket, score or Relic statement ran for any of it. The boot's GameRef.sync names wallets, not Tickets.
+  assert.equal(on.nk.sqlCalls.filter((c) => !/server_flags|INTO game\.game_ref/.test(c.sql) && /ticket|ledger|score|relic|wallet/i.test(c.sql)).length, 0);
 
   // The finished race lingers, so a player who reconnects still gets in; then the match closes without an error.
   assert.equal(on.call<{ hard: number; kinds: { racer: number } }>('maint.live', server, {}).kinds.racer, 1);
