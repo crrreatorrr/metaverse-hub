@@ -128,7 +128,7 @@ The package lives in this monorepo, so install the packed tarball rather than th
 git clone --depth 1 https://github.com/crrreatorrr/metaverse-hub.git
 cd metaverse-hub
 npm ci
-npm pack -w @metaverse/hub-sdk
+npm run pack:sdk
 ```
 
 That writes `metaverse-hub-sdk-0.5.0.tgz` in the repo root. In the game:
