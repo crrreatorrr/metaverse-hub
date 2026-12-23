@@ -69,7 +69,7 @@ Types: `packages/hub-sdk/src/social.ts`, sub-path `@metaverse/hub-sdk/social`.
 
 ### 3.1 Heartbeat and pushes
 
-- `start({ shard? })` beats at once, then after each answer's `nextMs`. When a hidden page becomes visible and the last beat is older than `nextMs`, it beats at once.
+- `start({ shard? })` beats at once, then after each answer's `nextMs`. The plaza starts it as soon as the player is signed in, and again with `shard` when the plaza has a place for them: without the first one, a member whose plaza never opens would turn "away" with the page open. When a hidden page becomes visible and the last beat is older than `nextMs`, it beats at once.
 - `session_closed`, `unauthorized` and `no_session` stop the heartbeat. Any other failure waits for the next one.
 - `onParty` fires when the party changes or goes away. A view of the same party with a lower `rev` is dropped.
 - `onInvite` fires once per invite, from a push, or from `party.get` when a beat counts a different number than the page knows. `invites()` answers the page that asks, and fires nothing.
@@ -250,7 +250,7 @@ All in `nk.localcache`, as strings:
 
 | Key | Value | Lives | Written by |
 |---|---|---|---|
-| `soc:h:<uid>` | `{ at, shard }` | 150 s | a plaza beat |
+| `soc:h:<uid>` | `{ at, shard }`. A beat without `shard` keeps the last one | 150 s | a plaza beat |
 | `soc:g:<uid>` | `{ at, game, sid }` | 150 s | a game beat |
 | `soc:b:<uid>` | the last `sid` that sent a beat | 2 h | a game beat |
 | `soc:open:<uid>` | the account's open `sid`, with the login mark | 10 s | the session check in §4 |

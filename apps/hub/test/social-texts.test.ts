@@ -42,6 +42,11 @@ for (const code of plaza) {
 for (const code of new Set(refusals)) assert.notEqual(refusalOf(code).act, undefined, code);
 assert.deepEqual(['already_travelling', 'in_game'].map((code) => [refusalOf(code).act, refusalOf(code).yes]), [['confirm', 'Rejoin'], ['confirm', 'Leave your game and join']]);
 for (const code of plaza) if (!['already_travelling', 'in_game'].includes(code)) assert.notEqual(refusalOf(code).act, 'confirm', `${code} never offers to end a run`);
+// A seat that was used before is never given back by a button: another page may still play there.
+for (const code of [...plaza, 'something_new']) {
+  const { act, no } = refusalOf(code, true);
+  assert.ok(act !== 'stay' && no?.act !== 'stay', code);
+}
 assert.equal(refusalOf('mature_required').act, 'mature');
 assert.equal(refusalOf('unauthorized').act, 'signIn');
 

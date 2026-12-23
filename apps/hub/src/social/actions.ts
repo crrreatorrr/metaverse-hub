@@ -1,7 +1,7 @@
 /** What the player can do to somebody, or with their party. Every button of every screen ends here. */
 import type { GameId, PartyInvite, SocialFriend } from '@metaverse/hub-sdk';
 import { leads, memberOf, type Screens, type Someone } from './screens';
-import { codeOf } from './texts';
+import { blockedText, codeOf } from './texts';
 
 const NOT_THERE = { not_found: 'That is not on your list any more.' };
 
@@ -48,7 +48,9 @@ export function block(c: Screens, who: Someone): void {
   void c.confirm(`Block ${name}?`, `You will not see what they say, and they cannot ask or invite you. They are not told.${shared}`, 'Block', 'Cancel').then((yes) => {
     if (!yes) return;
     c.act(`block:${userId}`, async () => {
+      const left = memberOf(c.party, userId) && !leads(c) ? c.party!.partyId : null;
       await c.social.friends.block(userId);
+      if (left) c.noteLeft(left);
       c.people?.put(userId, row(who, 3));
       c.invites?.drop((invite) => invite.from.userId === userId);
       return `${name} is blocked.`;
@@ -146,8 +148,16 @@ export function cancelTravel(c: Screens): void {
   });
 }
 
+/** Why the leader cannot go. The refusal only says who, and the reason is in everybody's own view of the party (§5.6). */
+async function ownReason(c: Screens, game: GameId): Promise<string> {
+  await c.social.party.get().catch(() => undefined);
+  const why = c.party?.blocked;
+  return blockedText(why?.game === game ? why.code : '', c.gameName(game));
+}
+
 /** Starts a trip. Without `members` everyone who is not away comes along. `seats`: what the game holds, once known. */
 export function travel(c: Screens, game: GameId, members?: readonly string[], seats?: number): void {
+  const here: Record<string, string> = {};
   c.act('travel', async () => {
     try {
       await c.social.party.travel(game, members ? { members: [...members] } : undefined);
@@ -162,11 +172,13 @@ export function travel(c: Screens, game: GameId, members?: readonly string[], se
       }
       if (code === 'members_unavailable' && Array.isArray(details.userIds)) {
         const cannot = new Set(details.userIds.filter((id): id is string => typeof id === 'string'));
-        c.show({ at: 'pick', game, seats: seats ?? c.party?.max ?? 6, chosen: new Set((members ?? others).filter((id) => !cannot.has(id))), cannot });
+        if (cannot.delete(c.me)) here.members_unavailable = await ownReason(c, game);
+        // With only the leader on the list, another pick would not help.
+        if (cannot.size) c.show({ at: 'pick', game, seats: seats ?? c.party?.max ?? 6, chosen: new Set((members ?? others).filter((id) => !cannot.has(id))), cannot });
       }
       throw error;
     }
     // The banner takes over from here.
     c.close();
-  });
+  }, here);
 }

@@ -178,8 +178,12 @@ const REFUSALS: Record<string, Refusal> = {
   unsupported: { yes: 'OK', act: 'close' },
 };
 
-export function refusalOf(code: string): Refusal {
-  return Object.hasOwn(REFUSALS, code) ? REFUSALS[code]! : AGAIN;
+/** `rejoin`: the seat was used before, perhaps by a page that still plays. Then no button gives it back. */
+export function refusalOf(code: string, rejoin = false): Refusal {
+  const refusal = Object.hasOwn(REFUSALS, code) ? REFUSALS[code]! : AGAIN;
+  if (!rejoin) return refusal;
+  if (refusal.act === 'stay') return { yes: 'OK', act: 'close' };
+  return refusal.no?.act === 'stay' ? { ...refusal, no: { label: 'Not now', act: 'close' } } : refusal;
 }
 
 // ---------- Reports

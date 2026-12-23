@@ -9,6 +9,7 @@ const TAB_NAMES: Record<Tab, string> = { friends: 'Friends', party: 'Party', set
 export interface Panel {
   readonly open: boolean;
   readonly tab: Tab;
+  readonly view: View;
   readonly root: HTMLElement;
   show(tab?: Tab, view?: View): void;
   close(): void;
@@ -157,6 +158,7 @@ export function createPanel(options: PanelOptions): Panel {
   return {
     get open() { return !root.hidden; },
     get tab() { return tab; },
+    get view() { return view; },
     root,
     show,
     close,

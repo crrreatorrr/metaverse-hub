@@ -388,7 +388,9 @@ namespace SocialPresence {
       nk.localcachePut("soc:g:" + me, JSON.stringify({ at: Date.now(), game: call.who.game, sid: call.who.sid }), AWAY_S);
       nk.localcachePut("soc:b:" + me, call.who.sid, LAST_BEAT_S);
     } else {
-      nk.localcachePut("soc:h:" + me, JSON.stringify({ at: Date.now(), shard: shard && SHARD.test(shard) ? shard : "" }), AWAY_S);
+      // A page that has no place in the plaza yet says nothing about where another tab stands.
+      var stands = shard === undefined ? shardOf(nk, me) : shard;
+      nk.localcachePut("soc:h:" + me, JSON.stringify({ at: Date.now(), shard: SHARD.test(stands) ? stands : "" }), AWAY_S);
     }
     if (SocialCall.mark(nk, "login", me) !== call.mark) {
       // The login or the session ended while this beat was on its way. It leaves nothing behind.

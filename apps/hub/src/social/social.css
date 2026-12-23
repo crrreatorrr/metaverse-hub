@@ -571,9 +571,15 @@ body.gated .party-bar {
   cursor: pointer;
 }
 
-#hud .chat.open.names .chat-line.from:hover .chat-name {
+#hud .chat.open.names .chat-line.from:hover .chat-name,
+#hud .chat.open.names .chat-name:focus-visible {
   color: var(--yellow);
   text-decoration: underline;
+}
+
+/* The lines stand close together. */
+#hud .chat.open.names .chat-name:focus-visible {
+  outline-offset: 0;
 }
 
 /* ---------- Touch */

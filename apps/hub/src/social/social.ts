@@ -15,7 +15,7 @@ import { sayMatureOk } from './mature';
 import { createPanel, type Panel } from './panel';
 import { createPartyBar, type PartyBar } from './party-bar';
 import { createPeople, type People } from './people';
-import { memberOf, type Screens, type Tab } from './screens';
+import type { Screens, Tab } from './screens';
 import { errorText } from './texts';
 import { createTripCard, isTyping, type TripCard } from './trip';
 import type { PlazaSocket, SocialHost, SocialSession } from './types';
@@ -37,7 +37,7 @@ export interface SocialScreens {
   open(session: SocialSession): Promise<void>;
   /** Signed out, or another player on this page. */
   close(): void;
-  /** The plaza put the player into this instance (`matchId`). Starts the heartbeat. */
+  /** The plaza put the player into this instance (`matchId`). The heartbeat tells it from now on. */
   placed(shard: string): void;
   /** The plaza's socket, for news that comes at once. */
   connected(socket: PlazaSocket): void;
@@ -165,6 +165,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
     get prefs() { return prefs; },
     now: () => timers.now(),
     gameName,
+    get view() { return panel.view; },
     show: (view) => panel.go(view),
     act,
     pending: (key) => pending.has(key),
@@ -178,9 +179,12 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       (timer as { unref?: () => void } | null)?.unref?.();
     },
     setPrefs(next) { prefs = next; },
+    noteLeft(partyId) {
+      if (social.party.current?.partyId === partyId) left = partyId;
+    },
     step,
-    go: () => withTrip((trip) => tripCard?.go(trip, false)),
-    rejoin,
+    go: () => withTrip((trip) => tripCard?.go(trip)),
+    rejoin: () => withTrip((trip) => tripCard?.rejoin(trip)),
     stay: () => withTrip((trip) => tripCard?.stay(trip)),
     answer: (invite, accept) => answerInvite(screens, invite, accept),
   };
@@ -219,12 +223,15 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
         return matureOk;
       },
       launch: (trip) => (gameInfo(trip.game) ? host.launch(trip) : Promise.resolve(new HubSdkError('bad_game', 'This page does not know the game'))),
+      mayTakeOver: () => ask('Rejoin here?', 'Your game may still be open in another window. It closes there.', 'Rejoin', 'Not now'),
       visible,
       busy: host.busy,
       signIn,
       showParty: () => panel.show('party'),
       releasePointer: host.releasePointer,
       usingPad: host.usingPad,
+      // Whoever called it off reads that in the panel.
+      calledOff: () => { if (!pending.has('cancel')) host.chat.system('The trip was called off.'); },
       say: (words) => host.chat.system(words),
     })
     : null;
@@ -238,7 +245,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       open: () => panel.show('party'),
       chooseGame: () => panel.show('party', { at: 'travel' }),
       go: screens.go,
-      rejoin,
+      rejoin: screens.rejoin,
     })
     : null;
 
@@ -294,12 +301,15 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
   // ---------- The party
 
   let inParty = false;
+  /** The party that the player has left with a block. */
+  let left: string | null = null;
   /** The player left by themselves, so nobody has to tell them. */
-  const leaving = (): boolean => pending.has('leave') || [...pending].some((key) => key.startsWith('block:'));
+  const leaving = (): boolean => left !== null || pending.has('leave') || [...pending].some((key) => key.startsWith('block:'));
 
   function partyChanged(party: PartyView | null): void {
     if (inParty && !party && !leaving()) tell('You are not in the party any more.');
     inParty = party !== null;
+    if (party?.partyId !== left) left = null;
     tripCard?.follow(party);
     paint();
   }
@@ -317,15 +327,6 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
     if (trip) run(trip);
   }
 
-  /** `confirm` takes the seat over from the page that has it, so a run that is still going is asked about first. */
-  function rejoin(): void {
-    withTrip((trip) => {
-      const playing = memberOf(social.party.current, me)?.where === 'game';
-      const sure = playing ? ask('Rejoin here?', 'Your game may still be open in another window. It closes there.', 'Rejoin', 'Not now') : Promise.resolve(true);
-      void sure.then((yes) => yes && tripCard?.go(trip, true));
-    });
-  }
-
   // ---------- Coming and going
 
   const offs: Unsubscribe[] = [];
@@ -337,9 +338,16 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
     people.news();
   }
   if (has('party.v1')) {
-    offs.push(social.onParty(partyChanged), social.onInvite((invite) => invites?.add(invite)));
+    offs.push(
+      social.onParty(partyChanged),
+      social.onInvite((invite) => invites?.add(invite)),
+      social.onInviteGone((inviteId) => invites?.drop((invite) => invite.inviteId === inviteId)),
+    );
   }
-  const onVisible = (): void => tripCard?.shown(visible());
+  const onVisible = (): void => {
+    tripCard?.shown(visible());
+    if (visible()) people?.shown();
+  };
   const onReturn = (event: Event): void => {
     if (!(event as PageTransitionEvent).persisted) return;
     tripCard?.returned();
@@ -359,6 +367,10 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       });
     })
     : Promise.resolve();
+
+  // Before the plaza has a place for the player, and also when it never finds one: without a beat a
+  // member turns "Away" with the page open. A guest is in no party.
+  if (!guest) social.start();
 
   paint();
 

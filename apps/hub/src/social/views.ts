@@ -293,7 +293,8 @@ export function reportDraft(): ReportDraft {
   return { reason: null, field };
 }
 
-export function reportView(c: Screens, { who }: At<'report'>, draft: ReportDraft, repaint: () => void): Node[] {
+export function reportView(c: Screens, view: At<'report'>, draft: ReportDraft, repaint: () => void): Node[] {
+  const { who } = view;
   const group = el('div', 'social-choices wrap');
   group.setAttribute('role', 'group');
   group.setAttribute('aria-label', 'Reason');
@@ -305,7 +306,8 @@ export function reportView(c: Screens, { who }: At<'report'>, draft: ReportDraft
     if (!reason) return 'Pick a reason first.';
     const words = draft.field.value.trim();
     await c.social.report({ userId: who.userId, reason, ...(words ? { text: words } : {}), ...(who.line ?? {}) });
-    c.show({ at: 'person', who });
+    // Only from here: the player may have gone somewhere else meanwhile.
+    if (c.view === view) c.show({ at: 'person', who });
     // Nothing more is promised: nobody is assigned to read reports yet (§4.3).
     return 'Report sent.';
   }), { key: 'send', off: c.pending('report') });

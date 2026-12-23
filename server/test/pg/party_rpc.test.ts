@@ -118,6 +118,27 @@ function trip(size: number): { ids: string[]; id: string } {
   assert.deepEqual([beat(), invites()], [0, 0]);
 }
 
+// The plaza where the leader stands, for a member who opens the plaza after them.
+{
+  const [ann, ben] = people(2) as [string, string];
+  makeParty(pg, [ann, ben]);
+  const shard = (who = ben) => (party(who) as PartyView & { leaderShard?: string }).leaderShard;
+  assert.equal(shard(), undefined);
+  ok(plaza(pg, ann, 'social.beat', { shard: 'match.7' }));
+  assert.equal(shard(), 'match.7');
+  // Another tab of the leader has no place yet. It says nothing about this one.
+  ok(plaza(pg, ann, 'social.beat'));
+  assert.equal(shard(), 'match.7');
+  ok(plaza(pg, ann, 'social.beat', { shard: 'match 7' }));
+  assert.equal(shard(), undefined, 'no match id');
+  // In a game the leader stands in no plaza, and a game page has no use for the answer.
+  ok(plaza(pg, ann, 'social.beat', { shard: 'match.7' }));
+  const sid = openGameSession(pg, ben, 'nobu');
+  assert.equal((ok<{ party: { leaderShard?: string } }>(page(pg, ben, 'nobu', sid, 'party.get')).party).leaderShard, undefined);
+  ok(page(pg, ann, 'nobu', openGameSession(pg, ann, 'nobu'), 'social.beat'));
+  assert.equal(shard(), undefined);
+}
+
 // What a page gets when it is invited: the contract's words, which the SDK reads.
 {
   const [ann, ben] = people(2) as [string, string];

@@ -55,6 +55,7 @@ import { isTouchFirst } from '@metaverse/hub-sdk/touch';
 import { loadInvertLook, lookVertical, saveInvertLook } from './look-settings';
 import { GAME_LIST, LAST_GAME_KEY, MATURE_OK_KEY, MATURE_QUESTION, gameInfo, needsMatureConfirm, parseLastGame, relicOfGame } from '../game-list';
 import { createHudGuide } from '../guide/hud';
+import { covered } from '../social/cover';
 import { createSocialScreens } from '../social/social';
 import { tripFields, type PartyLaunch } from '../social/types';
 import { escAction } from './escape';
@@ -542,7 +543,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       if (!game || !page || traveling) return Promise.resolve(new HubSdkError('game_unavailable', 'No page to open'));
       return travel(game, page, false, trip).then((error) => error ?? null);
     },
-    busy: () => gate.isOpen() || traveling || guide.confirmOpen,
+    busy: () => covered({ gate, guide, content, feedback, traveling }),
     clearScreen() {
       menu.hide();
       setAccountOpen(false);

@@ -228,7 +228,7 @@ export interface Chat {
   isIgnored(userId: string): boolean;
   /** The players the account blocks: their lines go, history included. */
   setBlocked(ids: ReadonlySet<string>): void;
-  /** A press on another player's line while the box is open. Null: lines do nothing. */
+  /** A press on another player's line while the box is open, or Enter or Space on their name. Null: lines do nothing. */
   onSpeaker(run: SpeakerPress | null): void;
 }
 
@@ -291,8 +291,8 @@ export function createChat(options: ChatOptions): Chat {
       close(false);
     }
   });
-  field.addEventListener('blur', () => {
-    if (open) close(false);
+  field.addEventListener('blur', (event) => {
+    if (open && !(pressed && log.contains(event.relatedTarget as Node | null))) close(false);
   });
 
   function markActive(): void {
@@ -309,6 +309,7 @@ export function createChat(options: ChatOptions): Chat {
     audio.play('ui_chat_open');
     who.textContent = `${options.name()}:`;
     box.classList.add('open');
+    markNames();
     markActive();
     options.onOpen();
     field.value = '';
@@ -321,6 +322,8 @@ export function createChat(options: ChatOptions): Chat {
     box.classList.remove('open');
     field.value = '';
     if (document.activeElement === field) field.blur();
+    else if (onName()) (document.activeElement as HTMLElement).blur();
+    markNames();
     markActive();
     options.onClose(sent);
   }
@@ -345,13 +348,54 @@ export function createChat(options: ChatOptions): Chat {
   let pressed: SpeakerPress | null = null;
   // The field keeps the focus: without it the box closes before the press is over.
   log.addEventListener('mousedown', (event) => { if (pressed) event.preventDefault(); });
-  log.addEventListener('click', (event) => {
-    const line = Array.from(log.children).find((item) => item.contains(event.target as Node));
+  log.addEventListener('click', (event) => press(event.target as Node));
+  log.addEventListener('keydown', (event) => {
+    if (!open) return;
+    // As in the field: the keys stay out of the plaza.
+    event.stopPropagation();
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      close(false);
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (!event.repeat) press(event.target as Node);
+    }
+  });
+  log.addEventListener('focusout', (event) => {
+    if (open && !box.contains(event.relatedTarget as Node | null)) close(false);
+  });
+
+  function press(target: Node): void {
+    const line = Array.from(log.children).find((item) => item.contains(target));
     const from = line && said.get(line);
     if (!from || !pressed) return;
     close(false);
     pressed(from.userId, from.name, from.messageId ? { messageId: from.messageId, channelId: from.channelId } : null);
-  });
+  }
+
+  /** The keyboard is on a name in the log. */
+  const onName = (): boolean => pressed !== null && log.contains(document.activeElement);
+
+  /** A name is a button while the box is open. With the box closed, Tab would stop at every line of the log. */
+  function markName(item: Element): void {
+    const from = said.get(item);
+    const name = item.firstElementChild;
+    if (!from || !name) return;
+    if (open && pressed) {
+      name.setAttribute('role', 'button');
+      name.setAttribute('tabindex', '0');
+      name.setAttribute('aria-label', `About ${from.name}`);
+    } else for (const attribute of ['role', 'tabindex', 'aria-label']) name.removeAttribute(attribute);
+  }
+
+  function markNames(): void {
+    for (const item of Array.from(log.children)) markName(item);
+  }
+
+  /** A line goes. If the keyboard was on it, the field takes over, or the open box would hear no key. */
+  function leaveLine(item: Element): void {
+    if (open && onName() && item.contains(document.activeElement)) field.focus({ preventScroll: true });
+  }
 
   function storeIgnored(): void {
     if (!ignoreOwner) return;
@@ -453,6 +497,7 @@ export function createChat(options: ChatOptions): Chat {
     if (!mine) {
       item.classList.add('from');
       said.set(item, { userId: message.senderId, name: shown, messageId: message.messageId, channelId: channel?.id ?? '' });
+      markName(item);
     }
     if (!live) return;
     if (mine) float(parsed);
@@ -505,8 +550,12 @@ export function createChat(options: ChatOptions): Chat {
     body.textContent = text;
     item.append(body);
     log.append(item);
-    while (log.children.length > LOG_LINES) log.firstElementChild?.remove();
-    log.scrollTop = log.scrollHeight;
+    while (log.children.length > LOG_LINES) {
+      leaveLine(log.firstElementChild!);
+      log.firstElementChild!.remove();
+    }
+    // Not away from the name that the keyboard is on.
+    if (!onName()) log.scrollTop = log.scrollHeight;
     markActive();
     return item;
   }
@@ -550,12 +599,15 @@ export function createChat(options: ChatOptions): Chat {
       blocked = ids;
       for (const item of Array.from(log.children) as HTMLElement[]) {
         const from = said.get(item);
-        if (from) item.hidden = ids.has(from.userId);
+        if (!from) continue;
+        if (ids.has(from.userId)) leaveLine(item);
+        item.hidden = ids.has(from.userId);
       }
     },
     onSpeaker(run: SpeakerPress | null) {
       pressed = run;
       box.classList.toggle('names', run !== null);
+      markNames();
     },
     setPad(on: boolean) {
       prompt.textContent = on ? 'Press View to chat' : 'Press Enter to chat';

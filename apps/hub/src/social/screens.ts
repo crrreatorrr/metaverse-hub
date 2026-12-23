@@ -32,6 +32,8 @@ export interface Screens {
   readonly prefs: SocialPrefs | null;
   now(): number;
   gameName(id: GameId): string;
+  /** What the panel shows now. */
+  readonly view: View;
   show(view: View): void;
   /** Runs one request. While it is out, `pending(key)` is true and the same key does nothing. `here`: texts for this place. */
   act(key: string, run: () => Promise<string | void>, here?: Record<string, string>): void;
@@ -43,6 +45,8 @@ export interface Screens {
   justInvited(userId: string): boolean;
   noteInvited(userId: string): void;
   setPrefs(prefs: SocialPrefs): void;
+  /** An own action has just ended the player's place in this party. Its news may come later than the answer. */
+  noteLeft(partyId: string): void;
   /** The own seat waits, or has been used on another page. */
   step(party: PartyView): 'go' | 'rejoin' | null;
   go(): void;

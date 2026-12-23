@@ -10,6 +10,8 @@ const OPEN_EVERY_MS = 30_000;
 /** News comes in bursts. This is the least time between two reads, with the panel open and closed. */
 const GAP_OPEN_MS = 5_000;
 const GAP_CLOSED_MS = 30_000;
+/** The first list says who is blocked, so a read of it that failed comes again after 2, 4, 8, 16 and then every 30 s. */
+const RETRY_MS = 2_000;
 
 export interface People {
   readonly rows: readonly SocialFriend[];
@@ -23,6 +25,8 @@ export interface People {
   of(userId: string): SocialFriend | undefined;
   /** Read again as soon as the gap allows. */
   news(): void;
+  /** The page is on screen again: read what had to wait for that. */
+  shown(): void;
   /** The panel shows the list, or no longer. */
   watch(on: boolean): void;
   /** An own action went through: show it at once. `null` takes the person off the list. */
@@ -40,8 +44,10 @@ export function createPeople(options: { social: HubSocial; timers: SocialTimers;
 
   let watched = false;
   let reading = false;
-  /** Something changed while an answer was on its way, so that answer may be old. */
-  let stale = false;
+  /** Own actions since the read on its way began. Its answer may not know them yet. */
+  const since = new Map<string, SocialFriend | null>();
+  /** Failed reads. They only count until the first list is here. */
+  let failures = 0;
   let stopped = false;
   /** News that no read has answered yet. */
   let wanted = false;
@@ -49,16 +55,23 @@ export function createPeople(options: { social: HubSocial; timers: SocialTimers;
   let timer: unknown = null;
   let dueAt = Infinity;
 
-  function take(next: SocialFriend[]): void {
-    rows = next;
+  function take(next: SocialFriend[], own: ReadonlyMap<string, SocialFriend | null>): void {
+    rows = [...next.filter((row) => !own.has(row.userId)), ...[...own.values()].filter((row) => row !== null)];
     blocked = new Set(rows.filter((row) => row.state === 3).map((row) => row.userId));
     requests = rows.filter((row) => row.state === 2).length;
+  }
+
+  const retryMs = (): number => Math.min(RETRY_MS * 2 ** Math.max(0, failures - 1), OPEN_EVERY_MS);
+
+  function gap(): number {
+    if (!loaded) return Math.min(retryMs(), GAP_OPEN_MS);
+    return watched ? GAP_OPEN_MS : GAP_CLOSED_MS;
   }
 
   function plan(wait: number): void {
     if (stopped) return;
     const now = timers.now();
-    const at = Math.max(now + wait, readAt + (watched ? GAP_OPEN_MS : GAP_CLOSED_MS));
+    const at = Math.max(now + wait, readAt + gap());
     if (timer !== null && dueAt <= at) return;
     if (timer !== null) timers.clear(timer);
     dueAt = at;
@@ -70,28 +83,30 @@ export function createPeople(options: { social: HubSocial; timers: SocialTimers;
 
   async function read(): Promise<void> {
     if (reading) return;
-    // Nobody looks at a hidden page. The badge and the blocks can wait until somebody does.
+    // Nobody looks at a hidden page. The badge and the blocks can wait until somebody does (`shown`).
     if (!options.visible()) return plan(OPEN_EVERY_MS);
     reading = true;
-    stale = wanted = false;
+    wanted = false;
+    since.clear();
     readAt = timers.now();
     try {
       const next = await social.friends.list();
       if (stopped) return;
-      if (stale) plan(0);
-      else {
-        take(next);
-        loaded = true;
-        failure = null;
-      }
+      // News that came meanwhile may be missing here. It is still the newest list there is, blocks included.
+      take(next, since);
+      loaded = true;
+      failure = null;
     } catch (error) {
       if (stopped) return;
       failure = error;
+      failures += 1;
     } finally {
       reading = false;
     }
     const over = ['unsupported', 'unauthorized'].includes(codeOf(failure));
-    if (watched || (!loaded && !over)) plan(OPEN_EVERY_MS);
+    if (wanted) plan(0);
+    if (watched) plan(OPEN_EVERY_MS);
+    else if (!loaded && !over) plan(retryMs());
     options.changed();
   }
 
@@ -104,8 +119,10 @@ export function createPeople(options: { social: HubSocial; timers: SocialTimers;
     of: (userId) => rows.find((row) => row.userId === userId),
     news() {
       wanted = true;
-      if (reading) stale = true;
-      else plan(0);
+      if (!reading) plan(0);
+    },
+    shown() {
+      if (!reading && (!loaded || wanted || watched)) plan(0);
     },
     watch(on) {
       watched = on;
@@ -117,8 +134,8 @@ export function createPeople(options: { social: HubSocial; timers: SocialTimers;
       if (wanted) plan(0);
     },
     put(userId, row) {
-      if (reading) stale = true;
-      take([...rows.filter((one) => one.userId !== userId), ...(row ? [row] : [])]);
+      if (reading) since.set(userId, row);
+      take(rows, new Map([[userId, row]]));
       options.changed();
     },
     stop() {
