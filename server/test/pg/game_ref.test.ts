@@ -218,7 +218,9 @@ pg.run(`BEGIN; ${COLUMNS.map(({ table, name }) => `ALTER TABLE game.${table} VAL
   const functions = ['buy_pet_tickets', 'claim_play_lease', 'exchange_tickets_hub'];
   const constraints = COLUMNS.map(({ table, name }) => `game.${table} ${name}`);
   assert.deepEqual(changed(old.catalog, now), [...constraints, 'game.play_lease play_lease_surface', ...functions].sort());
-  assert.deepEqual(changed(now, old.catalog).filter((line) => !/(game|board)_ref/.test(line)), [...constraints, ...functions].sort());
+  const own = now.filter((line) => /^(game\.|CREATE UNIQUE INDEX )(game|board)_ref/.test(line));
+  assert.equal(own.length, 5, 'the new tables bring two keys, their two indexes and the id CHECK');
+  assert.deepEqual(changed(now.filter((line) => !own.includes(line)), old.catalog), [...constraints, ...functions].sort());
   for (const { table, column, name, ref } of COLUMNS) {
     assert.ok(now.includes(`game.${table} ${name} FOREIGN KEY (${column}) REFERENCES game.${ref}(id) NOT VALID`), name);
   }
@@ -319,18 +321,21 @@ pg.audit();
 // ---------------------------------------------------------------- replay
 
 // The duplication suite deletes ledger rows and boots again, so 0090 runs on a database that has it,
-// after older migrations have put their CHECKs back.
+// after older migrations have put their CHECKs back. Like that suite, this starts after the Shooter
+// verification family (0046 to 0058), whose triggers can only be created once.
 {
   const again = freshPg('game_ref_replay');
-  const before = { ledger: ledger(again), catalog: catalog(again), rows: rowsOf(again), refs: refs(again) };
+  // Without server_flags: 0062 stamps its flag's updated_at each time it runs.
+  const all = () => ({ ledger: ledger(again), catalog: catalog(again), rows: { ...rowsOf(again), server_flags: null }, refs: refs(again) });
+  const before = all();
   assert.deepEqual(before.refs, SHIPPED);
-  again.run("DELETE FROM game.schema_migrations WHERE split_part(id, '_', 1)::int >= 45");
+  again.run("DELETE FROM game.schema_migrations WHERE split_part(id, '_', 1)::int >= 59");
   // The probe runs last: 0090's lock_timeout must not reach the migrations after it.
   const probe: Transform = (source) => `${source}\nHubSchema.register({ id: "9999_probe", statements: ["CREATE TABLE game.probe AS SELECT current_setting('lock_timeout') AS lock_timeout"] });`;
   assert.deepEqual(errorsOf(again.reload(probe)), []);
   assert.deepEqual(again.run('SELECT lock_timeout FROM game.probe'), again.run("SELECT current_setting('lock_timeout') AS lock_timeout"));
   again.run("DROP TABLE game.probe; DELETE FROM game.schema_migrations WHERE id = '9999_probe'");
-  assert.deepEqual({ ledger: ledger(again), catalog: catalog(again), rows: rowsOf(again), refs: refs(again) }, before);
+  assert.deepEqual(all(), before);
 }
 
 console.log('pg game ref ok');
