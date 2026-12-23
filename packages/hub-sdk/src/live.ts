@@ -1070,10 +1070,11 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
    */
   function takeTicket(game: GameId): string | null {
     // Read first: a game's own `readHash` may give the ticket only until the first write (Sproto Coop Battle's).
-    const arrived = readTicketParam(resolved.readHash());
-    const { kind } = beginHubVisit(game, visitEnvOf(env, resolved));
+    // The check below gets the same text, so no ticket is used that it has not seen.
+    const arrived = resolved.readHash();
+    const { kind } = beginHubVisit(game, visitEnvOf(env, { ...resolved, readHash: () => arrived }));
     const hash = resolved.readHash();
-    const ticket = readTicketParam(hash) ?? arrived;
+    const ticket = readTicketParam(hash) ?? readTicketParam(arrived);
     if (ticket !== null) resolved.writeHash(stripTicketParam(hash));
     return kind === 'refused' ? null : ticket;
   }
