@@ -234,8 +234,8 @@ BEGIN
     END LOOP;
   END IF;
 
-  -- M6 item grants (0030_m6_item_grants, docs/m6-server-prep.md "Audit").
-  IF to_regclass('game.item_owned') IS NOT NULL THEN
+  -- Item grants (0030_m6_item_grants, 0092_hub_inventory).
+  IF to_regclass('game.item_owned') IS NOT NULL AND to_regclass('game.item_def') IS NOT NULL THEN
     FOR r IN EXECUTE $q$
       SELECT kind, subject, detail FROM (
         SELECT 'item_owned_without_ledger'::text AS kind,
@@ -251,26 +251,26 @@ BEGIN
                AND l.op IN ('grant_item', 'purchase')
            )
 
+        -- What was granted, bought and taken back adds up to what is owned. A second grant of an item that
+        -- an operator took back and returned is fine; one too many is not.
         UNION ALL
         SELECT 'duplicate_item_grant',
-               user_id::text,
-               item_id || ' x' || count(*)::text
-        FROM game.item_ledger
-        WHERE op = 'grant_item'
-        GROUP BY user_id, item_id
-        HAVING count(*) > 1
+               o.user_id::text,
+               o.item_id || ' qty=' || o.qty || ' ledger=' || COALESCE(sum(l.delta), 0)::text
+        FROM game.item_owned o
+        LEFT JOIN game.item_ledger l ON l.user_id = o.user_id AND l.item_id = o.item_id
+          AND l.op IN ('grant_item', 'purchase', 'admin_revoke')
+        GROUP BY o.user_id, o.item_id, o.qty
+        HAVING o.qty <> COALESCE(sum(l.delta), 0)
 
+        -- A Relic, and what comes with one, is never stored as an item of its own.
         UNION ALL
         SELECT 'derived_item_owned',
-               user_id::text,
-               item_id
-        FROM game.item_owned
-        WHERE item_id IN ('pet_speed_sproto', 'pet_nobu', 'pet_duelist_sproto',
-                          'pet_fighter', 'pet_mecha', 'pet_president',
-                          'pet_wizard', 'pet_runner', 'pet_soldier',
-                          'hpos10i_core', 'genesis_shard', 'cones_tip', 'tinubu_crown',
-                          'tidebreaker_belt', 'breakwater_coin',
-                          'marina_anchor', 'dragon_scale')
+               o.user_id::text,
+               o.item_id
+        FROM game.item_owned o
+        WHERE EXISTS (SELECT 1 FROM game.item_from_relic f WHERE f.item_id = o.item_id)
+           OR EXISTS (SELECT 1 FROM game.item_def d WHERE d.item_id = o.item_id AND d.item_type = 'relic')
       ) items
     $q$
     LOOP

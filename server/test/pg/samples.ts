@@ -53,12 +53,12 @@ export function runSamples(pg: Pg, area: string, seed: (userId: string, given: J
     // A guest is an account with no email.
     if (!calls.some((call) => (call.as ?? sample.as) === 'guest')) withEmail(pg, user);
     seed(user, sample.given ?? {});
-    let seat: { game: string; sid: string } | null = null;
+    let seat = { game: '', sid: '' };
     for (const [i, call] of calls.entries()) {
       const as = call.as ?? sample.as;
       const game = call.game ?? sample.game ?? '';
-      if (as === 'game' && seat?.game !== game) seat = { game, sid: openGameSession(pg, user, game) };
-      const ctx = as === 'game' ? gameCtx(user, game, seat!.sid) : as === 'none' ? {} : hubCtx(user);
+      if (as === 'game' && seat.game !== game) seat = { game, sid: openGameSession(pg, user, game) };
+      const ctx = as === 'game' ? gameCtx(user, game, seat.sid) : as === 'none' ? {} : hubCtx(user);
       let got: Json;
       try {
         got = pg.mod.call<Json>(call.rpc, ctx, written(call.request) as Json);
