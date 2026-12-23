@@ -37,7 +37,7 @@ Four sessions build at the same time: `hub-identity`, `hub-inventory`, `hub-soci
 |---|---|---|
 | `packages/hub-sdk/src/types.ts` | `hub-identity` | Nothing. The optional members for all areas are already in it |
 | `packages/hub-sdk/src/createHubSdk.ts` | `hub-identity` | Nothing. All areas are already wired |
-| `apps/hub/src/core/shell.ts` | `hub-touch` | `hub-identity`: the 18+ question in `launch` and `travel`, and sign-out. `hub-social`: mount the social screens, pass `travel` and `confirm` through `travel()`, look for a held seat at start |
+| `apps/hub/src/core/shell.ts` | `hub-touch` | `hub-identity`: the 18+ question in `launch` and `travel`, sign-out, a login that ended elsewhere (the `catch` of `travel`), and `playDomain()`, which moves to `games.ts`. `hub-social`: mount the social screens, pass `travel` and `confirm` through `travel()`, look for a held seat at start |
 | `server/modules/src/main.ts` | `hub-identity` | `hub-inventory` and `hub-social`: only inside their own block, below |
 
 **Blocks in `main.ts`.** Three separate places, so that three branches do not change neighbouring lines. Each session adds its own block with these marks, once above `InitModule` for the handlers and once inside it for the registrations:
@@ -113,10 +113,13 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | `server/test/dup/suite.ts` (it calls each file by hand) | `hub-identity`: the call of `dup/identity.ts` | `hub-inventory`: the call of `dup/inventory.ts`, right after `runPets` |
 | `server/test/dup/migrations.ts` | `hub-identity`: splits `POST_PB_TABLES` into one name per line and adds `progress_import` | `hub-inventory`: its own changes. `hub-social`: adds `party_travel`. Both new tables have a `game_id` column, and `test:dup` fails in CI until they are in this list |
 | `server/test/dup/{pets,hub_gate,hold}.ts` | `hub-inventory` | |
-| `server/test/pg/rig.ts` | `hub-social`: a stand-in for Nakama's `user_edge` table | |
+| `server/test/pg/rig.ts` | `hub-social`: a stand-in for Nakama's `user_edge` table | `hub-identity`: connections that can wait for each other's locks (`Pg.session()`), and Nakama's real column types for `users` |
+| `server/test/pg/game_ref.test.ts` | `hub-inventory` | `hub-identity` carries its change (commit `e45fa34e`), because 0091 is the first migration after 0090 |
+| `server/test/dup/identity.ts`, `server/test/pg/identity*.ts` | `hub-identity` | `hub-social` and `hub-inventory`: their own tables in the list of `pg/identity_erase.test.ts`. `hub-social`: the friend and direct chat in `dup/identity.ts`, which its hooks close to a session |
 | `server/test/unit/harness.ts` | `hub-identity`: fakes for `sessionLogout`, `sessionDisconnect`, `streamUserList`, `base64UrlDecode`, `secureRandomBytes`, `base16Encode`, and for social's `friendsAdd`, `friendsDelete`, `friendsBlock`, `streamCount`, all in its first small pull request | `hub-social` tells the owner, before that pull request, what its four must answer. Later changes go to the owner as a request |
 | `server/test/dup/{accounts,standalone}.ts` | `hub-identity`: `auth_at` in the four exact comparisons, and unlinking an email is now `account_claimed` | `hub-social`: the one `GET /v2/account` in each reads the database instead, because its new hook refuses that call |
 | `deploy/Caddyfile`, `deploy/systemd/metaverse-mail.service`, `scripts/mail-worker.mjs`, `scripts/mail/` | `hub-identity` | |
+| `scripts/restore-postgres.test.mjs` | nobody | `hub-identity`: the list of deleted accounts in `deploy/README.md` |
 | `docs/CONTRACTS.md` | the session that releases 0.17.0 | Each area: its own rows |
 | `docs/migration-allocations.md` | | Each area: its own row |
 | `docs/contracts/<area>.md` | the area's session | A change that another area relies on needs that session's yes |

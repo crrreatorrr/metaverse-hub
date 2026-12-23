@@ -268,15 +268,23 @@ The script loads the dump into a new database and renames it into place; the old
 **After a restore, repeat the account deletions made since the dump.** The dump brings those players back, with their email and password. Every account that is in the restored database and not in the one it replaced was deleted in between. Make the list **before `start nakama`**: from then on, new guests are missing in the old database too, and would be deleted with the others.
 
 ```bash
-old=nakama_before_<stamp>   # the name the restore script printed. Its stamp is not the one of the dump
+old=nakama_before_<stamp>   # the name the restore script printed just now. Its stamp is not the one of the dump
+most=20                     # more than this is a mistake, unless you know that you deleted more
+d=/var/backups/metaverse
 ids() { docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres -d "$1" -Atc 'SELECT id FROM users ORDER BY id'; }
-rm -f /var/backups/metaverse/deleted.txt
-ids "$old" > /var/backups/metaverse/ids-before.txt && ids nakama > /var/backups/metaverse/ids-now.txt \
-  && LC_ALL=C comm -13 /var/backups/metaverse/ids-{before,now}.txt > /var/backups/metaverse/deleted.txt \
-  && wc -l /var/backups/metaverse/{ids-now,deleted}.txt
+rm -f $d/deleted.txt
+ids "$old" > $d/ids-before.txt \
+  && ids nakama > $d/ids-now.txt \
+  && LC_ALL=C comm -13 $d/ids-before.txt $d/ids-now.txt > $d/deleted.new \
+  && n=$(($(wc -l < $d/deleted.new))) \
+  && echo "$n of $(($(wc -l < $d/ids-now.txt))) accounts are missing in $old" \
+  && [ "$n" -le "$most" ] \
+  && mv $d/deleted.new $d/deleted.txt \
+  && echo "The list is $d/deleted.txt" \
+  || echo "STOP. There is no list: delete nobody, and check the name of the old database."
 ```
 
-Expect a handful of ids, or none: no page has a button for deleting an account. If the second number comes near the first, or there is no `deleted.txt`, something went wrong. Then delete nobody.
+**How many ids to expect:** exactly as many as you deleted in the Nakama console since the dump, so usually none. No page has a button for deleting an account. If the number is higher than you can explain, delete nobody. An older `nakama_before_…` also gives a list, but a wrong one: it names every player who joined after it.
 
 Then start Nakama. For each id in the file, write the note first, then delete the account in the Nakama console (`127.0.0.1:7351`, Accounts) within a day. The console deletes only Nakama's own rows. The note makes the hourly run remove the rest, at the first portal entry after it is due.
 
