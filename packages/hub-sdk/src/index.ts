@@ -84,6 +84,29 @@ export type {
   OwnedItem,
   WornRow,
 } from './inventory';
+export { createSocial, runPartyArrival, socialFromSdk } from './social';
+export type {
+  HubParty,
+  HubSocial,
+  PartyArrival,
+  PartyArrivalResult,
+  PartyGameAdapter,
+  PartyInvite,
+  PartyMember,
+  PartyView,
+  Place,
+  ReportReason,
+  RoomKind,
+  SeatState,
+  SocialFeature,
+  SocialFriend,
+  SocialFriends,
+  SocialOptions,
+  SocialPrefs,
+  SocialTimers,
+  TravelView,
+  Who,
+} from './social';
 export { HubSdkError } from './errors';
 export type { HubSdkErrorDetails } from './errors';
 export { HUB_OUTBOX_DB, HUB_OUTBOX_DB_SCOPED } from './live';

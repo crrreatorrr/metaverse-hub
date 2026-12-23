@@ -1,5 +1,9 @@
+// Friends, presence, parties and party travel (0.17.0): docs/contracts/social-travel.md.
+import { HubSdkError } from './errors';
+import { HUB_FEATURES } from './features';
+import { asUnsupported, createFriends } from './realtime/friends';
 import type { Friend, FriendState, HubFriends, HubRealtime, Unsubscribe } from './realtime/types';
-import type { GameId } from './types';
+import type { GameId, HubSdk } from './types';
 
 /** `presence` also takes `everyone`; invites and direct messages are for friends or nobody. */
 export type Who = 'everyone' | 'friends' | 'nobody';
@@ -15,13 +19,14 @@ export interface SocialPrefs {
 
 export interface Place {
   where: 'offline' | 'plaza' | 'game';
-  /** Only when `where` is `game`. */
+  /** Only when `where` is `game`, and not when that game is for 18+ and you have not said you are. */
   game?: GameId;
   /** True when you can join this person's party right now. */
   joinable: boolean;
 }
 
 export interface SocialFriend extends Friend {
+  /** Friends only (state 0). */
   place?: Place;
 }
 
@@ -46,6 +51,7 @@ export interface PartyMember {
   /** `away` after 150 s without a sign of life. The place in the party stays. */
   state: 'here' | 'away';
   where: Place['where'];
+  /** As in `Place`. */
   game?: GameId;
 }
 
@@ -67,10 +73,11 @@ export interface PartyView {
   open: 'invite' | 'friends';
   max: 6;
   members: PartyMember[];
+  /** The open trip, or the last one while its room still runs and you have a seat in it: offer "Rejoin". */
   travel: TravelView | null;
   /** Plaza only: the leader's plaza instance, so the party can stand in the same one. */
   leaderShard?: string;
-  /** Only you see this: why you cannot come along on the current trip. */
+  /** Only you see this: why you were left out of the last trip. */
   blocked?: { game: GameId; code: string };
 }
 
@@ -107,17 +114,18 @@ export interface HubParty {
   readonly current: PartyView | null;
   get(): Promise<PartyView | null>;
   invites(): Promise<PartyInvite[]>;
-  /** Plaza only. Makes a party first if you have none. */
+  /** Plaza only, a friend, and only the leader. Makes a party first if you have none. */
   invite(userId: string): Promise<void>;
   /** Accepting leaves your current party. */
   respond(inviteId: string, accept: boolean): Promise<PartyView | null>;
   /** Plaza only: joins a friend's party that is open to friends. */
   join(friendId: string): Promise<PartyView>;
   leave(): Promise<void>;
-  /** Plaza only, leader only. */
+  /** The next five: plaza only, leader only. */
   kick(userId: string): Promise<void>;
   lead(userId: string): Promise<void>;
   setOpen(open: PartyView['open']): Promise<void>;
+  /** You always go. Without `members`, everyone who is not away goes with you. */
   travel(game: GameId, opts?: { members?: string[]; options?: Record<string, string | number> }): Promise<PartyView>;
   cancelTravel(): Promise<void>;
   /** Decline your own seat ("Stay here"). Works in the plaza and in a game. */
@@ -132,20 +140,28 @@ export interface HubSocial {
   prefs(): Promise<SocialPrefs>;
   /** Plaza only. */
   setPrefs(patch: Partial<SocialPrefs>): Promise<SocialPrefs>;
-  /** Stores a report. */
+  /** Stores a report. Promise the player nothing more than "Report sent". */
   report(input: { userId: string; reason: ReportReason; text?: string; messageId?: string; channelId?: string }): Promise<void>;
 
   /** Game pages, after `init()`. Null when this visit is not party travel, or the hub is older. */
   arrival(versions?: Record<string, string>): Promise<PartyArrival | null>;
   arrived(travelId: string, result: { ok: true } | { ok: false; code: string }): Promise<void>;
 
-  /** Starts the heartbeat (every 45 s). It stops by itself when the session ends. */
+  /** Starts the heartbeat (every 45 s). It stops by itself when the session ends. Call it again when the shard changes. */
   start(opts?: { shard?: string }): void;
   stop(): void;
   onParty(cb: (party: PartyView | null) => void): Unsubscribe;
+  /** Once per invite. */
   onInvite(cb: (invite: PartyInvite) => void): Unsubscribe;
   /** Friends, requests or blocks may have changed: read the list again if it is on screen. */
   onFriends(cb: () => void): Unsubscribe;
+}
+
+/** A clock and a timer. Only tests pass their own. */
+export interface SocialTimers {
+  now(): number;
+  set(run: () => void, ms: number): unknown;
+  clear(timer: unknown): void;
 }
 
 export interface SocialOptions {
@@ -154,8 +170,11 @@ export interface SocialOptions {
   /** With a socket, changes arrive at once instead of at the next beat. */
   realtime?: HubRealtime | null;
   /** False when the hub lists no `friends.v1` / `party.v1`. Default: assume it does. */
-  supports?(feature: 'friends.v1' | 'party.v1'): boolean | Promise<boolean>;
+  supports?(feature: SocialFeature): boolean | Promise<boolean>;
+  timers?: SocialTimers;
 }
+
+export type SocialFeature = 'friends.v1' | 'party.v1';
 
 /** What one game supplies to take part in party travel. */
 export interface PartyGameAdapter {
@@ -167,6 +186,379 @@ export interface PartyGameAdapter {
 
 export type PartyArrivalResult = { result: 'none' | 'solo' | 'joined' } | { result: 'failed'; code: string };
 
-export function createSocial(_options: SocialOptions): HubSocial {
-  throw new Error('not written yet');
+const BEAT_MS = 45_000;
+/** How long, and how often, a page asks for its party's room. */
+const ARRIVAL_GIVE_UP_MS = 30_000;
+const ARRIVAL_RETRY_MS = 2_000;
+/** A game keeps a player's last match for a few seconds after they leave it. */
+const JOIN_GIVE_UP_MS = 20_000;
+const JOIN_RETRY_MS = 2_000;
+
+const PARTY_CHANGED = 1101;
+const PARTY_INVITE = 1102;
+const PARTY_TRAVEL = 1103;
+/** The hub's own code, then Nakama's: a direct message, a request, an accept, a removal. */
+const FRIENDS_CHANGED: readonly number[] = [1104, -1, -2, -3, -9];
+
+const realTimers: SocialTimers = {
+  now: () => Date.now(),
+  set: (run, ms) => setTimeout(run, ms),
+  clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+};
+
+/** The code of a refusal. A room's refusal arrives as `match_rejected:<reason>`. Never text from anywhere else. */
+function codeOf(error: unknown): string {
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  const plain = typeof code === 'string' ? code.replace(/^match_rejected:/, '') : '';
+  return /^[a-z0-9_]{1,40}$/.test(plain) ? plain : 'failed';
+}
+
+/** This page can never beat again: its session or login is over, or the hub has no such function. */
+function isOver(error: unknown): boolean {
+  if ((error as { status?: unknown } | null)?.status === 401) return true;
+  return ['session_closed', 'unauthorized', 'no_session', 'unsupported'].includes(codeOf(error));
+}
+
+interface Listeners<T> {
+  on(listener: (value: T) => void): Unsubscribe;
+  tell(value: T): void;
+}
+
+function listeners<T>(): Listeners<T> {
+  const all = new Set<(value: T) => void>();
+  return {
+    on(listener) {
+      all.add(listener);
+      return () => {
+        all.delete(listener);
+      };
+    },
+    tell(value) {
+      for (const listener of [...all]) {
+        try {
+          listener(value);
+        } catch (error) {
+          console.warn('hub-sdk: a social listener failed', error);
+        }
+      }
+    },
+  };
+}
+
+function readInvite(content: unknown): PartyInvite | null {
+  const invite = content as PartyInvite | null;
+  return invite && typeof invite.inviteId === 'string' && typeof invite.from?.userId === 'string' ? invite : null;
+}
+
+/** Friends and parties over any RPC function: the plaza's own client, or a game's `HubSdk.rpc`. */
+export function createSocial(options: SocialOptions): HubSocial {
+  const timers = options.timers ?? realTimers;
+  const partyChanged = listeners<PartyView | null>();
+  const invited = listeners<PartyInvite>();
+  const friendsChanged = listeners<void>();
+
+  async function call<T>(feature: SocialFeature, id: string, body: object): Promise<T> {
+    if (options.supports && !(await options.supports(feature))) throw new HubSdkError('unsupported', `This hub does not have ${feature}`);
+    try {
+      return await options.rpc<T>(id, body);
+    } catch (error) {
+      throw asUnsupported(error);
+    }
+  }
+
+  // --- The party ---
+
+  let current: PartyView | null = null;
+  let asked = 0;
+  /** The newest request whose answer was taken. */
+  let taken = 0;
+
+  /** Takes a party out of an answer. A request sent earlier may be answered later: its news is old. */
+  function take(party: PartyView | null, request: number): void {
+    const old = party && current?.partyId === party.partyId ? party.rev < current.rev : request < taken;
+    if (old) return;
+    taken = Math.max(taken, request);
+    if (JSON.stringify(party) === JSON.stringify(current)) return;
+    current = party;
+    partyChanged.tell(party);
+  }
+
+  async function askParty<T extends { party?: PartyView | null }>(id: string, body: object): Promise<T & { party: PartyView | null }> {
+    const request = ++asked;
+    const answer = await call<T>('party.v1', id, body);
+    const party = answer.party ?? null;
+    take(party, request);
+    return { ...answer, party };
+  }
+
+  const set = async (body: object): Promise<void> => {
+    await askParty('party.set', body);
+  };
+
+  // --- Invites ---
+
+  const seen = new Set<string>();
+  /** How many invites this page knows of. */
+  let waiting = 0;
+
+  function noteInvite(invite: PartyInvite, tell: boolean): void {
+    if (seen.has(invite.inviteId)) return;
+    seen.add(invite.inviteId);
+    if (tell) invited.tell(invite);
+  }
+
+  async function read(tellInvites: boolean): Promise<{ party: PartyView | null; invites: PartyInvite[] }> {
+    const { party, invites = [] } = await askParty<{ party?: PartyView | null; invites?: PartyInvite[] }>('party.get', {});
+    waiting = invites.length;
+    for (const invite of invites) noteInvite(invite, tellInvites);
+    return { party, invites };
+  }
+
+  let reading = false;
+  let readAgain = false;
+
+  /** Reads the party after a push. Several at once are one read, and one more when news came meanwhile. */
+  async function readSoon(): Promise<void> {
+    readAgain = true;
+    if (reading) return;
+    reading = true;
+    while (readAgain) {
+      readAgain = false;
+      // A missed read is made up for by the next beat.
+      await read(true).catch(() => undefined);
+    }
+    reading = false;
+  }
+
+  options.realtime?.onNotification(({ code, content }) => {
+    if (FRIENDS_CHANGED.includes(code)) friendsChanged.tell();
+    else if (code === PARTY_TRAVEL) void readSoon();
+    else if (code === PARTY_CHANGED) {
+      const { partyId, rev } = (content ?? {}) as { partyId?: unknown; rev?: unknown };
+      if (current?.partyId !== partyId || typeof rev !== 'number' || rev > current!.rev) void readSoon();
+    } else if (code === PARTY_INVITE) {
+      const invite = readInvite(content);
+      if (!invite || seen.has(invite.inviteId)) return;
+      waiting += 1;
+      noteInvite(invite, true);
+    }
+  });
+
+  // --- The heartbeat ---
+
+  let shard: string | undefined;
+  let every = BEAT_MS;
+  let requests: number | null = null;
+  /** The current `start()`, or 0 when stopped. An answer for an earlier one is dropped. */
+  let run = 0;
+  let runs = 0;
+  let timer: unknown = null;
+  let nextAt = 0;
+
+  interface Beat {
+    party?: PartyView | null;
+    invites?: number;
+    requests?: number;
+    nextMs?: number;
+  }
+
+  async function beat(): Promise<void> {
+    const mine = run;
+    if (timer !== null) timers.clear(timer);
+    timer = null;
+    nextAt = timers.now() + every;
+    const request = ++asked;
+    try {
+      const answer = await call<Beat>('friends.v1', 'social.beat', shard === undefined ? {} : { shard });
+      if (run !== mine) return;
+      if (typeof answer.nextMs === 'number' && answer.nextMs >= 1000) every = answer.nextMs;
+      take(answer.party ?? null, request);
+      if ((answer.invites ?? 0) !== waiting) void readSoon();
+      const before = requests ?? 0;
+      requests = answer.requests ?? 0;
+      if (requests !== before) friendsChanged.tell();
+    } catch (error) {
+      if (run !== mine) return;
+      if (isOver(error)) return stop();
+    }
+    if (run !== mine) return;
+    nextAt = timers.now() + every;
+    timer = timers.set(() => void beat(), every);
+    // In a test or a script, a waiting heartbeat must not keep the process alive.
+    (timer as { unref?: () => void } | null)?.unref?.();
+  }
+
+  /** A phone stops the timers of a hidden page: beat as soon as it is back. */
+  function onVisible(): void {
+    if (run && document.visibilityState === 'visible' && timers.now() >= nextAt) void beat();
+  }
+
+  function stop(): void {
+    if (!run) return;
+    run = 0;
+    if (timer !== null) timers.clear(timer);
+    timer = null;
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
+  }
+
+  // --- Friends ---
+
+  const rest = createFriends((id, body) => call('friends.v1', id, body));
+  const changing = async (change: Promise<void>): Promise<void> => {
+    await change;
+    friendsChanged.tell();
+  };
+
+  return {
+    friends: {
+      list: (state) => rest.list(state),
+      add: (target) => changing(rest.add(target)),
+      remove: (userId) => changing(rest.remove(userId)),
+      unblock: (userId) => changing(rest.unblock(userId)),
+      async block(userId) {
+        await changing(rest.block(userId));
+        // A block can end a shared party.
+        if (current) await readSoon();
+      },
+    },
+
+    party: {
+      get current() {
+        return current;
+      },
+      get: async () => (await read(true)).party,
+      invites: async () => (await read(false)).invites,
+      async invite(userId) {
+        await call('party.v1', 'party.invite', { userId });
+        // The first invite makes the party.
+        if (!current) await readSoon();
+      },
+      async respond(inviteId, accept) {
+        const { party } = await askParty('party.respond', { inviteId, accept });
+        waiting = Math.max(0, waiting - 1);
+        return party;
+      },
+      join: async (friendId) => (await askParty('party.join', { friendId })).party!,
+      async leave() {
+        const request = ++asked;
+        await call('party.v1', 'party.leave', {});
+        take(null, request);
+      },
+      kick: (userId) => set({ kick: userId }),
+      lead: (userId) => set({ leader: userId }),
+      setOpen: (open) => set({ open }),
+      travel: async (game, opts) => (await askParty('party.travel', { game, ...opts })).party!,
+      async cancelTravel() {
+        await askParty('party.travel', { cancel: true });
+      },
+      async stay(travelId) {
+        await call('party.v1', 'party.stay', { travelId });
+        await readSoon();
+      },
+    },
+
+    prefs: () => call('friends.v1', 'social.prefs', {}),
+    setPrefs: (patch) => call('friends.v1', 'social.prefs', { set: patch }),
+    async report(input) {
+      await call('friends.v1', 'social.report', input);
+    },
+
+    async arrival(versions) {
+      try {
+        const answer = await call<{ arrival?: PartyArrival | null }>('party.v1', 'party.arrival', versions ? { versions } : {});
+        return answer.arrival ?? null;
+      } catch (error) {
+        if (codeOf(error) === 'unsupported') return null;
+        throw error;
+      }
+    },
+    async arrived(travelId, result) {
+      await call('party.v1', 'party.arrived', { travelId, ...result });
+    },
+
+    start(opts) {
+      shard = opts?.shard;
+      if (!run && typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
+      run = ++runs;
+      void beat();
+    },
+    stop,
+    onParty: partyChanged.on,
+    onInvite: invited.on,
+    onFriends: (cb) => friendsChanged.on(() => cb()),
+  };
+}
+
+/** For game pages, after `init()`. Null without a hub session, or on an SDK from before 0.17.0. */
+export function socialFromSdk(sdk: HubSdk, options: Pick<SocialOptions, 'realtime' | 'timers'> = {}): HubSocial | null {
+  if (!sdk.rpc || !sdk.getSession?.()) return null;
+  let second: Promise<unknown> | null = null;
+  return createSocial({
+    ...options,
+    rpc: (id, body) => sdk.rpc!(id, body),
+    async supports(feature) {
+      if (HUB_FEATURES.some((name) => sdk.supports?.(name))) return sdk.supports?.(feature) === true;
+      // No feature at all: an older hub, or `init` could not read the profile. One more read tells.
+      second ??= sdk.rpc!('profile.get');
+      try {
+        await second;
+      } catch (error) {
+        second = null;
+        throw error;
+      }
+      return sdk.supports?.(feature) === true;
+    },
+  });
+}
+
+/**
+ * Brings a player who came with a party into its room. Call it after `init()`, at every page load.
+ * Never throws. Unless the result is `joined`, show the game's normal menu: the session is still open.
+ */
+export async function runPartyArrival(social: HubSocial, adapter: PartyGameAdapter, timers: SocialTimers = realTimers): Promise<PartyArrivalResult> {
+  const startedAt = timers.now();
+  const wait = (ms: number): Promise<void> => new Promise((done) => void timers.set(done, ms));
+  const failed = (code: string): PartyArrivalResult => ({ result: 'failed', code });
+  /** The party sees how it went. If this is lost, the seat stays `entered`, which harms nothing. */
+  const report = (travelId: string, result: { ok: true } | { ok: false; code: string }): Promise<void> => social.arrived(travelId, result).catch(() => undefined);
+
+  let travelId: string | null = null;
+  let found: PartyArrival | null = null;
+  while (!found) {
+    let again = ARRIVAL_RETRY_MS;
+    try {
+      const arrival = await social.arrival(adapter.versions);
+      if (!arrival) return { result: 'none' };
+      if (arrival.state === 'solo') return { result: 'solo' };
+      if (arrival.state === 'ended') return failed(arrival.code ?? 'room_ended');
+      travelId = arrival.travelId;
+      if (arrival.state === 'ready' && arrival.matchId) found = arrival;
+      else again = arrival.retryMs ?? ARRIVAL_RETRY_MS;
+    } catch (error) {
+      const { code, retryable } = (error ?? {}) as { code?: unknown; retryable?: unknown };
+      // No code at all: the request got no answer.
+      if (typeof code === 'string' && code !== 'room_failed' && retryable !== true) return failed(codeOf(error));
+    }
+    if (found) break;
+    await wait(again);
+    if (timers.now() - startedAt < ARRIVAL_GIVE_UP_MS) continue;
+    if (travelId) await report(travelId, { ok: false, code: 'room_failed' });
+    return failed('room_failed');
+  }
+
+  const joiningAt = timers.now();
+  for (;;) {
+    try {
+      await adapter.join(found as PartyArrival & { state: 'ready'; matchId: string });
+      await report(found.travelId, { ok: true });
+      return { result: 'joined' };
+    } catch (error) {
+      const code = codeOf(error);
+      if (code !== 'already_in_match' || timers.now() - joiningAt >= JOIN_GIVE_UP_MS) {
+        await report(found.travelId, { ok: false, code });
+        return failed(code);
+      }
+    }
+    await wait(JOIN_RETRY_MS);
+  }
 }
