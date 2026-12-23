@@ -23,6 +23,16 @@ function written(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, written(field)]));
 }
 
+/** The short ids of a file ("ann", "travel-1") and the real ones behind them. */
+export type Ids = Record<string, string>;
+
+function realIds(value: unknown, ids: Ids): unknown {
+  if (typeof value === 'string') return ids[value] ?? value;
+  if (Array.isArray(value)) return value.map((one) => realIds(one, ids));
+  if (!isObject(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, realIds(field, ids)]));
+}
+
 /** Where `got` is not what `expected` says, or null. The rules of the mock's runner. */
 export function difference(expected: unknown, got: unknown, at = 'answer'): string | null {
   if (expected === '*') return got === undefined ? `${at} is missing` : null;
@@ -42,8 +52,16 @@ export function samplesOf(area: string): Sample[] {
   return JSON.parse(readFileSync(new URL(`../../../packages/hub-sdk/contract/${area}.json`, import.meta.url), 'utf8')) as Sample[];
 }
 
-/** Runs every case of one file, each with a player of its own. Throws with all that failed. Returns how many ran. */
-export function runSamples(pg: Pg, area: string, seed: (userId: string, given: Json) => void): number {
+/**
+ * Runs every case of one file, each with a player of its own. Throws with all that failed. Returns how many ran.
+ * `seed` may answer the ids of the people it made, and `learn` may add one that an answer brings.
+ */
+export function runSamples(
+  pg: Pg,
+  area: string,
+  seed: (userId: string, given: Json) => Ids | void,
+  learn: (ids: Ids, rpc: string, answer: Json) => void = () => undefined,
+): number {
   const failures: string[] = [];
   const samples = samplesOf(area);
   assert.ok(samples.length > 0, `${area}.json has cases`);
@@ -52,7 +70,7 @@ export function runSamples(pg: Pg, area: string, seed: (userId: string, given: J
     const user = addUser(pg, `${area}_${n + 1}`);
     // A guest is an account with no email.
     if (!calls.some((call) => (call.as ?? sample.as) === 'guest')) withEmail(pg, user);
-    seed(user, sample.given ?? {});
+    const ids: Ids = { ...seed(user, sample.given ?? {}) };
     let seat = { game: '', sid: '' };
     for (const [i, call] of calls.entries()) {
       const as = call.as ?? sample.as;
@@ -61,14 +79,16 @@ export function runSamples(pg: Pg, area: string, seed: (userId: string, given: J
       const ctx = as === 'game' ? gameCtx(user, game, seat.sid) : as === 'none' ? {} : hubCtx(user);
       let got: Json;
       try {
-        got = pg.mod.call<Json>(call.rpc, ctx, written(call.request) as Json);
+        got = pg.mod.call<Json>(call.rpc, ctx, realIds(written(call.request), ids) as Json);
       } catch (error) {
         got = { error: String((error as { message?: unknown }).message ?? error) };
       }
-      const wrong = call.answer === undefined ? null : difference(call.answer, got);
+      const expected = realIds(call.answer, ids);
+      const wrong = call.answer === undefined ? null : difference(expected, got);
+      learn(ids, call.rpc, got);
       if (!wrong) continue;
       const where = call === sample ? wrong : `step ${i + 1} (${call.rpc}): ${wrong}`;
-      failures.push(`${area}.json: ${sample.name}\n  ${where}\n  expected ${JSON.stringify(call.answer)}\n  got      ${JSON.stringify(got).slice(0, 1500)}`);
+      failures.push(`${area}.json: ${sample.name}\n  ${where}\n  expected ${JSON.stringify(expected)}\n  got      ${JSON.stringify(got).slice(0, 1500)}`);
       break;
     }
   });
