@@ -438,7 +438,7 @@ Games run on another host, so they cannot read the plaza's graphics setting. The
 - `graphicsHint(): 'low' | 'high' | null`, in `/touch`, reads `g` and **leaves it in the address**. A phone that drops the page to free memory and loads it again must still get Low. Any other value is null.
 - **A page that loads itself again calls `location.reload()`,** because a fragment may be left in its address. With a fragment in it, `location.assign` or `location.replace` to the same address does not load the page again.
 - It is only a hint. The player's saved choice in the game wins, and each game decides what Low means.
-- A 0.16.1 game never reads it, and the plaza sends it to every game. In two games one button then does nothing after a launch from a Low plaza, when nothing else in the address changes. Both need `location.reload()` for that case, before or together with the plaza's release:
+- A 0.16.1 game never reads it, and the plaza sends it to every game. In two games one button then did nothing after a launch from a Low plaza, when nothing else in the address changed. Both call `location.reload()` for that case on their `main` since 2026-12-23, and must be live before or together with the plaza's release:
   - Sproto Racer, "Reload to apply" in the graphics menu (`src/main.js`)
   - The People's Bitcoin, "Restart test world" with the same choices (`src/ui/testworld.ts`)
 
