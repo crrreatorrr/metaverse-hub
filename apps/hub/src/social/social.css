@@ -512,6 +512,8 @@ body.gated .party-bar {
   max-width: calc(100% - 24px);
   margin: 0 auto;
   outline: 0;
+  /* Solid: it covers the hints and the chat, and is there to be read in 3 seconds. */
+  background: var(--navy);
   box-shadow: var(--px-gold-frame), inset 4px 4px 0 0 var(--blue-2);
 }
 

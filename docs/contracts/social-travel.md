@@ -1,6 +1,6 @@
 # Contract: friends, blocking, presence, parties, party travel
 
-Agreed 2026-12-23. Not built yet: `hub-social` builds it in Phase 2.
+Agreed and built 2026-12-23 (`hub-social`, migration 0093). All three switches are off: `social_friends`, `social_party` and `party_coop_battle`. How to use it: [social.md](../social.md).
 
 The other contracts are [registry-sdk-touch.md](registry-sdk-touch.md), [sign-in-import.md](sign-in-import.md) and [items-rewards.md](items-rewards.md).
 
@@ -186,7 +186,7 @@ Sent with `notificationSend(…, persistent = false)`. Codes 1100–1119 belong 
 | 1101 | `party_changed` | `{ partyId, rev }` | reads `party.get` if `rev` is newer |
 | 1102 | `party_invite` | `{ inviteId, partyId, from, name, size, expiresAt }` | shows the invite |
 | 1103 | `party_travel` | `{ partyId, travelId, game, enterBy }` | plaza: the banner. Game: the prompt |
-| 1104 | `friends_changed` | `{}` | reads `friends.list` if the panel is open |
+| 1104 | `friends_changed` | `{}` | reads `friends.list`. With the panel closed at most every 30 s, for the number of requests and for a block made in another tab |
 
 1104 goes to both people. When a request is hidden (§5.1), and when a block changes nothing that the other person could see, only the caller gets it.
 
@@ -290,8 +290,8 @@ There is no timer job. `game.party_sweep` applies these rules when a member beat
 
 A seat is **live** when it is `joined`, or `held` before `enter_by`, or `entered` without a code, or `entered` with a code before `enter_by`. `enter_by` is 10 minutes after the trip starts. The roster is always the live seats, never everyone who was asked.
 
-- **Leaving the party takes the seat.** A kick, a block, `party.leave`, joining another party, and being dropped set the account's `held` and `entered` seats to `failed` with code `removed`, in the same transaction. This covers every trip of that party, closed ones too, because a closed trip's room can still be running. `joined` seats keep their state, but the room gets a `drop` for them too. It ignores that for someone who is in it.
-- **A room that already exists is told.** When a seat stops being live, or someone with a `joined` seat leaves the party, the server sends the room `drop:<userId>` (§7). Someone who is already in the room stays.
+- **Leaving the party takes the seat.** A kick, a block, `party.leave`, joining another party, and being dropped set the account's `held` and `entered` seats to `failed` with code `removed`, in the same transaction. This covers every trip of that party, closed ones too, because a closed trip's room can still be running. `joined` seats keep their state, but the room gets a `drop` for them too. Someone who is in it stays until they leave.
+- **A room that already exists is told.** When a seat stops being live, or someone with a `joined` seat leaves the party, the server sends the room `drop:<userId>` (§7). Someone who is already in the room stays, but cannot come back after leaving.
 - **A trip closes** when:
 
 | Reason | `closed_code` |
@@ -373,7 +373,7 @@ A seat is **live** when it is `joined`, or `held` before `enter_by`, or `entered
 | Too many for the game | `party_too_large { seats, size }`. The leader picks who goes. The others stay in the party and in the plaza |
 | Too few | `party_too_small { min }` |
 | Too few after someone declined or left | no room yet: the trip closes and arrivals get `ended`, `party_too_small`. Room exists: the match gets a `drop`, and a two-player room is cancelled at once |
-| A solo game | room kind `none`. The button says "Everyone plays their own run" |
+| A solo game | room kind `none`. The banner says "Everyone plays their own run". The plaza does not know it before the trip starts |
 | An online game whose adapter is off | also `none`. No room is made that its page would ignore |
 | A member is late | a held seat can enter for 10 minutes. If the match no longer takes players, the seat fails with the game's code, and the party place stays |
 | Reload | the same `sid` and the same answer. The match takes the account back within its own time. Fighter does not after the start (§7) |
@@ -382,7 +382,7 @@ A seat is **live** when it is `joined`, or `held` before `enter_by`, or `entered
 | The leader leaves during a trip | the trip goes on. The new leader can cancel it or start another |
 | The leader cancels while members load | no room yet: null, and the page shows its normal menu. Room running: they still get in |
 | Everyone's page is out of date | all seats keep `entered`, the trip stays open, and a reload works |
-| Room over, or the server restarted | `ended`. Coop Battle's own `coop.resume` still works |
+| Room over, or the server restarted | `ended`. Coop Battle's own `coop.resume` still works. It makes a new match that the trip does not know, so a kick after a restart no longer reaches that room |
 
 ## 6. Database
 
@@ -811,7 +811,7 @@ namespace PartyTravel {
     /** Makes the room and returns its match id. Throws when it cannot. */
     open(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, req: RoomRequest): string;
     /** This account is not coming. True when the room confirmed it. */
-    drop(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, matchId: string, userId: string): boolean;
+    drop(nk: nkruntime.Nakama, logger: nkruntime.Logger, matchId: string, userId: string): boolean;
   }
   /** At the top level of the game's own file, like HubGames.register. */
   export function registerRoom(adapter: RoomAdapter): void;
@@ -823,7 +823,7 @@ Rules for every private room:
 - **The match refuses anyone who is not on its roster**, in the join check and wherever a player claims a place.
 - **A party room stays one when its roster gets empty.** After a `drop`, an empty roster means "nobody", never "anyone". The match remembers `party: "1"` from its parameters, and keeps it in a checkpoint.
 - Shared match parameters, as strings: `party: "1"`, `roster` (JSON list of ids), `waitS` (how long the lobby waits for people who are missing) or `joinS` (how long a two-player room waits for both). The code is `""`: no code is reserved, listed or shown.
-- `drop:<userId>` is a match signal. It takes an account that is not in the room off the roster and stops the match waiting for it. An account that is in the room is ignored. The match answers `{"ok":true}`. Today's Coop, Duel and Fighter matches echo unknown signals back and Arcade answers nothing, so only a parsed `ok: true` counts.
+- `drop:<userId>` is a match signal. It takes the account off the roster at once, and the match stops waiting for it. Someone who is in the room is not put out: they keep the seat they hold and still count for "everyone there is ready". Without a seat they get none. Once they have left they cannot come back, except to a seat the match still holds for them after a lost connection. The match answers `{"ok":true}`. Today's Coop, Duel and Fighter matches echo unknown signals back and Arcade answers nothing, so only a parsed `ok: true` counts.
 - A dropped person who is wanted back needs a new trip.
 - `seats` is never more than `GameRegistry.get(game).seats`. A test checks it.
 - A join by match id never needs the game's own room code.
@@ -846,14 +846,14 @@ Rules for every private room:
 
 ### 7.1 Coop Battle
 
-`open` calls `matchCreate(CoopProto.MATCH_NAME, { private: "1", party: "1", code: "", roster, names, waitS: "60", seed, seedSource: "server" })` with `CoopProto.serverSeed()`, as `coop.room_create` does. `versions()` answers `protocol` and `fingerprint`. `check` covers `Maint.deny`, `open(ctx)` and the simulation pin.
+`open` calls `matchCreate(CoopProto.MATCH_NAME, { private: "1", party: "1", code: "", roster, names, waitS: "60", seed, seedSource: "server" })` with `CoopProto.serverSeed()`, as `coop.room_create` does. `versions()` answers `protocol` and `fingerprint`. `check` covers maintenance, `open(ctx)` and the simulation pin. Unlike `coop.room_create`, `open` does not mark the caller as being in a match: when the trip keeps another room, they must be free to join that one.
 
 | Where | Change |
 |---|---|
-| `rosterAllows` | a private room with `party` checks the roster. Accounts already in the match still pass first |
-| `tryStart` | a party room waits up to `waitS` after its creation until every roster account has joined and claimed a place. Then it starts when everyone there is ready. All there and ready: at once |
-| `onHello` | places belong to local devices, and one account can claim several. In a party room, in the lobby, before `waitS` is over: refuse an account's extra devices when fewer places would stay free than there are live roster accounts without one. Otherwise one member with four controllers locks the friends out |
-| `matchSignal` | `drop:<userId>`. In the lobby, when the account is not present, it also deletes `state.accounts[userId]`: `rosterAllows` lets every known account in first, and leaving the lobby keeps the entry |
+| `rosterAllows` | a party room checks the roster in the join check, in `matchJoin` and in every HELLO. A known account passes without it only while it holds a seat |
+| `tryStart` | a party room waits up to `waitS` after its creation until every roster account has joined and claimed a place. Then it starts when everyone there is ready. All there and ready: at once. After `waitS`, someone without a seat does not hold the others up, and a seat whose owner is away is free again |
+| `onHello` | places belong to local devices, and one account can claim several. In a party room, in the lobby, before `waitS` is over: refuse an account's extra devices when fewer places would stay free than there are live roster accounts without one. Otherwise one member with four controllers locks the friends out. The extra device alone gets `match_full` |
+| `matchSignal` | `drop:<userId>` takes the account off the roster, and a running match writes a checkpoint on its next loop. When the account is not present, its seats are freed and `state.accounts[userId]` is deleted. Mid-run, seats in the 15 s grace stay until it ends |
 | `saveCheckpoint`, `matchInit` | save and restore `party`. Otherwise a resumed party room lets anyone in |
 
 Rooms made with a code, and matchmade rooms, behave as before.
