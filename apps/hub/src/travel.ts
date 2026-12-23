@@ -57,11 +57,14 @@ export function parseReturnGame(hash: string): GameId | null {
   return canonicalGameId(from) ?? (Object.hasOwn(RETURN_SLUGS, from) ? RETURN_SLUGS[from]! : null);
 }
 
-/** Appends the mock ticket as `#t=` without dropping an existing query string. */
-export function portalUrl(page: string, ticket: string): string {
+/**
+ * A game page's address with the ticket as `#t=`, keeping an existing query string. A plaza in Low
+ * adds `g=low`: games live on another origin and cannot read its setting (`graphicsHint` in the SDK).
+ */
+export function portalUrl(page: string, ticket: string, graphics: 'high' | 'low' = 'high'): string {
   const absolute = page.startsWith('http://') || page.startsWith('https://');
   const url = new URL(page, 'http://hub.local');
-  url.hash = `t=${ticket}`;
+  url.hash = graphics === 'low' ? `t=${ticket}&g=low` : `t=${ticket}`;
   if (absolute) return url.toString();
   return `${url.pathname}${url.search}${url.hash}`;
 }

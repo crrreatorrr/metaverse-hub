@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {
   fullscreen,
+  graphicsHint,
   holdButton,
   isTouchFirst,
   keepAwake,
@@ -422,6 +423,16 @@ for (const act of ['releaseAll', 'dispose'] as const) {
   browser.move(1, el, 20, 20);
   assert.deepEqual(log, ['down 1', 'stopped 1', 'down 1', 'move 1']);
 }
+// The lift after releaseAll never reaches us, and a mouse keeps its id: the next press still counts.
+for (const pointerType of ['mouse', 'touch']) {
+  const r = tracked({ mouse: true });
+  r.browser.down(1, r.el, { pointerType });
+  r.tracker.releaseAll();
+  r.browser.vanish(1);
+  r.browser.down(1, r.el, { pointerType });
+  r.browser.lift(1, r.el, { pointerType });
+  assert.deepEqual(r.take(), ['down 1', 'stopped 1', 'down 1', 'up 1'], pointerType);
+}
 
 // Position is measured from the element where it is now; dx and dy are the finger's own movement.
 {
@@ -715,6 +726,23 @@ for (const [name, [why, end]] of Object.entries(ENDINGS)) {
 
   b.navigator.getGamepads = () => { throw new Error('SecurityError'); };
   onInputKind(() => undefined, asWindow(b))();
+}
+
+// ---------------------------------------------------------------- graphicsHint
+
+{
+  const at = (hash: string) => {
+    const win = { location: { hash } };
+    const hint = graphicsHint(win as Window);
+    assert.equal(win.location.hash, hash, 'a reload must find the hint again');
+    assert.equal(graphicsHint(win as Window), hint);
+    return hint;
+  };
+  assert.equal(at('#t=abc.def&g=low'), 'low');
+  assert.equal(at('#g=low'), 'low', 'after the SDK took the ticket');
+  assert.equal(at('#g=high&t=abc.def'), 'high');
+  for (const hash of ['', '#', '#t=abc.def', '#g=', '#g=LOW', '#g=medium', '#from=g=low']) assert.equal(at(hash), null, hash);
+  assert.equal(graphicsHint(undefined), null, 'no window');
 }
 
 // ---------------------------------------------------------------- safe area

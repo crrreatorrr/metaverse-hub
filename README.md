@@ -57,6 +57,8 @@ Walk into a portal ring. The hub plays a short wipe and navigates to that game's
 /play/sproto/#t=<ticket>
 ```
 
+A plaza running in Low graphics adds `&g=low`, a hint the game may use for its own graphics.
+
 Sproto Duel's in-repo page is a mock arena: defeat Tinubu, then return. It stands in until a real Sproto Duel build is fetched. Portal pages are resolved in `apps/hub/src/games.ts`.
 
 Coming back from a game, open the hub with the game id in the hash. The avatar stands in front of that portal, facing it:

@@ -40,6 +40,7 @@ assert.equal(typeof pbShop.pbShopRow, 'function');
   }
 
   assert.equal(touch.isTouchFirst(), false);
+  assert.equal(touch.graphicsHint(), null);
   touch.onInputKind(() => undefined)();
   touch.onSafeAreaChange(() => undefined)();
   assert.deepEqual(touch.safeAreaInsets(), { top: 0, right: 0, bottom: 0, left: 0 });

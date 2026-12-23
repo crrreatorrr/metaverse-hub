@@ -401,4 +401,12 @@ playEl.addEventListener('click', () => { awake = keepAwake(); });
 awake.release();                                 // when the match ends
 ```
 
+**`graphicsHint`** is `'low'` when the plaza that opened the game ran in Low graphics, as it does on phones unless the player picks High. It is `null` when the plaza said nothing, and `'high'` is reserved. Use it only while the player has saved no choice in your game; what "low" means is up to you. It reads `g` from the address and leaves it there, so a page the phone loads again starts the same way.
+
+```ts
+setQuality(savedQuality() ?? (graphicsHint() === 'low' ? 'low' : 'auto'));
+```
+
+The plaza sends `g` to every game, also to one that never reads it. A page that loads itself again must therefore call `location.reload()`: assigning or replacing its own address only jumps within the page while a fragment is left in it.
+
 A game with no bundler can load it as a classic script with the global `HubTouch`: `node scripts/build-touch-iife.mjs --out <file> --minify`.

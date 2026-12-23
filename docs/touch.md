@@ -39,6 +39,10 @@ computer until somebody picks Low. While Auto is in Low, ten slow seconds in a r
 ratio a step. If the browser takes the graphics away, a notice offers to reload in Low. `?graphics=low`
 or `?graphics=high` in the address wins for that visit and is not saved.
 
+A plaza in Low opens every game with `#t=<ticket>&g=low`. It is only a hint: a game may read it with
+`graphicsHint()` from the SDK, decides what "low" means there, and lets the player's own setting win.
+High adds nothing.
+
 The tiers are the two objects at the top of `core/graphics.ts`. Low draws without bloom at pixel ratio 1,
 loads only the small models, caps texture sizes, and draws fewer other players in full. Anything passed to
 `glow()` is dimmed there, because without bloom a bright neon turns white.

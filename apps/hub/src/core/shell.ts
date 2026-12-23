@@ -44,6 +44,7 @@ import './touch.css';
 import { heldDwell, initialDwell, portalContaining, portalUrl, reopenPage, stepPortalDwell, type PortalDwell } from '../travel';
 
 import { createEngine } from './engine';
+import { graphicsTier } from './graphics';
 import { createCameraFollow } from './camera-follow';
 import { createCameraArm, createCameraPitch, createCameraPreview, createCameraTarget } from './camera-motion';
 import { PAD, PAD_TUNING, createPadReader, loadMoveStick, padPrompt, rumble, saveMoveStick, stickClicks, type MoveStick, type PadFrame } from './gamepad';
@@ -1468,7 +1469,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           window.setTimeout(resolve, remain);
         });
       }
-      window.location.assign(portalUrl(page, entered.ticket));
+      window.location.assign(portalUrl(page, entered.ticket, graphicsTier().id));
     } catch (error) {
       traveling = false;
       hubAudio.travelFailed();

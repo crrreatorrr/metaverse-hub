@@ -13,3 +13,4 @@ export type { RotatePromptOptions } from '../touch/rotate';
 export { fullscreen } from '../touch/fullscreen';
 export type { FullscreenResult } from '../touch/fullscreen';
 export { keepAwake } from '../touch/keepAwake';
+export { graphicsHint } from '../touch/graphicsHint';
