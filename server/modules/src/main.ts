@@ -137,6 +137,44 @@ function rpcAccountClaim(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: n
   return guard(HubRpc.accountClaim, ctx, logger, nk, payload);
 }
 
+// >>> area: identity
+function rpcAccountResetStatus(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubIdentity.resetStatus, ctx, logger, nk, payload);
+}
+
+function rpcAccountResetRequest(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubIdentity.resetRequest, ctx, logger, nk, payload);
+}
+
+function rpcAccountResetConfirm(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubIdentity.resetConfirm, ctx, logger, nk, payload);
+}
+
+function rpcAccountMailClaim(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubIdentity.mailClaim, ctx, logger, nk, payload);
+}
+
+function rpcAccountMailDone(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubIdentity.mailDone, ctx, logger, nk, payload);
+}
+
+function rpcAccountSignOut(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubIdentity.signOut, ctx, logger, nk, payload);
+}
+
+function rpcAccountMatureSet(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubIdentity.matureSet, ctx, logger, nk, payload);
+}
+
+function rpcAccountImportGet(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubIdentity.importGet, ctx, logger, nk, payload);
+}
+
+function rpcAccountImportDecide(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubIdentity.importDecide, ctx, logger, nk, payload);
+}
+// <<< area: identity
+
 function rpcSprotoDevReplay(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
   return guard(SprotoDuel.rpcReplay, ctx, logger, nk, payload);
 }
@@ -269,6 +307,22 @@ function beforeHubLoginChange(ctx: nkruntime.Context, logger: nkruntime.Logger, 
   return HubRpc.beforeHubLoginChange(ctx, logger, nk, data);
 }
 
+function beforeLinkEmail(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, data: { [key: string]: unknown }): { [key: string]: unknown } {
+  return HubRpc.beforeLinkEmail(ctx, logger, nk, data);
+}
+
+function beforeUnlinkEmail(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, data: { [key: string]: unknown }): { [key: string]: unknown } {
+  return HubRpc.beforeEmailChange(ctx, logger, nk, data);
+}
+
+function beforeDeleteAccount(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, data: { [key: string]: unknown }): { [key: string]: unknown } {
+  return HubIdentity.beforeDeleteAccount(ctx, logger, nk, data);
+}
+
+function afterDeleteAccount(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama): void {
+  HubIdentity.afterDeleteAccount(ctx, logger, nk);
+}
+
 function rtBeforeMatchmakerRemove(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, envelope: nkruntime.Envelope): nkruntime.Envelope {
   var after = rtBeforeSprotoMatchmakerRemove(ctx, logger, nk, envelope);
   return rtBeforeCoopMatchmakerRemove(ctx, logger, nk, after);
@@ -310,6 +364,17 @@ function InitModule(
   initializer.registerRpc("recovery.redeem", rpcRecoveryRedeem);
   initializer.registerRpc("verse.board", rpcVerseBoard);
   initializer.registerRpc("account.claim", rpcAccountClaim);
+  // >>> area: identity
+  initializer.registerRpc("account.reset_status", rpcAccountResetStatus);
+  initializer.registerRpc("account.reset_request", rpcAccountResetRequest);
+  initializer.registerRpc("account.reset_confirm", rpcAccountResetConfirm);
+  initializer.registerRpc("account.mail_claim", rpcAccountMailClaim);
+  initializer.registerRpc("account.mail_done", rpcAccountMailDone);
+  initializer.registerRpc("account.sign_out", rpcAccountSignOut);
+  initializer.registerRpc("account.mature_set", rpcAccountMatureSet);
+  initializer.registerRpc("account.import_get", rpcAccountImportGet);
+  initializer.registerRpc("account.import_decide", rpcAccountImportDecide);
+  // <<< area: identity
   initializer.registerRpc("pets.catalog", rpcPetCatalog);
   initializer.registerRpc("pets.store", rpcPetStore);
   initializer.registerRpc("pets.buy", rpcPetBuy);
@@ -432,12 +497,14 @@ function InitModule(
   initializer.registerBeforeSessionRefresh(beforeRefresh);
   initializer.registerBeforeLinkCustom(beforeLinkCustom);
   initializer.registerBeforeUnlinkCustom(beforeLinkCustom);
-  // Only a hub session changes how the account is opened, or deletes it (a game token may not).
+  // Only a hub session changes how the account is opened, or deletes it (a game token may not). An account
+  // with an email keeps it and gets no second way in: link device, link email and unlink email are for guests.
   initializer.registerBeforeLinkDevice(beforeLinkDevice);
-  initializer.registerBeforeUnlinkDevice(beforeLinkDevice);
-  initializer.registerBeforeLinkEmail(beforeHubLoginChange);
-  initializer.registerBeforeUnlinkEmail(beforeHubLoginChange);
-  initializer.registerBeforeDeleteAccount(beforeHubLoginChange);
+  initializer.registerBeforeUnlinkDevice(beforeHubLoginChange);
+  initializer.registerBeforeLinkEmail(beforeLinkEmail);
+  initializer.registerBeforeUnlinkEmail(beforeUnlinkEmail);
+  initializer.registerBeforeDeleteAccount(beforeDeleteAccount);
+  initializer.registerAfterDeleteAccount(afterDeleteAccount);
   initializer.registerAfterLinkEmail(afterLinkEmail);
   // Provider-agnostic link and unlink are closed: this runtime registers no providers.
   initializer.registerBeforeLink(beforeClosed);

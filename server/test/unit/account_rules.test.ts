@@ -85,6 +85,9 @@ const code = (fn: () => unknown): string => {
   nk.linkEmail = () => { throw new Error('Email is already in use.'); };
   const claim = () => mod.call<{ claimed?: boolean; error?: string }>('account.claim', { userId: claimer, vars: { scope: 'hub' } }, { username: 'pat_05', email: 'pat5@example.com', password: 'correct horse' });
   assert.equal(isGuest(claimer), true);
+  // The same rule as a reset: at most 72 bytes, or Nakama would store no password at all.
+  const long = mod.call<{ error?: string }>('account.claim', { userId: claimer, vars: { scope: 'hub' } }, { username: 'pat_05', email: 'pat5@example.com', password: 'é'.repeat(37) });
+  assert.equal(long.error, 'bad_password');
   assert.equal(claim().error, 'email_taken');
   assert.equal(isGuest(claimer), true, 'a refused claim leaves the guest a guest');
   nk.linkEmail = (id, email) => { mod.nk.accounts.set(id!, { ...mod.nk.accounts.get(id!), email }); };

@@ -453,6 +453,8 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
       const h = handlers[i]!;
       if (matchesTest(h.pattern, sql)) return typeof h.answer === 'function' ? h.answer(args, sql) : h.answer;
     }
+    // Unless a test says otherwise, no password was reset: every login is still good.
+    if (/^SELECT game\.(login_ok|portal_ticket_store)\(/.test(sql)) return [{ result: 'true' }];
     return [];
   };
 

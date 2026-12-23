@@ -206,6 +206,8 @@ namespace SprotoStandalone {
   export function session(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     if (!ctx.userId || !UUID.test(ctx.userId)) return fail("unauthorized", "Sign in first");
     if (scopeOf(ctx) !== "hub") return fail("wrong_scope", "Open this from a hub session");
+    var startedAt = HubIdentity.loginAt(ctx);
+    if (!HubIdentity.loginOk(nk, ctx.userId, startedAt)) return fail("unauthorized", "Sign in first");
     var body = parse(payload);
     if (!body) return fail("bad_json", "Body must be a JSON object");
     if (body["app"] !== APP_MARKER) return fail("bad_app", "Unknown app");
@@ -245,6 +247,9 @@ namespace SprotoStandalone {
     };
     try {
       var minted = nk.authenticateTokenGenerate(ctx.userId, username, null, vars);
+      // Again after minting. A password reset that comes later than this check has a cutoff after the token's
+      // own time, so the token cannot be renewed. One that came before it is seen here.
+      if (!HubIdentity.loginOk(nk, ctx.userId, startedAt)) return fail("unauthorized", "Sign in first");
       logger.info("sproto standalone session " + ctx.userId);
       return JSON.stringify({ token: minted.token, exp: minted.exp, sid: sid });
     } catch (e) {

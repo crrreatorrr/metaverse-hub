@@ -145,7 +145,7 @@ namespace HubRealtimeRpc {
   /**
    * hub.champions {} → { champions: [{ order, userId, name }] }. Hub scope, read only.
    * The first 50 accounts that hold all four Four Lights Relics, ordered by the time of their
-   * fourth claim. Names are cleaned like board names (never the raw username). Cached for 60 s.
+   * fourth claim. Deleted accounts are left out. Names are cleaned like board names (never the raw username). Cached for 60 s.
    */
   export function champions(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama, _payload: string): string {
     if (!ctx.userId || !UUID.test(ctx.userId)) return fail("unauthorized");
@@ -159,7 +159,7 @@ namespace HubRealtimeRpc {
         + " FROM (SELECT user_id, max(claimed_at) AS done FROM game.relic_claim"
         + "       WHERE relic_id IN ('" + FOUR_LIGHTS.join("', '") + "')"
         + "       GROUP BY user_id HAVING count(DISTINCT relic_id) = " + String(FOUR_LIGHTS.length) + ") c"
-        + " LEFT JOIN users u ON u.id = c.user_id"
+        + " JOIN users u ON u.id = c.user_id"
         + " ORDER BY c.done, c.user_id LIMIT $1::int",
       [CHAMPIONS_LIMIT],
     ) || [];
