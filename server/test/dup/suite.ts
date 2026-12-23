@@ -30,6 +30,7 @@ import { runRedeemFix } from './redeem-fix.ts';
 import { runSameTab } from './same-tab.ts';
 import { runShop } from './shop.ts';
 import { runPbClient } from './pb_client.ts';
+import { runPbWorlds } from './pb_worlds.ts';
 import {
   arm,
   assertConflict,
@@ -1980,6 +1981,7 @@ export async function main(): Promise<void> {
     if (selected('gated')) await runGated({ test, pending });
     if (selected('shop') || selected('shop-stock')) await runShop({ test, pending });
     if (selected('pb-client')) await runPbClient({ test, pending });
+    if (selected('pb-world')) await runPbWorlds(test);
     if (selected('game_beaten')) await runGameBeaten({ test, pending });
     if (selected('same-tab')) await runSameTab(test);
     if (selected('redeem-fix')) await runRedeemFix(test);

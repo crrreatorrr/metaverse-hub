@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Refuse a dist that still contains a dev credential or a server-only secret.
+# Refuse a dist that still contains a dev credential, a server-only secret or the SDK's mock hub.
 # Prints file paths and the name of the hit. Never prints a secret value.
 set -euo pipefail
 
@@ -87,6 +87,9 @@ PRIVATE_KEYS = (
     ("PRIVATE_KEY", b"-----BEGIN RSA PRIVATE KEY-----"),
     ("PRIVATE_KEY", b"-----BEGIN OPENSSH PRIVATE KEY-----"),
 )
+# The mock hub's address (MOCK_HUB_URL in packages/hub-sdk). A page on the mock keeps no progress.
+# scripts/check-prod-bundle.mjs looks for the same text, but the production server has no Node.
+MOCK_HUB = b"https://hub.test/"
 
 failed = False
 for raw in sys.argv[1:]:
@@ -107,6 +110,8 @@ for raw in sys.argv[1:]:
             labels = [label for label, needle in DEV_BYTES if needle in data]
             labels += [label for label, needle in SERVER_SECRETS if needle in data]
             labels += [label for label, needle in PRIVATE_KEYS if needle in data]
+            if MOCK_HUB in data:
+                labels.append("MOCK_HUB")
             if not labels:
                 continue
             hits += 1

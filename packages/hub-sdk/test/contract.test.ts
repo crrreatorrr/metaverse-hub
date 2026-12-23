@@ -392,7 +392,7 @@ const out = mkdtempSync(join(tmpdir(), 'hub-sdk-classic-'));
 try {
   const script = fileURLToPath(new URL('../../../scripts/build-sdk-iife.mjs', import.meta.url));
   const [sdkFile, mockFile] = [join(out, 'hub-sdk.iife.js'), join(out, 'hub-mock.iife.js')];
-  execFileSync(process.execPath, [script, '--out', sdkFile, '--mock-out', mockFile]);
+  execFileSync(process.execPath, [script, '--unreleased', '--out', sdkFile, '--mock-out', mockFile]);
   const [sdkText, mockText] = [readFileSync(sdkFile, 'utf8'), readFileSync(mockFile, 'utf8')];
   const definesMock = /function createMockHub\b/;
   assert.match(mockText, definesMock);
