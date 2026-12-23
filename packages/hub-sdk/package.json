@@ -1,6 +1,6 @@
 {
   "name": "@metaverse/hub-sdk",
-  "version": "0.17.0-dev",
+  "version": "0.17.0",
   "private": false,
   "type": "module",
   "sideEffects": false,

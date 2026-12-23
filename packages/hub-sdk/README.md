@@ -2,6 +2,27 @@
 
 Client for a game page that was opened from the hub. The hub puts a one-time ticket in the URL fragment (`#t=`). `redeemTicket` strips that fragment immediately and exchanges it for a Nakama session using the server key only. Later calls use that session. With no ticket and no saved session, every method no-ops, so the game still runs on its own.
 
+Version 0.17.0 adds accounts, items, friends, parties and touch. Everything new is optional, and a game's code compiles and runs as on 0.16.1. Against an older hub every new feature is off. What each game does to upgrade: `docs/sdk-0.17.0-upgrade.md` in the hub's repository.
+
+What changes without a change in the game:
+- **After the session has ended.** A session can end during a visit: the player signed out or reset the password. 0.16.1 then answered every reward, exchange and purchase as if there were no hub, and the reward was lost. Now `reportEvent` and `earnTickets` keep the reward on this device for the player's next session and reject with `session_closed` and `details.queued: true`. `exchange`, `spendTickets` and `sellItem` reject with `session_closed`; with `details.queued: false` nothing was sent.
+- **Waiting rewards.** An earn that only found the session's Ticket cap full waits for the player's next session. 0.16.1 deleted it. `init` sends a reward that was `too_soon` once more in the same visit. A waiting reward that finds its session closed no longer ends the cloud saves, on a hub with `identity.v1`.
+- **Tickets from another site.** `init` and `redeemTicket` remove a portal ticket that another site put in the address, and do not redeem it. A game that passes an absolute `hubUrl` must name the host the plaza really runs on; the hub itself opens games from there.
+- **The rest of the address** stays as it was written when the ticket is taken out: `#t=…&level-3` leaves `#level-3`, not `#level-3=`.
+- **Friends on the realtime client** call the hub. On a hub without `friends.v1` they reject with `unsupported`, not `not_implemented`.
+- **The built-in mock** (`createHubSdk()` with no server) refuses Tickets, events and the shop for the one game whose own server grants them, as the hub does.
+
+What a game can use:
+- **`supports(feature)`** says whether the hub has a feature. Ask it before you show a menu, never the version.
+- **Sign-in:** `signIn(gameId)`, `beginHubVisit(gameId)`, `init().account`, `sessionState()`, `onSessionState(listener)`, `SESSION_ENDED_TEXT`, `setMatureOk(ok)`.
+- **Progress made before sign-in:** the option `import` of `createProgressStore`, and `store.importOffer()`.
+- **Items:** `getInventory()`, `equipItem(input)`, `init().worn`, `reportGoal`, `usableHere` (also in `/inventory`).
+- **Friends, parties and travel:** `socialFromSdk(sdk)`, `createSocial`, `runPartyArrival` (also in `/social`).
+- **`rpc(id, body)`** calls the hub on this session. Never use it for rewards: it does not queue.
+- **`init().waiting`:** how many rewards of this player and game wait on this device.
+- **Touch helpers** in `/touch`, and as the classic script `dist/hub-touch.iife.js`. See [Touch](#touch-optional).
+- **A whole hub for tests:** `createMockHub()` in `/mock`. A game's copy has it only when the vendor command was run with `--with-mock`. See [Testing with a mock hub](#testing-with-a-mock-hub).
+
 Version 0.16.1 closes three gaps in 0.16.0 and corrects the feedback window. It is backward compatible and needs no server change and no game code change. No game vendored 0.16.0, so every game goes straight to 0.16.1; read both lists.
 - **A silent IndexedDB.** Some browsers neither open nor refuse the database when site data is blocked. `init` and every reward then waited forever. After 2 s without an answer the SDK keeps the rows in memory, as it does for a refusal, and goes back to IndexedDB when the late answer arrives.
 - **An empty 200.** An earn, event, exchange, spend or sell answered with an empty body no longer counts as delivered. It rejects as `rpc_failed` (status 502, `retryable`), stays queued, and is sent again under the same key.
@@ -129,6 +150,8 @@ npm ci
 npm run vendor:sdk -- /absolute/path/to/game-repo
 ```
 
+Add `--with-mock` when the game's tests or local play use the mock hub (0.17.0). Never publish those files with the game. The command stops, and copies nothing, when the hub or the game's copy has uncommitted changes, when the hub commit is not on `main`, or when the game is on its default branch.
+
 For any other project, pack a tarball there and install it in the game:
 
 ```bash
@@ -227,6 +250,7 @@ init(gameId): Promise<{
   effects: Record<string, number | boolean | string>;
   ticketsCapLeft: number;
   serverTime: number;
+  // 0.17.0: features?, account?, worn?, waiting?
 }>
 
 reportEvent(eventId: string, data: object, key: string, opts?: { godMode?: boolean }): Promise<{ granted?: RelicId; tickets?: number }>
@@ -243,6 +267,18 @@ sellItem(shopId: string, itemId: string, packs: number, key: string): Promise<{ 
 getTicketBalance(): Promise<{ balance: number; sessionCapLeft: number; dailyCapLeft: number; serverTime: number }>
 exit(reason?: string): void
 onBeforeExit?(callback: () => void): () => void
+
+// 0.17.0, all optional
+supports?(feature: HubFeature): boolean
+rpc?<T>(id: string, body?: object): Promise<T>
+signIn?(gameId: GameId, opts?: { search?: string; hash?: string }): void
+sessionState?(): { status: 'none' } | { status: 'live'; leaseUntil? } | { status: 'ended'; reason; savesContinue }
+onSessionState?(listener): () => void
+setMatureOk?(ok: boolean): Promise<{ matureOk: boolean }>
+importStatus?(): Promise<{ decision; accountName } | null>
+recordImport?(decision: 'imported'): Promise<void>
+getInventory?(): Promise<Inventory>
+equipItem?(input: EquipInput): Promise<EquipResponse>
 ```
 
 Game ids: `hpos10i`, `nobu`, `peoples-bitcoin`, `sproto`, `sproto-fighter`, `sproto-arcade`, `sproto-coop-battle`, `sproto-open-world`, `sproto-racer`.
@@ -303,7 +339,7 @@ if (rt) {
 - Reconnect: an unexpected close goes `reconnecting` with jittered exponential backoff (cap it with `reconnect.maxAttempts` or `reconnect.giveUpAfterMs`; then `closed`), calls `getToken()` again, re-joins every open match (success fires `onRejoin`, failure closes it with `rejoin_failed`), re-joins chat channels and re-adds matchmaker tickets (the original ticket string keeps working for `removeMatchmaker`). Pending requests reject with `rt_disconnected`. The state turns `open` again only after the re-joins (0.12.0). While reconnecting `match.send` returns false unless sent with `{ queue: true }`.
 - Heartbeat (0.16.0): after `heartbeat.intervalMs` (default 10000) without a message the client sends `ping`. No answer within `requestTimeoutMs` counts as a lost connection (close code 4000) and reconnects. A socket that receives messages sends no pings.
 - Errors are `HubSdkError` with codes such as `timeout` (connect or REST read, 0.12.0), `rt_closed`, `rt_timeout`, `rt_disconnected`, `no_session`, `match_not_found`, `match_rejected:<reason>`, `room_not_allowed`, `wrong_scope`, `chat_rate_limited`, `chat_muted`, `chat_duplicate`, `chat_rejected`. A server hook's `Error: <code> at …` message becomes `<code>`.
-- `friends` methods reject with `not_implemented` for now.
+- `friends` calls the hub's friends list (0.17.0) and rejects with `unsupported` on a hub that has none. For presence, parties and travel use `socialFromSdk(sdk)`.
 
 The Vite dev server must proxy `/ws` with `ws: true` (see the config above). Production Caddy already does.
 
@@ -324,6 +360,24 @@ server.drop('a');       // simulate a dropped socket; the client reconnects and 
 ```
 
 The mock speaks the same envelopes as Nakama through the real client, applies the server's chat rules (`validateChatContent`, burst 5, 1 per 1.5 s, 30 s duplicate window) and accepts every room unless `allowRooms(pattern)` is called.
+
+### Testing with a mock hub
+
+`createMockHub()` (0.17.0) is a hub without a server: portal tickets, sessions, Tickets, Relics, Verse, saves, scores, items, friends and parties, with the hub's own refusals. The game uses the real SDK on it.
+
+```ts
+import { createHubSdk } from '@metaverse/hub-sdk/core';
+import { createMockHub } from '@metaverse/hub-sdk/mock';
+
+const hub = createMockHub();
+const page = hub.page('nobu', { hash: await hub.enter('nobu') }); // the plaza opens the game
+const sdk = createHubSdk(page.env);
+await sdk.init('nobu');
+```
+
+- `createMockHub({ features: [] })` is an older hub. `hub.fail(rpc, …)` makes the next call fail, also with a lost answer.
+- With classic scripts, load `dist/hub-mock.iife.js` after `dist/hub-sdk.iife.js`; the global is `HubSDKMock`.
+- It is for tests and local play. In the hub's repository, `node scripts/check-prod-bundle.mjs <folder>` finds it in a built game.
 
 ## Touch (optional)
 
@@ -404,4 +458,4 @@ setQuality(savedQuality() ?? (graphicsHint() === 'low' ? 'low' : 'auto'));
 
 The plaza sends `g` to every game, also to one that never reads it. A page that loads itself again must therefore call `location.reload()`: assigning or replacing its own address only jumps within the page while a fragment is left in it.
 
-A game with no bundler can load it as a classic script with the global `HubTouch`: `node scripts/build-touch-iife.mjs --out <file> --minify`.
+A game with no bundler loads the classic script `dist/hub-touch.iife.js`, with the global `HubTouch`. It is in every vendored copy.
