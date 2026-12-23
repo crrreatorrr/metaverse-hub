@@ -440,15 +440,17 @@ for (const marked of [true, false]) {
 }
 // kenji's login has ended, and a guest edits the avatar. That look is the guest's own, there is no other copy.
 for (const [saved, kept] of [
-  [{ v: 1, character: 'nun', name: 'Mika' }, { v: 1, character: 'nun', name: 'Mika' }],
+  [{ v: 1, character: 'nun', name: 'Mika', aura: 'crown' }, { character: 'nun', name: 'Mika' }],
   // Only the character is new. The name is still kenji's.
-  [{ v: 1, character: 'nun', name: 'Kenji' }, { v: 1, character: 'nun' }],
+  [{ v: 1, character: 'nun', name: 'Kenji', aura: 'crown' }, { character: 'nun' }],
+  // The menu takes off what a guest has no Relic for, and saves that by itself (menu.ts, setRelics).
+  [{ v: 1, character: 'king', name: 'Kenji', aura: 'none' }, { aura: 'none' }],
   // Nothing is new: all of it is kenji's.
-  [{ v: 1, character: 'king', name: 'Kenji' }, null],
+  [{ v: 1, character: 'king', name: 'Kenji', aura: 'crown' }, null],
 ] as const) {
   for (const next of ['mika', 'ada'] as const) {
     const tab = await kenjis(true);
-    tab.local.setItem('hub.look.v1', JSON.stringify({ v: 1, character: 'king', name: 'Kenji' }));
+    tab.local.setItem('hub.look.v1', JSON.stringify({ v: 1, character: 'king', name: 'Kenji', aura: 'crown' }));
     tab.backend.endLogins('kenji');
     await tab.open();
     await tab.press('Continue as guest');

@@ -541,15 +541,15 @@ function setOwners({ look, tab }: Owners): void {
 /** Whose name and look a plaza reads that loads with this page. */
 export const lookReadFrom = owners().look;
 
-/** The look a guest has made here, or null. A name they did not change is still the last player's, and goes. */
+/** What a guest has changed of the look they found, or null. The rest is still the last player's: the name, the character. */
 function guestsLook(): string | null {
   try {
     const found = localStorage.getItem(LOOK_FOUND_KEY);
     const now = localStorage.getItem(LOOK_KEY);
     if (found === null || now === null || now === found) return null;
-    const look = JSON.parse(now) as { name?: string };
-    if (look.name === (JSON.parse(found) as { name?: string }).name) delete look.name;
-    return JSON.stringify(look);
+    const before = JSON.parse(found) as Record<string, unknown>;
+    const changed = Object.entries(JSON.parse(now) as Record<string, unknown>).filter(([field, value]) => value !== before[field]);
+    return JSON.stringify(Object.fromEntries(changed));
   } catch {
     return null;
   }
