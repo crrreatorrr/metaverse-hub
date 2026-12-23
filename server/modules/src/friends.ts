@@ -155,8 +155,11 @@ namespace HubFriends {
     var now = edge(nk, me, other);
     if (now === null) {
       // They blocked the caller in between, and Nakama said nothing. The caller must not notice either.
+      // Or it was declined or taken back in between: then nothing waits.
       nk.sqlExec(
-        "INSERT INTO game.friend_ask AS a (from_user, to_user, hidden) VALUES ($1::uuid, $2::uuid, true) ON CONFLICT (from_user, to_user) DO UPDATE SET hidden = true WHERE NOT a.ended",
+        "INSERT INTO game.friend_ask AS a (from_user, to_user, hidden) SELECT $1::uuid, $2::uuid, true"
+          + " WHERE EXISTS (SELECT 1 FROM user_edge WHERE source_id = $2::uuid AND destination_id = $1::uuid AND state = 3)"
+          + " ON CONFLICT (from_user, to_user) DO UPDATE SET hidden = true WHERE NOT a.ended",
         [me, other],
       );
       changed(nk, logger, [me]);

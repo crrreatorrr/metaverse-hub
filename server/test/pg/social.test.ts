@@ -210,18 +210,36 @@ for (const [when, name] of [['sqlExec', 'soon'], ['friendsBlock', 'late']] as co
   assert.deepEqual(add(ann, ben), { state: 1 });
 }
 
-// Declined so fast that the hub has not answered the sender yet: no block, so nothing that would wait for ever.
-{
-  const [ann, ben] = [person(pg, 'fast_ann'), person(pg, 'fast_ben')];
-  const nk = pg.mod.nk as unknown as Record<string, (...args: unknown[]) => unknown>;
-  const real = nk.friendsAdd!;
+// Answered so fast that the hub has not told the sender yet. Declined or blocked: the request is over, and nothing waits for ever.
+for (const rpc of ['friends.remove', 'friends.block']) {
+  const [ann, ben] = [person(pg, `fast_ann_${rpc.slice(8)}`), person(pg, `fast_ben_${rpc.slice(8)}`)];
+  const nk = friendCalls(pg);
+  const real = nk.friendsAdd;
   nk.friendsAdd = (...args) => {
     nk.friendsAdd = real;
     real(...args);
+    ok(plaza(pg, ben, rpc, { userId: ann }));
+  };
+  assert.deepEqual(add(ann, ben), { state: 1 });
+  assert.equal(row(ann, ben), undefined, rpc);
+  assert.equal((add(ann, ben) as Refused).error, 'rate_limited', rpc);
+}
+
+// Taken back at the moment the other one accepts it. Accepting is no request, and does not become one that waits.
+{
+  const [ann, ben] = [person(pg, 'late_yes_ann'), person(pg, 'late_yes_ben')];
+  const nk = friendCalls(pg);
+  const real = nk.friendsAdd;
+  assert.deepEqual(add(ben, ann), { state: 1 });
+  nk.friendsAdd = (...args) => {
+    nk.friendsAdd = real;
+    real(...args);
+    assert.deepEqual(edges(ann, ben), ['a0', 'b0']);
     ok(plaza(pg, ben, 'friends.remove', { userId: ann }));
   };
   assert.deepEqual(add(ann, ben), { state: 1 });
   assert.equal(row(ann, ben), undefined);
+  assert.equal(row(ben, ann), undefined);
 }
 
 // A request to someone who blocks waits. Then the block is lifted, they ask in turn, and that ends too: all of it is over.
