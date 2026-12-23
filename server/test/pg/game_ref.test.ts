@@ -307,13 +307,10 @@ for (const undo of [
   assert.deepEqual(refs(pg), opened);
 }
 
-// A sync that fails is logged, and the server starts.
+// A sync that fails stops the boot, and the next one goes through.
 {
   pg.run('ALTER TABLE game.board_ref RENAME TO board_ref_away');
-  const mod = pg.reload();
-  assert.equal(errorsOf(mod).length, 1);
-  assert.match(errorsOf(mod)[0]!, /^game ref sync failed, a game added since 0090 may be closed: /);
-  assert.ok(mod.registered.rpcs.has('portal.enter'));
+  assert.throws(() => pg.reload(), /board_ref/);
   pg.run('ALTER TABLE game.board_ref_away RENAME TO board_ref');
   assert.deepEqual(errorsOf(pg.reload()), []);
 }

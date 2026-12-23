@@ -30,6 +30,8 @@ export interface LiveGame {
   order: number;
   /** One line under the name. */
   blurb: string;
+  /** The Bar picker's line. Absent: `blurb`. */
+  cabinetBlurb?: string;
   /** Where the scenic route is. */
   where: string;
   goal: string;
@@ -124,6 +126,7 @@ export const LIVE_GAMES: readonly LiveGame[] = [
     mature: false,
     order: 7,
     blurb: 'The Long Way Home · twelve giant bosses',
+    cabinetBlurb: 'The Long Way Home · twelve giant bosses, a rooftop chase and the code shaft',
     where: 'Bar cabinet',
     goal: 'Beat Fat Head Dave for the Breakwater Coin',
     color: '#ffcc59',

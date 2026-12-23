@@ -158,6 +158,7 @@
       "menu": {
         "order": 7,
         "blurb": "The Long Way Home · twelve giant bosses",
+        "cabinetBlurb": "The Long Way Home · twelve giant bosses, a rooftop chase and the code shaft",
         "where": "Bar cabinet",
         "goal": "Beat Fat Head Dave for the Breakwater Coin",
         "color": "#ffcc59"

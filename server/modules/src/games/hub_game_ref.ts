@@ -300,8 +300,8 @@ namespace GameRef {
 
   /**
    * Boot step after HubSchema.apply: the registry's ids into game_ref and board_ref. A failure is
-   * logged and the server starts anyway. 0090 holds every game that shipped with it, so at worst a
-   * game added since stays closed, while refusing to boot would lock every player out.
+   * logged and thrown, like a failed migration: the container starts again, or the deploy's health
+   * check stops. Going on would look healthy while every session of a game added since 0090 failed.
    */
   export function sync(nk: nkruntime.Nakama, logger: nkruntime.Logger): void {
     try {
@@ -313,7 +313,8 @@ namespace GameRef {
       var changed = rows && rows.length ? String(rows[0].changed || "") : "";
       if (changed) logger.info("game ref: added or opened " + changed);
     } catch (e) {
-      logger.error("game ref sync failed, a game added since 0090 may be closed: " + String(e));
+      logger.error("game ref sync failed: " + String(e));
+      throw e;
     }
   }
 }

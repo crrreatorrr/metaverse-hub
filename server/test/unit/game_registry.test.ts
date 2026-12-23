@@ -250,6 +250,24 @@ const sorted = (ids: readonly string[]) => [...ids].sort();
   for (const relic of NEVER) assert.equal(gameForRelic(relic), '');
 }
 
+// A Relic is in more lists than its game's row, each with its rules or its order. One missing from the
+// claim CHECKs would fail in the database when the first player earns it, and one missing from the
+// others would never be shown.
+{
+  const relics = sorted(registry.GAMES.filter((game) => game.relic).map((game) => game.relic));
+  const statements = (mod.global.HubSchema as { all(): { statements: string[] }[] }).all().flatMap((row) => plain(row.statements)).join('\n');
+  const quoted = (list: string) => [...list.matchAll(/["']([a-z0-9_]+)["']/g)].map((m) => m[1]!).sort();
+  for (const name of ['relic_claim_known', 'relic_claim_pending_known']) {
+    const lists = [...statements.matchAll(new RegExp(`${name} CHECK \\(\\s*relic_id IN \\(([^)]*)\\)`, 'g'))];
+    assert.deepEqual(quoted(lists.at(-1)![1]!), relics, `${name} as last written: a new Relic needs a migration`);
+  }
+  const match = readFileSync(join(repoRoot, 'server/modules/src/hub_match.ts'), 'utf8');
+  assert.deepEqual(quoted(/var RELIC_ORDER = \[([^\]]*)\]/.exec(match)![1]!), relics, 'RELIC_ORDER in hub_match.ts');
+  assert.deepEqual(quoted(/AND relic_id IN \(([^)]*)\)/.exec(match)![1]!), relics, 'the Relic query in hub_match.ts');
+  const sdk = readFileSync(join(repoRoot, 'packages/hub-sdk/src/types.ts'), 'utf8');
+  assert.deepEqual(quoted(/export const RELIC_IDS = \[([^\]]*)\]/.exec(sdk)![1]!), relics, 'RELIC_IDS in the SDK');
+}
+
 // The registry against what InitModule registers, both ways, and against the seat counts in code.
 {
   const file = JSON.parse(readFileSync(join(repoRoot, 'registry/games.json'), 'utf8')) as {
@@ -338,8 +356,8 @@ const sorted = (ids: readonly string[]) => [...ids].sort();
   }
 }
 
-// GameRef.sync: the whole registry goes in, straight after the migrations; a failure is logged and
-// the server still starts.
+// GameRef.sync: the whole registry goes in, straight after the migrations; a failure stops the boot,
+// as a failed migration does.
 {
   const booted = loadModule();
   const calls = booted.nk.sqlCalls;
@@ -349,11 +367,7 @@ const sorted = (ids: readonly string[]) => [...ids].sort();
   assert.doesNotMatch(sync.sql, /\bDELETE\b|wallet = false/);
   assert.deepEqual(plain(sync.args), [known.join(','), OLD.WALLET_GAMES.join(','), registry.BOARDS.map((board) => board.id).join(',')]);
 
-  const broken = loadModule({ sql: [[/INSERT INTO game\.game_ref AS g/, () => { throw new Error('database is read-only'); }]] });
-  assert.deepEqual(broken.logger.lines.filter((line) => line.level === 'error').map((line) => line.message), [
-    'game ref sync failed, a game added since 0090 may be closed: Error: database is read-only',
-  ]);
-  assert.ok(broken.registered.rpcs.has('portal.enter'), 'InitModule went on');
+  assert.throws(() => loadModule({ sql: [[/INSERT INTO game\.game_ref AS g/, () => { throw new Error('connection lost'); }]] }), /connection lost/);
 }
 
 console.log('game registry ok');

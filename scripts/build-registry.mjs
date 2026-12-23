@@ -85,7 +85,7 @@ function hubFile({ games }) {
     entry: ${ts(game.entry)},
     mature: ${game.mature},
     order: ${menu.order},
-    blurb: ${ts(menu.blurb)},
+    blurb: ${ts(menu.blurb)},${menu.cabinetBlurb ? `\n    cabinetBlurb: ${ts(menu.cabinetBlurb)},` : ''}
     where: ${ts(menu.where)},
     goal: ${ts(menu.goal)},
     color: ${ts(menu.color)},${menu.boardTab ? `\n    boardTab: ${ts(menu.boardTab)},` : ''}
@@ -115,6 +115,8 @@ export interface LiveGame {
   order: number;
   /** One line under the name. */
   blurb: string;
+  /** The Bar picker's line. Absent: \`blurb\`. */
+  cabinetBlurb?: string;
   /** Where the scenic route is. */
   where: string;
   goal: string;
@@ -198,6 +200,16 @@ const BLOCKS = {
       '| Game | Id | Slug | Entered from | Repo |',
       '| --- | --- | --- | --- | --- |',
       ...live.map((game) => `| ${game.name}${game.mature ? ' (18+)' : ''} | \`${game.id}\` | \`${game.slug}\` | ${game.entry === 'ring' ? 'plaza ring' : 'Bar arcade cabinet'} | ${link(game)} |`),
+    ],
+  },
+  // The feedback checker finds each game's local folder here: the repo's name, without a trailing dot.
+  // Indented, because the table is inside a list item.
+  'docs/feedback-check.md': {
+    games: (live) => [
+      '  | game | repo |',
+      '  |---|---|',
+      '  | `hub` | `metaverse-hub` |',
+      ...live.map((game) => `  | \`${game.id}\` | \`${game.source.repo.split('/')[1].replace(/\.$/, '')}\` |`),
     ],
   },
   'deploy/README.md': {

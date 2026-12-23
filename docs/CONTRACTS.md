@@ -179,34 +179,48 @@ This is not `HubGames.register` (C4), which only routes matchmaking and realtime
 | `relic` | The Relic this game grants, or `null` | **Never** once granted |
 | `boards` | Its leaderboards: `mode` (`asc` keeps the lower value, `desc` the higher, `incr` adds), `writer`, `sdk` (listed in the SDK's `BOARD_IDS`) and `feedsMeta` (counts toward HUB RANKING) | Add boards; retire them, never remove them |
 | `feedbackPrefix` | Stored in feedback ids such as `COOP-0042` | **Never** |
-| `menu` | `order`, the four texts, the color and the Bar board tab | Yes |
+| `menu` | `order`, the texts (`cabinetBlurb` is the Bar picker's longer line), the color and `boardTab`, the button on the Bar's Verse board | Yes |
 | `source` | Repo, its build artifact, and its GitHub Pages URL | Yes |
 
 The order of `games` is the stored order: wallet and presence answers follow it. Add new games at the end. `menu.order` sets what players see.
 
-Some lists stay handwritten because they hold more than ids: Relic amounts, art and order, item rules, dialogue, ring placement and cabinet art. Types and tests make them fail when a game is missing.
+On the server, ask `GameRegistry`. Four questions sound alike:
+
+| Call | True for | Use it for |
+|---|---|---|
+| `isLive(id)` | live games | travel, presence, feedback, posting scores |
+| `hasSessions(id)` | live games and `vcoin` | sessions, tickets, events, leases |
+| `walletIds()` | games with a Ticket wallet, `sproto-shooter` included | Tickets and the exchange to Verse |
+| `isKnown(id)` | every game, retired ones too | stored rows only, **never** a session, ticket, event or lease |
+
+`sproto-shooter` is refused everywhere a session is involved: its reward rule is still in the database, so a session would grant a Relic that was closed on purpose. `vcoin` still opens sessions, as it always has.
+
+Some lists stay handwritten because they hold more than ids: Relic amounts, art and order, item rules, dialogue, ring placement and cabinet art. Types and tests make them fail when a game is missing. Two old lists are left as they were because nothing uses them: the `score_best_board` CHECK (its table is no longer written) and `loadout.ts` (not compiled).
 
 ### In the database
 
-`game.game_ref` (`id`, `wallet`) and `game.board_ref` (`id`) hold the ids the database accepts. Foreign keys and `game.claim_play_lease` check against them, so a new game needs **no migration**.
+`game.game_ref` (`id`, `wallet`) and `game.board_ref` (`id`) hold the ids the database accepts. Foreign keys, `game.claim_play_lease` and the two wallet functions check against them, so a new game with no Relic and no reward rules needs **no migration**.
 
 - `0090_game_ref` fills both tables with every id the old lists accepted.
 - At each boot, after the migrations, the server adds ids its registry has and the tables lack, and turns a wallet on. It never deletes a row or turns a wallet off, so an older server that starts later removes nothing.
-- When nothing is missing, boot writes nothing. If the step fails, the server logs it and starts: every id already in the tables keeps working.
+- When nothing is missing, boot writes nothing. If the step fails, the boot fails, as with a failed migration, and the container starts again.
+- That step runs after **all** migrations. A migration that writes a row for a new game or board (an `item_rule`, a score) must first insert the id itself: `INSERT INTO game.game_ref (id, wallet) VALUES ('…', false) ON CONFLICT (id) DO NOTHING`, and the same for `game.board_ref`. Otherwise the foreign key refuses the row and the server does not start.
+- A later migration that touches the five foreign keys keeps their names (`game_session_game`, `auth_ticket_game`, `game_beaten_game`, `item_rule_game`, `ranked_score_board`) and can run twice: the test suites replay migrations.
 
 ### How to add a game
 
 1. Append it to `registry/games.json`. Use an id and slug you can keep forever.
 2. Run `npm run registry`, and commit `registry/permanent.txt` with the other generated files.
 3. Add what is handwritten: a ring in `apps/hub/src/realms/plaza/config.ts` or cabinet art in the Bar, and dialogue. `npm run typecheck` and `npm test` name what is missing.
-4. If it grants a Relic, add the Relic and its rules. If it plays online, add its server code ([realtime.md](realtime.md#adding-a-games-server-code)).
-5. Set `VITE_GAME_URL_<SLUG>` where the plaza is built, and `GAME_COOP_<SLUG>` on the server if it needs cross-origin isolation.
-6. Bump the SDK, because `GameId` gained an id. Re-vendor it into the new game first; the others can wait, since an older SDK ignores ids it does not know.
-7. Deploy the server before the plaza, so the first ticket finds the id in the database.
+4. If it grants a Relic, pays Tickets or grants items, write one migration with its rules in `game.event_rule` and `game.item_rule`. A new Relic also goes into both CHECKs in that migration (`relic_claim_known`, `relic_claim_pending_known`), into `RELIC_IDS` in the SDK, and into `RELIC_ORDER` and the Relic query in `hub_match.ts`. A unit test names the one that is missing.
+5. If it plays online, add its server code ([realtime.md](realtime.md#adding-a-games-server-code)).
+6. Set `VITE_GAME_URL_<SLUG>` where the plaza is built, and `GAME_COOP_<SLUG>` on the server if it needs cross-origin isolation.
+7. Bump the SDK, because `GameId` gained an id. Re-vendor it into the new game first; the others can wait, since an older SDK ignores ids it does not know.
+8. Deploy the server before the plaza, so the first ticket finds the id in the database.
 
 ### How to retire a game
 
-Replace its entry with `id`, `"status": "retired"`, `wallet`, `relic` and `boards`, and a `name` if it had a wallet. Leave it where it is in the list. It leaves the menus, pages and redirects. Its sessions, Tickets, Relics and scores stay valid, and its slug and feedback prefix stay reserved.
+Replace its entry with `id`, `"status": "retired"`, `wallet`, `relic` and `boards`, and a `name` if it had a wallet. Leave it where it is in the list. It leaves the menus, pages and redirects, and opens no new session. Its stored sessions, Tickets, Relics and scores stay valid, players can still spend its Tickets, and its slug and feedback prefix stay reserved.
 
 ### Bundles and hosting
 

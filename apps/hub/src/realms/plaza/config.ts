@@ -42,18 +42,13 @@ export const PORTALS: readonly PortalConfig[] = GAMES.flatMap(({ id, entry, name
   return [{ distance: PORTAL_DISTANCE, triggerRadius: PORTAL_TRIGGER_RADIUS, id, label: name, ...at, color, ...(mature && { mature }) }];
 });
 
-/** The cabinet picker has room for a longer line than the menu. */
-const PICKER_BLURB: Partial<Record<GameId, string>> = {
-  'sproto-arcade': 'The Long Way Home · twelve giant bosses, a rooftop chase and the code shaft',
-};
-
 /**
  * Games that share the arcade cabinet inside the Bar, in picker order. Press E at the cabinet and
  * pick one to launch it with a portal ticket.
  */
 export const ARCADE_GAMES = GAMES
   .filter((game) => game.entry === 'cabinet')
-  .map(({ id, name, color, blurb }) => ({ id, label: name, place: 'The Bar arcade', color, blurb: PICKER_BLURB[id] ?? blurb }));
+  .map(({ id, name, color, blurb, cabinetBlurb }) => ({ id, label: name, place: 'The Bar arcade', color, blurb: cabinetBlurb ?? blurb }));
 
 export const PORTAL_STANDOFF = 7.5;
 export const SPAWN_DISTANCE = 42;

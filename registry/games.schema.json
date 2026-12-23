@@ -60,6 +60,7 @@
           "properties": {
             "order": { "type": "integer", "minimum": 1, "description": "Place in the Games tab, the rings list and the cabinet picker." },
             "blurb": { "$ref": "#/definitions/text" },
+            "cabinetBlurb": { "$ref": "#/definitions/text", "description": "The Bar picker's line, which has room for more. Defaults to blurb." },
             "where": { "$ref": "#/definitions/text" },
             "goal": { "$ref": "#/definitions/text" },
             "color": { "type": "string", "pattern": "^#[0-9a-f]{6}$" },
@@ -80,7 +81,7 @@
     },
     "retired": {
       "type": "object",
-      "description": "A game that left. Its stored rows stay valid. It cannot be entered and is in no menu.",
+      "description": "A game that left. Its stored rows stay valid and it is in no menu. It opens no session, except vcoin (GameRegistry.hasSessions).",
       "additionalProperties": false,
       "required": ["id", "status", "wallet", "relic", "boards"],
       "properties": {
