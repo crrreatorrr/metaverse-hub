@@ -126,8 +126,8 @@ class Target {
   }
 }
 
-let doc: FakeDocument;
-let win: FakeWindow;
+let doc!: FakeDocument;
+let win!: FakeWindow;
 let clock = 10_000;
 
 class FakeElement extends Target {
