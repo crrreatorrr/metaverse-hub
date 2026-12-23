@@ -229,7 +229,7 @@ WHERE state = 3
 Nakama's calls are not in one transaction with the hub's, so two of them can cross:
 
 - **`friends.remove` in another tab.** Nakama's delete also lifts a block. `friends.block` therefore leaves `soc:bk` for 60 s before it writes anything, and a removal that finds it afterwards sets the block again.
-- **A request that arrives while the other person blocks its sender.** The block deletes it without a word. `friends.block` then marks the row in `game.friend_ask` as hidden, so the request goes on looking like one that waits. It leaves a row with `ended` alone. `friends.remove` and `friends.block` set that for both directions before they delete: the request was accepted, declined or taken back, and the sender may have seen it go.
+- **A request that arrives while the other person blocks its sender.** The block deletes it without a word. `friends.block` then marks the row in `game.friend_ask` as hidden, so the request goes on looking like one that waits. It leaves a row alone that has `ended`, or that is more than a minute old: that one never went out, because the hub stopped in between. `friends.remove` and `friends.block` set `ended` and clear `hidden` for both directions before they delete: the request was accepted, declined or taken back, and the sender may have seen it go.
 
 **One thing can still be told apart.** A friend's place has `joinable: false` while any member of their party has a block with the viewer, as it has for a full party or one that is not open. Someone who knows that a party is open and has room could work out that somebody in it has blocked them, but not who. The other choice is a button that always fails, which tells more.
 

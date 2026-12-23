@@ -224,6 +224,32 @@ for (const [when, name] of [['sqlExec', 'soon'], ['friendsBlock', 'late']] as co
   assert.equal(row(ann, ben), undefined);
 }
 
+// A request to someone who blocks waits. Then the block is lifted, they ask in turn, and that ends too: all of it is over.
+for (const end of ['declined', 'taken back', 'blocked again'] as const) {
+  const [ann, ben] = [person(pg, `turn_${end.replace(' ', '_')}_a`), person(pg, `turn_${end.replace(' ', '_')}_b`)];
+  ok(plaza(pg, ben, 'friends.block', { userId: ann }));
+  assert.deepEqual(add(ann, ben), { state: 1 });
+  ok(plaza(pg, ben, 'friends.unblock', { userId: ann }));
+  assert.equal(row(ann, ben)?.state, 1);
+  assert.deepEqual(add(ben, ann), { state: 1 });
+  assert.equal(row(ann, ben)?.state, 2);
+  if (end === 'declined') ok(plaza(pg, ann, 'friends.remove', { userId: ben }));
+  else ok(plaza(pg, ben, end === 'taken back' ? 'friends.remove' : 'friends.block', { userId: ann }));
+  assert.equal(row(ann, ben), undefined, end);
+  assert.equal((add(ann, ben) as Refused).error, 'rate_limited', end);
+}
+
+// A request that never went out: the hub stopped after noting it, and the sender saw an error. A block does not make it wait.
+{
+  const [ann, ben] = [person(pg, 'never_ann'), person(pg, 'never_ben')];
+  pg.run('SELECT game.friend_ask_claim($1::uuid, $2::uuid, false)', [ann, ben]);
+  pg.run("UPDATE game.friend_ask SET asked_at = asked_at - interval '61 seconds' WHERE from_user = $1::uuid", [ann]);
+  assert.equal(row(ann, ben), undefined);
+  ok(plaza(pg, ben, 'friends.block', { userId: ann }));
+  assert.equal(row(ann, ben), undefined);
+  assert.equal((add(ann, ben) as Refused).error, 'rate_limited');
+}
+
 // What has ended before the block stays gone: the sender has seen it go, or took it back.
 for (const how of ['declined', 'taken back', 'friends no more', 'blocked while it waited', 'taken back while blocked'] as const) {
   const [ann, ben] = [person(pg, `gone_${how.replace(/ /g, '_')}_a`), person(pg, `gone_${how.replace(/ /g, '_')}_b`)];

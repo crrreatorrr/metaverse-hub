@@ -666,8 +666,9 @@ function pbLeftovers(): string[] {
   return hits;
 }
 
+/** All of it: the container is new, and Nakama writes a line for every RPC and hook after the one that is looked for. */
 function dockerLogs(name: string): string {
-  const result = spawnSync('docker', ['logs', '--tail', '160', name], { encoding: 'utf8' });
+  const result = spawnSync('docker', ['logs', name], { encoding: 'utf8' });
   return `${result.stdout ?? ''}\n${result.stderr ?? ''}`.trim();
 }
 

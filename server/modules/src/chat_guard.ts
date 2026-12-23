@@ -233,8 +233,8 @@ namespace HubChat {
     var plain = function (value: string): string { return nk.base16Encode(value.replace(/\u0000/g, "")); };
     nk.sqlExec(
       "INSERT INTO game.chat_report (reporter, target, channel_id, message_id, text, reason) VALUES ($1::uuid, $2::uuid,"
-        + " convert_from(decode($3::text, 'hex'), 'UTF8'), convert_from(decode($4::text, 'hex'), 'UTF8'), convert_from(decode($5::text, 'hex'), 'UTF8'), $6)",
-      [reporter, target, plain(channelId), plain(messageId), plain(text), reason],
+        + " convert_from(decode($3::text, 'hex'), 'UTF8'), convert_from(decode($4::text, 'hex'), 'UTF8'), convert_from(decode($5::text, 'hex'), 'UTF8'), convert_from(decode($6::text, 'hex'), 'UTF8'))",
+      [reporter, target, plain(channelId), plain(messageId), plain(text), plain(reason)],
     );
   }
 

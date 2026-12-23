@@ -168,9 +168,9 @@ namespace HubFriends {
 
   // ---------------------------------------------------------------- friends.remove, block, unblock
 
-  /** Whatever one of the two asked the other has been answered or taken back. A block must not show it as waiting again. */
+  /** Whatever one of the two asked the other has been answered or taken back. It never looks like a waiting request again. */
   function endAsks(nk: nkruntime.Nakama, me: string, other: string): void {
-    nk.sqlExec("UPDATE game.friend_ask SET ended = true WHERE (from_user, to_user) IN (($1::uuid, $2::uuid), ($2::uuid, $1::uuid))", [me, other]);
+    nk.sqlExec("UPDATE game.friend_ask SET hidden = false, ended = true WHERE (from_user, to_user) IN (($1::uuid, $2::uuid), ($2::uuid, $1::uuid))", [me, other]);
   }
 
   export var remove = SocialCall.serve({ rpc: "friends.remove", flag: "social_friends", scope: "any", limit: 30, windowMs: SocialCall.HOUR_MS }, function (call) {
@@ -230,8 +230,11 @@ namespace HubFriends {
       throw e;
     }
     // A request of theirs that came since the state was read went with the block, and they were told
-    // nothing. It has to look like one that waits.
-    nk.sqlExec("UPDATE game.friend_ask SET hidden = true WHERE from_user = $1::uuid AND to_user = $2::uuid AND NOT hidden AND NOT ended", [other, me]);
+    // nothing. It has to look like one that waits. An older row without an answer never went out.
+    nk.sqlExec(
+      "UPDATE game.friend_ask SET hidden = true WHERE from_user = $1::uuid AND to_user = $2::uuid AND NOT hidden AND NOT ended AND asked_at > now() - interval '1 minute'",
+      [other, me],
+    );
     // Last: from here on nobody can join past the block, and whoever did before is taken out.
     HubParty.settle(call, SocialCall.sql(nk, "SELECT game.party_block($1::uuid, $2::uuid)::text AS result", [me, other]) || {});
     SocialPresence.forget(nk, [me, other]);
