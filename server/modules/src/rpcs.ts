@@ -1373,12 +1373,34 @@ namespace HubRpc {
     unauthenticated();
   }
 
-  export function beforeLinkDevice(
-    _ctx: nkruntime.Context,
+  /**
+   * Nakama lets any valid session link or unlink a login and delete its account. Device and email
+   * log-ins mint hub scope, so a game page's token that could link one would gain lasting hub
+   * access. Only a session whose scope is exactly hub may. The server's own nk.link*, nk.unlink*
+   * calls (account.claim, recovery.redeem) do not pass through these hooks.
+   */
+  function hubLoginOnly(ctx: nkruntime.Context): void {
+    if (!ctx.userId || scopeOf(ctx) !== "hub") refuse("not_hub_session");
+  }
+
+  /** Link email, unlink email and delete account: hub sessions only. */
+  export function beforeHubLoginChange(
+    ctx: nkruntime.Context,
     _logger: nkruntime.Logger,
     _nk: nkruntime.Nakama,
     data: { [key: string]: unknown },
   ): { [key: string]: unknown } {
+    hubLoginOnly(ctx);
+    return data;
+  }
+
+  export function beforeLinkDevice(
+    ctx: nkruntime.Context,
+    _logger: nkruntime.Logger,
+    _nk: nkruntime.Nakama,
+    data: { [key: string]: unknown },
+  ): { [key: string]: unknown } {
+    hubLoginOnly(ctx);
     var id = typeof data.id === "string" ? data.id : "";
     if (id.indexOf("hub:") === 0 || id.indexOf("t:") === 0) unauthenticated();
     return data;

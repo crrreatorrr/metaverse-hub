@@ -265,6 +265,10 @@ function beforeLinkDevice(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: 
   return HubRpc.beforeLinkDevice(ctx, logger, nk, data);
 }
 
+function beforeHubLoginChange(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, data: { [key: string]: unknown }): { [key: string]: unknown } {
+  return HubRpc.beforeHubLoginChange(ctx, logger, nk, data);
+}
+
 function rtBeforeMatchmakerRemove(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, envelope: nkruntime.Envelope): nkruntime.Envelope {
   var after = rtBeforeSprotoMatchmakerRemove(ctx, logger, nk, envelope);
   return rtBeforeCoopMatchmakerRemove(ctx, logger, nk, after);
@@ -427,8 +431,12 @@ function InitModule(
   initializer.registerBeforeSessionRefresh(beforeRefresh);
   initializer.registerBeforeLinkCustom(beforeLinkCustom);
   initializer.registerBeforeUnlinkCustom(beforeLinkCustom);
+  // Only a hub session changes how the account is opened, or deletes it (a game token may not).
   initializer.registerBeforeLinkDevice(beforeLinkDevice);
   initializer.registerBeforeUnlinkDevice(beforeLinkDevice);
+  initializer.registerBeforeLinkEmail(beforeHubLoginChange);
+  initializer.registerBeforeUnlinkEmail(beforeHubLoginChange);
+  initializer.registerBeforeDeleteAccount(beforeHubLoginChange);
   initializer.registerAfterLinkEmail(afterLinkEmail);
   // Provider-agnostic link and unlink are closed: this runtime registers no providers.
   initializer.registerBeforeLink(beforeClosed);
