@@ -8,9 +8,10 @@
 // The module runs in node:vm with only ES built-ins (like goja: no TextEncoder,
 // fetch, setTimeout or console). `nk` is a scripted fake: SQL answers come from
 // handlers you add with `mod.nk.onSql(pattern, answer)`; localcache throws on
-// object values like the real one; storage keeps OCC versions.
+// object values like the real one; storage keeps OCC versions. Friends, sockets and the
+// byte helpers follow Nakama 3.41's source, errors included (nakama_fakes.test.ts).
 import { execFileSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { appendFileSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { vendorChunk } from '../../modules/append-vendor.mjs';
 import { tmpdir } from 'node:os';
@@ -243,6 +244,29 @@ export interface CtxInput {
   vars?: Record<string, string> | null;
   env?: Record<string, string>;
   matchId?: string;
+  clientIp?: string;
+  /** Epoch seconds at which the caller's access token runs out. */
+  userSessionExp?: number;
+}
+
+export interface FakeStreamPresence {
+  userId: string;
+  sessionId: string;
+  nodeId: string;
+  hidden: boolean;
+  persistence: boolean;
+  username: string;
+  status: string;
+  reason: number;
+}
+
+export interface FriendCall {
+  call: 'add' | 'delete' | 'block';
+  userId: string;
+  username: string;
+  ids: string[];
+  usernames: string[];
+  metadata?: unknown;
 }
 
 export interface MatchDriver {
@@ -270,8 +294,17 @@ export interface FakeNakama {
   localcache: Map<string, string | number | boolean>;
   storage: Map<string, { value: Record<string, unknown>; version: string; permissionRead: number; permissionWrite: number }>;
   accounts: Map<string, Record<string, unknown>>;
+  /** Also holds the ones Nakama sends itself: -2 friend request, -3 accepted, -9 removed. */
   notifications: { userId: string; subject: string; content: unknown; code: number }[];
+  /** Each user's own rows. State: 0 friend, 1 asked by this user, 2 asked by the other, 3 blocked by this user. */
   friends: Map<string, { friends: { user: { userId: string; username: string }; state: number }[] }>;
+  friendCalls: FriendCall[];
+  /** Presences by stream, for streamUserList and streamCount. */
+  streams: Map<string, FakeStreamPresence[]>;
+  /** Opens a socket for the user: a presence on their stream of mode 0. */
+  connect(userId: string, sessionId: string, opts?: { hidden?: boolean }): void;
+  logouts: { userId: string; token: string; refreshToken: string }[];
+  disconnects: { sessionId: string; reason: number | null }[];
   matches: Map<string, FakeMatch>;
   signals: { matchId: string; data: string }[];
   /** Real Nakama lists a new match only ~1 s after matchCreate; set > 0 to emulate it. */
@@ -300,6 +333,30 @@ export interface LoadedModule {
   startMatch(module: string, params?: Record<string, string>): MatchDriver;
   driver(matchId: string): MatchDriver;
   source: string;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function needUuid(value: unknown, message: string): string {
+  if (typeof value !== 'string') throw new TypeError('expects string');
+  if (!UUID_RE.test(value)) throw new TypeError(message);
+  return value;
+}
+
+function streamKey(stream: unknown): string {
+  if (stream === undefined || stream === null || typeof stream !== 'object') throw new TypeError('expects a stream object');
+  const s = stream as { mode?: unknown; subject?: unknown; subcontext?: unknown; label?: unknown };
+  if (s.mode !== undefined && !Number.isInteger(s.mode)) throw new TypeError('stream mode must be a number');
+  if (s.subject !== undefined) needUuid(s.subject, 'stream subject must be a valid identifier');
+  if (s.subcontext !== undefined) needUuid(s.subcontext, 'stream subcontext must be a valid identifier');
+  if (s.label !== undefined && typeof s.label !== 'string') throw new TypeError('stream label must be a string');
+  return JSON.stringify([s.mode ?? 0, s.subject ?? '', s.subcontext ?? '', s.label ?? '']);
+}
+
+const isBuffer = (value: unknown): value is ArrayBuffer => Object.prototype.toString.call(value) === '[object ArrayBuffer]';
+
+function toArrayBuffer(bytes: Buffer): ArrayBuffer {
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
 export function presence(userId: string, username = userId, sessionId = `s-${userId}`): Presence {
@@ -407,9 +464,48 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
     vars: input.vars === undefined ? null : input.vars,
     env: input.env ?? env,
     matchId: input.matchId,
+    clientIp: input.clientIp,
+    userSessionExp: input.userSessionExp,
     node: 'nakama',
     executionMode: 'rpc',
   });
+
+  // ---- friends, as in Nakama's core_friend.go. Any user id counts as an existing account.
+  const nameOf = (userId: string) => (nk.accounts.get(userId) as { user?: { username?: string } } | undefined)?.user?.username ?? `user_${userId.slice(0, 6)}`;
+  const edge = (from: string, to: string) => nk.friends.get(from)?.friends.find((f) => f.user.userId === to)?.state;
+  const setEdge = (from: string, to: string, state: number | null) => {
+    const rows = (nk.friends.get(from)?.friends ?? []).filter((f) => f.user.userId !== to);
+    if (state !== null) rows.push({ user: { userId: to, username: nameOf(to) }, state });
+    nk.friends.set(from, { friends: rows });
+  };
+  const friendCall = (call: FriendCall['call'], userId: unknown, username: unknown, ids: unknown, usernames: unknown, metadata?: unknown): string[] => {
+    const from = needUuid(userId, 'expects user ID to be a valid identifier');
+    if (typeof username !== 'string' || !username) throw new TypeError('expects a username string');
+    const list = (value: unknown): string[] => {
+      if (value === undefined || value === null) return [];
+      if (!Array.isArray(value) && Object.prototype.toString.call(value) !== '[object Array]') throw new TypeError('expects an array of strings');
+      return [...(value as string[])];
+    };
+    const wanted = list(ids);
+    for (const id of wanted) {
+      needUuid(id, `invalid user id: ${id}`);
+      if (id === from) throw new TypeError(`cannot ${call} self`);
+    }
+    const names = list(usernames);
+    for (const name of names) {
+      if (!name) throw new TypeError(`username to ${call} must not be empty`);
+      if (name === username) throw new TypeError(`cannot ${call} self`);
+    }
+    if (wanted.length + names.length === 0) throw new TypeError('no valid ID or username was provided');
+    if (call === 'add' && (metadata === null || typeof metadata !== 'object')) throw new TypeError('invalid metadata: must be an object');
+    nk.friendCalls.push({ call, userId: from, username, ids: wanted, usernames: names, ...(call === 'add' ? { metadata } : {}) });
+    const known = names.length ? (nk.usersGetUsername as (n: string[]) => { userId: string }[])(names).map((u) => u.userId) : [];
+    return [...new Set([...wanted, ...known])];
+  };
+  /** A notification Nakama stores by itself, without nk.notificationSend. */
+  const ownNotice = (to: string, code: number, subject: string, username: string) => {
+    nk.notifications.push({ userId: to, subject, content: { username }, code });
+  };
 
   const fakeMatches = new Map<string, FakeMatch>();
   let storageVersion = 0;
@@ -423,6 +519,15 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
     accounts: new Map(),
     notifications: [],
     friends: new Map(),
+    friendCalls: [],
+    streams: new Map(),
+    connect(userId, sessionId, o) {
+      const key = streamKey({ mode: 0, subject: userId });
+      const row = { userId, sessionId: needUuid(sessionId, 'expects a valid session id'), nodeId: 'nakama', hidden: !!o?.hidden, persistence: false, username: nameOf(userId), status: '', reason: 0 };
+      nk.streams.set(key, [...(nk.streams.get(key) ?? []), row]);
+    },
+    logouts: [],
+    disconnects: [],
     matches: fakeMatches,
     signals: [],
     listLagMs: 0,
@@ -470,11 +575,48 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
       nk.localcache.delete(key);
     },
     binaryToString(data: ArrayBuffer) {
-      return Buffer.from(data).toString('utf8');
+      if (!isBuffer(data)) throw new TypeError('expects a ArrayBuffer object');
+      try {
+        return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
+      } catch {
+        throw new TypeError('expects data to be UTF-8 encoded');
+      }
     },
     stringToBinary(text: string) {
-      const buf = Buffer.from(text, 'utf8');
-      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+      return toArrayBuffer(Buffer.from(text, 'utf8'));
+    },
+    base64UrlDecode(text: string, padding = true) {
+      if (typeof text !== 'string') throw new TypeError('expects string');
+      const full = padding ? text : text.padEnd(Math.ceil(text.length / 4) * 4, '=');
+      // Go's URLEncoding: its own alphabet only, and always a multiple of four with at most two "=".
+      if (full.length % 4 || !/^[A-Za-z0-9_-]*={0,2}$/.test(full)) throw new Error(`Failed to decode string: ${full}`);
+      return toArrayBuffer(Buffer.from(full, 'base64url'));
+    },
+    secureRandomBytes(count: number) {
+      if (!Number.isInteger(count) || count < 1 || count > 1000) throw new TypeError('count must be 1-1000');
+      return toArrayBuffer(randomBytes(count));
+    },
+    base16Encode(data: ArrayBuffer | string) {
+      if (typeof data !== 'string' && !isBuffer(data)) throw new TypeError('expects a string or ArrayBuffer object');
+      return (typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(data)).toString('hex');
+    },
+    sessionLogout(userId: string, token?: string, refreshToken?: string) {
+      const id = needUuid(userId, 'expects a valid user id');
+      if (token !== undefined && typeof token !== 'string') throw new TypeError('expects token to be a string');
+      if (refreshToken !== undefined && typeof refreshToken !== 'string') throw new TypeError('expects refresh token to be a string');
+      nk.logouts.push({ userId: id, token: token ?? '', refreshToken: refreshToken ?? '' });
+    },
+    sessionDisconnect(sessionId: string, reason?: number | null) {
+      const id = needUuid(sessionId, 'expects a valid session id');
+      if (reason !== undefined && reason !== null && (!Number.isInteger(reason) || reason < 0 || reason > 4)) throw new TypeError('invalid disconnect reason, must be a value 0-4');
+      nk.disconnects.push({ sessionId: id, reason: reason ?? null });
+      for (const [key, rows] of nk.streams) nk.streams.set(key, rows.filter((p) => p.sessionId !== id));
+    },
+    streamUserList(stream: unknown, includeHidden = true, includeNotHidden = true) {
+      return (nk.streams.get(streamKey(stream)) ?? []).filter((p) => (p.hidden ? includeHidden : includeNotHidden)).map((p) => ({ ...p }));
+    },
+    streamCount(stream: unknown) {
+      return (nk.streams.get(streamKey(stream)) ?? []).length;
     },
     notificationSend(userId: string, subject: string, content: unknown, code: number) {
       nk.notifications.push({ userId, subject, content, code });
@@ -482,6 +624,35 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
     friendsList(userId: string, _limit?: number, state?: number | null) {
       const list = nk.friends.get(userId) ?? { friends: [] };
       return { friends: list.friends.filter((f) => state === undefined || state === null || f.state === state) };
+    },
+    friendsAdd(userId: string, username: string, ids?: unknown, usernames?: unknown, metadata?: unknown) {
+      for (const to of friendCall('add', userId, username, ids, usernames, metadata)) {
+        const mine = edge(userId, to);
+        const theirs = edge(to, userId);
+        if (mine === 2 && theirs === 1) {
+          setEdge(userId, to, 0);
+          setEdge(to, userId, 0);
+          ownNotice(to, -3, `${username} accepted your friend request`, username);
+        } else if (mine === undefined && theirs === undefined) {
+          setEdge(userId, to, 1);
+          setEdge(to, userId, 2);
+          ownNotice(to, -2, `${username} wants to add you as a friend`, username);
+        }
+      }
+    },
+    friendsDelete(userId: string, username: string, ids?: unknown, usernames?: unknown) {
+      for (const to of friendCall('delete', userId, username, ids, usernames)) {
+        const both = edge(userId, to) !== undefined && edge(to, userId) !== undefined && edge(to, userId) !== 3;
+        setEdge(userId, to, null);
+        if (edge(to, userId) !== 3) setEdge(to, userId, null);
+        if (both) ownNotice(to, -9, `${username} removed you as a friend`, username);
+      }
+    },
+    friendsBlock(userId: string, username: string, ids?: unknown, usernames?: unknown) {
+      for (const to of friendCall('block', userId, username, ids, usernames)) {
+        setEdge(userId, to, 3);
+        if (edge(to, userId) !== 3) setEdge(to, userId, null);
+      }
     },
     storageRead(keys: { collection: string; key: string; userId: string }[]) {
       const out: unknown[] = [];

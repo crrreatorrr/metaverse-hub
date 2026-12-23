@@ -1,0 +1,30 @@
+// The features this server has, as profile.get tells the SDK (docs/contracts/registry-sdk-touch.md §3).
+// Each area adds its own at the top level of its own file:
+//
+//   HubFeatures.add("identity.v1");
+//   HubFeatures.add("friends.v1", "social_friends");  // listed only while that flag is on for the caller
+//
+// The list only shows or hides menus. An RPC behind a flag checks the same flag for the same user.
+
+namespace HubFeatures {
+  var NAME_RE = /^[a-z][a-z0-9_]*\.v[0-9]+$/;
+  var added: { name: string; flag: string }[] = [];
+
+  /** At the top level of the area's file. `flag` is a game.server_flags key. */
+  export function add(name: string, flag?: string): void {
+    if (!NAME_RE.test(name)) throw new Error("bad feature name " + name);
+    for (var i = 0; i < added.length; i++) {
+      if (added[i].name === name) throw new Error("feature added twice " + name);
+    }
+    added.push({ name: name, flag: flag || "" });
+  }
+
+  /** In the order they were added, without those whose flag is off for this user. An unreadable flag is off. */
+  export function list(nk: nkruntime.Nakama, userId: string, logger: nkruntime.Logger): string[] {
+    var names: string[] = [];
+    for (var i = 0; i < added.length; i++) {
+      if (!added[i].flag || Flags.on(nk, added[i].flag, userId, logger)) names.push(added[i].name);
+    }
+    return names;
+  }
+}
