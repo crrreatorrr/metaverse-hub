@@ -1,0 +1,493 @@
+/* The plaza's HUD, cards and menus for fingers. `<html data-touch>` is set while touch is the device in
+   use (shell.ts), so a mouse, keyboard or controller keeps the layout of style.css. The stick and the
+   buttons themselves are in touch-controls.css.
+
+   Four rows from the top: Verse and account, the touch buttons, then cards or the hint, then chat.
+   The lower part of the screen stays free for the thumbs. */
+
+:root {
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+}
+
+html[data-touch] {
+  --hud-gap: 10px;
+  --edge-t: calc(var(--safe-t) + var(--hud-gap));
+  --edge-r: calc(var(--safe-r) + var(--hud-gap));
+  --edge-b: calc(var(--safe-b) + var(--hud-gap));
+  --edge-l: calc(var(--safe-l) + var(--hud-gap));
+  /* The row of touch buttons, and the first free row under it. */
+  --row-2: calc(var(--edge-t) + 60px);
+  --row-3: calc(var(--edge-t) + 124px);
+  /* The touch buttons are 176px wide. */
+  --beside-bar: calc(var(--edge-r) + 200px);
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* No double-tap zoom. Pinching still zooms, except on the canvas. */
+html[data-touch] #app {
+  touch-action: manipulation;
+}
+
+/* A long press must not select HUD text. The recovery code sets its own rule. */
+html[data-touch] #hud {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Lines that only name keys. */
+html[data-touch] .key-help {
+  display: none !important;
+}
+
+/* ---------- Top bar */
+
+html[data-touch] #hud .verse {
+  top: calc(var(--edge-t) + 4px);
+  right: auto;
+  left: calc(var(--edge-l) + 4px);
+  height: 44px;
+  font-size: 10px;
+  transform: none;
+}
+
+/* Only the status is left of the brand, under the Verse counter. */
+html[data-touch] #hud .brand {
+  top: calc(var(--row-2) + 4px);
+  left: calc(var(--edge-l) + 2px);
+  max-width: calc(100% - var(--edge-l) - var(--beside-bar));
+}
+
+html[data-touch] #hud .brand-mark,
+html[data-touch] #hud .brand-name {
+  display: none;
+}
+
+html[data-touch] #hud .brand-status {
+  max-width: 160px;
+  margin-top: 0;
+  font-size: 18px;
+  white-space: normal;
+}
+
+html[data-touch] #hud .hud-actions {
+  top: calc(var(--edge-t) + 4px);
+  right: calc(var(--edge-r) + 4px);
+}
+
+html[data-touch] #hud .hud-btn {
+  min-width: 44px;
+  height: 44px;
+  justify-content: center;
+}
+
+/* The Relics tab of the menu shows the same count. */
+@media (max-width: 519px) {
+  html[data-touch] #hud .relic-count {
+    display: none;
+  }
+}
+
+html[data-touch] #hud .account {
+  top: calc(var(--row-2) + 4px);
+  right: calc(var(--edge-r) + 8px);
+  width: min(340px, calc(100% - var(--edge-l) - var(--edge-r) - 16px));
+  max-height: calc(100% - var(--row-2) - max(var(--edge-b), calc(var(--kb, 0px) + 10px)) - 12px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+html[data-touch] #hud .btn {
+  min-height: 44px;
+  font-size: 9px;
+}
+
+/* ---------- Hint, Bar board and chat */
+
+html[data-touch] #hud .hint {
+  top: calc(var(--row-3) + 4px);
+  right: auto;
+  bottom: auto;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - var(--edge-l) - var(--edge-r) - 8px);
+  font-size: 19px;
+  transform: translateX(-50%);
+}
+
+html[data-touch] #hud .hint:empty {
+  display: none;
+}
+
+/* A row of tabs that scrolls sideways when it does not fit. */
+html[data-touch] #hud .bar-tabs {
+  top: calc(var(--row-3) + 8px);
+  right: calc(var(--edge-r) + 8px);
+  bottom: auto;
+  left: calc(var(--edge-l) + 8px);
+  width: fit-content;
+  max-width: calc(100% - var(--edge-l) - var(--edge-r) - 16px);
+  box-sizing: border-box;
+  margin: 0 auto;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  transform: none;
+}
+
+html[data-touch] #hud .bar-tabs-label {
+  display: none;
+}
+
+html[data-touch] #hud .bar-tabs button {
+  flex: none;
+  min-width: 44px;
+  height: 44px;
+}
+
+html[data-touch] #hud:has(> .bar-tabs:not([hidden])) {
+  --row-3: calc(var(--edge-t) + 204px);
+}
+
+html[data-touch] #hud:has(> .bar-tabs:not([hidden])) > .bar-tabs {
+  top: calc(var(--edge-t) + 132px);
+}
+
+/* Closed, the last lines sit above the thumbs, and fingers pass through them. */
+html[data-touch] #hud .chat {
+  top: calc(var(--row-3) + 60px);
+  bottom: auto;
+  left: calc(var(--edge-l) + 4px);
+  width: min(300px, 66%);
+}
+
+html[data-touch] #hud .chat-log {
+  max-height: 96px;
+}
+
+/* The Chat button does this. */
+html[data-touch] #hud .chat-prompt {
+  display: none;
+}
+
+/* Open, the box sits on the keyboard. */
+html[data-touch] #hud .chat.open {
+  /* Over the speech bubbles while somebody types. */
+  z-index: 1;
+  top: auto;
+  right: calc(var(--edge-r) + 4px);
+  bottom: max(calc(var(--edge-b) + 4px), calc(var(--kb, 0px) + 12px));
+  width: auto;
+  max-width: 560px;
+}
+
+html[data-touch] #hud .chat.open .chat-log {
+  max-height: min(240px, calc(var(--vvh, 100dvh) - var(--safe-t) - 100px));
+  overscroll-behavior: contain;
+}
+
+html[data-touch] #hud .chat-row {
+  height: 48px;
+}
+
+/* ---------- Cards. While one is up it takes the hint's row, and the hint moves down between the thumbs. */
+
+html[data-touch] #hud .guide-card {
+  top: calc(var(--row-3) + 4px);
+  right: calc(var(--edge-r) + 4px);
+  left: calc(var(--edge-l) + 4px);
+  width: auto;
+  max-width: 360px;
+  max-height: calc(100% - var(--row-3) - var(--edge-b) - 104px);
+  margin-left: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transform: none;
+}
+
+html[data-touch] #hud:has(> .guide-card:not([hidden])) > .chat:not(.open) {
+  display: none;
+}
+
+html[data-touch] #hud:has(> .guide-card:not([hidden])) > .hint {
+  top: auto;
+  right: calc(var(--edge-r) + 100px);
+  bottom: calc(var(--edge-b) + 4px);
+  left: calc(var(--edge-l) + 4px);
+  width: auto;
+  max-width: none;
+  transform: none;
+}
+
+html[data-touch] .guide-close {
+  min-width: 88px;
+  min-height: 44px;
+  font-size: 10px !important;
+}
+
+html[data-touch] #hud .guide-confirm-box {
+  width: min(340px, calc(100% - var(--edge-l) - var(--edge-r) - 16px));
+  max-height: calc(100% - var(--edge-t) - var(--edge-b));
+  margin: 0;
+}
+
+html[data-touch] .guide-row {
+  gap: 16px;
+}
+
+html[data-touch] .guide-row .guide-close {
+  flex: 1;
+}
+
+/* Feedback opens with a key everywhere else. */
+html:not([data-touch]) .guide-feedback {
+  display: none;
+}
+
+html[data-touch] .guide-feedback {
+  margin-left: 12px;
+}
+
+/* ---------- Low screens: a phone on its side */
+
+@media (max-height: 499px) {
+  /* Cards, the hint and the Bar board share the second row, between the status and the touch buttons. */
+  html[data-touch] #hud .hint {
+    top: calc(var(--row-2) + 4px);
+    max-width: max(180px, calc(100% - 2 * var(--beside-bar)));
+  }
+
+  html[data-touch] #hud .bar-tabs,
+  html[data-touch] #hud:has(> .bar-tabs:not([hidden])) > .bar-tabs {
+    top: calc(var(--row-2) + 8px);
+    right: var(--beside-bar);
+    left: calc(var(--edge-l) + 170px);
+    max-width: none;
+  }
+
+  html[data-touch] #hud:has(> .bar-tabs:not([hidden])) > .hint {
+    top: calc(var(--row-2) + 80px);
+  }
+
+  html[data-touch] #hud .guide-card {
+    top: calc(var(--row-2) + 4px);
+    right: var(--beside-bar);
+    /* Right of the status text, unless that leaves less than 280px. */
+    left: min(calc(var(--edge-l) + 170px), calc(100% - var(--beside-bar) - 280px));
+    /* The hint keeps the row below, where a gate says why it did not open. */
+    max-height: calc(100% - var(--row-2) - var(--edge-b) - 60px);
+  }
+
+  /* Step titles say enough here. */
+  html[data-touch] #hud .guide-step-text span {
+    display: none;
+  }
+
+  html[data-touch] #hud .guide-confirm-box {
+    max-height: calc(100% - var(--edge-t) - var(--edge-b));
+  }
+
+  html[data-touch] #hud .chat {
+    /* Under three lines of status or two of the hint. */
+    top: calc(var(--row-2) + 72px);
+    width: min(300px, 40%);
+  }
+
+  html[data-touch] #hud .chat-log {
+    max-height: 76px;
+  }
+
+  html[data-touch] #hud .chat.open {
+    top: auto;
+    width: auto;
+  }
+
+  html[data-touch] #hud .chat.open .chat-log {
+    max-height: max(0px, calc(var(--vvh, 100dvh) - var(--safe-t) - 90px));
+  }
+}
+
+/* ---------- The cabinet, Sprotel and his shelf. Their own styles are inline, hence !important. */
+
+html[data-touch] .overlay-card {
+  width: min(560px, calc(100vw - var(--safe-l) - var(--safe-r) - 20px)) !important;
+  max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 20px);
+  padding: 14px !important;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+html[data-touch] :is(.sprotel-talk, .sprotel-store) {
+  bottom: calc(var(--safe-b) + 10px) !important;
+}
+
+html[data-touch] .overlay-card button {
+  min-height: 48px;
+}
+
+/* Leaving the cabinet: Esc or B does it everywhere else. */
+html:not([data-touch]) .overlay-away {
+  display: none;
+}
+
+html[data-touch] .bar-jobs {
+  width: calc(100vw - var(--safe-l) - var(--safe-r) - 12px);
+  max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 12px);
+  overscroll-behavior: contain;
+}
+
+html[data-touch] .bar-jobs .job-close {
+  width: 48px;
+  height: 48px;
+}
+
+html[data-touch] .bar-jobs button {
+  min-height: 44px;
+}
+
+/* ---------- Menu */
+
+html[data-touch] .menu-panel {
+  width: min(488px, calc(100% - var(--safe-l) - var(--safe-r) - 12px));
+  margin: calc(var(--safe-t) + 14px) 6px calc(var(--safe-b) + 8px) calc(var(--safe-l) + 6px);
+  padding: 4px 6px 2px;
+  border-width: 24px;
+  border-image-width: 24px;
+}
+
+html[data-touch] .menu-head {
+  margin: -44px -8px 0;
+  padding-top: 0;
+}
+
+html[data-touch] .menu-title {
+  width: 240px;
+  height: 52px;
+  padding-bottom: 6px;
+  background-size: 240px 52px;
+  font-size: 14px;
+}
+
+html[data-touch] .menu-tabs {
+  margin: 8px 4px 12px;
+}
+
+html[data-touch] .menu-tab {
+  padding: 6px 2px;
+}
+
+html[data-touch] .menu-tab-icon {
+  width: 32px;
+  height: 32px;
+}
+
+/* Key names. */
+html[data-touch] .menu-tab-key,
+html[data-touch] .menu-close:not(.menu-foot-extra)::after {
+  display: none;
+}
+
+html[data-touch] .menu-body {
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+html[data-touch] .menu button {
+  min-height: 44px;
+}
+
+html[data-touch] .menu :is(.pet-deploy, .relic-toggle, .wallet-exchange) {
+  min-width: 64px;
+  padding: 4px 10px;
+  font: 400 9px/1.4 var(--pixel-head);
+}
+
+html[data-touch] .menu-input {
+  min-height: 44px;
+}
+
+/* As many characters as fit, and staffs in columns wide enough for their names. */
+html[data-touch] .menu-grid.chars.sims-chars {
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+}
+
+html[data-touch] .menu-grid.staffs {
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+}
+
+html[data-touch] .menu .chip {
+  font-size: 9px !important;
+}
+
+/* Thick enough to grab. */
+html[data-touch] .menu-range {
+  height: 40px;
+}
+
+html[data-touch] .menu-foot {
+  gap: 12px;
+}
+
+html[data-touch] .menu-close {
+  flex: 1 1 auto;
+  justify-content: center;
+  padding-inline: 8px;
+}
+
+html[data-touch] .menu-foot-extra::before {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  html[data-touch] .menu-panel {
+    margin-inline: auto;
+  }
+}
+
+/* One row of tabs, no ribbon: a phone on its side has about 340px of height. */
+@media (max-height: 499px) {
+  html[data-touch] .menu-panel {
+    width: min(540px, calc(100% - var(--safe-l) - var(--safe-r) - 12px));
+    margin-block: calc(var(--safe-t) + 6px) calc(var(--safe-b) + 6px);
+    border-width: 16px;
+    border-image-width: 16px;
+  }
+
+  html[data-touch] .menu-head {
+    display: none;
+  }
+
+  html[data-touch] .menu-tabs {
+    grid-template-columns: repeat(8, 1fr);
+    margin: 6px 4px 8px;
+  }
+
+  html[data-touch] .menu-tab {
+    gap: 3px;
+    padding: 4px 0;
+  }
+
+  html[data-touch] .menu-tab-icon {
+    width: 24px;
+    height: 24px;
+  }
+
+  html[data-touch] .menu-foot {
+    padding-top: 8px;
+  }
+}
+
+/* The name field stays in sight over the keyboard. */
+html[data-touch][data-keyboard="open"] .menu-panel {
+  margin-bottom: calc(var(--kb, 0px) + 6px);
+}
+
+html[data-touch][data-keyboard="open"] :is(.menu-tabs, .menu-foot) {
+  display: none;
+}

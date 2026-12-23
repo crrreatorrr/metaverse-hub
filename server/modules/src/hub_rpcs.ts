@@ -97,7 +97,6 @@ namespace HubRealtimeRpc {
   }
   // ---------------------------------------------------------------- plaza life (gameplay plan E3, E4)
 
-  var PRESENCE_GAMES: string[] = ["hpos10i", "nobu", "peoples-bitcoin", "sproto", "sproto-fighter", "sproto-arcade", "sproto-coop-battle", "sproto-open-world", "sproto-racer"];
   export var PRESENCE_WINDOW_MINUTES = 30;
   export var PRESENCE_CACHE_SECONDS = 15;
   export var PRESENCE_PER_MINUTE = 12;
@@ -131,7 +130,8 @@ namespace HubRealtimeRpc {
       [PRESENCE_WINDOW_MINUTES],
     ) || [];
     var counts: { [game: string]: number } = {};
-    for (var g = 0; g < PRESENCE_GAMES.length; g++) counts[PRESENCE_GAMES[g]] = 0;
+    var games = GameRegistry.liveIds();
+    for (var g = 0; g < games.length; g++) counts[games[g]] = 0;
     for (var i = 0; i < rows.length; i++) {
       var game = String(rows[i].game_id);
       var n = Number(rows[i].n);

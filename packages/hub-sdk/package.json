@@ -48,6 +48,11 @@
       "types": "./dist/entry/pb-shop.d.ts",
       "import": "./dist/entry/pb-shop.js",
       "default": "./dist/entry/pb-shop.js"
+    },
+    "./touch": {
+      "types": "./dist/entry/touch.d.ts",
+      "import": "./dist/entry/touch.js",
+      "default": "./dist/entry/touch.js"
     }
   },
   "scripts": {

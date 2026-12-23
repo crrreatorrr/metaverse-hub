@@ -29,16 +29,15 @@ import { runHubExchange } from './hub_exchange.ts';
 import { runRedeemFix } from './redeem-fix.ts';
 import { runSameTab } from './same-tab.ts';
 import { runShop } from './shop.ts';
+import { runPbClient } from './pb_client.ts';
 import {
   arm,
   assertConflict,
   assertSame,
   audit,
-  call,
   canonical,
   disarm,
   dropFaultHooks,
-  earn,
   earnLedgerCount,
   fundLegal,
   isZeroedEarn,
@@ -54,7 +53,6 @@ import {
   num,
   pendingRelics,
   openGame,
-  outboxSend,
   redeemPortalTicket,
   psql,
   relicClaims,
@@ -71,6 +69,7 @@ import {
   type RpcBody,
   type RpcResult,
 } from './harness.ts';
+import { call, earn, outboxSend } from './pb_server.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -1980,6 +1979,7 @@ export async function main(): Promise<void> {
     }
     if (selected('gated')) await runGated({ test, pending });
     if (selected('shop') || selected('shop-stock')) await runShop({ test, pending });
+    if (selected('pb-client')) await runPbClient({ test, pending });
     if (selected('game_beaten')) await runGameBeaten({ test, pending });
     if (selected('same-tab')) await runSameTab(test);
     if (selected('redeem-fix')) await runRedeemFix(test);

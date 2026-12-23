@@ -35,17 +35,19 @@ Builds you produce elsewhere and copy to the VPS:
 - Hub: the complete Vite `dist` directory (`hub/index.html`, `realm/<id>/index.html`, `realm-pages.txt`, and `assets/`).
 - One directory per game, with `index.html` at its root. Asset URLs have to resolve under `/<game-id>/`. A relative base (`./`) does that. An absolute base has to be `/<game-id>/`.
 
+<!-- >>> games (npm run registry) -->
 | Public URL | Directory | Nakama game id in this repo |
 | --- | --- | --- |
 | `https://play.<domain>/hpos10i/` | `/srv/play/hpos10i/current` | `hpos10i` |
 | `https://play.<domain>/nobu/` | `/srv/play/nobu/current` | `nobu` |
 | `https://play.<domain>/peoples-bitcoin/` | `/srv/play/peoples-bitcoin/current` | `peoples-bitcoin` |
 | `https://play.<domain>/sproto-duel/` | `/srv/play/sproto-duel/current` | `sproto` |
-| `https://play.<domain>/sproto-fighter/` | `/srv/play/sproto-fighter/current` | `sproto-fighter` (the Bar's arcade cabinet, no plaza ring) |
-| `https://play.<domain>/sproto-arcade/` | `/srv/play/sproto-arcade/current` | `sproto-arcade` (the Bar's arcade cabinet, no plaza ring) |
-| `https://play.<domain>/sproto-coop-battle/` | `/srv/play/sproto-coop-battle/current` | `sproto-coop-battle` (the Bar's arcade cabinet, no plaza ring) |
-| `https://play.<domain>/sproto-open-world/` | `/srv/play/sproto-open-world/current` | `sproto-open-world` (plaza ring beside the Range) |
-| `https://play.<domain>/sproto-racer/` | `/srv/play/sproto-racer/current` | `sproto-racer` (plaza ring beside Sproutvale) |
+| `https://play.<domain>/sproto-fighter/` | `/srv/play/sproto-fighter/current` | `sproto-fighter` |
+| `https://play.<domain>/sproto-arcade/` | `/srv/play/sproto-arcade/current` | `sproto-arcade` |
+| `https://play.<domain>/sproto-coop-battle/` | `/srv/play/sproto-coop-battle/current` | `sproto-coop-battle` |
+| `https://play.<domain>/sproto-open-world/` | `/srv/play/sproto-open-world/current` | `sproto-open-world` |
+| `https://play.<domain>/sproto-racer/` | `/srv/play/sproto-racer/current` | `sproto-racer` |
+<!-- <<< games -->
 
 Sproto Duel's public path is `sproto-duel`. The game id stored by Nakama in this repo is `sproto`. Portal URLs in `apps/hub/src/config.ts` still point at `/play/<id>/` on the hub origin. Point them at `https://play.<domain>/<path>/` when you build the hub for production. HPOS10I's web build includes a file of about 37.7 MiB. The cache notes below are written for that file.
 
@@ -82,7 +84,7 @@ On the server:
 /var/backups/metaverse/             local pg_dump files, mode 600
 /etc/caddy/Caddyfile
 /etc/caddy/cloudflare-proxies.caddy trusted proxy ranges, rewritten weekly
-/etc/caddy/metaverse.env            DOMAIN and the nine COOP toggles, no secrets
+/etc/caddy/metaverse.env            DOMAIN and the COOP toggles, no secrets
 /etc/caddy/certs/origin.pem
 /etc/caddy/certs/origin.key         mode 600
 ```
@@ -136,22 +138,14 @@ On the server:
 5. Deploy the hub and each game. Build the hub with `VITE_NAKAMA_SERVER_KEY` set to this server's `NAKAMA_SERVER_KEY`; the build refuses an empty key. On the build machine, before the upload:
 
    ```bash
-   deploy/scripts/check-dist-secrets.sh dist/hub dist/hpos10i dist/nobu dist/peoples-bitcoin dist/sproto-duel dist/sproto-fighter dist/sproto-arcade dist/sproto-coop-battle dist/sproto-open-world dist/sproto-racer
+   deploy/scripts/check-dist-secrets.sh dist/*   # dist/hub and one dist/<slug> per game
    ```
 
    `rsync` the complete trees to the VPS, including the hub’s `realm-pages.txt` and every listed realm page, then publish only when authorized. `deploy-hub.sh` and `deploy-game.sh` run the same check again and refuse the swap when it fails.
 
    ```bash
    /opt/metaverse/deploy/scripts/deploy-hub.sh /tmp/hub-dist
-   /opt/metaverse/deploy/scripts/deploy-game.sh hpos10i /tmp/hpos10i
-   /opt/metaverse/deploy/scripts/deploy-game.sh nobu /tmp/nobu
-   /opt/metaverse/deploy/scripts/deploy-game.sh peoples-bitcoin /tmp/peoples-bitcoin
-   /opt/metaverse/deploy/scripts/deploy-game.sh sproto-duel /tmp/sproto-duel
-   /opt/metaverse/deploy/scripts/deploy-game.sh sproto-fighter /tmp/sproto-fighter
-   /opt/metaverse/deploy/scripts/deploy-game.sh sproto-arcade /tmp/sproto-arcade
-   /opt/metaverse/deploy/scripts/deploy-game.sh sproto-coop-battle /tmp/sproto-coop-battle
-   /opt/metaverse/deploy/scripts/deploy-game.sh sproto-open-world /tmp/sproto-open-world
-   /opt/metaverse/deploy/scripts/deploy-game.sh sproto-racer /tmp/sproto-racer
+   /opt/metaverse/deploy/scripts/deploy-game.sh <slug> /tmp/<slug>   # once per game, slugs as in the table above
    ```
 
    Precompression uses `gzip -9` and `brotli -q 11`. The HPOS10I wasm can take a few minutes.
@@ -226,7 +220,7 @@ Caddy's `precompressed` serves a sibling `.br` or `.gz` and sets `Content-Type: 
 
 ## COOP / COEP
 
-Off for every game unless `GAME_COOP_<ID>=1` in `deploy/.env`. The names are `GAME_COOP_HPOS10I`, `GAME_COOP_NOBU`, `GAME_COOP_PEOPLES_BITCOIN`, `GAME_COOP_SPROTO_DUEL`, `GAME_COOP_SPROTO_FIGHTER`, `GAME_COOP_SPROTO_ARCADE`, `GAME_COOP_SPROTO_COOP_BATTLE`, `GAME_COOP_SPROTO_OPEN_WORLD`, and `GAME_COOP_SPROTO_RACER`. `1` sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on that game only. Then re-run `deploy/scripts/install-caddy.sh`. Turn it on only for a build that needs `SharedArrayBuffer`, and only when that build's assets are same-origin. A cross-origin script or font will fail once COEP is on.
+Off for every game unless `GAME_COOP_<SLUG>=1` in `deploy/.env`. The names are in `.env.example`. `1` sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on that game only. Then re-run `deploy/scripts/install-caddy.sh`. Turn it on only for a build that needs `SharedArrayBuffer`, and only when that build's assets are same-origin. A cross-origin script or font will fail once COEP is on.
 
 ## Firewall
 
@@ -313,7 +307,7 @@ What it does, in order:
 4. Every 15 s (`POLL_SEC`) prints the live hard matches from `maint.live`, in total and by kind (duel, arena, coop, Racer), until there are none or the deadline passes.
 5. Waits 60 s more (`NOTICE_SEC`) so the notice reaches everyone. Then runs `check-nakama-drain.sh`, which stops the deploy here if a hard match is left (see above).
 6. Retags `metaverse-nakama:prod` to the new image and recreates only the `nakama` container (`up -d --no-build --no-deps --force-recreate`). Postgres is not restarted. Matches that are still running (soft ones, and hard ones under `--allow-open`) get the 60 s shutdown grace below.
-7. Waits for the container healthcheck and `127.0.0.1:7350/healthcheck`.
+7. Waits for the container healthcheck and `127.0.0.1:7350/healthcheck`. A migration that changes a table waits at most 10 s for its lock (`0090`), then the boot fails, nothing has changed, and the container starts again. A `pg_dump` holds such locks until it ends, so do not deploy during the daily backup (03:17 UTC, up to 20 minutes later); if the log shows a lock timeout, wait for the dump.
 8. Ends maintenance with `maint.end`. An EXIT trap also calls it, so Ctrl-C or a failure ends maintenance too. If that call fails (Nakama down), maintenance turns itself off at its deadline.
 9. With `--game <id>=<build-dir>`, publishes those game pages with `deploy-game.sh`, after the server is healthy.
 

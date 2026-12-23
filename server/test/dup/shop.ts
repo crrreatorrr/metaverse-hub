@@ -4,6 +4,9 @@
  * until `game.shop_price` is seeded with those columns. A zero credit sell must
  * return `zero_value` with no ledger and no idempotency row. The earn of 1000
  * regression lives in the suite and is not gated. Nothing here is weakened to pass early.
+ *
+ * `call` and `earn` come from pb_server.ts: a People's Bitcoin client may not trade (pb_client.ts),
+ * so these cases run the server functions its world uses, on the real Postgres.
  */
 declare module 'fake-indexeddb/auto';
 
@@ -15,6 +18,7 @@ import {
   createHubSdk,
   createNakamaClient,
   memoryKeyValue,
+  type GameId,
   type HubSdkEnv,
 } from '../../../packages/hub-sdk/src/index.ts';
 import { M2_SHOP, TICKET_DAILY_CAP, repeatCount } from './cases.ts';
@@ -24,10 +28,8 @@ import {
   arm,
   assertConflict,
   audit,
-  call,
   canonical,
   disarm,
-  earn,
   fundLegal,
   ensureNakama,
   faulted,
@@ -44,6 +46,7 @@ import {
   verseBalance,
   type RpcResult,
 } from './harness.ts';
+import { call, earn } from './pb_server.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const GAME = 'peoples-bitcoin';
@@ -83,7 +86,7 @@ const SELL_CASES: Array<[string, string]> = [
 ];
 
 const OUTBOX_CASES: Array<[string, string]> = [
-  ['outbox', 'pb.tickets_spend reload drains the lost response once'],
+  ['outbox', 'sdk tickets.spend reload drains the lost response once'],
 ];
 
 const HOOK_CASES: Array<[string, string]> = [
@@ -1423,7 +1426,7 @@ export async function runShop(runner: GateRunner): Promise<void> {
   if (!spendSdkMethod()) {
     for (const [category, name] of OUTBOX_CASES) runner.pending(category, name, OUTBOX_REASON);
   } else {
-    await runner.test('outbox', 'pb.tickets_spend reload drains the lost response once', () => spendOutbox());
+    await runner.test('outbox', 'sdk tickets.spend reload drains the lost response once', () => spendOutbox());
   }
 
   if (!hookLanded('spend.before_rpc')) {
@@ -1508,9 +1511,23 @@ export async function runShop(runner: GateRunner): Promise<void> {
   }
 }
 
+/**
+ * The SDK outbox is shared by every game, but only People's Bitcoin has a seeded shop and its client
+ * may not spend. NOBU borrows one shop row for this case, so the lost reply is still a real one.
+ */
 async function spendOutbox(): Promise<void> {
+  const game = 'nobu';
+  const item = { shopId: 'shop_outbox_test', itemId: 'item_outbox_test', price: 20 };
+  psql(`INSERT INTO game.shop_price (game, shop_id, item_id, pack_size, price, sell_price) VALUES ('${game}', '${item.shopId}', '${item.itemId}', 1, ${item.price}, 0)`);
+  try {
+    await spendOutboxFor(game, item);
+  } finally {
+    psql(`DELETE FROM game.shop_price WHERE game = '${game}' AND shop_id = '${item.shopId}'`);
+  }
+}
+
+async function spendOutboxFor(game: GameId, item: Pick<PricedItem, 'shopId' | 'itemId' | 'price'>): Promise<void> {
   const method = spendSdkMethod();
-  const item = cheapest();
   if (!method) throw new Error('tickets.spend left the hub-sdk');
   await import('fake-indexeddb/auto');
   const calls: string[] = [];
@@ -1545,7 +1562,7 @@ async function spendOutbox(): Promise<void> {
     },
   });
   const who = await guest();
-  const opened = await call('portal.enter', { game: GAME, ranked: false }, who.token);
+  const opened = await call('portal.enter', { game, ranked: false }, who.token);
   if (!opened.body.ticket) throw new Error(JSON.stringify(opened.body));
   let hash = `#t=${opened.body.ticket}`;
   const session = memoryKeyValue();
@@ -1565,10 +1582,10 @@ async function spendOutbox(): Promise<void> {
     clearBeforeUnload: () => undefined,
   };
   const sdk = createHubSdk(env);
-  const profile = await sdk.init(GAME);
+  const profile = await sdk.init(game);
   if (!profile.playerId) throw new Error('init did not return a player');
   const fundAmount = item.price;
-  await sdk.earnTickets(fundAmount, 'pb_drop', 'shop-outbox-fund');
+  await sdk.earnTickets(fundAmount, 'level_end', 'shop-outbox-fund');
   const key = 'shop-outbox-spend';
   dropOnce.add(`tickets.spend:${key}`);
   const spendFn = (sdk as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>)[method];
@@ -1584,10 +1601,10 @@ async function spendOutbox(): Promise<void> {
       hash2 = next;
     },
   });
-  await again.init(GAME);
+  await again.init(game);
   assert.ok(calls.filter((entry) => entry === `tickets.spend:${key}`).length >= 2);
   assert.equal(spendLedger(profile.playerId), 1);
-  assert.equal(ticketBalance(profile.playerId, GAME), fundAmount - item.price);
+  assert.equal(ticketBalance(profile.playerId, game), fundAmount - item.price);
   assert.equal(
     num(`SELECT count(*) FROM game.idempotency WHERE user_id = '${sqlId(profile.playerId)}' AND key = '${key}'`),
     1,

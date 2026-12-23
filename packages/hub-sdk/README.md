@@ -329,3 +329,84 @@ server.drop('a');       // simulate a dropped socket; the client reconnects and 
 ```
 
 The mock speaks the same envelopes as Nakama through the real client, applies the server's chat rules (`validateChatContent`, burst 5, 1 per 1.5 s, 30 s duplicate window) and accepts every room unless `allowRooms(pattern)` is called.
+
+## Touch (optional)
+
+`@metaverse/hub-sdk/touch` has helpers for playing with fingers. It has no joystick, layout or button art: each game draws and places its own. It is not in the root entry, imports nothing from the rest of the SDK and does nothing on import, so a game that skips it pays nothing. Every helper works alone. A feature the browser lacks gives `false`, zeros or `'unsupported'`, never an exception.
+
+The page has two jobs of its own. Anything the player holds or drags needs this CSS, or the browser takes the finger to scroll, select or zoom: `touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none`. Safe-area values need `viewport-fit=cover` in the viewport meta tag.
+
+**`trackPointers`** follows every finger that lands on an element until it ends, also off the element. Each accepted finger gets exactly one `end`. Only `'up'` is a deliberate lift; `'cancel'` (the browser took it, or the device was rotated), `'lost'`, `'blur'`, `'hidden'` and `'stopped'` are interruptions.
+
+```ts
+import { trackPointers, type Tracker } from '@metaverse/hub-sdk/touch';
+
+const stick: Tracker = trackPointers(stickEl, {
+  down: () => stick.fingers.size === 0,          // return false to ignore a finger
+  move: (f) => steer(f.x - f.startX, f.y - f.startY),
+  end: () => steer(0, 0),
+});
+stick.releaseAll();                              // when the game pauses
+stick.dispose();
+```
+
+`x` and `y` are CSS pixels from the element's top left corner, `dx` and `dy` the finger's movement since its last event. The `Finger` object is updated in place, so a game loop can read `stick.fingers` each frame. The mouse is ignored unless you pass `mouse: true`. A finger belongs to the last element that accepted it, so with a button inside a tracked area, call `e.stopPropagation()` in the button's `press`.
+
+**`holdButton`** is held down by one finger or the mouse. `release` means let go; `abort` means taken away, so nothing should fire. Without `abort`, both call `release`.
+
+```ts
+const throwItem = holdButton(itemEl, { press: aim, release: fire, abort: stopAiming });
+throwItem.cancel();                              // when the game pauses
+```
+
+**`secondFingerTap`** makes a click button work while another finger is down, because browsers send `click` for the first finger only. Keep the `click` listener.
+
+```ts
+jumpEl.addEventListener('click', jump);
+secondFingerTap(jumpEl, jump);
+```
+
+**`isTouchFirst`** is a guess for the first screen, and **`onInputKind`** corrects it: it reports `'touch'`, `'mouse'`, `'keyboard'` or `'gamepad'` at the first press and whenever that changes. Typing in a text field does not count.
+
+```ts
+showTouchButtons(isTouchFirst());
+onInputKind((kind) => showTouchButtons(kind === 'touch'));
+```
+
+**`safeAreaInsets`** and **`onSafeAreaChange`** give the pixels a notch or home bar covers, for a HUD drawn in a canvas. In CSS, use `env(safe-area-inset-left)` directly.
+
+```ts
+layoutHud(safeAreaInsets());
+onSafeAreaChange(layoutHud);
+```
+
+**`rotatePrompt`** covers the page with your text while a touch device is held the wrong way. Pass `render(show)` to draw your own, or `always: true` to prompt on other devices too.
+
+```ts
+rotatePrompt({ want: 'landscape', text: 'Turn your phone sideways', onChange: (blocked) => { if (blocked) pause(); } });
+```
+
+**`fullscreen`** must be toggled inside a tap or a key press. iPhone Safari has no fullscreen for pages, so hide the button there. The result is `'entered'`, `'left'`, `'refused'` or `'unsupported'`.
+
+```ts
+fullscreenEl.hidden = !fullscreen.available();
+fullscreenEl.addEventListener('click', () => void fullscreen.toggle());
+fullscreen.onChange((on) => fullscreenEl.classList.toggle('on', on));
+```
+
+**`keepAwake`** keeps the screen on, and asks again when the page comes back from the background. Start it inside a tap, because Safari refuses the first request anywhere else.
+
+```ts
+playEl.addEventListener('click', () => { awake = keepAwake(); });
+awake.release();                                 // when the match ends
+```
+
+**`graphicsHint`** is `'low'` when the plaza that opened the game ran in Low graphics, as it does on phones unless the player picks High. It is `null` when the plaza said nothing, and `'high'` is reserved. Use it only while the player has saved no choice in your game; what "low" means is up to you. It reads `g` from the address and leaves it there, so a page the phone loads again starts the same way.
+
+```ts
+setQuality(savedQuality() ?? (graphicsHint() === 'low' ? 'low' : 'auto'));
+```
+
+The plaza sends `g` to every game, also to one that never reads it. A page that loads itself again must therefore call `location.reload()`: assigning or replacing its own address only jumps within the page while a fragment is left in it.
+
+A game with no bundler can load it as a classic script with the global `HubTouch`: `node scripts/build-touch-iife.mjs --out <file> --minify`.

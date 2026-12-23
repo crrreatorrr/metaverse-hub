@@ -4,18 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { RELIC_BY_GAME } from '@metaverse/hub-sdk';
-
-// games.ts reads Vite env for the three new pages. This program has Node types only.
-declare global {
-  interface ImportMeta {
-    readonly env: {
-      readonly VITE_GAME_URL_SPROTO_COOP_BATTLE?: string;
-      readonly VITE_GAME_URL_SPROTO_OPEN_WORLD?: string;
-      readonly VITE_GAME_URL_SPROTO_RACER?: string;
-    };
-  }
-}
-import { ARCADE_GAME, ARCADE_GAMES, ARCADE_STORY_GAME, OPEN_WORLD_ARC, PILLAR_OFFSET, PLAZA_SLOT, PLAZA_YAW, PORTAL_DISTANCE, PORTAL_STANDOFF, PORTAL_TRIGGER_RADIUS, PORTALS, RACER_ARC, BAR_ANGLE } from '../src/realms/plaza/config';
+import { ARCADE_GAMES, OPEN_WORLD_ARC, PILLAR_OFFSET, PLAZA_SLOT, PLAZA_YAW, PORTAL_DISTANCE, PORTAL_STANDOFF, PORTAL_TRIGGER_RADIUS, PORTALS, RACER_ARC, BAR_ANGLE } from '../src/realms/plaza/config';
 import { ARCADE_PROMPT, ARCADE_RETURN, ARCADE_WALKUP } from '../src/realms/plaza/arcade-layout';
 import { GAME_URLS, gameById, gameUrl } from '../src/games';
 import { gameInfo, relicOfGame } from '../src/game-list';
@@ -174,9 +163,9 @@ const relics = RELIC_BY_GAME as Partial<Record<string, string>>;
     ARCADE_GAMES.map((game) => game.id),
     ['sproto-arcade', 'sproto-fighter', 'sproto-coop-battle'],
   );
-  assert.equal(ARCADE_GAMES[0]?.label, ARCADE_STORY_GAME.label);
+  assert.equal(ARCADE_GAMES[0]?.label, 'Sproto Arcade');
   assert.equal(ARCADE_GAMES[0]?.blurb, 'The Long Way Home · twelve giant bosses, a rooftop chase and the code shaft');
-  assert.equal(ARCADE_GAMES[1]?.label, ARCADE_GAME.label);
+  assert.equal(ARCADE_GAMES[1]?.label, 'Sproto Fighter');
   assert.equal(ARCADE_GAMES[1]?.blurb, 'Story mode and online 1v1 duels');
   assert.equal(ARCADE_GAMES[2]?.label, 'Sproto Coop Battle');
   assert.equal(ARCADE_PROMPT, 'Press E · Choose Sproto Arcade, Sproto Fighter or Sproto Coop Battle');

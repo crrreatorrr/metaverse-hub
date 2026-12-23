@@ -1,6 +1,7 @@
 import { resolveHubEnv, type HubSdkEnv } from './env';
 import { HubSdkError } from './errors';
 import { sessionVarsFromToken, tokenExpiryMs, userIdFromToken, type CustomAuthResult, type NakamaClient } from './nakama';
+import { BOARD_ORDER } from './registry.gen';
 import { getOrCreateDeviceId } from './storage';
 import { EMPTY_SAVE, encodeSave, readSaveResult } from './save';
 import { readTicketParam, stripTicketParam, withTicketParam } from './ticket';
@@ -1069,7 +1070,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     async getLeaderboard(boardId, opts) {
       if (!isBoardId(boardId)) throw new HubSdkError('bad_board', `Unknown board "${boardId}"`);
       const variant = opts?.variant ?? '';
-      if (!active) return { boardId, variant, order: boardId === 'hpos10i_act_time' || boardId === 'nobu_trial_time' ? 'asc' : 'desc', rows: [], me: null } satisfies LeaderboardTop;
+      if (!active) return { boardId, variant, order: BOARD_ORDER[boardId] === 'asc' ? 'asc' : 'desc', rows: [], me: null } satisfies LeaderboardTop;
       const body: Record<string, unknown> = { boardId };
       if (opts?.variant !== undefined) body.variant = opts.variant;
       if (opts?.limit !== undefined) body.limit = opts.limit;

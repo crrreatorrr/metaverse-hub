@@ -1,4 +1,8 @@
 // Pure helpers of the feedback admin panel (main.ts), kept apart so tests can run them without a page.
+import { LIVE_GAMES } from '../registry.gen';
+
+/** Tab and row names of the games that send notes, the hub first. */
+export const GAME_LABEL: Record<string, string> = { hub: 'Hub', ...Object.fromEntries(LIVE_GAMES.map((game) => [game.id, game.shortName])) };
 
 /** sessionStorage that never throws: with storage blocked the login lasts until the page closes. */
 export function readSession(key: string): string {

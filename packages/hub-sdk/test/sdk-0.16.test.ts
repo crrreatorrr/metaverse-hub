@@ -27,8 +27,8 @@ const offline = () => new TypeError('Failed to fetch');
 /** What Nakama answers for any refused ticket: used, expired or unknown. */
 const refused = () => new HubSdkError('auth_failed', '{"code":16,"message":"unauthenticated"}', 401);
 
-function jwt(userId: string, sid: string, expMs?: number): string {
-  const payload = { uid: userId, vrs: { sid, ranked: '0', scope: 'game', game: 'nobu' }, ...(expMs ? { exp: Math.floor(expMs / 1000) } : {}) };
+function jwt(userId: string, sid: string, expMs?: number, game: GameId = 'nobu'): string {
+  const payload = { uid: userId, vrs: { sid, ranked: '0', scope: 'game', game }, ...(expMs ? { exp: Math.floor(expMs / 1000) } : {}) };
   return `e30.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.sig`;
 }
 
@@ -474,6 +474,37 @@ async function lastSaveWithoutStorage(): Promise<void> {
   }
 }
 
+/**
+ * docs/CONTRACTS.md, section 2: which answers leave a queued write in the outbox. Games keep their copy of
+ * this version, so the server may not answer a refusal that can pass later with any code outside `keeps`.
+ * The row goes out twice, from its own game and from the next game the player opens, before it can pass.
+ */
+async function queuedWriteCodes(): Promise<void> {
+  const answered = (code: string, status?: number) => new HubSdkError(code, code, status);
+  const keeps = [
+    ...['rate_limited', 'too_soon', 'maintenance', 'session_closed', 'not_game_session', 'unauthorized', 'rpc_failed'].map((code) => answered(code)),
+    ...[400, 401, 403, 404, 408, 429, 500, 503].map((status) => answered('rpc_failed', status)),
+  ];
+  const deletes = ['amount_over_rule', 'daily_ticket_cap', 'feature_off', 'online_off', 'busy', 'session_superseded'].map((code) => answered(code));
+  for (const [refusal, kept] of [...keeps.map((e) => [e, true] as const), ...deletes.map((e) => [e, false] as const)]) {
+    const name = `${refusal.code} ${refusal.status ?? ''}`.trim();
+    await withIndexedDb(new IDBFactory(), async () => {
+      const answer = (call: Call) => (call.id === 'tickets.earn' ? refusal : undefined);
+      const own = page({ answer });
+      await own.sdk.init('nobu');
+      await assert.rejects(own.sdk.earnTickets(5, 'level_end', 'queued-1'), (e: unknown) => e instanceof HubSdkError, name);
+      const other = page({ redeem: () => jwt('user-1', 'sid-2', undefined, 'hpos10i'), answer });
+      await other.sdk.init('hpos10i');
+      const back = page({ redeem: () => jwt('user-1', 'sid-3') });
+      await back.sdk.init('nobu');
+      const sent = (p: typeof own) => p.of('tickets.earn').map((c) => c.body);
+      const row = kept ? [{ amount: 5, reason: 'level_end', key: 'queued-1' }] : [];
+      assert.deepEqual(sent(other), row, `${name}: the next game ${kept ? 'sends the row' : 'finds no row'}`);
+      assert.deepEqual(sent(back), row, `${name}: the row is ${kept ? 'still queued' : 'gone'}`);
+    });
+  }
+}
+
 await rewardsWithoutIndexedDb();
 await rewardsWithSilentIndexedDb();
 await emptyAnswerStaysQueued();
@@ -487,4 +518,5 @@ await ticketSurvivesLostAnswer();
 await usedTicketResumes();
 await newerRelicOnLaunch();
 await mockRefusals();
+await queuedWriteCodes();
 console.log('hub-sdk 0.16 tests ok');

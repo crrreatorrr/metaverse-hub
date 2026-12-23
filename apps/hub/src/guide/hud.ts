@@ -5,6 +5,7 @@ import { markerOpacity, markerText, placeMarker, spreadMarkers, type MarkerMargi
 import { audio } from '../audio';
 import { confirmKey } from '../core/plaza-keys';
 import { trapTab } from '../core/focus-trap';
+import { safeAreaInsets } from '@metaverse/hub-sdk/touch';
 
 /**
  * HUD pieces for onboarding and discovery (plan items D1, D2, D4, D5): the first-visit card with
@@ -17,6 +18,8 @@ export interface HudGuide {
   /** The "?" explainer is open. */
   readonly helpOpen: boolean;
   toggleHelp(open?: boolean): void;
+  /** What the help card's feedback button does. It shows by touch only. */
+  onFeedback(run: () => void): void;
   /** Show the return card for a while. Its countdown waits for `plazaVisible`. */
   showTrip(title: string, lines: readonly string[], accent: string): void;
   /** The plaza is on screen (the login gate and loading bar are gone): timed cards start counting. */
@@ -100,6 +103,10 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
     card.hidden = !onboardingShown || open;
     helpButton.setAttribute('aria-expanded', String(open));
   };
+  // Feedback opens with a key, so by touch it is a button here (core/touch.css shows it).
+  const helpFeedback = el('button', 'guide-close guide-feedback', 'Send feedback');
+  helpFeedback.type = 'button';
+  helpClose.after(helpFeedback);
   helpButton.addEventListener('click', () => toggleHelp());
   helpClose.addEventListener('click', () => toggleHelp(false));
 
@@ -154,6 +161,13 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
   layer.setAttribute('aria-hidden', 'true');
   const markerNodes = new Map<string, { node: HTMLDivElement; text: string; width: number; height: number }>();
   const margins: MarkerMargins = { top: 76, bottom: 96, side: 84 };
+  /** By touch there is a second row of buttons (core/touch.css). Labels stay under it, and behind the cards. */
+  const TOUCH_TOP = 152;
+  /** A phone has room for the gates in view and this many of the nearest others. */
+  const TOUCH_EDGE_LABELS = 2;
+  let layerBehind = false;
+  let insets = { top: 0, right: 0, bottom: 0, left: 0 };
+  let insetsFor = '';
 
   // The "?" sits in the top-right button row, before the Relic count.
   const actions = hud.querySelector('.hud-actions');
@@ -176,6 +190,12 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
     },
     get helpOpen() { return helpOpen; },
     toggleHelp,
+    onFeedback(run) {
+      helpFeedback.addEventListener('click', () => {
+        toggleHelp(false);
+        run();
+      });
+    },
     showTrip(title, lines, accent) {
       tripTitle.textContent = title;
       trip.style.setProperty('--accent', accent);
@@ -229,8 +249,23 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
       layer.hidden = !visible;
       if (!visible) return;
       const seen = new Set<string>();
+      const touch = document.documentElement.hasAttribute('data-touch');
+      if (touch !== layerBehind) {
+        layerBehind = touch;
+        if (touch) hud.prepend(layer);
+        else hud.insertBefore(layer, card);
+      }
+      const size = `${viewport.width}x${viewport.height}`;
+      if (touch && insetsFor !== size) {
+        insetsFor = size;
+        insets = safeAreaInsets();
+      }
+      const bounds = touch
+        ? { top: TOUCH_TOP + insets.top, bottom: margins.bottom + insets.bottom, side: Math.max(insets.left, insets.right) }
+        : { top: margins.top, bottom: margins.bottom, side: 0 };
       const corner = !help.hidden ? help : !card.hidden ? card : null;
-      const cornerInset = corner ? corner.offsetWidth + 16 : 0;
+      // On a phone the card spans the screen: there is no room beside it to keep clear.
+      const cornerInset = corner && corner.offsetWidth < viewport.width / 2 ? corner.offsetWidth + 16 : 0;
       const rows = waypoints.map((point) => {
         seen.add(point.id);
         const distance = Math.hypot(point.x - player.x, point.z - player.z);
@@ -251,18 +286,22 @@ export function createHudGuide(hud: HTMLElement, onDismissOnboarding: () => void
           entry.height = entry.node.offsetHeight;
         }
         const place = placeMarker(toCamera(point), fovYRadians, viewport, {
-          ...margins,
-          side: Math.max(margins.side, entry.width / 2 + 12),
+          top: bounds.top,
+          bottom: bounds.bottom,
+          side: Math.max(margins.side, entry.width / 2 + 12 + bounds.side),
           // Keep labels clear of whichever card is up in the top-right corner.
           rightInset: cornerInset,
         });
         return { entry, place, distance, opacity: markerOpacity(distance) };
       });
+      const dropped = touch ? rows.filter((row) => row.place.edge).sort((a, b) => a.distance - b.distance).slice(TOUCH_EDGE_LABELS) : [];
+      for (const row of dropped) row.entry.node.style.opacity = '0';
+      const shown = dropped.length ? rows.filter((row) => !dropped.includes(row)) : rows;
       const ys = spreadMarkers(
-        rows.map((row) => ({ x: row.place.x, y: row.place.y, width: row.entry.width, height: row.entry.height, distance: row.distance })),
-        { top: margins.top, bottom: viewport.height - margins.bottom },
+        shown.map((row) => ({ x: row.place.x, y: row.place.y, width: row.entry.width, height: row.entry.height, distance: row.distance })),
+        { top: bounds.top, bottom: viewport.height - bounds.bottom },
       );
-      rows.forEach((row, index) => {
+      shown.forEach((row, index) => {
         const { node } = row.entry;
         node.style.opacity = row.opacity.toFixed(2);
         node.classList.toggle('edge', row.place.edge);

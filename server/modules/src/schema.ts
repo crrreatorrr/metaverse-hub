@@ -3956,6 +3956,11 @@ namespace HubSchema {
   // legacy settle_shooter_clear. No row or wager change.
   // 0085_shooter_wager_refund is registered from src/games/shooter_applied_migrations.ts. With the
   // Shooter matches gone, it refunds every Shooter wager still held, once. It drops no table or row.
+  // 0090_game_ref is registered from src/games/hub_game_ref.ts. The id lists in the game and board
+  // checks, game.claim_play_lease, game.exchange_tickets_hub and game.buy_pet_tickets become
+  // game.game_ref and game.board_ref. It accepts the same ids and changes no stored row. After it,
+  // GameRef.sync adds the id of a new game or board at boot, from registry/games.json. A game with a
+  // Relic, Tickets or items still needs a migration for its rules (docs/CONTRACTS.md, section 4).
   // The runner refuses an unapplied id below the highest recorded one, so PRs merge and deploy in id order.
   var REGISTERED: SchemaMigration[] = [];
 

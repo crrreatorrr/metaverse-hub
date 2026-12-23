@@ -282,6 +282,7 @@ function InitModule(
 ): void {
   CoopMatch.attach();
   HubSchema.apply(nk, logger);
+  GameRef.sync(nk, logger);
   // Single Nakama node: no duel match survives a restart, so every held wager is refunded now.
   SprotoDuel.expireAllHeldAtBoot(nk, logger);
   // Same reason: no People's Bitcoin world survives a restart, so its pb_online rows are released.

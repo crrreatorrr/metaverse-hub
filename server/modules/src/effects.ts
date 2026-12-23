@@ -24,20 +24,10 @@ interface Loadout {
 }
 
 namespace HubEffects {
-  var RELIC_GAME: { [relic: string]: string } = {
-    hpos10i_core: "hpos10i",
-    genesis_shard: "peoples-bitcoin",
-    cones_tip: "nobu",
-    tinubu_crown: "sproto",
-    // Sproto Fighter. One item in each of the four other games.
-    tidebreaker_belt: "sproto-fighter",
-    // Sproto Arcade. Its awards repeat Cone's Tip's items in each game's own code; the matrix
-    // rows stay keyed by Cone's Tip, so the Coin adds no rows here.
-    breakwater_coin: "sproto-arcade",
-    // Sproto Coop Battle and Sproto Shooter (0045). Plaza Relics only: no matrix rows.
-    marina_anchor: "sproto-coop-battle",
-    dragon_scale: "sproto-shooter",
-  };
+  // Which game grants a Relic is in the registry (GameRegistry.relicGame). The Tidebreaker Belt has one
+  // item in each of the four other games. The Breakwater Coin's awards repeat Cone's Tip's items in each
+  // game's own code; the matrix rows stay keyed by Cone's Tip, so the Coin adds no rows here. The Marina
+  // Anchor and the Dragon Scale (0045) are plaza Relics only: no matrix rows.
 
   // Only items a game has built. People's Bitcoin built the Belt's summon and none for the Core,
   // the Cone's Tip or the Crown (HUB-07); a stored loadout that names one resolves to nothing.
@@ -239,7 +229,8 @@ namespace HubEffects {
       var row = MATRIX[i];
       if (seen[row.id]) throw new Error("duplicate_item");
       seen[row.id] = true;
-      if (!RELIC_GAME[row.relic] || RELIC_GAME[row.relic] === row.game) throw new Error("relic_in_own_game");
+      var from = GameRegistry.relicGame(row.relic);
+      if (!from || from === row.game) throw new Error("relic_in_own_game");
       count[row.relic] = (count[row.relic] || 0) + 1;
       for (var p = 0; p < row.parts.length; p++) {
         if (row.parts[p].key.indexOf("ticket") >= 0) throw new Error("ticket_effect");
@@ -318,6 +309,6 @@ namespace HubEffects {
   }
 
   export function gameForRelic(relic: string): string {
-    return RELIC_GAME[relic] || "";
+    return GameRegistry.relicGame(relic);
   }
 }

@@ -3,8 +3,9 @@ import { PORTALS, MONUMENT_RADIUS, PORTAL_DISTANCE, PORTAL_STANDOFF, PORTAL_TRIG
 import { buildCollider } from '../apps/hub/src/realms/plaza/collider';
 import { spawnFor } from '../apps/hub/src/realms/plaza/layout';
 import { CAPSULE_RADIUS, STAND_Y, createPlayerController } from '../apps/hub/src/physics';
+import { LIVE_GAMES } from '../apps/hub/src/registry.gen';
 import { parseReturnGame, portalContaining, portalUrl } from '../apps/hub/src/travel';
-import type { GameId } from '@metaverse/hub-sdk';
+import { readTicketParam, stripTicketParam, type GameId } from '@metaverse/hub-sdk';
 
 const collider = buildCollider();
 const player = createPlayerController(collider.bvh);
@@ -56,7 +57,7 @@ for (let i = 0; i < 8; i += 1) {
   assert.ok(radius < CURB_RADIUS - 0.05, `left the plaza at angle ${angle} r=${radius}`);
 }
 
-const games: (GameId | null)[] = [null, 'hpos10i', 'nobu', 'peoples-bitcoin', 'sproto', 'sproto-open-world', 'sproto-racer'];
+const games: (GameId | null)[] = [null, ...LIVE_GAMES.filter((game) => game.entry === 'ring').map((game) => game.id)];
 for (const game of games) {
   const spawn = spawnFor(game);
   assert.equal(portalContaining(PORTALS, spawn.x, spawn.z), null, `${game ?? 'default'} spawn is inside a portal`);
@@ -85,6 +86,13 @@ assert.equal(parseReturnGame('#from=sproto&extra=1'), 'sproto');
 assert.equal(parseReturnGame('#from=nope'), null);
 assert.equal(parseReturnGame(''), null);
 assert.equal(portalUrl('/play/hpos10i/', 'abc-def_012.sig'), '/play/hpos10i/#t=abc-def_012.sig');
+assert.equal(portalUrl('/play/hpos10i/', 'abc-def_012.sig', 'high'), '/play/hpos10i/#t=abc-def_012.sig');
+assert.equal(portalUrl('/play/hpos10i/?v=2', 'abc-def_012.sig', 'low'), '/play/hpos10i/?v=2#t=abc-def_012.sig&g=low');
+assert.equal(portalUrl('https://play.example.test/sproto/', 'abc.sig', 'low'), 'https://play.example.test/sproto/#t=abc.sig&g=low');
+// The game reads both, and what the SDK leaves behind after taking the ticket is still the hint.
+const launched = new URL(portalUrl('/play/hpos10i/', 'abc-def_012.sig', 'low'), 'http://hub.local').hash;
+assert.equal(readTicketParam(launched), 'abc-def_012.sig');
+assert.equal(stripTicketParam(launched), '#g=low');
 assert.equal(portalContaining(PORTALS, 0, -PORTAL_DISTANCE)?.id, 'hpos10i');
 
 console.log('capsule sim ok', { restY: restY.toFixed(3), jump: (peak - restY).toFixed(3) });

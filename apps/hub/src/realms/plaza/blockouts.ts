@@ -63,10 +63,10 @@ function piecesFor(portal: PortalConfig): Piece[] {
   if (portal.id === 'hpos10i') return greenHill();
   if (portal.id === 'nobu') return kennel();
   if (portal.id === 'peoples-bitcoin') return whiteHouse();
-  // Open World and Racer stand on the Bahamas club avenue. These blockouts are collision
-  // only, and castle() would put an invisible wall on the way to the Bar door.
-  if (portal.id === 'sproto-open-world' || portal.id === 'sproto-racer') return [];
-  return castle();
+  if (portal.id === 'sproto') return castle();
+  // No shell for any other ring. These blockouts are collision only: around Open World and Racer,
+  // on the Bahamas club avenue, one would be an invisible wall on the way to the Bar door.
+  return [];
 }
 
 function greenHill(): Piece[] {

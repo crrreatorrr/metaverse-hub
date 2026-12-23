@@ -1,4 +1,5 @@
 import { AdditiveBlending, Box3, LOD, Mesh, MeshStandardMaterial, Vector3, type Object3D, type Texture } from 'three';
+import { graphicsTier } from '../../core/graphics';
 import { WORLD_ROOT, animated, filterEnvironmentSurface, glow, loadGLTF } from '../../v2/core';
 
 /**
@@ -16,8 +17,8 @@ const FLICKER = new Set(['sign_tubes', 'sign_tubes_body', 'sign_art', 'sign_glow
 
 export async function loadNeonSign(scale = 1, lod1Distance = 14): Promise<LOD> {
   // LOD1 first so the sign never holds up the Bar; LOD0 replaces it up close when it arrives.
-  const nearTask = loadGLTF(`${WORLD_ROOT}v2/web/I9-neon-sign.glb`);
-  nearTask.catch(() => undefined);
+  const nearTask = graphicsTier().lod0 ? loadGLTF(`${WORLD_ROOT}v2/web/I9-neon-sign.glb`) : null;
+  nearTask?.catch(() => undefined);
   const far = await loadGLTF(`${WORLD_ROOT}v2/web/I9-neon-sign-lod1.glb`);
   const lod = new LOD();
   lod.name = 'club-neon-sign';
@@ -37,19 +38,20 @@ export async function loadNeonSign(scale = 1, lod1Distance = 14): Promise<LOD> {
       const mats = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as MeshStandardMaterial[];
       const own = mats.map((m) => m.clone());
       mesh.material = Array.isArray(mesh.material) ? own : own[0];
+      // Low dims it here, before the flicker keeps its brightness.
+      if (BLOOM.has(name)) glow(mesh);
       for (const mat of own) {
         filterEnvironmentSurface(mat);
         if (mat.transparent) mat.depthWrite = false;
         if (ADDITIVE.has(name)) mat.blending = AdditiveBlending;
         if (FLICKER.has(name)) lit.push({ mat, base: mat.emissiveIntensity });
       }
-      if (BLOOM.has(name)) glow(mesh);
     });
     return root;
   };
   const farLevel = makeLevel(far);
   lod.addLevel(farLevel, 0);
-  void nearTask.then((near) => {
+  void nearTask?.then((near) => {
     const farEntry = lod.levels.find((entry) => entry.object === farLevel);
     if (farEntry) farEntry.distance = lod1Distance;
     const nearLevel = makeLevel(near);

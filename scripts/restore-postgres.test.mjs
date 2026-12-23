@@ -27,7 +27,7 @@ function run(args, { env = {}, dump = 'dump-bytes' } = {}) {
     const bin = join(tmp, 'bin');
     mkdirSync(scripts, { recursive: true });
     mkdirSync(bin);
-    for (const name of ['restore-postgres.sh', 'lib.sh']) copyFileSync(join(root, 'deploy/scripts', name), join(scripts, name));
+    for (const name of ['restore-postgres.sh', 'lib.sh', 'games.gen.sh']) copyFileSync(join(root, 'deploy/scripts', name), join(scripts, name));
     writeFileSync(join(tmp, 'deploy', '.env'), 'DOMAIN=example.test\n');
     writeFileSync(join(tmp, 'good.dump'), dump);
     const log = join(tmp, 'calls.log');

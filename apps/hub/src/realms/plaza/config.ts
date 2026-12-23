@@ -1,5 +1,7 @@
+import type { GameId } from '@metaverse/hub-sdk';
 import { RELICS } from '../../core/relics';
 import type { PortalConfig } from '../../config';
+import { LIVE_GAMES } from '../../registry.gen';
 
 export const PORTAL_DISTANCE = 96;
 export const PORTAL_TRIGGER_RADIUS = 2.4;
@@ -19,31 +21,34 @@ export const OPEN_WORLD_ARC = 10;
  */
 export const RACER_ARC = 10;
 
-export const PORTALS: readonly PortalConfig[] = [
-  { distance: PORTAL_DISTANCE, triggerRadius: PORTAL_TRIGGER_RADIUS, id: 'hpos10i', label: 'HPOS10I', place: 'Green Hill Zone', angle: 2 * PLAZA_SLOT + PLAZA_YAW, color: '#39ff6a' },
-  { distance: PORTAL_DISTANCE, triggerRadius: PORTAL_TRIGGER_RADIUS, id: 'nobu', label: 'NOBU: Saviour Dog', place: 'The Kennel', angle: 4 * PLAZA_SLOT + PLAZA_YAW, color: '#ff8a1f' },
-  { distance: PORTAL_DISTANCE, triggerRadius: PORTAL_TRIGGER_RADIUS, id: 'peoples-bitcoin', label: "The People's Bitcoin", place: 'The White House', angle: 1 * PLAZA_SLOT + PLAZA_YAW, color: '#ffc233', mature: true },
-  { distance: PORTAL_DISTANCE, triggerRadius: PORTAL_TRIGGER_RADIUS, id: 'sproto', label: 'Sproto Duel', place: 'The Castle', angle: 0 * PLAZA_SLOT + PLAZA_YAW, color: '#7b5cff' },
+/** Where each ring stands and what its place is called. The games themselves are in registry/games.json. */
+const RING_PLACES: Partial<Record<GameId, { place: string; angle: number }>> = {
+  hpos10i: { place: 'Green Hill Zone', angle: 2 * PLAZA_SLOT + PLAZA_YAW },
+  nobu: { place: 'The Kennel', angle: 4 * PLAZA_SLOT + PLAZA_YAW },
+  'peoples-bitcoin': { place: 'The White House', angle: 1 * PLAZA_SLOT + PLAZA_YAW },
+  sproto: { place: 'The Castle', angle: 0 * PLAZA_SLOT + PLAZA_YAW },
   // Fifth ring, beside the Bar's slot on the same 96 m circle. Like every ring it faces the statue.
-  { distance: PORTAL_DISTANCE, triggerRadius: PORTAL_TRIGGER_RADIUS, id: 'sproto-open-world', label: 'Sproto Open World', place: 'Sproutvale', angle: BAR_ANGLE - OPEN_WORLD_ARC / PORTAL_DISTANCE, color: '#a6ff4d' },
+  'sproto-open-world': { place: 'Sproutvale', angle: BAR_ANGLE - OPEN_WORLD_ARC / PORTAL_DISTANCE },
   // Sixth ring, 10 m of arc past Open World on the same 96 m circle. Like every ring it faces the statue.
-  { distance: PORTAL_DISTANCE, triggerRadius: PORTAL_TRIGGER_RADIUS, id: 'sproto-racer', label: 'Sproto Racer', place: 'The Paddock', angle: BAR_ANGLE - (OPEN_WORLD_ARC + RACER_ARC) / PORTAL_DISTANCE, color: '#19d3c5' },
-];
+  'sproto-racer': { place: 'The Paddock', angle: BAR_ANGLE - (OPEN_WORLD_ARC + RACER_ARC) / PORTAL_DISTANCE },
+};
+
+const GAMES = [...LIVE_GAMES].sort((a, b) => a.order - b.order);
+
+/** A ring game with no entry in RING_PLACES gets no ring; test/registry.test.ts names it. */
+export const PORTALS: readonly PortalConfig[] = GAMES.flatMap(({ id, entry, name, color, mature }) => {
+  const at = RING_PLACES[id];
+  if (entry !== 'ring' || !at) return [];
+  return [{ distance: PORTAL_DISTANCE, triggerRadius: PORTAL_TRIGGER_RADIUS, id, label: name, ...at, color, ...(mature && { mature }) }];
+});
 
 /**
- * Sproto Fighter, Sproto Arcade and Sproto Coop Battle share the arcade cabinet inside the Bar.
- * Press E at the cabinet and pick a game to launch it with a portal ticket.
+ * Games that share the arcade cabinet inside the Bar, in picker order. Press E at the cabinet and
+ * pick one to launch it with a portal ticket.
  */
-export const ARCADE_GAME = { id: 'sproto-fighter', label: 'Sproto Fighter', place: 'The Bar arcade', color: '#ff3d6e' } as const;
-export const ARCADE_STORY_GAME = { id: 'sproto-arcade', label: 'Sproto Arcade', place: 'The Bar arcade', color: '#ffcc59' } as const;
-export const ARCADE_COOP_GAME = { id: 'sproto-coop-battle', label: 'Sproto Coop Battle', place: 'The Bar arcade', color: '#5ee0ff' } as const;
-
-/** Cabinet choices, in picker order. */
-export const ARCADE_GAMES = [
-  { ...ARCADE_STORY_GAME, blurb: 'The Long Way Home · twelve giant bosses, a rooftop chase and the code shaft' },
-  { ...ARCADE_GAME, blurb: 'Story mode and online 1v1 duels' },
-  { ...ARCADE_COOP_GAME, blurb: 'Up to four players across thirteen stages' },
-] as const;
+export const ARCADE_GAMES = GAMES
+  .filter((game) => game.entry === 'cabinet')
+  .map(({ id, name, color, blurb, cabinetBlurb }) => ({ id, label: name, place: 'The Bar arcade', color, blurb: cabinetBlurb ?? blurb }));
 
 export const PORTAL_STANDOFF = 7.5;
 export const SPAWN_DISTANCE = 42;

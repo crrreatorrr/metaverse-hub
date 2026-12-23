@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
+import { liveGames } from './registry.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sdkRoot = join(repoRoot, 'packages/hub-sdk');
@@ -58,8 +59,9 @@ export function writeIife(outFile) {
   });
   const bytes = readFileSync(outFile);
   const text = bytes.toString('utf8');
-  if (!text.includes('sproto-coop-battle') || !text.includes('sproto-open-world') || !text.includes('sproto-racer')) {
-    throw new Error('IIFE is missing a registered game id');
+  const missing = liveGames().filter(({ id }) => !text.includes(JSON.stringify(id)));
+  if (missing.length) {
+    throw new Error(`IIFE is missing a registered game id: ${missing.map(({ id }) => id).join(', ')}`);
   }
   if (!text.includes('createHubSdk') || !text.startsWith('/*! @metaverse/hub-sdk')) {
     throw new Error('IIFE is missing the HubSDK entry');

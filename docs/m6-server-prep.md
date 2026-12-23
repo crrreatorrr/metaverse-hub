@@ -59,7 +59,7 @@ Seeded by `0030_m6_item_grants`.
 
 People's Bitcoin session game id is `peoples-bitcoin`. The event type is `pb.quest_complete`, the event already on `game.event_rule`. There is no `pb.item_obtained` row and no new `event_rule` seed.
 
-`pet_sproto_pup` is granted only when that quest match hits. A client cannot claim it by reporting an item id. It is not in the backfill, not granted at account creation, and not derived from a Relic. Until the seed exists and a session reports `pb.quest_complete` with `questId` `quest_hatchery`, the player does not own it.
+`pet_sproto_pup` is granted only when that quest match hits. A client cannot claim it by reporting an item id. It is not in the backfill, not granted at account creation, and not derived from a Relic. Until the seed exists and the People's Bitcoin world reports `pb.quest_complete` with `questId` `quest_hatchery` (`HubRpc.grantEvent`), the player does not own it. `session.event` from a People's Bitcoin browser is refused with `server_reason`.
 
 These catalog ids have no `item_rule` in this prep:
 
