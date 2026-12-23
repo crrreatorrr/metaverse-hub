@@ -3,7 +3,7 @@ import type { EquipInput, EquipResponse, Inventory, Look } from './inventory';
 import type { HubSessionState } from './sessionState';
 import type { SignInOptions } from './visit';
 import type { FeedbackAccess, FeedbackSubmission } from './feedback';
-import { BoardId as BOARDS, GAME_IDS, GAME_RELICS } from './registry.gen';
+import { BoardId as BOARDS, GAME_IDS, GAME_RELICS } from './registry.gen.js';
 
 // The games, their Relics and their boards come from registry/games.json (docs/CONTRACTS.md).
 export { GAME_IDS };

@@ -6,7 +6,7 @@ import { noSessionEquip, noSessionInventory } from './inventory';
 import { EMPTY_SAVE, encodeSave } from './save';
 import { NO_SESSION_EARN, createLiveHubSdk } from './live';
 import { createNakamaClient, LOCAL_NAKAMA } from './nakama';
-import { BOARD_ORDER } from './registry.gen';
+import { BOARD_ORDER } from './registry.gen.js';
 import { getOrCreateDeviceId, readNumber, writeNumber } from './storage';
 import { readTicketParam, stripTicketParam, verifyMockTicket, type TicketClaims } from './ticket';
 import {

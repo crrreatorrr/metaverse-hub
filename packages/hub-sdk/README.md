@@ -435,7 +435,7 @@ onSafeAreaChange(layoutHud);
 rotatePrompt({ want: 'landscape', text: 'Turn your phone sideways', onChange: (blocked) => { if (blocked) pause(); } });
 ```
 
-**`fullscreen`** must be toggled inside a tap or a key press. iPhone Safari has no fullscreen for pages, so hide the button there. The result is `'entered'`, `'left'`, `'refused'` or `'unsupported'`.
+**`fullscreen`** must be toggled inside a tap or a key press. Safari on a phone has no fullscreen for pages, so hide the button there. The result is `'entered'`, `'left'`, `'refused'` or `'unsupported'`.
 
 ```ts
 fullscreenEl.hidden = !fullscreen.available();

@@ -2,14 +2,14 @@
 // Needs packages/hub-sdk/dist, which `npm test` builds first.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { buildSync } from 'esbuild';
 import { checkNoMockHub } from './check-prod-bundle.mjs';
-import { copySdk, gameProblem, hubProblem } from './vendor-sdk.mjs';
+import { copySdk, gameProblem, hubProblem, ignoredFiles, isMerged } from './vendor-sdk.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const tmp = mkdtempSync(join(tmpdir(), 'vendor-sdk-test-'));
@@ -51,13 +51,20 @@ function exportsOf(repo, path) {
   return Object.keys(runInNewContext(`${outputFiles[0].text};sdk`, { URL, TextEncoder, TextDecoder, setTimeout, clearTimeout }));
 }
 
-/** The files a declaration or script in `files` imports that are not there. */
-function missingImports(files) {
+/**
+ * The files a declaration or script in `files` imports that are not there. `strict` looks as Sproto Racer's Node
+ * tests do: `.js` is added only to a name without a dot, so `./registry.gen` is taken for a whole file name.
+ */
+function missingImports(files, strict = true) {
   const missing = [];
   for (const [path, text] of Object.entries(files)) {
     if (!/\.(js|ts)$/.test(path) || /iife|third_party/.test(path)) continue;
     for (const [, target] of text.matchAll(/\b(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g)) {
       const at = join(path, '..', target);
+      if (path.endsWith('.js') && strict) {
+        if (files[/\.[a-z0-9]+$/i.test(target) ? at : `${at}.js`] === undefined) missing.push(`${path} → ${target}`);
+        continue;
+      }
       const ends = path.endsWith('.js') ? ['.js', ''] : ['.d.ts', '.ts', '.js'];
       if (!ends.some((end) => files[at + end] !== undefined || files[at.replace(/\.js$/, '') + end] !== undefined)) missing.push(`${path} → ${target}`);
     }
@@ -94,6 +101,8 @@ try {
   assert.deepEqual(exportsOf(plain, '@metaverse/hub-sdk/mock').sort(), REALTIME_MOCK);
   assert.match(files['VENDOR.md'], /^# Vendored @metaverse\/hub-sdk\n\n- repo: /);
   assert.match(files['VENDOR.md'], /\n- sha: abc1234\n/);
+  assert.doesNotMatch(files['VENDOR.md'], /src\/(entry\/mock\.|mock\/)/, 'no hashes of files it does not have');
+  assert.match(files['VENDOR.md'], /- source src\/entry\/mock-realtime\.ts: /);
   assert.ok(files['VENDOR.md'].endsWith(`\n\n${notes}`), 'the notes of the game stay');
   for (const name of ['hub-sdk.iife.js', 'hub-touch.iife.js']) assert.ok(listed.includes(`dist/${name}`), name);
   assert.equal(Object.keys(files).some((path) => path.startsWith('src/')), false);
@@ -105,7 +114,7 @@ try {
   copySdk(plain, { ...from, withMock: true });
   const mocked = read(join(plain, 'vendor/hub-sdk'));
   for (const path of ['dist/mock/hub.js', 'dist/mock/hub.d.ts', 'dist/entry/mock.js', 'dist/entry/mock.d.ts', 'dist/hub-mock.iife.js']) assert.ok(mocked[path], path);
-  assert.deepEqual(missingImports(mocked), []);
+  assert.deepEqual(missingImports(mocked, false), []);
   const names = exportsOf(plain, '@metaverse/hub-sdk/mock');
   for (const name of [...REALTIME_MOCK, 'createMockHub']) assert.ok(names.includes(name), name);
   assert.equal(JSON.stringify(JSON.parse(mocked['package.json'])), JSON.stringify(source));
@@ -132,7 +141,7 @@ try {
   assert.ok(existsSync(join(withSource, 'vendor/hub-sdk/src/mock/hub.ts')));
 
   // --- What it refuses. Nothing is written before all of these pass. ---
-  const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { encoding: 'utf8', stdio: 'pipe' });
+  const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8', stdio: 'pipe' });
   const commit = (dir, path, text) => {
     mkdirSync(join(dir, path, '..'), { recursive: true });
     writeFileSync(join(dir, path), text);
@@ -149,6 +158,11 @@ try {
   assert.match(hubProblem(hub), /uncommitted changes/);
   git(hub, 'commit', '-qam', 'two');
   assert.match(hubProblem(hub), /not on origin\/main/);
+  assert.equal(isMerged(hub), false);
+  assert.equal(hubProblem(hub, { allowUnmerged: true }), null);
+  writeFileSync(join(hub, 'packages/hub-sdk/src/index.ts'), 'three');
+  assert.match(hubProblem(hub, { allowUnmerged: true }), /uncommitted changes/, 'a trial is of a commit too');
+  git(hub, 'checkout', '-q', '.');
   assert.equal(gameProblem(hub), 'The game is on main. Make a branch there first.');
   git(hub, 'switch', '-qc', 'sdk');
   assert.equal(gameProblem(hub), null);
@@ -157,6 +171,44 @@ try {
   writeFileSync(join(hub, 'vendor/hub-sdk/README.md'), 'changed by hand');
   assert.match(gameProblem(hub), /uncommitted changes in vendor\/hub-sdk/);
   assert.equal(gameProblem(plain), null, 'a folder without git');
+  git(hub, 'checkout', '-q', '.');
+  assert.match(gameProblem(join(hub, 'vendor')), /a folder inside the game's repository/);
+  git(hub, 'checkout', '-q', '--detach');
+  assert.match(gameProblem(hub), /on no branch/);
+
+  for (const args of [[], ['--branch'], ['--branch', '--with-mock', plain], ['--mock', plain], [plain, plain]]) {
+    const { status, stderr } = spawnSync(process.execPath, [join(root, 'scripts/vendor-sdk.mjs'), ...args], { encoding: 'utf8' });
+    assert.equal(status, 2, `${args.join(' ')}: ${stderr}`);
+    assert.match(stderr, /usage: /);
+  }
+
+  // --- Sproto Coop Battle ignores every folder called dist, and added the files of 0.16.1 by force. ---
+  git(hub, 'switch', '-q', 'sdk');
+  commit(hub, '.gitignore', 'dist/\n');
+  mkdirSync(join(hub, 'vendor/hub-sdk/dist'));
+  writeFileSync(join(hub, 'vendor/hub-sdk/dist/live.js'), 'old');
+  git(hub, 'add', '-f', 'vendor/hub-sdk/dist/live.js');
+  git(hub, 'commit', '-qm', 'the copy of 0.16.1');
+  copySdk(hub, from);
+  const hidden = ignoredFiles(hub);
+  assert.ok(hidden.includes('vendor/hub-sdk/dist/visit.js') && !hidden.includes('vendor/hub-sdk/dist/live.js'));
+  git(hub, 'add', '-f', 'vendor/hub-sdk');
+  assert.deepEqual(ignoredFiles(hub), []);
+
+  // --- A copy that cannot be finished puts the old one back, and leaves nothing beside it. ---
+  if (process.getuid?.() !== 0) {
+    const before = read(join(withSource, 'vendor'));
+    // The scripts folder is the last to be replaced.
+    const locked = join(withSource, 'vendor/hub-sdk/scripts');
+    chmodSync(locked, 0o555);
+    try {
+      assert.throws(() => copySdk(withSource, { ...from, sha: 'fffffff' }), /EACCES/);
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+    assert.deepEqual(read(join(withSource, 'vendor')), before);
+    assert.deepEqual(readdirSync(join(withSource, 'vendor')), ['hub-sdk']);
+  }
 
   // The same classic script from any folder: esbuild writes paths into it.
   const elsewhere = spawnSync(process.execPath, [join(root, 'scripts/build-sdk-iife.mjs'), '--check'], { cwd: tmp, encoding: 'utf8' });

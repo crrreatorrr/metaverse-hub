@@ -51,15 +51,79 @@ const today = loadSdk('today');
 
 // --- Every type, both ways. A game's code compiles as before, and so does a stand-in it wrote for its tests. ---
 
-/** Types that no longer fit one way, and why no game breaks on it. */
-const ACCEPTED: Record<string, string> = {};
+/**
+ * Places of 0.16.1's declarations that are compared as if they had already been wider, and why no game breaks on
+ * it. For example one more reason in an answer. Everything else in the same type is still compared.
+ */
+const WIDER: readonly { file: string; was: string; is: string; why: string }[] = [];
+
+/** One declaration file of 0.16.1, ready to compare. */
+function comparable(path: string, text: string): string {
+  // The lists of ids may grow (above), so both sides get today's.
+  const ids = (now: unknown): string => JSON.stringify(now, null, 1).replace(/^( *)"(\w+)": /gm, '$1readonly $2: ');
+  let wider = text;
+  for (const { file: at, was, is } of WIDER) {
+    if (at !== path) continue;
+    assert.equal(wider.split(was).length, 2, `${at} has this once: ${was}`);
+    wider = wider.replace(was, () => is);
+  }
+  const grown = wider
+    .replace(/(declare const (GAME_IDS|RELIC_IDS): readonly) \[[^\]]*\]/g, (_, start: string, name: 'GAME_IDS' | 'RELIC_IDS') => `${start} ${ids(today[name])}`)
+    .replace(/(declare const (BoardId|HubEvent):) \{[^}]*\}/g, (_, start: string, name: 'BoardId' | 'HubEvent') => `${start} ${ids(today[name])}`);
+  // TypeScript compares what a method takes only loosely, and what a property that holds a function takes strictly.
+  const file = ts.createSourceFile(path, grown, ts.ScriptTarget.ES2022);
+  const { transformed: [strict] } = ts.transform(file, [(context) => {
+    const visit = (node: ts.Node): ts.Node => {
+      const inner = ts.visitEachChild(node, visit, context);
+      if (!ts.isMethodSignature(inner)) return inner;
+      return ts.factory.createPropertySignature(inner.modifiers, inner.name, inner.questionToken, ts.factory.createFunctionTypeNode(inner.typeParameters, inner.parameters, inner.type!));
+    };
+    return (node) => ts.visitNode(node, visit, ts.isSourceFile);
+  }]);
+  return ts.createPrinter().printFile(strict!);
+}
+
+/** Every field and option of `before` that `now` has no more, however deep. A lost optional one still fits both ways. */
+function goneFields(checker: ts.TypeChecker, before: ts.Type, now: ts.Type, at: string, seen = new Map<ts.Type, Set<ts.Type>>()): string[] {
+  const parts = (type: ts.Type): ts.Type[] => (type.isUnion() ? type.types : [type]).filter((part) => part.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection));
+  if (seen.get(before)?.has(now)) return [];
+  seen.set(before, (seen.get(before) ?? new Set()).add(now));
+  const next = (a: ts.Type, b: ts.Type, step: string): string[] => goneFields(checker, a, b, at + step, seen);
+  return parts(before).flatMap((part) => {
+    // For one of several shapes, the shape of today that lacks the least.
+    const options = parts(now).map((other): string[] => {
+      const gone: string[] = [];
+      const isOurs = part.symbol?.declarations?.some((d) => !d.getSourceFile().fileName.includes('/node_modules/'));
+      if (isOurs) {
+        for (const field of checker.getPropertiesOfType(part)) {
+          const same = checker.getPropertyOfType(other, field.name);
+          if (same) gone.push(...next(checker.getTypeOfSymbol(field), checker.getTypeOfSymbol(same), `.${field.name}`));
+          else gone.push(`${at}.${field.name}`);
+        }
+      }
+      const [a, b] = [part, other].map((type) => checker.getTypeArguments(type as ts.TypeReference) ?? []) as [readonly ts.Type[], readonly ts.Type[]];
+      a.forEach((arg, i) => b[i] && gone.push(...next(arg, b[i], '<>')));
+      for (const kind of [ts.SignatureKind.Call, ts.SignatureKind.Construct]) {
+        const others = checker.getSignaturesOfType(other, kind);
+        checker.getSignaturesOfType(part, kind).forEach((signature, i) => {
+          const same = others[i];
+          if (!same) return;
+          signature.parameters.forEach((param, k) => same.parameters[k] && gone.push(...next(checker.getTypeOfSymbol(param), checker.getTypeOfSymbol(same.parameters[k]!), `(${param.name})`)));
+          gone.push(...next(signature.getReturnType(), same.getReturnType(), '()'));
+        });
+      }
+      return gone;
+    });
+    return options.sort((a, b) => a.length - b.length)[0] ?? [`${at}: no such shape`];
+  });
+}
 
 {
   const dir = mkdtempSync(join(tmpdir(), 'sdk-compat-'));
   try {
     for (const [path, text] of Object.entries(oldDeclarations())) {
       mkdirSync(dirname(join(dir, path)), { recursive: true });
-      writeFileSync(join(dir, path), text);
+      writeFileSync(join(dir, path), comparable(path, text));
     }
     const src = fileURLToPath(new URL('../src', import.meta.url));
     const options: ts.CompilerOptions = {
@@ -98,14 +162,30 @@ const ACCEPTED: Record<string, string> = {};
     writeFileSync(check, lines.map((line) => line.text).join('\n'));
     const program = ts.createProgram([check], options);
     const file = program.getSourceFile(check)!;
+    const inBoth = program.getTypeChecker();
+    const exported = (path: string): Map<string, ts.Symbol> => {
+      const symbols = inBoth.getExportsOfModule(inBoth.getSymbolAtLocation(program.getSourceFile(path)!)!);
+      return new Map(symbols.map((symbol) => [symbol.name, symbol.flags & ts.SymbolFlags.Alias ? inBoth.getAliasedSymbol(symbol) : symbol]));
+    };
+    const gone = entries.flatMap((entry) => {
+      const now = exported(join(src, `${entry}.ts`));
+      return [...exported(oldFile(entry))].flatMap(([name, symbol]) => {
+        const same = now.get(name);
+        if (!same) return [];
+        return [
+          ...(symbol.flags & ts.SymbolFlags.Value ? goneFields(inBoth, inBoth.getTypeOfSymbol(symbol), inBoth.getTypeOfSymbol(same), name) : []),
+          ...(symbol.flags & ts.SymbolFlags.Type ? goneFields(inBoth, inBoth.getDeclaredTypeOfSymbol(symbol), inBoth.getDeclaredTypeOfSymbol(same), name) : []),
+        ];
+      });
+    });
+    assert.deepEqual([...new Set(gone)], [], 'a field or an option of 0.16.1 is gone');
+
     const broken = [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)].map((d) => ({
       what: lines[file.getLineAndCharacterOfPosition(d.start!).line]!.what,
       why: ts.flattenDiagnosticMessageText(d.messageText, '\n'),
     }));
     assert.ok(lines.length > 200, `${lines.length} checks`);
-    const unexpected = broken.filter(({ what }) => !(what in ACCEPTED));
-    assert.equal(unexpected.length, 0, unexpected.map(({ what, why }) => `${what}\n  ${why.split('\n').slice(0, 6).join('\n  ')}`).join('\n\n'));
-    assert.deepEqual(Object.keys(ACCEPTED).filter((what) => !broken.some((b) => b.what === what)), [], 'fits now, take it out of ACCEPTED');
+    assert.equal(broken.length, 0, broken.map(({ what, why }) => `${what}\n  ${why.split('\n').slice(0, 6).join('\n  ')}`).join('\n\n'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -179,6 +259,12 @@ async function visit(version: Version, hub: MockHub): Promise<{ seen: Seen; call
   await see('exchange, not a multiple', (sdk) => sdk.exchange(7, 'exchange-2'));
   await see('exchange, too much', (sdk) => sdk.exchange(5000, 'exchange-3'));
   await see('spend', (sdk) => sdk.spendTickets('no_such_shop', 'potion', 1, 'spend'));
+  for (const amount of [0, -5, 2.5, Number.NaN]) {
+    await see(`earn ${amount}`, (sdk) => sdk.earnTickets(amount, 'level_end', `earn-odd-${amount}`));
+    await see(`exchange ${amount}`, (sdk) => sdk.exchange(amount, `exchange-odd-${amount}`));
+    await see(`spend ${amount}`, (sdk) => sdk.spendTickets('no_such_shop', 'potion', amount, `spend-odd-${amount}`));
+    await see(`sell ${amount}`, (sdk) => sdk.sellItem('no_such_shop', 'potion', amount, `sell-odd-${amount}`));
+  }
   await see('sell', (sdk) => sdk.sellItem('no_such_shop', 'potion', 1, 'sell'));
   await see('balance', (sdk) => sdk.getTicketBalance());
   await see('load, no save', (sdk) => sdk.loadSave!());
@@ -224,6 +310,7 @@ async function alone(version: Version, server: boolean): Promise<Seen> {
   local.setItem(copy.DEVICE_ID_KEY, 'device-1');
   const page = hub.page('nobu');
   page.env.local = local;
+  delete page.env.hubUrl; // The SDK's own default.
   const sdk = server ? published(copy, hub, page) : copy.createHubSdk({ ...page.env, client: undefined, serverUrl: undefined });
   const { seen, see } = recorder(sdk, copy);
   await see('init', (sdk) => sdk.init('nobu'));
@@ -243,7 +330,55 @@ async function alone(version: Version, server: boolean): Promise<Seen> {
   await see('feedback', (sdk) => sdk.submitFeedback!({ category: 'bug', text: 'Hello' } as never));
   await see('redeem', (sdk) => sdk.redeemTicket({ game: 'nobu' }));
   await see('exit', (sdk) => sdk.exit());
+  seen.left = page.left();
   return seen;
+}
+
+interface Run { levels: string[] }
+
+/**
+ * A page of a tab that was open with one version, loaded again with another: a player on the day of the upgrade, or
+ * of a step back. Returns what the page finds: the session, the progress on this device and on the account.
+ */
+async function reloaded(first: Version, second: Version): Promise<Seen> {
+  const hub = createMockHub({ now: () => NOW });
+  let page = hub.page('nobu', { hash: await hub.enter('nobu') });
+  const load = async (version: Version): Promise<{ sdk: HubSdk; own: Run; account: Run; add(level: string): Promise<void> }> => {
+    const copy = loadSdk(version);
+    const sdk = published(copy, hub, page);
+    const progress = copy.createProgressStore<Run>({
+      key: 'nobu-progress',
+      storage: page.env.local!,
+      pushDelayMs: 0,
+      model: {
+        empty: () => ({ levels: [] }),
+        normalize: (raw) => ({ levels: [...((raw as Run | null)?.levels ?? [])] }),
+        merge: (a, b) => ({ levels: [...new Set([...a.levels, ...b.levels])].sort() }),
+      },
+    });
+    const own = progress.get();
+    const { playerId } = await sdk.init('nobu');
+    await progress.attach(sdk, playerId);
+    return {
+      sdk, own, account: progress.get(),
+      async add(level) {
+        progress.update((run) => ({ levels: [...run.levels, level] }));
+        await progress.flush();
+      },
+    };
+  };
+  page.env.local!.setItem('nobu-progress', JSON.stringify({ levels: ['before sign-in'] }));
+  const before = await load(first);
+  await before.add('one');
+  const session = before.sdk.getSession!();
+  // The cloud save fails, so the last level is only on this device.
+  hub.fail('save.put', 'offline', 5);
+  await before.add('two');
+  hub.fail('save.put', 'offline', 0);
+  page = page.reload();
+  const after = await load(second);
+  assert.deepEqual(after.sdk.getSession!(), session, `${first}, then ${second}: the session of this tab goes on`);
+  return { own: after.own, account: after.account, cloud: (await after.sdk.loadSave!()).data };
 }
 
 /** A new browser. Refused rewards are expected here, so the SDK's warnings are muted. */
@@ -276,6 +411,28 @@ async function inBrowser<T>(test: () => Promise<T>): Promise<T> {
   for (const server of [true, false]) {
     assert.equal(lost(await inBrowser(() => alone('0.16.1', server)), await inBrowser(() => alone('today', server)), server ? 'with no ticket' : 'with no server'), null);
   }
+}
+
+// --- The upgrade itself: nothing in a player's browser is lost, and a step back loses nothing either. ---
+
+{
+  const kept = await inBrowser(() => reloaded('0.16.1', '0.16.1'));
+  assert.deepEqual(kept.own, { levels: ['before sign-in'] });
+  assert.deepEqual(kept.account, { levels: ['one', 'two'] });
+  assert.deepEqual(await inBrowser(() => reloaded('0.16.1', 'today')), kept);
+  assert.deepEqual(await inBrowser(() => reloaded('today', '0.16.1')), kept);
+}
+
+// --- HPOS10I and plain script tags read the SDK from the page. ---
+
+for (const version of ['0.16.1', 'today'] as const) {
+  const scope = globalThis as { window?: { hubSdk?: unknown } };
+  scope.window = {};
+  const copy = loadSdk(version);
+  const sdk = copy.createHubSdk({ useMock: true });
+  assert.equal(copy.installHubSdk(sdk), sdk);
+  assert.equal(scope.window.hubSdk, sdk, version);
+  delete scope.window;
 }
 
 console.log('hub-sdk compatible with 0.16.1 ok');

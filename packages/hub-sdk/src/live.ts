@@ -1,7 +1,7 @@
 import { resolveHubEnv, type HubSdkEnv } from './env';
 import { HubSdkError } from './errors';
 import { sessionVarsFromToken, tokenExpiryMs, userIdFromToken, type CustomAuthResult, type NakamaClient } from './nakama';
-import { BOARD_ORDER } from './registry.gen';
+import { BOARD_ORDER } from './registry.gen.js';
 import { getOrCreateDeviceId } from './storage';
 import { createLiveFeatures } from './liveFeatures';
 import { EMPTY_SAVE, encodeSave, readSaveResult } from './save';
