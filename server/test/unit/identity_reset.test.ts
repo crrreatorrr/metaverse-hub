@@ -41,6 +41,8 @@ function load(opts: { flag?: string; worker?: boolean; allowlist?: string[] } = 
   return mod;
 }
 const identity = (mod: LoadedModule) => mod.global.HubIdentity as unknown as Identity;
+/** Arguments of any query that match. */
+const inClear = (mod: LoadedModule, what: RegExp) => mod.nk.sqlCalls.filter((c) => c.args.some((arg) => what.test(String(arg)))).map((c) => c.sql);
 const requests = (mod: LoadedModule) => mod.nk.sqlCalls.filter((c) => c.sql.includes('game.account_reset_request(') && c.args.length);
 
 // ---- 7200 is Nakama's own setting, in both places it is set
@@ -74,12 +76,13 @@ const requests = (mod: LoadedModule) => mod.nk.sqlCalls.filter((c) => c.sql.incl
   for (const pad of ['', 'a', 'ab', 'abc']) {
     const token = jwt({ tid: pad, uid: OWNER, usn: 'zoë', vrs: { scope: 'hub', auth_at: '1000' }, iat: 1500, exp: 9 });
     lengths.add(token.split('.')[1]!.length % 4);
-    assert.deepEqual(read(token), { userId: OWNER, startedAt: 1000 });
+    assert.deepEqual(read(token), { userId: OWNER, startedAt: 1000, vars: null });
   }
   assert.ok(lengths.has(0) && lengths.has(2) && lengths.has(3), 'all three lengths a token part can have');
-  assert.deepEqual(read(jwt({ uid: OWNER, iat: 900, vrs: { auth_at: '1000' } })), { userId: OWNER, startedAt: 900 });
-  assert.deepEqual(read(jwt({ uid: OWNER, iat: 1500 })), { userId: OWNER, startedAt: 1500 }, 'from before this release');
-  assert.deepEqual(read(jwt({ uid: OWNER, vrs: null })), { userId: OWNER, startedAt: null });
+  assert.deepEqual(read(jwt({ uid: OWNER, iat: 900, vrs: { auth_at: '1000' } })), { userId: OWNER, startedAt: 900, vars: null });
+  assert.deepEqual(read(jwt({ uid: OWNER, iat: 1500, vrs: { scope: 'hub' } })), { userId: OWNER, startedAt: 1500, vars: { scope: 'hub', auth_at: '1500' } }, 'from before this release');
+  assert.deepEqual(read(jwt({ uid: OWNER, iat: 1500, vrs: { auth_at: 'soon' } })), { userId: OWNER, startedAt: 1500, vars: { auth_at: '1500' } });
+  assert.deepEqual(read(jwt({ uid: OWNER, vrs: null })), { userId: OWNER, startedAt: null, vars: null });
   for (const junk of [undefined, '', 'a.b', 'a.b.c', `${jwt({ uid: OWNER })}.d`, jwt({ iat: 1 }), jwt({ uid: 'me' }), jwt(null), jwt([])]) assert.equal(read(junk), null, String(junk));
 }
 
@@ -119,7 +122,9 @@ const requests = (mod: LoadedModule) => mod.nk.sqlCalls.filter((c) => c.sql.incl
   // Known, unknown and over the limit are the database's business. The module asks the same way and cannot tell.
   assert.deepEqual(ask('  Pat@Example.COM '), { accepted: true });
   assert.deepEqual(ask('Nobody_1'), { accepted: true });
-  assert.deepEqual(requests(mod).map((c) => c.args[1]), ['pat@example.com', 'nobody_1'], 'trimmed and lowercased');
+  assert.deepEqual(requests(mod).map((c) => Buffer.from(String(c.args[1]), 'hex').toString()), ['pat@example.com', 'nobody_1'], 'trimmed and lowercased');
+  assert.ok(requests(mod).every((c) => c.sql.includes("convert_from(decode($2::text, 'hex'), 'UTF8')")));
+  assert.deepEqual(inClear(mod, /pat@|nobody_1/i), [], 'Nakama logs the arguments of a query that fails');
   assert.equal(new Set(requests(mod).map((c) => c.args[0])).size, 2, 'each mail has an id of its own');
   assert.deepEqual(mod.logger.lines.filter((l) => /pat@|nobody_1/i.test(l.message)), [], 'no address in the log');
 }
@@ -172,7 +177,7 @@ function scene(fail?: string, linkedMeanwhile = false): Run {
     return [{ result: JSON.stringify(args[0] === peppered(TOKEN) ? { userId: OWNER, email: 'pat@example.com', username: 'pat' } : { error: 'reset_invalid' }) }];
   });
   mod.nk.onSql('game.account_revoke(', (args) => {
-    if (args.length) step(`revoke ${args[1]}`);
+    if (args.length) step(`revoke ${args.join()}`);
     return [{ account_revoke: '' }];
   });
   mod.nk.onSql('pg_sleep(', () => { step('wait'); return [{ result: 'false' }]; });
@@ -197,13 +202,14 @@ function scene(fail?: string, linkedMeanwhile = false): Run {
   mod.nk.connect(CALLER, SID);
   return { mod, steps, confirm: (body = { token: TOKEN, password: PASSWORD }, who = hub) => plain(mod.call<Answer>('account.reset_confirm', who, body)) };
 }
-const REVOKE = 'revoke pat@example.com';
+const REVOKE = `revoke ${OWNER}`;
 {
   const run = scene();
   assert.deepEqual(run.confirm(), { reset: true, username: 'pat' }, 'and never a login');
   assert.deepEqual(run.steps, ['consume', 'unlink phone-1', 'unlink laptop-1', 'password', REVOKE, 'wait', 'logout', `drop ${S1}`, `drop ${S2}`]);
   assert.deepEqual(run.mod.nk.logouts, [{ userId: OWNER, token: '', refreshToken: '' }], 'every login of the owner, none of the caller');
   assert.ok(!run.mod.logger.lines.some((l) => l.message.includes(TOKEN) || l.message.includes(PASSWORD) || l.message.includes('pat@')), 'no secret in the log');
+  assert.deepEqual(inClear(run.mod, new RegExp(`pat@|${TOKEN}|${PASSWORD}`)), [], 'nor in what Nakama logs when a query fails');
 }
 {
   // A device linked while the password was being changed goes too, and one more cut-off follows.

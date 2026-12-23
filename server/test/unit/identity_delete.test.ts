@@ -68,9 +68,11 @@ const enter = (w: World) => w.mod.call<{ ticket?: string; error?: string }>('por
   assert.ok(enter(w).ticket, 'a failing clean-up is not in the way of the player who starts it');
   assert.deepEqual([w.erased, [...w.notes]], [[OLDER], [OLD]], 'one that fails does not stop the next');
   w.fail.clear();
+  const purged = () => w.mod.nk.sqlCalls.filter((c) => /^DELETE FROM game\.account_mail WHERE created_at < now\(\) - interval '1 day'$/.test(c.sql)).length;
+  assert.equal(purged(), 1, 'old mail rows go even when no mail worker runs');
   w.due = true;
   assert.ok(enter(w).ticket);
-  assert.deepEqual(w.erased, [OLDER, OLD]);
+  assert.deepEqual([w.erased, purged()], [[OLDER, OLD], 2]);
 }
 
 // Even the list being unreadable does not stop the player.

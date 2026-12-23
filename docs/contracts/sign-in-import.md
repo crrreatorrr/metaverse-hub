@@ -1,10 +1,10 @@
 # Contract: one login everywhere, password reset, progress import
 
-Agreed 2026-12-23. Not built yet: `hub-identity` builds it in Phase 2. The SDK types come with this contract. Where SDK code and this page differ, this page wins.
+Agreed 2026-12-23. The server, the mail worker and the plaza's pages are built (`hub-identity`, migration 0091). Both server flags are off: `password_reset_email` waits for an email provider, `portal_mature_gate` for the games and the plaza to be out (§11). Not built: the part inside each game (§13, Phase 3). When this page and merged code disagree, the code wins: fix the page in the same pull request.
 
-What exists today:
+What it replaces:
 
-| Part | Today |
+| Part | Before |
 |---|---|
 | Entering a game | Only from the plaza: `portal.enter` gives a 60 s, one-use ticket, and the hub opens `<game>#t=<ticket>` |
 | Sign-in from inside a game | None. The player goes back to the plaza, and the place they were at is lost |
@@ -278,6 +278,8 @@ First the caller's rate, then `bad_password`. Neither uses up the link.
 
 A client cannot set it: the hooks replace every variable a request brings, and a refresh drops them.
 
+A refresh token from before this release has no `auth_at`. The refresh hook then adds one to the token's own variables, equal to its `iat`, which Nakama keeps through every refresh. Without it, the new access token would count from the refresh and not from the login.
+
 It is needed because Nakama writes its own time (`iat`) into a login only **after** it has checked the password, and a refreshed access token gets a new expiry. Without `auth_at`, a log-in with the old password, a refresh or a ticket that is halfway through while the reset runs would get a time after the cutoff, and could be renewed for ever.
 
 A login is refused when its time is before the cutoff. An account without a cutoff refuses nothing.
@@ -318,7 +320,7 @@ Rules for the code:
 | Log-in with the old password while the reset runs | `auth_at` is before the cutoff: `login_ok` and the refresh hook |
 | Access token over HTTP | Nakama's session cache (`sessionLogout`). It stops only tokens made in an earlier second than the logout, so step 4 waits for the cutoff first. After a server restart the cache is empty, and `login_ok` refuses everything that makes a login |
 | Refresh token, hub or game | `beforeSessionRefresh`, also after a restart |
-| Refresh halfway through | The new token keeps the old `auth_at` |
+| Refresh halfway through | The new token keeps the old `auth_at`. One without gets the `iat` of its login (§4.3) |
 | Open socket | Disconnected in step 4. A socket checks its token only when it opens, so a missed one is still refused by `login_ok` |
 | New socket with an old token | Nakama's session cache; after a restart as for HTTP |
 | `portal.enter`, for a party trip too | `login_ok`, twice |
@@ -428,9 +430,10 @@ The new hint ships in Phase 2 even without a provider. While it is not available
 |---|---|---|
 | 1 | `beforeDeleteAccount` | `hubLoginOnly` with `login_ok`, as today and §4.4. Then it writes a row in `game.account_erase`. Nothing is deleted yet, because Nakama can still fail |
 | 2 | Nakama | Deletes the account with its own rows, and ends every login and socket |
-| 3 | `afterDeleteAccount`, new | `HubParty.erase(nk, userId)`, `HubInventory.erase(nk, userId)`, then `game.account_erase_run` (§8). The last one also removes the row of step 1 |
+| 3 | `afterDeleteAccount`, new | `HubParty.erase(nk, userId)`, `HubInventory.erase(nk, userId)`, then `game.account_erase_run` (§8). The last one also sets `erased_at` in the row of step 1 |
+| 4 | The hourly run, a day later | Step 3 once more, and then the row goes. A Coop battle that is still running while the account is deleted saves its players' names again |
 
-- Every part of step 3 can run twice. Nakama drops an error of an after-hook, so the hook logs it and the row of step 1 stays. Once an hour `portal.enter` runs step 3 again for rows older than a minute, claimed through `game.maint_sweep` (name `account_erase`), the way `sweepExpiredTickets` does it. A row whose account still exists after a day is dropped: that deletion never happened.
+- Every part of step 3 can run twice. Nakama drops an error of an after-hook, so the hook logs it and the row of step 1 stays as it was. Once an hour `portal.enter` runs step 3 for rows older than a minute that have no `erased_at`, and step 4 for those with one older than a day. It is claimed through `game.maint_sweep` (name `account_erase`), the way `sweepExpiredTickets` does it. A row whose account still exists after a day is dropped: that deletion never happened.
 - `game.login_ok` is false for an account that is gone. So an old access token that outlives a server restart opens no session, ticket or code for it.
 
 **What goes and what stays: the default. For the owner to confirm.**
@@ -444,15 +447,15 @@ The new hint ships in Phase 2 even without a provider. While it is not available
 | **Deleted: friends and parties** (from 0093) | `social_prefs`, `friend_ask`, `party_member`, `party_invite`, `party_ask`, `party_seat` |
 | **Deleted: boards** | `score_best`, `ranked_score` |
 | **Deleted: reports about the player** | `chat_report` where they are the `target` |
-| **Deleted: rows of the server that name the player** | `storage`: `coop_verified_progress/<user>`, and every `sproto_coop/ckpt:…` whose `names` has the player |
-| **Kept, without the person** | `feedback`: the text of a bug report stays, `username` becomes "Deleted player", `meta` is emptied, and the picture (`feedback_image`) is deleted. `chat_report` they wrote: `reporter` becomes null |
+| **Deleted: rows of the server that name the player** | `storage`: `coop_verified_progress/<user>`, `sproto_sa_rl/sproto:sa:u:<user>`, and every `sproto_coop/ckpt:…` whose `names` has the player |
+| **Kept, without the person** | `feedback`: the text of a bug report stays, `username` becomes "Deleted player", also where they stand in its history (`feedback_event.by_name`), `meta` is emptied, and the picture (`feedback_image`) is deleted. `chat_report` they wrote: `reporter` becomes null |
 | **Kept: money** | `tickets_balance`, `tickets_ledger`, `verse_wallet`, `verse_ledger`, `verse_earned`, `exchange_tx`, `earn_window`, `idempotency`, `sproto_wager`, `shooter_wager`, `shooter_wager_active` |
-| **Kept: history** | `game_session` (closed), `item_ledger`, `relic_claim`, `game_beaten`, `win_record`, `sproto_pvp_result`, `coop_eligibility`, `coop_receipt`, `chat_mute.by` (they muted someone), and the other `shooter_*` tables of the closed game |
+| **Kept: history** | `game_session` (closed), `item_ledger`, `relic_claim`, `game_beaten`, `win_record`, `sproto_pvp_result`, `coop_eligibility`, `coop_receipt`, `chat_mute.by` (they muted someone), `server_flags.allowlist` (an operator puts ids there by hand, and the server never writes that table), and the other `shooter_*` tables of the closed game |
 | **Kept for at most 2 days** | `party.leader_id`, `party.kicked`, `party_travel.leader_id`: the clean-up of [social-travel.md §6.7](social-travel.md#67-clean-up) deletes those rows |
 
 - **Why money and history stay.** The three ledgers refuse DELETE, and `audit.sql` compares them with the other rows: `relic_claim` must match `item_ledger`, for example. These rows hold the account id and nothing else about the person. After step 2 no table leads from that id to a name or an email.
 - **Two lists read kept rows**: the plaza's champions (`hub_rpcs.ts`) and the Verse board (`verseBoard` in `rpcs.ts`). Both use `JOIN users` in place of `LEFT JOIN users`, so a deleted account is not shown.
-- **What this does not reach:** the player's name in someone else's data (The People's Bitcoin friend and ignore lists, notifications already sent); progress in the browser of their device; database dumps, which are kept for `BACKUP_RETAIN_DAYS` (14), and copies on another host. After a dump is restored, the deletions made since then must be repeated.
+- **What this does not reach:** the player's name in someone else's data (The People's Bitcoin friend and ignore lists, notifications already sent); progress in the browser of their device; database dumps, which are kept for `BACKUP_RETAIN_DAYS` (14), and copies on another host. After a dump is restored, the deletions made since then must be repeated: `deploy/README.md`, Backups. An account deleted in the Nakama console, or under an image from before this release, leaves no row for step 3; the same place has the query that finds them.
 - **A new table with a player's id** goes into one row of this list, and its area deletes it. The `pg` test of §12 reads the columns from the database and fails for a table that is in no row.
 
 ## 5. Importing progress made before sign-in
@@ -643,10 +646,11 @@ CREATE TABLE IF NOT EXISTS game.account_mail (
 CREATE INDEX IF NOT EXISTS account_mail_due ON game.account_mail (created_at) WHERE state IN ('queued', 'claimed');
 CREATE INDEX IF NOT EXISTS account_mail_user ON game.account_mail (user_id, created_at);
 
--- §4.10: deletions that were asked for and are not finished.
+-- §4.10: deletions that were asked for, until the second clean-up.
 CREATE TABLE IF NOT EXISTS game.account_erase (
   user_id uuid PRIMARY KEY,
-  asked_at timestamptz NOT NULL DEFAULT now()
+  asked_at timestamptz NOT NULL DEFAULT now(),
+  erased_at timestamptz       -- the first clean-up. A second one follows a day later and removes this row
 );
 INSERT INTO game.maint_sweep (name, ran_at) VALUES ('account_erase', now()) ON CONFLICT (name) DO NOTHING;
 
@@ -665,7 +669,7 @@ RETURNS boolean LANGUAGE sql STABLE AS $fn$
   )
 $fn$;
 
-CREATE OR REPLACE FUNCTION game.account_revoke(p_user uuid, p_email text)
+CREATE OR REPLACE FUNCTION game.account_revoke(p_user uuid)
 RETURNS void LANGUAGE plpgsql AS $fn$
 DECLARE
   v_now timestamptz;
@@ -674,7 +678,7 @@ BEGIN
   v_now := clock_timestamp();  -- after the lock: now() is when the transaction began
   INSERT INTO game.account_identity AS i
     (user_id, verified_email, email_verified_at, sessions_valid_after, games_signed_out_at)
-  VALUES (p_user, p_email, v_now, date_trunc('second', v_now) + interval '1 second', v_now)
+  VALUES (p_user, (SELECT email FROM users WHERE id = p_user), v_now, date_trunc('second', v_now) + interval '1 second', v_now)
   ON CONFLICT (user_id) DO UPDATE SET
     verified_email = EXCLUDED.verified_email,
     email_verified_at = EXCLUDED.email_verified_at,
@@ -731,13 +735,15 @@ BEGIN
 END;
 $fn$;
 
--- Moves the guest's device to the recovered account. False: a reset came after p_started_at, or the device is not the guest's any more.
-CREATE OR REPLACE FUNCTION game.recovery_move_device(p_original uuid, p_guest uuid, p_device text, p_started_at bigint)
+-- Moves the guest's device to the recovered account. The device comes as its SHA-256: a device id is a login,
+-- and Nakama writes all arguments into its log when a query fails. False: a reset came after p_started_at, or the device is not the guest's any more.
+CREATE OR REPLACE FUNCTION game.recovery_move_device(p_original uuid, p_guest uuid, p_device_hash text, p_started_at bigint)
 RETURNS boolean LANGUAGE plpgsql AS $fn$
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('portal:' || p_original::text, 0));
   IF NOT game.login_ok(p_original, p_started_at) THEN RETURN false; END IF;
-  UPDATE user_device SET user_id = p_original WHERE id = p_device AND user_id = p_guest;
+  UPDATE user_device SET user_id = p_original
+  WHERE user_id = p_guest AND encode(sha256(convert_to(id, 'UTF8')), 'hex') = p_device_hash;
   RETURN FOUND;
 END;
 $fn$;
@@ -751,22 +757,24 @@ DECLARE
   v_email text;
   v_recent integer;
 BEGIN
-  SELECT id, email INTO v_user, v_email FROM users
-  WHERE CASE WHEN position('@' IN p_identifier) > 0 THEN email = p_identifier ELSE username = p_identifier END
-    AND COALESCE(email, '') <> ''
-    AND disable_time = '1970-01-01 00:00:00+00'
-  LIMIT 1;
-  IF v_user IS NOT NULL THEN
-    PERFORM pg_advisory_xact_lock(hashtextextended('account-mail:' || v_user::text, 0));
-    -- Sent, or account_mail_claim may still send it.
-    SELECT count(*) INTO v_recent FROM game.account_mail
-    WHERE user_id = v_user AND created_at > now() - interval '30 minutes'
-      AND (state = 'sent' OR (state IN ('queued', 'claimed')
-        AND created_at > now() - interval '15 minutes' AND (attempts < 3 OR claimed_until > now())));
-    IF v_recent >= 3 THEN
-      v_user := NULL;
-      v_email := NULL;
-    END IF;
+  -- Two queries, not one with a CASE: that one reads the whole table, and its time tells how old an account is.
+  IF position('@' IN p_identifier) > 0 THEN
+    SELECT id, email INTO v_user, v_email FROM users
+    WHERE email = p_identifier AND disable_time = '1970-01-01 00:00:00+00';
+  ELSE
+    SELECT id, email INTO v_user, v_email FROM users
+    WHERE username = p_identifier AND COALESCE(email, '') <> '' AND disable_time = '1970-01-01 00:00:00+00';
+  END IF;
+  -- The lock and the count also without an account, so that quick requests wait for each other in both cases.
+  PERFORM pg_advisory_xact_lock(hashtextextended('account-mail:' || COALESCE(v_user::text, p_identifier), 0));
+  -- Sent, or account_mail_claim may still send it.
+  SELECT count(*) INTO v_recent FROM game.account_mail
+  WHERE user_id = v_user AND created_at > now() - interval '30 minutes'
+    AND (state = 'sent' OR (state IN ('queued', 'claimed')
+      AND created_at > now() - interval '15 minutes' AND (attempts < 3 OR claimed_until > now())));
+  IF v_recent >= 3 THEN
+    v_user := NULL;
+    v_email := NULL;
   END IF;
   INSERT INTO game.account_mail (id, kind, user_id, email, state)
   VALUES (p_id, 'password_reset', v_user, v_email, CASE WHEN v_user IS NULL THEN 'void' ELSE 'queued' END);
@@ -825,7 +833,7 @@ BEGIN
   IF NOT FOUND THEN
     RETURN jsonb_build_object('error', 'reset_invalid');
   END IF;
-  PERFORM game.account_revoke(v_user, v_email);
+  PERFORM game.account_revoke(v_user);
   RETURN jsonb_build_object('userId', v_user, 'email', v_email, 'username', v_username);
 END;
 $fn$;
@@ -879,12 +887,21 @@ BEGIN
   DELETE FROM game.chat_report WHERE target = p_user;
   UPDATE game.chat_report SET reporter = NULL WHERE reporter = p_user;
   DELETE FROM game.feedback_image WHERE feedback_id IN (SELECT id FROM game.feedback WHERE user_id = p_user);
+  -- The history of a report has no id, only the name it was sent under. So before that name goes.
+  UPDATE game.feedback_event e SET by_name = 'Deleted player' FROM game.feedback f
+  WHERE f.id = e.feedback_id AND f.user_id = p_user AND e.by_name = f.username;
   UPDATE game.feedback SET username = 'Deleted player', meta = '{}'::jsonb, has_image = false WHERE user_id = p_user;
   -- Rows of the server, not of the player: Nakama leaves them.
   DELETE FROM storage WHERE user_id = '00000000-0000-0000-0000-000000000000'
     AND ((collection = 'coop_verified_progress' AND key = p_user::text)
+      OR (collection = 'sproto_sa_rl' AND key = 'sproto:sa:u:' || p_user::text)
       OR (collection = 'sproto_coop' AND key LIKE 'ckpt:%' AND jsonb_exists(value->'names', p_user::text)));
-  DELETE FROM game.account_erase WHERE user_id = p_user;
+  -- Once more in a day: a Coop battle that is still running saves the names of its players again.
+  DELETE FROM game.account_erase WHERE user_id = p_user AND erased_at < now() - interval '1 day';
+  IF NOT FOUND THEN
+    INSERT INTO game.account_erase AS e (user_id, erased_at) VALUES (p_user, now())
+    ON CONFLICT (user_id) DO UPDATE SET erased_at = COALESCE(e.erased_at, now());
+  END IF;
   RETURN true;
 END;
 $fn$;

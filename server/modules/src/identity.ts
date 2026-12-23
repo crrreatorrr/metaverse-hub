@@ -45,10 +45,11 @@ HubSchema.register({
 )`,
     `CREATE INDEX IF NOT EXISTS account_mail_due ON game.account_mail (created_at) WHERE state IN ('queued', 'claimed')`,
     `CREATE INDEX IF NOT EXISTS account_mail_user ON game.account_mail (user_id, created_at)`,
-    // §4.10: deletions that were asked for and are not finished.
+    // §4.10: deletions that were asked for, until the second clean-up.
     `CREATE TABLE IF NOT EXISTS game.account_erase (
   user_id uuid PRIMARY KEY,
-  asked_at timestamptz NOT NULL DEFAULT now()
+  asked_at timestamptz NOT NULL DEFAULT now(),
+  erased_at timestamptz       -- the first clean-up. A second one follows a day later and removes this row
 )`,
     `INSERT INTO game.maint_sweep (name, ran_at) VALUES ('account_erase', now()) ON CONFLICT (name) DO NOTHING`,
     `INSERT INTO game.server_flags (key, state) VALUES
@@ -64,7 +65,7 @@ RETURNS boolean LANGUAGE sql STABLE AS $fn$
       AND (p_login_at IS NULL OR p_login_at < extract(epoch FROM sessions_valid_after))
   )
 $fn$`,
-    `CREATE OR REPLACE FUNCTION game.account_revoke(p_user uuid, p_email text)
+    `CREATE OR REPLACE FUNCTION game.account_revoke(p_user uuid)
 RETURNS void LANGUAGE plpgsql AS $fn$
 DECLARE
   v_now timestamptz;
@@ -73,7 +74,7 @@ BEGIN
   v_now := clock_timestamp();  -- after the lock: now() is when the transaction began
   INSERT INTO game.account_identity AS i
     (user_id, verified_email, email_verified_at, sessions_valid_after, games_signed_out_at)
-  VALUES (p_user, p_email, v_now, date_trunc('second', v_now) + interval '1 second', v_now)
+  VALUES (p_user, (SELECT email FROM users WHERE id = p_user), v_now, date_trunc('second', v_now) + interval '1 second', v_now)
   ON CONFLICT (user_id) DO UPDATE SET
     verified_email = EXCLUDED.verified_email,
     email_verified_at = EXCLUDED.email_verified_at,
@@ -127,12 +128,13 @@ BEGIN
 END;
 $fn$`,
     // Moves the guest's device to the recovered account. False: a reset came after p_started_at, or the device is not the guest's any more.
-    `CREATE OR REPLACE FUNCTION game.recovery_move_device(p_original uuid, p_guest uuid, p_device text, p_started_at bigint)
+    `CREATE OR REPLACE FUNCTION game.recovery_move_device(p_original uuid, p_guest uuid, p_device_hash text, p_started_at bigint)
 RETURNS boolean LANGUAGE plpgsql AS $fn$
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('portal:' || p_original::text, 0));
   IF NOT game.login_ok(p_original, p_started_at) THEN RETURN false; END IF;
-  UPDATE user_device SET user_id = p_original WHERE id = p_device AND user_id = p_guest;
+  UPDATE user_device SET user_id = p_original
+  WHERE user_id = p_guest AND encode(sha256(convert_to(id, 'UTF8')), 'hex') = p_device_hash;
   RETURN FOUND;
 END;
 $fn$`,
@@ -145,22 +147,24 @@ DECLARE
   v_email text;
   v_recent integer;
 BEGIN
-  SELECT id, email INTO v_user, v_email FROM users
-  WHERE CASE WHEN position('@' IN p_identifier) > 0 THEN email = p_identifier ELSE username = p_identifier END
-    AND COALESCE(email, '') <> ''
-    AND disable_time = '1970-01-01 00:00:00+00'
-  LIMIT 1;
-  IF v_user IS NOT NULL THEN
-    PERFORM pg_advisory_xact_lock(hashtextextended('account-mail:' || v_user::text, 0));
-    -- Sent, or account_mail_claim may still send it.
-    SELECT count(*) INTO v_recent FROM game.account_mail
-    WHERE user_id = v_user AND created_at > now() - interval '30 minutes'
-      AND (state = 'sent' OR (state IN ('queued', 'claimed')
-        AND created_at > now() - interval '15 minutes' AND (attempts < 3 OR claimed_until > now())));
-    IF v_recent >= 3 THEN
-      v_user := NULL;
-      v_email := NULL;
-    END IF;
+  -- Two queries, not one with a CASE: that one reads the whole table, and its time tells how old an account is.
+  IF position('@' IN p_identifier) > 0 THEN
+    SELECT id, email INTO v_user, v_email FROM users
+    WHERE email = p_identifier AND disable_time = '1970-01-01 00:00:00+00';
+  ELSE
+    SELECT id, email INTO v_user, v_email FROM users
+    WHERE username = p_identifier AND COALESCE(email, '') <> '' AND disable_time = '1970-01-01 00:00:00+00';
+  END IF;
+  -- The lock and the count also without an account, so that quick requests wait for each other in both cases.
+  PERFORM pg_advisory_xact_lock(hashtextextended('account-mail:' || COALESCE(v_user::text, p_identifier), 0));
+  -- Sent, or account_mail_claim may still send it.
+  SELECT count(*) INTO v_recent FROM game.account_mail
+  WHERE user_id = v_user AND created_at > now() - interval '30 minutes'
+    AND (state = 'sent' OR (state IN ('queued', 'claimed')
+      AND created_at > now() - interval '15 minutes' AND (attempts < 3 OR claimed_until > now())));
+  IF v_recent >= 3 THEN
+    v_user := NULL;
+    v_email := NULL;
   END IF;
   INSERT INTO game.account_mail (id, kind, user_id, email, state)
   VALUES (p_id, 'password_reset', v_user, v_email, CASE WHEN v_user IS NULL THEN 'void' ELSE 'queued' END);
@@ -217,7 +221,7 @@ BEGIN
   IF NOT FOUND THEN
     RETURN jsonb_build_object('error', 'reset_invalid');
   END IF;
-  PERFORM game.account_revoke(v_user, v_email);
+  PERFORM game.account_revoke(v_user);
   RETURN jsonb_build_object('userId', v_user, 'email', v_email, 'username', v_username);
 END;
 $fn$`,
@@ -269,12 +273,21 @@ BEGIN
   DELETE FROM game.chat_report WHERE target = p_user;
   UPDATE game.chat_report SET reporter = NULL WHERE reporter = p_user;
   DELETE FROM game.feedback_image WHERE feedback_id IN (SELECT id FROM game.feedback WHERE user_id = p_user);
+  -- The history of a report has no id, only the name it was sent under. So before that name goes.
+  UPDATE game.feedback_event e SET by_name = 'Deleted player' FROM game.feedback f
+  WHERE f.id = e.feedback_id AND f.user_id = p_user AND e.by_name = f.username;
   UPDATE game.feedback SET username = 'Deleted player', meta = '{}'::jsonb, has_image = false WHERE user_id = p_user;
   -- Rows of the server, not of the player: Nakama leaves them.
   DELETE FROM storage WHERE user_id = '00000000-0000-0000-0000-000000000000'
     AND ((collection = 'coop_verified_progress' AND key = p_user::text)
+      OR (collection = 'sproto_sa_rl' AND key = 'sproto:sa:u:' || p_user::text)
       OR (collection = 'sproto_coop' AND key LIKE 'ckpt:%' AND jsonb_exists(value->'names', p_user::text)));
-  DELETE FROM game.account_erase WHERE user_id = p_user;
+  -- Once more in a day: a Coop battle that is still running saves the names of its players again.
+  DELETE FROM game.account_erase WHERE user_id = p_user AND erased_at < now() - interval '1 day';
+  IF NOT FOUND THEN
+    INSERT INTO game.account_erase AS e (user_id, erased_at) VALUES (p_user, now())
+    ON CONFLICT (user_id) DO UPDATE SET erased_at = COALESCE(e.erased_at, now());
+  END IF;
   RETURN true;
 END;
 $fn$`,
@@ -370,16 +383,27 @@ namespace HubIdentity {
   /**
    * Whose refresh token this is and when that login started, from its middle part. Nakama checks the
    * signature right after the hook, so a changed token gains nothing. Null: not readable.
+   *
+   * `vars` is set for a login from before `auth_at` existed: its own variables with `auth_at` added. Without
+   * it, the new access token would count from the refresh and not from the login.
    */
-  export function readRefreshToken(nk: nkruntime.Nakama, token: unknown): { userId: string; startedAt: number | null } | null {
+  export function readRefreshToken(nk: nkruntime.Nakama, token: unknown): { userId: string; startedAt: number | null; vars: { [key: string]: string } | null } | null {
     if (typeof token !== "string") return null;
     var parts = token.split(".");
     if (parts.length !== 3) return null;
     try {
       // false: a token's parts carry no padding. With the default, two of three lengths fail.
-      var claims = JSON.parse(nk.binaryToString(nk.base64UrlDecode(parts[1], false))) as { uid?: unknown; iat?: unknown; vrs?: { auth_at?: unknown } | null };
+      var claims = JSON.parse(nk.binaryToString(nk.base64UrlDecode(parts[1], false))) as { uid?: unknown; iat?: unknown; vrs?: { [key: string]: string } | null };
       if (!claims || typeof claims.uid !== "string" || !UUID.test(claims.uid)) return null;
-      return { userId: claims.uid, startedAt: earlier(epochSecond(claims.vrs ? claims.vrs.auth_at : null), epochSecond(claims.iat)) };
+      var own = claims.vrs || {};
+      var said = epochSecond(own["auth_at"]);
+      var issued = epochSecond(claims.iat);
+      var vars: { [key: string]: string } | null = null;
+      if (said === null && issued !== null) {
+        vars = { auth_at: stamp(issued) };
+        for (var key in own) if (key !== "auth_at") vars[key] = own[key];
+      }
+      return { userId: claims.uid, startedAt: earlier(said, issued), vars: vars };
     } catch (_e) {
       return null;
     }
@@ -433,7 +457,9 @@ namespace HubIdentity {
     // About the service, never about the account.
     if (!resetAvailable(ctx, logger, nk)) return HubRpc.fail("reset_unavailable", "Password reset by email is not available yet.");
     if (!allowed(ctx, nk, "resetreq", REQUESTS_PER_USER, REQUESTS_PER_IP, HOUR_MS)) return HubRpc.fail("rate_limited", RATE_TEXT);
-    nk.sqlExec("SELECT game.account_reset_request($1::uuid, $2::text)", [nk.uuidv4(), identifier]);
+    // Encoded, because Nakama writes the arguments of a failed query into its log. That only keeps the address from
+    // standing there in clear. A hash would not do: the lookup needs the index.
+    nk.sqlExec("SELECT game.account_reset_request($1::uuid, convert_from(decode($2::text, 'hex'), 'UTF8'))", [nk.uuidv4(), nk.base16Encode(identifier)]);
     return JSON.stringify({ accepted: true });
   }
 
@@ -444,8 +470,8 @@ namespace HubIdentity {
     return devices.length;
   }
 
-  function revoke(nk: nkruntime.Nakama, userId: string, email: string): void {
-    nk.sqlExec("SELECT game.account_revoke($1::uuid, $2::text)", [userId, email]);
+  function revoke(nk: nkruntime.Nakama, userId: string): void {
+    nk.sqlExec("SELECT game.account_revoke($1::uuid)", [userId]);
   }
 
   /**
@@ -493,8 +519,8 @@ namespace HubIdentity {
       // 3. For the account's own email this replaces the password.
       nk.linkEmail(userId, email, password);
       // 4. Cuts off a log-in with the old password, and a device, that came between 1 and 3.
-      revoke(nk, userId, email);
-      if (unlinkDevices(nk, userId) > 0) revoke(nk, userId, email);
+      revoke(nk, userId);
+      if (unlinkDevices(nk, userId) > 0) revoke(nk, userId);
       // Nakama's logout spares tokens made in the same second, so the cutoff must have passed. At most 1 s.
       // After it, the player's own log-in with the new password works at once.
       nk.sqlQuery(
@@ -675,7 +701,7 @@ namespace HubIdentity {
     if (accountExists(nk, userId)) return false;
     HubParty.erase(nk, logger, userId);
     // hub-inventory adds: HubInventory.erase(nk, userId);
-    // Last, because it also removes the note that brings the hourly run back here.
+    // Last, because it also marks the note that brings the hourly run back here as done.
     var done = nk.sqlQuery("SELECT game.account_erase_run($1::uuid)::text AS result", [userId]);
     if (!done || !done.length || !isTrue(done[0].result)) return false;
     logger.info("deleted account " + userId + " erased");
@@ -692,10 +718,13 @@ namespace HubIdentity {
     }
   }
 
-  /** How many unfinished deletions one hourly run takes on: it runs inside a player's portal.enter. */
+  /** How many deletions one hourly run takes on: it runs inside a player's portal.enter. */
   var ERASE_PER_RUN = 20;
 
-  /** Once an hour, from portal.enter: finishes deletions whose hook failed. Never in the way of the player who triggers it. */
+  /**
+   * Once an hour, from portal.enter: finishes deletions whose hook failed, and cleans up a second time a day
+   * after the first. Never in the way of the player who triggers it.
+   */
   export function sweepErasures(nk: nkruntime.Nakama, logger: nkruntime.Logger): void {
     try {
       var claimed = nk.sqlQuery(
@@ -703,10 +732,13 @@ namespace HubIdentity {
         [],
       );
       if (!claimed || !claimed.length) return;
+      // account_mail_claim does this too, but not when the mail worker is off for good.
+      nk.sqlExec("DELETE FROM game.account_mail WHERE created_at < now() - interval '1 day'", []);
       // Still there after a day: that deletion never happened.
       nk.sqlExec("DELETE FROM game.account_erase e WHERE e.asked_at < now() - interval '1 day' AND EXISTS (SELECT 1 FROM users u WHERE u.id = e.user_id)", []);
       var rows = nk.sqlQuery(
-        "SELECT e.user_id::text AS user_id FROM game.account_erase e WHERE e.asked_at < now() - interval '1 minute'"
+        "SELECT e.user_id::text AS user_id FROM game.account_erase e"
+          + " WHERE CASE WHEN e.erased_at IS NULL THEN e.asked_at < now() - interval '1 minute' ELSE e.erased_at < now() - interval '1 day' END"
           + " AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = e.user_id) ORDER BY e.asked_at LIMIT $1::int",
         [ERASE_PER_RUN],
       );

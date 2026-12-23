@@ -1151,7 +1151,8 @@ namespace HubRpc {
       // One transaction checks the original account's cutoff and moves the device. Nobody can log in with it before.
       var moved = nk.sqlQuery(
         "SELECT game.recovery_move_device($1::uuid, $2::uuid, $3::text, $4::bigint)::text AS result",
-        [originalId, userId, deviceId, startedAt],
+        // By its hash: a device id is a login, and Nakama writes the arguments of a failed query into its log.
+        [originalId, userId, nk.sha256Hash(deviceId), startedAt],
       );
       if (!moved || !moved.length) throw new Error("empty_result");
       if (!HubIdentity.isTrue(moved[0].result)) throw new Error("the device did not move");
@@ -1491,8 +1492,9 @@ namespace HubRpc {
   ): { [key: string]: unknown } {
     var login = HubIdentity.readRefreshToken(nk, data.token);
     if (!login || !HubIdentity.loginOk(nk, login.userId, login.startedAt)) unauthenticated();
-    // Nakama reuses the vars from the server-signed refresh token (api_session.go:64-66).
-    delete data.vars;
+    // Nakama reuses the vars from the server-signed refresh token (api_session.go:64-66), unless it gets others.
+    if (login.vars) data.vars = login.vars;
+    else delete data.vars;
     return data;
   }
 }
