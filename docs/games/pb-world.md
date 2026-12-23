@@ -10,8 +10,7 @@ The People's Bitcoin (PB) runs its whole game server-side here: numbered worlds 
 | `server/modules/src/games/pb_world.ts` | The match shell: maps match callbacks onto the host and gives it its I/O (storage, `HubEconomy`, match signals, the logger). |
 | `server/modules/src/games/pb_rpcs.ts` | `pb.worlds`: the world list for world select. `pb.bench` (dev only, answers when the runtime env has `PB_DEV_RPCS=1`): runs PB's world bench inside this runtime and returns phase timings. |
 | `server/modules/src/games/pb_sim.d.ts`, `pb_nakama.d.ts` | Typings for the bundle, and `Context.matchId` by interface merging. |
-| `server/test/games/pb_*.test.ts` | Offline tests through the hub harness. |
-| `server/test/dup/pb_worlds.ts` | One visit to a world on a real Nakama (`DUP_ONLY=pb-world npm run test:dup`). |
+| `server/test/games/pb_world.test.ts` | Offline test through the hub harness. |
 
 ## Flow
 
@@ -52,8 +51,6 @@ Match signals (`nk.matchSignal`): `{ t: 'pm', from, fromName, fromWorld, to, tex
 
 A version conflict on a character write means another session wrote it: this world never overwrites it and kicks the player with `superseded`.
 
-A character can hold items, quests or skills the vendored sim does not know, because a newer build saved it. From sim `1ea462f9616c736e` on, the sim keeps them in the save, out of reach: items in `save.player.unknownItems` with the place each came from, quests and skills among the others by id. No message carries them, and they return once a sim knows them. Older sims delete them at their next save, so do not go back to one after a release has added items, quests or skills.
-
 ## Tickets
 
 Through `HubEconomy` only, with the player's `sid` from `matchJoinAttempt` and the game `peoples-bitcoin`:
@@ -77,9 +74,7 @@ the 45% rule. Buying and selling the pistol still loses 1 Ticket per item.
 
 ## Refreshing the bundle
 
-From the PB repo: `npm run build:sim -- --out ../metaverse-hub/server/modules/vendor/pb-sim.js`, then update `pb-sim.pin.json`, run `node scripts/check-pb-sim-version.mjs` and rebuild the module (`npm run build`). The PB client and the bundle must come from the same PB commit: their `PB_SIM_VERSION` is a hash of PB's sim sources, and a mismatch is kicked with `sim_mismatch`.
-
-Release both together, the server first: `deploy/scripts/deploy-server.sh --game peoples-bitcoin=<build>` publishes the game as soon as the restarted server is healthy. In between, the old game marks every world "Update needed" (or is kicked with "Reload to update"), and a reload fixes it once the game is published. The other way round, players who load the new game are kept out for the whole drain, and a reload does not help.
+From the PB repo: `npm run build:sim -- --out ../metaverse-hub/server/modules/vendor/pb-sim.js`, then rebuild the module (`npm run build`). The PB client and the bundle must come from the same PB commit: their `PB_SIM_VERSION` is a hash of PB's sim sources, and a mismatch is kicked with `sim_mismatch`.
 
 ## Performance (measured 2026-11-04, Nakama 3.41.0 in Docker, one dev machine)
 
