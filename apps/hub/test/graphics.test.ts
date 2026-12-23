@@ -112,6 +112,52 @@ assert.equal(graphicsState().auto, true);
 assert.equal(graphicsLine(chooseGraphics({ ...desktop, touchFirst: true })), 'Auto: Low on this device.');
 assert.equal(graphicsLine(chooseGraphics({ ...desktop, lostContext: true })), 'Auto: Low, because graphics stopped last time.');
 
+// ---------- Each visit is a fresh copy of the module, in the browser described here
+let visits = 0;
+async function visit(browser: { search?: string; touch?: boolean } = {}): Promise<typeof import('../src/core/graphics') & { opened: string[] }> {
+  const opened: string[] = [];
+  const page = { href: `https://hub.test/hub/${browser.search ?? ''}#from=nobu`, search: browser.search ?? '', reload: () => { opened.push(page.href); } };
+  // Some Samsung phones answer that a finger hovers.
+  const matchMedia = (query: string) => ({ matches: browser.touch === true && !query.includes('hover: none') });
+  Object.assign(world, {
+    location: page, matchMedia, window: { navigator: { maxTouchPoints: browser.touch ? 5 : 0 }, matchMedia },
+    history: { state: null, replaceState: (_state: unknown, _title: string, url: URL) => { page.href = String(url); } },
+  });
+  const file = `../src/core/graphics?visit=${visits += 1}`;
+  return { ...await import(file), opened };
+}
+{
+  stores = useStores();
+  const phone = await visit({ touch: true });
+  assert.equal(phone.graphicsState().reason, 'touch', 'the phones that get the touch layout get Low');
+  assert.equal(phone.graphicsState().tier.id, 'low');
+  assert.equal((await visit()).graphicsState().tier.id, 'high');
+}
+
+// ---------- "Reload now" with a choice that could and could not be saved
+{
+  stores = useStores();
+  const saved = await visit({ search: '?shot=1&graphics=high' });
+  assert.equal(saved.setChoice('low'), true);
+  saved.reloadGraphics();
+  assert.deepEqual(saved.opened, ['https://hub.test/hub/?shot=1#from=nobu'], 'the saved choice is enough');
+
+  stores = useStores();
+  stores.local.setItem(GRAPHICS_KEY, 'high');
+  stores.local.setItem = () => { throw new Error('QuotaExceededError'); };
+  const full = await visit();
+  assert.equal(full.setChoice('low'), true);
+  full.reloadGraphics();
+  assert.deepEqual(full.opened, ['https://hub.test/hub/?graphics=low#from=nobu'], 'storage is full');
+  // Auto cannot be put in the address, but what it would pick on this phone can.
+  const phone = await visit({ touch: true });
+  assert.equal(phone.setChoice('auto'), true);
+  phone.reloadGraphics();
+  assert.deepEqual(phone.opened, ['https://hub.test/hub/?graphics=low#from=nobu']);
+  assert.equal((await visit({ search: '?graphics=low' })).graphicsState().tier.id, 'low');
+}
+for (const name of ['location', 'history', 'matchMedia', 'window']) delete world[name];
+
 // ---------- Pixel ratio while frames stay slow
 /** Runs `seconds` of frames and returns every new ratio. */
 function run(stepper: ReturnType<typeof createRatioStepper>, seconds: number, fps: number, watching = true): number[] {

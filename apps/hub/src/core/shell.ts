@@ -2067,6 +2067,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       accentText: '#07060f',
       border: 'rgba(255, 255, 255, 0.16)',
       radius: '12px',
+      // An iPhone zooms the whole page into a field with smaller text, and stays zoomed.
+      css: '@media (any-pointer: coarse) { textarea { font-size: 16px; } }',
     },
   });
   guide.onFeedback(() => feedback.open());

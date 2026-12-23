@@ -1,3 +1,5 @@
+import { isTouchFirst } from '@metaverse/hub-sdk/touch';
+
 /**
  * Graphics setting: Auto, High or Low. The tier is chosen once, before the engine is built, and
  * holds for the whole visit. A change in the menu applies on the next load.
@@ -112,13 +114,10 @@ export function takeContextLost(): boolean {
   return last || stored('sessionStorage', (store) => store.getItem(LOST_KEY) === '1', false);
 }
 
-/** Phones and tablets. A laptop with a touch screen still has a mouse that hovers. */
-function touchFirst(): boolean {
-  return typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches;
-}
-
 let input: GraphicsInput | null = null;
 let state: GraphicsState | null = null;
+/** The menu's last choice, and the tier it leads to. */
+let picked: { choice: GraphicsChoice; tier: GraphicsTier } | null = null;
 
 /** The tier of this visit and why. Chosen on the first call. */
 export function graphicsState(): GraphicsState {
@@ -127,7 +126,8 @@ export function graphicsState(): GraphicsState {
     search: typeof location === 'undefined' ? '' : location.search,
     saved: loadChoice(),
     lostContext: takeContextLost(),
-    touchFirst: touchFirst(),
+    // The same question the touch controls ask, so a phone never gets them together with High.
+    touchFirst: isTouchFirst(),
   };
   return state = chooseGraphics(input);
 }
@@ -144,6 +144,7 @@ export function setChoice(choice: GraphicsChoice): boolean {
   const running = graphicsState();
   saveChoice(choice);
   const next = chooseGraphics({ ...input!, search: '', saved: choice });
+  picked = { choice, tier: next.tier };
   if (next.tier !== running.tier) return true;
   state = next;
   return false;
@@ -155,12 +156,15 @@ export function currentChoice(): GraphicsChoice {
   return auto ? 'auto' : tier.id;
 }
 
-/** Load the plaza again with the saved setting. `?graphics=` in the address would win over it. */
+/**
+ * Load the plaza again with the menu's choice. `?graphics=` in the address would win over the saved
+ * one, so it goes, unless the choice could not be saved: then only the address can carry it across.
+ */
 export function reloadGraphics(): void {
-  reload(null);
+  reload(picked && loadChoice() !== picked.choice ? picked.tier.id : null);
 }
 
-/** After a lost context. Where storage is blocked, only the address can carry the choice across. */
+/** After a lost context, the same: the address when storage is full or blocked. */
 export function reloadInLow(): void {
   if (loadChoice() === 'high') saveChoice('low');
   markContextLost();
@@ -168,7 +172,7 @@ export function reloadInLow(): void {
   reload(kept ? null : 'low');
 }
 
-function reload(graphics: 'low' | null): void {
+function reload(graphics: GraphicsTier['id'] | null): void {
   const url = new URL(location.href);
   if (graphics) url.searchParams.set('graphics', graphics);
   else url.searchParams.delete('graphics');

@@ -61,6 +61,8 @@ export const TOUCH_TUNING = Object.freeze({
   lookHandoverMs: 200,
   /** Mouse events this soon after a touch come from the touch. */
   afterTouchMs: 800,
+  /** The click of a tap comes this soon after the finger lifts, or not at all. */
+  clickWithinMs: 400,
 });
 
 /** Turning by a drag across the whole canvas, on canvases between these widths. */
@@ -229,7 +231,23 @@ export function createTouchControls(options: TouchControlsOptions): TouchControl
     return visible;
   }
 
+  /** A touch asked for the layout, which waits until no finger can lose the button under it. */
+  let waiting = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function holdSwitch(): void {
+    clearTimeout(timer);
+    timer = undefined;
+  }
+
+  function switchIn(ms: number): void {
+    holdSwitch();
+    timer = setTimeout(() => setActive(true), ms);
+  }
+
   function setActive(on: boolean): void {
+    waiting = false;
+    holdSwitch();
     if (on === active) return;
     active = on;
     sync();
@@ -242,13 +260,28 @@ export function createTouchControls(options: TouchControlsOptions): TouchControl
     if (event.pointerType !== 'mouse') {
       touchedAt = event.timeStamp;
       if (!choices.hidden && !within(emotes, event)) showEmotes(false);
-      setActive(true);
+      holdSwitch();
+      // The touch layout moves the buttons of menus and cards. The plaza itself has nothing to move.
+      if (!active && (event.target !== canvas || options.blocked())) waiting = true;
+      else setActive(true);
     } else if (event.timeStamp - touchedAt > TOUCH_TUNING.afterTouchMs && !within(root, event)) {
       setActive(false);
     }
   }, { capture: true });
   listen<PointerEvent>(window, 'pointerup', (event) => {
     if (event.pointerType !== 'mouse') touchedAt = event.timeStamp;
+    // On a computer a pen sends no touch events.
+    if (waiting && event.pointerType === 'pen') switchIn(TOUCH_TUNING.clickWithinMs);
+  }, { capture: true });
+  // Not pointercancel: that comes when a menu starts to scroll, with the finger still down.
+  for (const type of ['touchend', 'touchcancel']) {
+    listen<TouchEvent>(window, type, (event) => {
+      if (waiting && event.touches.length === 0) switchIn(TOUCH_TUNING.clickWithinMs);
+    }, { capture: true });
+  }
+  listen(window, 'click', () => {
+    // After everything the click does.
+    if (timer !== undefined) switchIn(0);
   }, { capture: true });
   listen<KeyboardEvent>(window, 'keydown', (event) => {
     // A key pressed on one of these buttons is using the button. While the on-screen keyboard is still
@@ -482,6 +515,7 @@ export function createTouchControls(options: TouchControlsOptions): TouchControl
     releaseAll,
     dispose() {
       for (const stop of stops.splice(0)) stop();
+      holdSwitch();
       tracker.dispose();
       for (const hold of holds) hold.dispose();
       root.remove();

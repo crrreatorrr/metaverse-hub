@@ -3,6 +3,7 @@
 // a lone finger, unless touchend was cancelled) mouse events and a click on whatever is there by then.
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
+import { mock } from 'node:test';
 import { MOVEMENT } from '../src/core/movement';
 
 // Node cannot load the stylesheet that the module imports.
@@ -296,14 +297,14 @@ function setUp(size: { width: number; height: number; notch?: number }, coarse =
         clock += 40;
         fingersDown -= 1;
         pointer('pointerup');
-        const lift = { changedTouches: [{ clientX: at.x, clientY: at.y }] };
+        const lift = { changedTouches: [{ clientX: at.x, clientY: at.y }], touches: { length: fingersDown } };
         if (send(on, 'touchend', lift).defaultPrevented || !alone) return;
         for (const type of ['mousedown', 'mouseup', 'click']) send(elementAt(at.x, at.y), type, { button: 0 });
       },
       cancel() {
         fingersDown -= 1;
         pointer('pointercancel');
-        send(on, 'touchcancel', { changedTouches: [] });
+        send(on, 'touchcancel', { changedTouches: [], touches: { length: fingersDown } });
       },
     };
   }
@@ -502,6 +503,67 @@ const portrait = { width: 360, height: 640 };
   const desktop = setUp({ width: 1280, height: 800 }, false);
   desktop.controls.frame();
   assert.deepEqual([desktop.controls.active, desktop.root.visible], [false, false]);
+}
+
+// A computer with a touch screen. The touch layout moves the buttons of a menu or a card, so it waits
+// until the finger on one has lifted and its click has landed.
+{
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const open = (menuOpen: boolean) => {
+    const page = setUp({ width: 1280, height: 800 }, false);
+    const button = new FakeElement('BUTTON');
+    button.box = { left: 600, top: 300, width: 80, height: 40 };
+    button.addEventListener('click', () => page.log.push('click'));
+    page.panels.push(button);
+    page.state.menuOpen = menuOpen;
+    page.controls.frame();
+    return { ...page, button };
+  };
+  for (const menuOpen of [true, false]) {
+    const page = open(menuOpen);
+    const finger = page.touch(610, 310);
+    mock.timers.tick(5000);
+    assert.deepEqual(page.tookOut(), [], 'not under the finger');
+    finger.up();
+    assert.deepEqual(page.tookOut(), ['click'], 'nor before the click');
+    mock.timers.tick(1);
+    assert.deepEqual(page.tookOut(), ['touch on'], menuOpen ? 'a menu' : 'a card');
+  }
+  // Scrolling a menu ends without a click, and the last of two fingers is the one that counts.
+  {
+    const page = open(true);
+    page.button.addEventListener('touchend', (event) => event.preventDefault());
+    const first = page.touch(610, 310);
+    const second = page.touch(620, 320);
+    first.up();
+    mock.timers.tick(5000);
+    assert.equal(page.controls.active, false, 'a finger is still down');
+    second.up();
+    mock.timers.tick(TOUCH_TUNING.clickWithinMs - 1);
+    assert.equal(page.controls.active, false, 'the click may still come');
+    const third = page.touch(610, 310);
+    mock.timers.tick(5000);
+    assert.equal(page.controls.active, false, 'and it waits for the next finger too');
+    third.cancel();
+    mock.timers.tick(TOUCH_TUNING.clickWithinMs);
+    assert.deepEqual(page.tookOut(), ['touch on']);
+  }
+  // Another device in the meantime is the last one used. So is the plaza, which has nothing to move.
+  {
+    const page = open(true);
+    page.touch(610, 310).cancel();
+    page.press('w');
+    mock.timers.tick(5000);
+    assert.equal(page.controls.active, false);
+    const finger = page.touch(610, 310);
+    page.state.menuOpen = false;
+    page.touch(80, 500);
+    assert.equal(page.controls.active, true);
+    finger.up();
+    mock.timers.tick(5000);
+    assert.deepEqual(page.tookOut().filter((line) => line !== 'click'), ['touch on'], 'once');
+  }
+  mock.timers.reset();
 }
 
 // An open chat box closes on a tap, and that finger does not walk. Any other field lets go of the focus.

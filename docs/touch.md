@@ -22,7 +22,8 @@ shared layout, and a game that does not import them pays nothing.
   running and the camera behave as they do with a pad. A finger that is cancelled, a page that loses
   focus and a screen that turns all let go of everything.
 - The last device used decides what shows. `<html data-touch>` is set while that is touch; the phone
-  layout in `core/touch.css` hangs from it. A mouse, a key or a controller button takes it away.
+  layout in `core/touch.css` hangs from it. A mouse, a key or a controller button takes it away. A touch
+  on a menu or a card switches only after its click, so nothing moves under the finger.
 - Text that names a key goes in a `.key-help` element, which touch hides. A new "Press E" prompt needs
   nothing: the shell shows it as a button.
 - `core/soft-keyboard.ts` sets `--kb`, `--vvh`, `--vvt` and `<html data-keyboard="open">` while an
