@@ -37,7 +37,7 @@ Four sessions build at the same time: `hub-identity`, `hub-inventory`, `hub-soci
 |---|---|---|
 | `packages/hub-sdk/src/types.ts` | `hub-identity` | Nothing. The optional members for all areas are already in it |
 | `packages/hub-sdk/src/createHubSdk.ts` | `hub-identity` | Nothing. All areas are already wired |
-| `apps/hub/src/core/shell.ts` | `hub-touch` | `hub-identity`: the 18+ question in `launch` and `travel`, and sign-out. `hub-social`: mount the social screens, pass `travel` and `confirm` through `travel()`, look for a held seat at start |
+| `apps/hub/src/core/shell.ts` | `hub-touch` | `hub-identity`: the 18+ question in `launch` and `travel`, and sign-out. `hub-inventory`: the items store, its place in the menu and in the plaza, and its reset with the profile. `hub-social`: mount the social screens, pass `travel` and `confirm` through `travel()`, look for a held seat at start |
 | `server/modules/src/main.ts` | `hub-identity` | `hub-inventory` and `hub-social`: only inside their own block, below |
 
 **Blocks in `main.ts`.** Three separate places, so that three branches do not change neighbouring lines. Each session adds its own block with these marks, once above `InitModule` for the handlers and once inside it for the registrations:
@@ -91,7 +91,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 
 | File | Owner | Others |
 |---|---|---|
-| `apps/hub/src/core/` (engine, graphics, touch, keyboard), `src/v2/`, `src/guide/`, `src/style.css`, `src/login.css`, `src/realms/` | `hub-touch` | |
+| `apps/hub/src/core/` (engine, graphics, touch, keyboard), `src/v2/`, `src/guide/`, `src/style.css`, `src/login.css`, `src/realms/` | `hub-touch` | `hub-inventory`: the two new pets in `src/v2/pets.json` and `src/v2/pet-gestures.ts` |
 | `apps/hub/src/core/relics.ts` | `hub-inventory` | |
 | `apps/hub/src/{auth,login,travel,signin,reset}.ts`, the log-in part of `apps/hub/hub/index.html` | `hub-identity` | `hub-touch`: the graphics hint in `portalUrl` (`travel.ts`), built in pull request #263. `hub-identity` adds it to the way back from sign-in, `hub-social` to the party trip ([registry-sdk-touch.md §8.3](registry-sdk-touch.md#83-graphics-hint)) |
 | `apps/hub/src/boot.ts` | `hub-identity` | `hub-touch`: its start-up lines, which merge first |
@@ -100,7 +100,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | `apps/hub/src/config.ts`, `apps/hub/play/sproto/`, the Crown in the root `README.md` | `hub-inventory`: the neutral names ([items-rewards.md §16](items-rewards.md#16-for-the-owner-to-confirm)) | |
 | `apps/hub/src/social/` | `hub-social` | |
 | `apps/hub/src/remotes.ts` | `hub-touch` | `hub-inventory`: the title under the name, after `hub-touch` has merged |
-| `apps/hub/vite.config.ts` | `hub-touch` | |
+| `apps/hub/vite.config.ts` | `hub-touch` | `hub-inventory`: the alias for `@metaverse/hub-sdk/inventory` |
 | `apps/hub/src/chat.ts` | `hub-social`: hiding blocked players | `hub-touch`: its change merges first |
 
 ## Tests, scripts and docs
@@ -113,6 +113,8 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | `server/test/dup/suite.ts` (it calls each file by hand) | `hub-identity`: the call of `dup/identity.ts` | `hub-inventory`: the call of `dup/inventory.ts`, right after `runPets` |
 | `server/test/dup/migrations.ts` | `hub-identity`: splits `POST_PB_TABLES` into one name per line and adds `progress_import` | `hub-inventory`: its own changes. `hub-social`: adds `party_travel`. Both new tables have a `game_id` column, and `test:dup` fails in CI until they are in this list |
 | `server/test/dup/{pets,hub_gate,hold}.ts` | `hub-inventory` | |
+| `server/test/pg/game_ref.test.ts` | `hub-inventory` | An area whose boot step needs its own migration adds that call to `LATER_STEPS`. On a merge conflict, keep every entry |
+| `server/test/pg/samples.ts` (runs `contract/<area>.json` on the server's SQL) | `hub-inventory` | `hub-social`: short ids of other people in a sample |
 | `server/test/pg/rig.ts` | `hub-social`: a stand-in for Nakama's `user_edge` table | |
 | `server/test/unit/harness.ts` | `hub-identity`: fakes for `sessionLogout`, `sessionDisconnect`, `streamUserList`, `base64UrlDecode`, `secureRandomBytes`, `base16Encode`, and for social's `friendsAdd`, `friendsDelete`, `friendsBlock`, `streamCount`, all in its first small pull request | `hub-social` tells the owner, before that pull request, what its four must answer. Later changes go to the owner as a request |
 | `server/test/dup/{accounts,standalone}.ts` | `hub-identity`: `auth_at` in the four exact comparisons, and unlinking an email is now `account_claimed` | `hub-social`: the one `GET /v2/account` in each reads the database instead, because its new hook refuses that call |

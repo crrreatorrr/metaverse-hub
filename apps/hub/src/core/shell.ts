@@ -3,7 +3,6 @@ import { RELICS } from './relics';
 import { MOVEMENT, frameSteps } from '../core/movement';
 import {
   HubSdkError,
-  createInventoryClient,
   createNakamaClient,
   installFeedback,
   type ChatChannel,
@@ -14,6 +13,7 @@ import {
   type RecoveryCodeResult,
   type RecoveryRedeemResult,
 } from '@metaverse/hub-sdk';
+import { createInventoryClient } from '@metaverse/hub-sdk/inventory';
 import { DefaultLoadingManager, DoubleSide, MathUtils, Matrix4, Ray, Timer, Vector3, type PerspectiveCamera } from 'three';
 import { resume, signOut } from '../auth';
 import '@fontsource-variable/inter/wght.css';

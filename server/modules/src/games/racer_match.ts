@@ -239,8 +239,10 @@ namespace RacerMatch {
     lobbySince: number;
     /** The loop the race finished on, or 0. */
     finishedLoop: number;
-    /** The accounts that drove their own kart STRIPES_AFTER_S into the race. Null until then. */
-    drivers: string[] | null;
+    /** How many race ticks each account has driven its own kart. */
+    driven: { [userId: string]: number };
+    /** The RESULT message, from the tick that ends the race until the award has run. */
+    result: Uint8Array | string | null;
     /** Messages with nobody to send them to, or from a socket that is not the account's current one. */
     dropped: number;
     hostErrors: number;
@@ -367,7 +369,8 @@ namespace RacerMatch {
       emptyLoops: 0,
       lobbySince: 0,
       finishedLoop: 0,
-      drivers: null,
+      driven: {},
+      result: null,
       dropped: 0,
       hostErrors: 0,
       samples: [],
@@ -389,7 +392,9 @@ namespace RacerMatch {
         sendTo(room, playerId, op, data);
       },
       broadcast: function (op: number, data: Uint8Array | string): void {
-        sendAll(room, op, data);
+        // clocks() sends it, in the same loop: a game that reads the inventory on RESULT finds the item.
+        if (op === RacerProto.OP_RESULT) room.result = data;
+        else sendAll(room, op, data);
       },
       onError: function (): void {
         room.hostErrors += 1;
@@ -545,18 +550,19 @@ namespace RacerMatch {
     return out;
   }
 
-  /** Seconds of the race clock, start countdown included, after which a player counts as an opponent. */
+  /** Seconds a player must have driven, start countdown included, to count as an opponent. */
   var STRIPES_AFTER_S = 30;
 
-  /** Who drives their own kart right now. An opponent who leaves later still counts, a computer driver never does. */
-  function driversNow(room: Room): string[] {
-    var out: string[] = [];
+  /**
+   * One race tick for everyone who drives their own kart. The host gives the kart of a player who left or went
+   * silent to the computer; that time does not count, and the time before and after it does.
+   */
+  function countDriving(room: Room): void {
     var seats = room.host.seats;
     for (var i = 0; i < seats.length; i++) {
       var owner = seats[i].owner;
-      if (owner && seats[i].human && seats[i].connected) out.push(owner);
+      if (owner && seats[i].human && seats[i].connected) room.driven[owner] = (room.driven[owner] || 0) + 1;
     }
-    return out;
   }
 
   /**
@@ -574,9 +580,9 @@ namespace RacerMatch {
         for (var s = 0; s < seats.length; s++) if (seats[s].id === row.seat) winner = seats[s].owner || "";
       }
       if (!winner || HubChat.isGuest(nk, logger, winner)) return;
-      var drivers = room.drivers || [];
-      for (var d = 0; d < drivers.length; d++) {
-        if (drivers[d] === winner || HubChat.isGuest(nk, logger, drivers[d])) continue;
+      for (var rival in room.driven) {
+        if (!Object.prototype.hasOwnProperty.call(room.driven, rival) || rival === winner) continue;
+        if (room.driven[rival] < STRIPES_AFTER_S * RacerProto.TICK_RATE || HubChat.isGuest(nk, logger, rival)) continue;
         HubInventory.award(nk, logger, { userId: winner, game: RacerProto.GAME_ID }, "srv.racer.race_won", { online: true },
           "srv:racer_racing_stripes:" + nk.sha256Hash(matchId).slice(0, 16));
         return;
@@ -611,11 +617,13 @@ namespace RacerMatch {
         var results = room.host.results;
         logger.info("sproto_racer finished " + matchId + " tick " + (results ? results.tick : -1) + " hash " + (results ? results.hash : ""));
         awardStripes(nk, logger, room, matchId);
+        if (room.result !== null) sendAll(room, RacerProto.OP_RESULT, room.result);
+        room.result = null;
       }
       if (room.loops - room.finishedLoop > RacerProto.LINGER_S * rate) return "finished";
       return "";
     }
-    if (!room.drivers && room.host.raceTick >= STRIPES_AFTER_S * rate) room.drivers = driversNow(room);
+    if (phase === "race") countDriving(room);
     if (room.emptyLoops > RacerProto.ABANDON_S * rate) return "abandoned";
     // The host ends a race 25 s after the first kart finishes. If no kart ever does, this does.
     if (room.host.raceTick > RacerProto.MAX_RACE_S * rate) return "race_timeout";

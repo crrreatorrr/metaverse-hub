@@ -646,21 +646,33 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
 }
 
 // Racing Stripes (docs/contracts/items-rewards.md, section 5.4): the winner gets them once, when the
-// winner drove over the line and another signed-in player was driving 30 s into the race. The vendored
-// host runs every race here. Nobody drives three laps: the test puts the karts just before the line.
+// winner drove over the line and another signed-in player drove for 30 s in all. The vendored host runs
+// every race here. Nobody drives three laps: the test puts the karts just before the line.
 {
-  interface Host { phase: string; raceTick: number; world: { track: { length: number }; state: { actors: { kart: { s: number; speed: number } }[] } } }
+  interface Seat { id: number; human: boolean; connected: boolean }
+  interface Host { phase: string; raceTick: number; seats: Seat[]; world: { track: { length: number }; state: { actors: { kart: { s: number; speed: number } }[] } } }
   const awards = (mod: LoadedModule) => mod.nk.sqlCalls.filter((c) => c.sql.includes('SELECT game.award_event('));
 
   /** A race that just started, `who` on seats 0, 1, … `guests` have no email on their account. */
   const race = (who: string[], guests: string[] = []) => {
     const mod = load('on');
     for (const id of who) mod.nk.accounts.set(id, { user: { userId: id, username: 'racer' }, ...(guests.includes(id) ? {} : { email: `${id.slice(-2)}@example.test` }) });
-    mod.nk.onSql(/game\.award_event/, () => [{ result: JSON.stringify({ granted_items: ['racer_racing_stripes'] }) }]);
+    /** How many RESULT messages were out when the award ran. */
+    const sentBefore: number[] = [];
+    mod.nk.onSql(/game\.award_event/, () => {
+      sentBefore.push(sent.filter((s) => s.opCode === OP.RESULT).length);
+      return [{ result: JSON.stringify({ granted_items: ['racer_racing_stripes'] }) }];
+    });
     const sim = mod.global.RacerSim as { createMatchHost(options: object): Host };
     const make = sim.createMatchHost;
     let host: Host | null = null;
-    sim.createMatchHost = (options) => (host = make(options));
+    /** Seats the computer drives for a player who went silent. A newer host does this by itself after 3 s. */
+    const silent = new Set<number>();
+    sim.createMatchHost = (options) => {
+      const real = make(options);
+      host = Object.create(real, { seats: { get: () => real.seats.map((seat) => (silent.has(seat.id) ? { ...seat, human: false } : seat)) } }) as Host;
+      return host;
+    };
     const made = mod.call<{ matchId: string; code: string }>('racer.room_create', session(who[0]!), { courseId: 'track01' });
     const m = mod.driver(made.matchId);
     const sent = tap(m);
@@ -690,7 +702,7 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
       assert.equal(m.loop([]), false);
       assert.equal(sent.filter((s) => s.opCode === OP.ERROR).length, 0);
     };
-    return { mod, m, here, matchId: made.matchId, sent, until, finish, close };
+    return { mod, m, here, matchId: made.matchId, sent, sentBefore, silent, until, finish, close };
   };
 
   // The award names the winner, and fits the rule in the catalog. A race gives one.
@@ -699,6 +711,7 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
     run.until(1800);
     run.finish(1);
     assert.equal(awards(run.mod).length, 1, 'awarded when the race finishes');
+    assert.deepEqual([run.sentBefore, json(run.sent, OP.RESULT).length], [[0], 1], 'a game that reads the inventory on RESULT finds the item');
     const args = plain(awards(run.mod)[0]!.args);
     assert.deepEqual(args.slice(0, 5), [B, GAME, 'srv.racer.race_won', '{"online":true}', `srv:racer_racing_stripes:${sha256(run.matchId).slice(0, 16)}`]);
     const rule = plain((run.mod.global.ItemCatalog as { RULES: { itemId: string; game: string; event: string; match: object }[] }).RULES).find((row) => row.itemId === 'racer_racing_stripes')!;
@@ -714,6 +727,22 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
     run.until(1900);
     assert.equal(run.finish(0).human, true);
     assert.equal(awards(run.mod).length, count, `opponent gone at race tick ${leaves}`);
+  }
+  // An opponent needs 30 s at the wheel, at any time of the race. The time the computer drove for a silent player does not count.
+  for (const [label, who, silences, count] of [
+    ['a phone that locks near the end', [A, B], [[1, 2400, 9999]], 1],
+    ['away at the 30 s mark, and back', [A, B], [[1, 1700, 1900]], 1],
+    ['under 30 s, in two parts', [A, B], [[1, 1500, 2400]], 0],
+    ['never at the wheel', [A, B], [[1, 180, 9999]], 0],
+    ['two who drove 20 s each', [A, B, C], [[1, 1200, 9999], [2, 0, 1300]], 0],
+  ] as const) {
+    const run = race([...who]);
+    for (let tick = 0; tick < 2500; tick += 1) {
+      for (const [seat, from, to] of silences) if (tick >= from && tick < to) run.silent.add(seat); else run.silent.delete(seat);
+      run.until(tick + 1);
+    }
+    assert.equal(run.finish(0).human, true);
+    assert.equal(awards(run.mod).length, count, label);
   }
   // Guests neither win the item nor count as an opponent. Computer drivers never do.
   for (const [label, who, guests, first, count] of [

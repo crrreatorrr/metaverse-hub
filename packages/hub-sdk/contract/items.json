@@ -193,6 +193,27 @@
     "answer": { "ok": true, "slots": { "pet": "pet_kennel_pup", "outfit": "duel_warlock_robe" }, "seq": 1001 }
   },
   {
+    "name": "Kennel Pup follows the player in HPOS10I",
+    "rpc": "loadout.equip", "as": "game", "game": "hpos10i",
+    "given": { "player": { "items": ["pet_kennel_pup"] } },
+    "request": { "v": 1, "target": "hpos10i", "slot": "pet", "itemId": "pet_kennel_pup", "seq": 1000 },
+    "answer": { "ok": true, "slots": { "pet": "pet_kennel_pup" }, "seq": 1000 }
+  },
+  {
+    "name": "Fighter has a nameplate that is not 18+: the Speed Trail",
+    "rpc": "loadout.equip", "as": "game", "game": "sproto-fighter",
+    "given": { "player": { "items": ["hpos_speed_trail"] } },
+    "request": { "v": 1, "target": "sproto-fighter", "slot": "nameplate", "itemId": "hpos_speed_trail", "seq": 1000 },
+    "answer": { "ok": true, "slots": { "nameplate": "hpos_speed_trail" }, "seq": 1000 }
+  },
+  {
+    "name": "Fighter has a nameplate that is not 18+: the Warlock Robe",
+    "rpc": "loadout.equip", "as": "game", "game": "sproto-fighter",
+    "given": { "player": { "items": ["duel_warlock_robe"] } },
+    "request": { "v": 1, "target": "sproto-fighter", "slot": "nameplate", "itemId": "duel_warlock_robe", "seq": 1000 },
+    "answer": { "ok": true, "slots": { "nameplate": "duel_warlock_robe" }, "seq": 1000 }
+  },
+  {
     "name": "an equip names its version",
     "rpc": "loadout.equip", "as": "hub",
     "request": { "target": "hub", "slot": "trail", "itemId": null, "seq": 1000 },

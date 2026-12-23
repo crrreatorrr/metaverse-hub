@@ -452,13 +452,15 @@ Uses. `kind` is `look` except in the last row:
 | | `sproto-racer` | `trail` | A speed trail behind your kart. |
 | | `sproto-open-world` | `trail` | A speed trail when you run. |
 | | `nobu` | `trail` | A speed trail behind Nobu. |
-| `pet_kennel_pup` | `hub`, `sproto-open-world` | `pet` | Follows you. |
+| | `sproto-fighter` | `nameplate` | A speed trail on your nameplate. |
+| `pet_kennel_pup` | `hub`, `sproto-open-world`, `hpos10i` | `pet` | Follows you. |
 | | `sproto-coop-battle` | `pet` | Follows you. It does not fight. |
 | | `sproto-racer` | `passenger` | Rides in your kart. |
 | `pb_gavel` | `sproto` | `staff_look` | Your staff looks like the Gavel. |
 | | `sproto-coop-battle` | `weapon` | Your weapon looks like the Gavel. |
 | | `sproto-fighter` | `nameplate` | A gavel on your nameplate. |
 | `duel_warlock_robe` | `hub`, `sproto-open-world`, `sproto-coop-battle` | `outfit` | Wear the robe. |
+| | `sproto-fighter` | `nameplate` | A robe pattern on your nameplate. |
 | `pet_scrapjaw` | `hub`, `hpos10i`, `sproto-arcade` | `pet` | Follows you. |
 | | `sproto-racer` | `passenger` | Rides in your kart. |
 | `racer_racing_stripes` | `hpos10i` | `feet` | Striped shoes. |
@@ -513,10 +515,11 @@ When the hub is older than this migration, step 3 answers with an empty list. Th
 
 **Racing Stripes**, `games/racer_match.ts`:
 
-- The first time `raceTick` is 1,800 or more, remember the owner of every seat that is `human` and `connected`. The clock includes the start countdown.
-- In `clocks()`, in the block that runs once when the race has finished (it needs `nk` as a new argument): take the standing with place 1. Award its seat's owner when it is `human`, `finishUs` is not null, the owner is signed in, and at least one **other** signed-in account was remembered.
+- On every race tick, count one for the owner of every seat that is `human` and `connected`. The clock includes the start countdown.
+- In `clocks()`, in the block that runs once when the race has finished (it needs `nk` as a new argument): take the standing with place 1. Award its seat's owner when it is `human`, `finishUs` is not null, the owner is signed in, and at least one **other** signed-in account has 1,800 ticks (30 s) or more.
+- Hold the `RESULT` message until this has run, in the same loop. A game that reads the inventory on `RESULT` then finds the item.
 
-An opponent who leaves later still counts. Computer drivers never count. `racer_online` is off, so nobody can earn the Stripes until the owner turns it on.
+An opponent counts after 30 s at the wheel, at any time of the race. So a phone that locks near the end, or a player who leaves then, does not take the win away. The computer drives the kart of a player who left or sent nothing for 3 s; that time does not count, so an account that only joins is no opponent. Computer drivers never count. `racer_online` is off, so nobody can earn the Stripes until the owner turns it on.
 
 **The Gavel**, live: the existing quest report from the People's Bitcoin world matches the new rule. No change.
 

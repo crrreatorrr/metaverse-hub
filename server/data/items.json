@@ -18,12 +18,14 @@
         "hub": { "slot": "trail", "kind": "look", "text": "A speed trail behind you in the plaza." },
         "sproto-racer": { "slot": "trail", "kind": "look", "text": "A speed trail behind your kart." },
         "sproto-open-world": { "slot": "trail", "kind": "look", "text": "A speed trail when you run." },
-        "nobu": { "slot": "trail", "kind": "look", "text": "A speed trail behind Nobu." }
+        "nobu": { "slot": "trail", "kind": "look", "text": "A speed trail behind Nobu." },
+        "sproto-fighter": { "slot": "nameplate", "kind": "look", "text": "A speed trail on your nameplate." }
       } },
     { "id": "pet_kennel_pup", "name": "Kennel Pup", "type": "pet", "sourceGame": "nobu", "sort": 210, "howTo": "Free every dog in NOBU: Saviour Dog.",
       "uses": {
         "hub": { "slot": "pet", "kind": "look", "text": "Follows you." },
         "sproto-open-world": { "slot": "pet", "kind": "look", "text": "Follows you." },
+        "hpos10i": { "slot": "pet", "kind": "look", "text": "Follows you." },
         "sproto-coop-battle": { "slot": "pet", "kind": "look", "text": "Follows you. It does not fight." },
         "sproto-racer": { "slot": "passenger", "kind": "look", "text": "Rides in your kart." }
       } },
@@ -37,7 +39,8 @@
       "uses": {
         "hub": { "slot": "outfit", "kind": "look", "text": "Wear the robe." },
         "sproto-open-world": { "slot": "outfit", "kind": "look", "text": "Wear the robe." },
-        "sproto-coop-battle": { "slot": "outfit", "kind": "look", "text": "Wear the robe." }
+        "sproto-coop-battle": { "slot": "outfit", "kind": "look", "text": "Wear the robe." },
+        "sproto-fighter": { "slot": "nameplate", "kind": "look", "text": "A robe pattern on your nameplate." }
       } },
     { "id": "pet_scrapjaw", "name": "Scrapjaw", "type": "pet", "sourceGame": "sproto-open-world", "sort": 240, "howTo": "Beat Scrapjaw in Sproto Open World.",
       "uses": {
