@@ -157,6 +157,7 @@ Object.assign(FakeElement.prototype, {
   // Node cannot run the shell: read that it asks about all of them.
   const shell = readFileSync(new URL('../src/core/shell.ts', import.meta.url), 'utf8');
   assert.match(shell, /createSocialScreens\(\{[\s\S]*?busy: \(\) => covered\(\{ gate, guide, content, feedback, traveling \}\),/);
+  assert.match(shell, /createSocialScreens\(\{[\s\S]*?saidMature\(\) \{ matureOk = true; \},/);
 }
 
 // ---------- The leader's instance

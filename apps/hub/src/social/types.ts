@@ -38,6 +38,8 @@ export interface SocialHost {
   confirm(question: string, detail: string, yes: string, no: string): Promise<boolean>;
   /** Enters a game with the party, as a normal launch does. Resolves with the error, or null when the page is leaving. */
   launch(trip: PartyLaunch): Promise<unknown>;
+  /** The player said yes to the 18+ question here, and the account has it: the portals need not ask again. */
+  saidMature?(): void;
   /** Something lies over the trip card (cover.ts): its countdown waits, and the keys are not for it. */
   busy(): boolean;
   /** Before the panel opens: let go of the keys and the mouse, and close what is in its place. */

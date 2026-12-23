@@ -15,6 +15,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_threads';
 import { loadModule, type LoadedModule } from '../unit/harness';
 
 const HOST = process.env.HUB_PG_HOST ?? '127.0.0.1';
@@ -106,8 +107,8 @@ export interface Pg {
 
 // Stand-ins for the Nakama tables the hub's SQL reads. Nakama's own migrations create the real ones.
 const NAKAMA_STUBS = `
-  CREATE TABLE users (id uuid PRIMARY KEY, username text UNIQUE, display_name text, email text,
-    custom_id text, create_time timestamptz DEFAULT now(), update_time timestamptz DEFAULT now(),
+  CREATE TABLE users (id uuid PRIMARY KEY, username varchar(128) UNIQUE, display_name text, email varchar(255) UNIQUE,
+    custom_id varchar(128) UNIQUE, create_time timestamptz DEFAULT now(), update_time timestamptz DEFAULT now(),
     disable_time timestamptz DEFAULT '1970-01-01', metadata jsonb DEFAULT '{}');
   CREATE TABLE storage (collection text, key text, user_id uuid, value jsonb, version text, read int, write int,
     create_time timestamptz DEFAULT now(), update_time timestamptz DEFAULT now(), PRIMARY KEY (collection, key, user_id));
@@ -218,6 +219,50 @@ function mirrorFriends(run: Pg['run'], mod: LoadedModule, friends: Friends): voi
       writeEdges(run, friends, [...new Set([args[0] as string, ...ids, ...named])]);
     };
   }
+}
+
+// A worker holds the psql process, because this thread stands still while it waits for the answer.
+const KEPT_PSQL = `
+  const { workerData: { args, port, flag } } = require('node:worker_threads');
+  const child = require('node:child_process').spawn('psql', args);
+  let out = '', err = '', mark = '';
+  const look = () => {
+    if (!mark || !out.endsWith(mark + '\\n') || !err.endsWith(mark + '\\n')) return;
+    port.postMessage({ out: out.slice(0, -mark.length - 1), err: err.slice(0, -mark.length - 1) });
+    out = err = mark = '';
+    Atomics.store(flag, 0, 1);
+    Atomics.notify(flag, 0);
+  };
+  child.stdout.on('data', (d) => { out += d; look(); });
+  child.stderr.on('data', (d) => { err += d; look(); });
+  child.on('close', () => { port.postMessage({ out: '', err: 'ERROR: psql has ended ' + err }); Atomics.store(flag, 0, 1); Atomics.notify(flag, 0); });
+  port.on('message', (message) => {
+    mark = message.mark;
+    child.stdin.write(message.sql + '\\n;\\n\\\\echo ' + mark + '\\n\\\\warn ' + mark + '\\n');
+  });`;
+
+/**
+ * Sends the module's own SQL over one connection that stays open, in place of a new psql for each call: about
+ * 1 ms and not 100. For tests that make thousands of calls. Like nk.sqlQuery it takes one statement at a time.
+ */
+export function keepOpen(pg: Pg, mod: LoadedModule = pg.mod): { run(sql: string, args?: readonly unknown[]): Row[]; close(): Promise<unknown> } {
+  const flag = new Int32Array(new SharedArrayBuffer(4));
+  const { port1, port2 } = new MessageChannel();
+  const args = [...PSQL, '-v', 'ON_ERROR_STOP=0', '-v', 'VERBOSITY=terse', '-d', pg.db, '--csv', '-f', '-'];
+  const worker = new Worker(KEPT_PSQL, { eval: true, workerData: { args, port: port2, flag }, transferList: [port2] });
+  worker.unref();
+  port1.unref();
+  let sent = 0;
+  const run = (sql: string, values: readonly unknown[] = []): Row[] => {
+    Atomics.store(flag, 0, 0);
+    port1.postMessage({ sql: bind(sql, values), mark: `hub-kept-${(sent += 1)}` });
+    if (Atomics.wait(flag, 0, 0, 30_000) === 'timed-out') throw new Error(`no answer from Postgres after 30 s: ${sql.slice(0, 160)}`);
+    const { out, err } = receiveMessageOnPort(port1)!.message as { out: string; err: string };
+    if (/^(?:psql:[^\n]*?)?\s*(?:ERROR|FATAL):/m.test(err)) throw new Error(err.trim());
+    return parseCsv(out);
+  };
+  mod.nk.onSql(() => true, (values, sql) => run(sql, values));
+  return { run, close: () => worker.terminate() };
 }
 
 /** True when `psql` can reach the server. The runner skips the suite with a clear line when not. */

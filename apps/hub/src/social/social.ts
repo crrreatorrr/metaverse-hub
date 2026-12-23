@@ -220,6 +220,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       matureOk: () => matureOk,
       async sayMature() {
         matureOk = await sayMatureOk(rpc);
+        if (matureOk && !stopped) host.saidMature?.();
         return matureOk;
       },
       launch: (trip) => (gameInfo(trip.game) ? host.launch(trip) : Promise.resolve(new HubSdkError('bad_game', 'This page does not know the game'))),

@@ -271,7 +271,10 @@ BEGIN
   DELETE FROM game.score_best WHERE user_id = p_user;
   DELETE FROM game.ranked_score WHERE user_id = p_user;
   DELETE FROM game.chat_report WHERE target = p_user;
-  UPDATE game.chat_report SET reporter = NULL WHERE reporter = p_user;
+  -- The channel of a direct chat is made of both players' ids, also in a report about the other one.
+  UPDATE game.chat_report SET reporter = NULLIF(reporter, p_user),
+    channel_id = CASE WHEN strpos(channel_id, p_user::text) > 0 THEN '' ELSE channel_id END
+  WHERE reporter = p_user OR strpos(channel_id, p_user::text) > 0;
   DELETE FROM game.feedback_image WHERE feedback_id IN (SELECT id FROM game.feedback WHERE user_id = p_user);
   -- The history of a report has no id, only the name it was sent under. So before that name goes.
   UPDATE game.feedback_event e SET by_name = 'Deleted player' FROM game.feedback f

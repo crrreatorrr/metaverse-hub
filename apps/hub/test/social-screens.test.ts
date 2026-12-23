@@ -211,6 +211,7 @@ interface Tab {
   screens: ReturnType<typeof createSocialScreens>;
   /** What `portal.enter` was asked, by this tab. */
   launches: { game: string; travel?: string; confirm?: boolean }[];
+  saidMature: number;
   /** The tab is on its way to this game. */
   left: string | null;
   said: string[];
@@ -250,7 +251,7 @@ function world(options: MockHubOptions = {}) {
     const inside = <T>(run: () => T): T => inPage.run(page, run);
     const held = new Map<string, Promise<void>>();
     const one: Tab = {
-      page, launches: [], left: null, said: [], asked: [], yes: true, signIns: 0, busy: false, blocked: new Set(), press: null, edit: null,
+      page, launches: [], saidMature: 0, left: null, said: [], asked: [], yes: true, signIns: 0, busy: false, blocked: new Set(), press: null, edit: null,
       screens: null as never,
       do: inside,
       buttons: (root = page.app) => root.all((node) => (node.tagName === 'button') && node.shown).map((node) => node.textContent.replace(/Esc$/, '')),
@@ -298,6 +299,7 @@ function world(options: MockHubOptions = {}) {
         one.asked.push({ question, detail });
         return one.yes;
       },
+      saidMature() { one.saidMature += 1; },
       // As shell.ts does it, up to the page's address.
       async launch(trip) {
         const body = { game: trip.game, ranked: false, ...tripFields(trip) };
@@ -1022,6 +1024,7 @@ for (const jump of [120_000, -120_000]) {
   await start(ADULT);
   await bob!.click('I am 18 or older');
   assert.deepEqual(hub.calls('account.mature_set').map((call) => [call.userId, call.body]), [['bob', { ok: true }]]);
+  assert.equal(bob!.saidMature, 1, 'the portals know it too');
   assert.equal(bob!.left, ADULT);
   assert.equal(bob!.launches[0]!.confirm, undefined);
   await pass(1000);
@@ -1033,6 +1036,7 @@ for (const jump of [120_000, -120_000]) {
     hub.fail('account.mature_set', how);
     await start(ADULT);
     await bob!.click('I am 18 or older');
+    assert.equal(bob!.saidMature, 0);
     assert.match(bob!.text('trip-card'), /You cannot go to this game yet/);
     assert.equal(bob!.launches.length, 0);
     await bob!.click('Stay here');

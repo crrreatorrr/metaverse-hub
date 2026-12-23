@@ -93,7 +93,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 |---|---|---|
 | `apps/hub/src/core/` (engine, graphics, touch, keyboard), `src/v2/`, `src/guide/`, `src/style.css`, `src/login.css`, `src/realms/` | `hub-touch` | |
 | `apps/hub/src/core/relics.ts` | `hub-inventory` | |
-| `apps/hub/src/{auth,login,travel,signin,reset}.ts`, the log-in part of `apps/hub/hub/index.html` | `hub-identity` | `hub-touch`: the graphics hint in `portalUrl` (`travel.ts`), built in pull request #263. `hub-identity` adds it to the way back from sign-in, `hub-social` to the party trip ([registry-sdk-touch.md §8.3](registry-sdk-touch.md#83-graphics-hint)) |
+| `apps/hub/src/{auth,login,travel,signin,reset}.ts`, `apps/hub/src/signin.css`, the log-in part of `apps/hub/hub/index.html` | `hub-identity` | `hub-touch`: the graphics hint in `portalUrl` (`travel.ts`), built in pull request #263. `hub-identity` adds it to the way back from sign-in, `hub-social` to the party trip ([registry-sdk-touch.md §8.3](registry-sdk-touch.md#83-graphics-hint)) |
 | `apps/hub/src/boot.ts` | `hub-identity` | `hub-touch`: its start-up lines, which merge first |
 | `apps/hub/src/menu.ts` | `hub-inventory` | `hub-touch`: its changes merge first. The items panel is a file of its own, `apps/hub/src/items-panel.ts`, and `menu.ts` only mounts it |
 | `apps/hub/src/net/{plaza,protocol,remoteWorld}.ts` | `hub-inventory`: other players' worn look | `hub-social`: in `plaza.ts` only, the option `prefer` that brings a party to its leader's plaza ([social-travel.md §14](social-travel.md#14-files)). It touches the options and `placeOnce`, not the look |

@@ -145,8 +145,23 @@ const GAME_ID_TABLES = [
  * relic_claim_pending and item_owned_pending: 0033_hold_client_relic_grants.
  * shooter_receipt: 0040_shooter_boss_receipt. Its game_id is only sproto-shooter.
  * coop_eligibility and coop_receipt: 0041_coop_boss_receipt. Their game_id is only sproto-coop-battle.
+ * progress_import: 0091_hub_identity. Its foreign key to game_ref stays through a replay: nothing there drops
+ * either table, and game_ref never had pb.
+ * party_travel: 0093_hub_social. Its game_id has the same foreign key, for the same reason.
+ *
+ * One name per line: every area adds its own.
  */
-const POST_PB_TABLES = ['auth_ticket', 'item_rule', 'relic_claim_pending', 'item_owned_pending', 'shooter_receipt', 'coop_eligibility', 'coop_receipt'] as const;
+const POST_PB_TABLES = [
+  'auth_ticket',
+  'item_rule',
+  'relic_claim_pending',
+  'item_owned_pending',
+  'shooter_receipt',
+  'coop_eligibility',
+  'coop_receipt',
+  'progress_import',
+  'party_travel',
+] as const;
 
 export type DupTest = (category: string, name: string, fn: () => Promise<void>) => Promise<void>;
 
@@ -902,7 +917,7 @@ export async function runMigrations(test: DupTest): Promise<void> {
     assert.match(stored, /^[0-9a-f]{64}$/);
   });
 
-  await test('migration', '0042/0049 server_flags seeds every launch flag off, 0062 opens hub_exchange, 0084 opens pet_buying, and the checks hold', async () => {
+  await test('migration', '0042/0049/0091/0093 server_flags seeds every launch flag off, 0062 opens hub_exchange, 0084 opens pet_buying, and the checks hold', async () => {
     const duelFlag = '0049_sproto_duel_wager_flag';
     assert.equal(migrationIds().filter((id) => id === duelFlag).length, 1, 'root Duel migration is discovered once');
     assert.equal(psql(`SELECT checksum FROM game.schema_migrations WHERE id = '${duelFlag}'`), fileChecksum(duelFlag), 'root Duel migration checksum');
@@ -911,11 +926,16 @@ export async function runMigrations(test: DupTest): Promise<void> {
       'diagnostics_prompt=off:0:0',
       'hub_exchange=on:0:0',
       'maint=off:0:0',
+      'party_coop_battle=off:0:0',
+      'password_reset_email=off:0:0',
       'pet_buying=on:0:0',
+      'portal_mature_gate=off:0:0',
       'relic_unhold=off:0:0',
       'shooter_pvp=off:0:0',
       'shooter_pvp_ranked=off:0:0',
       'shooter_pvp_wager=off:0:0',
+      'social_friends=off:0:0',
+      'social_party=off:0:0',
       'sproto_duel_wager=off:0:0',
       'verse_store=off:0:0',
     ]);

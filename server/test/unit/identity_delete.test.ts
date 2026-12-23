@@ -27,6 +27,7 @@ function world(): World {
     return claimed ? [{ name: 'account_erase' }] : [];
   });
   mod.nk.onSql(/^SELECT e\.user_id::text AS user_id FROM game\.account_erase/, () => [...w.notes].filter((id) => !w.users.has(id)).map((user_id) => ({ user_id })));
+  mod.nk.onSql('SELECT game.social_erase(', [{ result: '{}' }]);
   mod.nk.onSql(/hub_gate/, [{ result: '[]' }]);
   mod.nk.onSql(/epoch FROM now\(\)/, [{ ms: '1800000000000' }]);
   mod.nk.onSql('game.claim_portal_rate(', [{ result: '{"ok":true}' }]);
