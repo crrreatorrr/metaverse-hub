@@ -232,6 +232,8 @@ interface Tab {
   asked: { question: string; detail: string }[];
   /** The answer to the next yes / no question. */
   yes: boolean;
+  /** The second press of a double tap says yes to the next question, the moment it opens. */
+  hasty: boolean;
   signIns: number;
   busy: boolean;
   /** The menu or the Account panel is open. */
@@ -275,7 +277,7 @@ function world(options: MockHubOptions = {}) {
     const inside = <T>(run: () => T): T => inPage.run(page, run);
     const held = new Map<string, Promise<void>>();
     const one: Tab = {
-      page, launches: [], saidMature: 0, left: null, said: [], asked: [], yes: true, signIns: 0, busy: false, window: false, blocked: new Set(), press: null, edit: null, release: null,
+      page, launches: [], saidMature: 0, left: null, said: [], asked: [], yes: true, hasty: false, signIns: 0, busy: false, window: false, blocked: new Set(), press: null, edit: null, release: null,
       screens: null as never,
       chat: inside(() => createChat({ name: () => id, onOpen() {}, onClose() {}, onEscape: () => one.screens.answerTrip() })),
       chatKey: (key, more = {}) => inside(() => page.hud.querySelector('.chat-field')!.emit('keydown', { key, stopPropagation() {}, ...more })),
@@ -328,6 +330,11 @@ function world(options: MockHubOptions = {}) {
       },
       async confirm(question, detail) {
         one.asked.push({ question, detail });
+        if (one.hasty) {
+          one.hasty = false;
+          return true;
+        }
+        clock.jump(500);
         return one.yes;
       },
       saidMature() { one.saidMature += 1; },
@@ -705,6 +712,37 @@ for (const features of [[], ['identity.v1'], ['party.v1']] as MockHubOptions['fe
   await release();
   assert.match(ann.text('social-body'), /Who sees where you are/);
   assert.equal(w.hub.calls('social.prefs').length, 2);
+}
+
+{
+  // Nobody can say yet that the player has blocked nobody.
+  const w = world();
+  await w.hub.plaza('ann').social.friends.block('bob');
+  const late = await w.tab('ann', { hold: 'friends.list' });
+  late.key('KeyP');
+  await late.click('Settings');
+  assert.match(late.text('social-body'), /Looking for the players you blocked…/);
+  assert.ok(!late.text('social-body').includes('You have not blocked anybody'));
+  // Somebody blocked meanwhile is there at once, and is not all of them.
+  late.do(() => late.press!('cat', 'Cat', null));
+  await late.click('Block: Cat');
+  await late.click('Back');
+  await late.click('Settings');
+  assert.match(late.text('social-body'), /CatBlocked.*Looking for the players you blocked…/);
+  await late.release!();
+  assert.match(late.text('social-body'), /BobBlocked/);
+  assert.ok(!late.text('social-body').includes('Looking for'));
+
+  // The read fails: the page says why. When it goes through, and there is nobody, that is what it says.
+  const other = world();
+  other.hub.fail('friends.list', { error: 'rpc_failed', status: 500 }, 2);
+  const dan = await other.tab('dan');
+  dan.key('KeyP');
+  await dan.click('Settings');
+  assert.match(dan.text('social-body'), /The hub is not answering/);
+  assert.ok(!dan.text('social-body').includes('You have not blocked anybody'));
+  await other.pass(35_000);
+  assert.match(dan.text('social-body'), /You have not blocked anybody\./);
 }
 
 // ---------- Whom the player blocks, before the hub's list is here
@@ -1222,6 +1260,8 @@ for (const features of [[], ['identity.v1'], ['party.v1']] as MockHubOptions['fe
   assert.equal(w.hub.calls('social.beat').length <= 1, true, 'going to the login stops the heartbeat');
   await ann.click('Party');
   assert.ok(ann.has('Sign up or log in'));
+  await ann.click('Settings');
+  assert.match(ann.text('social-body'), /You have not blocked anybody\./, 'a guest can block, and has a list');
   ann.do(() => ann.press!('bob', 'Bob', null));
   assert.deepEqual(['Add friend', 'Block', 'Report'].map((words) => ann.has(words)), [false, true, true]);
   assert.equal(w.hub.calls().filter((call) => call.rpc.startsWith('party.')).length, 0);
@@ -1289,8 +1329,9 @@ for (const features of [[], ['identity.v1'], ['party.v1']] as MockHubOptions['fe
 // ---------- Stay here: a button, Esc, or Y on a controller
 
 for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
-  const { pages: [, bob], start, seat, pass, hub } = await party(['ann', 'bob']);
+  const { clock, pages: [, bob], start, seat, pass, hub } = await party(['ann', 'bob']);
   await start(COOP);
+  clock.jump(500);
   if (how === 'button') await bob!.click('Stay here');
   if (how === 'Escape') assert.equal(bob!.key('Escape'), true);
   if (how === 'pad') {
@@ -1369,7 +1410,7 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
 
 {
   // B on a controller closes what is open, step by step, and never the seat with it. Y is there for that.
-  const { hub, pages: [, bob], start, seat, pass } = await party(['ann', 'bob']);
+  const { hub, clock, pages: [, bob], start, seat, pass } = await party(['ann', 'bob']);
   const state = async (): Promise<unknown[]> => [await seat('bob'), bob!.shown('social-panel'), bob!.shown('trip-card')];
   bob!.do(() => bob!.press!('cat', 'Cat', null));
   await start(COOP);
@@ -1378,13 +1419,14 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   bob!.window = true;
   assert.deepEqual([bob!.pad(PAD.B), await state()], [false, ['held', false, true]], 'for the menu');
   bob!.window = false;
+  clock.jump(500);
   assert.deepEqual([bob!.pad(PAD.Y), (await state())[0]], [true, 'declined']);
 
   // A card with two buttons answers to B, after everything else.
   hub.player('ann').matureOk = true;
   bob!.do(() => bob!.press!('cat', 'Cat', null));
   await start(ADULT);
-  await pass(100);
+  await pass(500);
   assert.match(bob!.text('trip-card'), /18 or older/);
   assert.deepEqual([bob!.pad(PAD.B), await state()], [true, ['held', true, true]]);
   assert.deepEqual([bob!.pad(PAD.B), await state()], [true, ['held', false, true]]);
@@ -1392,6 +1434,85 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   assert.deepEqual([bob!.pad(PAD.B), await state()], [false, ['held', false, true]]);
   bob!.window = false;
   assert.deepEqual([bob!.pad(PAD.B), await state()], [true, ['declined', false, false]]);
+}
+
+// ---------- The card comes up or changes under a finger: the second press of a double tap answers nothing
+
+for (const [press, first] of [['I am 18 or older', null], ['Try again', 'rate_limited'], ['Stay here', null]] as const) {
+  // The refusal says that a run ends. Its button is where the last one was, and nobody has read it.
+  const { hub, clock, pages: [, bob], start, pass } = await party(['ann', 'bob']);
+  await start(press === 'I am 18 or older' ? ADULT : COOP);
+  if (first) {
+    // Ann's page is on its way too.
+    hub.fail('portal.enter', { error: first }, 2);
+    await pass(3000);
+  }
+  hub.fail('portal.enter', { error: 'in_game' }, 2);
+  if (press === 'Stay here') await pass(3000);
+  else await bob!.click(press);
+  const before = bob!.launches.length;
+  await bob!.click('Leave your game and join', true);
+  clock.jump(399);
+  await bob!.click('Leave your game and join', true);
+  assert.deepEqual([bob!.launches.length, bob!.launches.some((one) => one.confirm), bob!.left], [before, false, null], press);
+  // Half a second later it is meant. A clock that is set back does not lock it.
+  clock.jump(press === 'Try again' ? -3_600_000 : 1);
+  await bob!.click('Leave your game and join', true);
+  assert.deepEqual([bob!.launches.at(-1)!.confirm, bob!.launches.length], [true, before + 1], press);
+}
+for (const how of ['tap', 'Escape', 'pad'] as const) {
+  // "Go" twice: the banner has come up where the panel was. The leader's seat stays theirs, or the trip could end for everyone.
+  const { hub, clock, pages: [ann], seat } = await party(['ann', 'bob']);
+  await ann!.click('Travel');
+  await ann!.click('Go to Sproto Coop Battle');
+  assert.ok(ann!.shown('trip-card'));
+  const answer = async (): Promise<void> => {
+    if (how === 'tap') await ann!.click('Stay here', true);
+    else assert.equal(how === 'pad' ? ann!.pad(PAD.Y) : ann!.key('Escape'), true);
+    await settle();
+  };
+  await answer();
+  clock.jump(399);
+  await answer();
+  assert.deepEqual([await seat('ann'), ann!.shown('trip-card'), hub.calls('party.stay').length], ['held', true, 0], how);
+  clock.jump(1);
+  await answer();
+  assert.deepEqual([await seat('ann'), ann!.shown('trip-card')], ['declined', false], how);
+}
+{
+  // A window lay over the card, and the press that closed it was the first of two.
+  const { hub, pages: [, bob], start, seat, pass } = await party(['ann', 'bob']);
+  bob!.busy = true;
+  await start(COOP);
+  await pass(1000);
+  bob!.busy = false;
+  await bob!.click('Stay here', true);
+  await pass(100);
+  await bob!.click('Stay here', true);
+  assert.equal(await seat('bob'), 'held');
+  // The same for a window that came over a refusal.
+  hub.fail('portal.enter', { error: 'in_game' }, 2);
+  await pass(3000);
+  bob!.busy = true;
+  await pass(1000);
+  bob!.busy = false;
+  await bob!.click('Leave your game and join', true);
+  await pass(300);
+  await bob!.click('Leave your game and join', true);
+  assert.equal(bob!.launches.length, 1);
+  await bob!.click('Leave your game and join');
+  assert.equal(bob!.launches.at(-1)!.confirm, true);
+}
+{
+  // The card goes, and the panel is under the finger.
+  const { pages: [, bob], start, seat } = await party(['ann', 'bob']);
+  bob!.do(() => bob!.press!('cat', 'Cat', null));
+  await start(COOP);
+  await bob!.click('Stay here');
+  await bob!.click('Block: Cat', true);
+  assert.deepEqual([await seat('bob'), bob!.asked.length], ['declined', 0]);
+  await bob!.click('Block: Cat');
+  assert.equal(bob!.asked.length, 1);
 }
 
 // ---------- After "Stay here" the keyboard is where it was
@@ -1424,22 +1545,26 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   assert.equal(await seat('bob'), 'declined');
 }
 {
-  const { hub, pages: [, bob], start, pass } = await party(['ann', 'bob']);
+  const { hub, clock, pages: [, bob], start, pass } = await party(['ann', 'bob']);
   const { document } = bob!.page;
+  const escape = (): void => {
+    clock.jump(500);
+    bob!.key('Escape');
+  };
   const toggle = bob!.page.app.querySelector('.social-btn')!;
   const card = bob!.page.app.querySelector('.trip-card')!;
   const focused = (): El | null => document.activeElement;
   toggle.focus();
   await start(COOP);
   assert.equal(document.activeElement, card);
-  bob!.key('Escape');
+  escape();
   await settle();
   assert.equal(document.activeElement, toggle);
 
   // Space jumps when a button was clicked. After a way back by script it would press the button instead.
   bob!.page.clicked = true;
   await start(COOP);
-  bob!.key('Escape');
+  escape();
   await settle();
   assert.equal(focused(), null);
   // The same for the panel it opened, when Esc closes that. By keyboard the way back is the button.
@@ -1448,7 +1573,7 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
     bob!.do(() => toggle.emit('click'));
     assert.ok(bob!.shown('social-panel'));
     bob!.page.clicked = false;
-    bob!.key('Escape');
+    escape();
     assert.deepEqual([bob!.shown('social-panel'), focused()], [false, back]);
   }
 
@@ -1459,7 +1584,7 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   bob!.page.app.querySelector('.social-panel')!.all((node) => node.dataset.key === 'leave')[0]!.focus();
   await start(COOP);
   assert.equal(document.activeElement, card);
-  bob!.key('Escape');
+  escape();
   await settle();
   assert.equal(focused()?.dataset.key, 'leave');
   assert.ok(focused()?.shown);
@@ -1471,7 +1596,7 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   gone.focus();
   await start(COOP);
   gone.remove();
-  bob!.key('Escape');
+  escape();
   assert.equal(document.activeElement, null);
 
   // A launch gives nothing back: the page goes. When it is refused, the card remembers.
@@ -1489,7 +1614,7 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
 }
 for (const panel of [false, true]) {
   // The bar is drawn again with the trip. The focus goes back to the bar, not to a button of the panel with the same work.
-  const { pages: [ann], start } = await party(['ann', 'bob']);
+  const { clock, pages: [ann], start } = await party(['ann', 'bob']);
   const { document, app } = ann!.page;
   const bar = app.querySelector('.party-bar')!;
   if (panel) await ann!.click('Your party: 2 of 6. Open the party screen');
@@ -1497,6 +1622,7 @@ for (const panel of [false, true]) {
     bar.all((node) => node.dataset.key === key)[0]!.focus();
     await start(COOP);
     assert.equal(document.activeElement, app.querySelector('.trip-card'));
+    clock.jump(500);
     ann!.key('Escape');
     await settle();
     assert.deepEqual([bar.contains(document.activeElement), document.activeElement?.dataset.key], [true, back]);
@@ -1740,8 +1866,24 @@ for (const panel of [false, true]) {
   await pass(1000);
   assert.ok(bob!.page.app.querySelector('.trip-card')!.contains(bob!.page.document.activeElement));
   bob!.busy = true;
+  await pass(1000);
   await bob!.click('Stay here');
   assert.equal(await seat('bob'), 'declined');
+}
+{
+  // A refusal has had the focus. When a window over it closes, the focus stays where the player has it by now.
+  const { hub, pages: [, bob], start, pass } = await party(['ann', 'bob']);
+  await start(COOP);
+  hub.fail('portal.enter', { error: 'in_game' }, 2);
+  await pass(3000);
+  assert.equal(bob!.page.document.activeElement, bob!.page.app.querySelector('.trip-card'));
+  bob!.busy = true;
+  await pass(1000);
+  const toggle = bob!.page.app.querySelector('.social-btn')!;
+  toggle.focus();
+  bob!.busy = false;
+  await pass(1000);
+  assert.equal(bob!.page.document.activeElement, toggle);
 }
 for (const jump of [120_000, -120_000]) {
   // The computer slept, the page hung, or the clock was set: nobody has seen those seconds.
@@ -1931,6 +2073,15 @@ for (const [then, button] of [['rate_limited', 'Try again'], ['mature_required',
     assert.deepEqual(confirms(), [undefined], 'no: the run in the other window goes on');
     assert.equal(await seat('bob'), 'entered');
     assert.ok(bob.has('Rejoin') && !bob.shown('trip-card'));
+  }
+  for (const yes of [false, true]) {
+    // Enter twice on "Rejoin": the question has come up meanwhile, with the focus on yes. It is asked again, and that answer counts.
+    const { bob, confirms, seat } = await back({ error: 'already_travelling', inUse: true });
+    bob.hasty = true;
+    bob.yes = yes;
+    await bob.click('Rejoin');
+    assert.deepEqual([bob.asked.length, confirms()], [2, yes ? [undefined, true] : [undefined]]);
+    if (!yes) assert.equal(await seat('bob'), 'entered', 'the run in the other window goes on');
   }
   {
     // Another game of theirs is running: its run would end.
