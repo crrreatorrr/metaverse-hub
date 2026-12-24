@@ -4,14 +4,14 @@
     "rpc": "inventory.get", "as": "hub",
     "request": { "v": 1 },
     "answer": {
-      "ok": true, "v": 1, "catalogVersion": "*", "catalog": "*",
+      "ok": true, "v": 1, "catalogVersion": "*", "catalog": "*", "targetNames": "*",
       "items": [
         { "id": "duel_staff_sproto", "qty": 1, "acquiredAt": null, "from": "starter" },
         { "id": "pet_condor", "qty": 1, "acquiredAt": null, "from": "starter" },
         { "id": "pet_gorilla", "qty": 1, "acquiredAt": null, "from": "starter" },
         { "id": "pet_starter", "qty": 1, "acquiredAt": null, "from": "starter" }
       ],
-      "worn": { "hub": { "target": "hub", "slots": {}, "seq": 0, "updatedAt": 0 }, "game": null },
+      "worn": { "hub": { "target": "hub", "slots": {}, "seq": 0, "updatedAt": 0 }, "game": null, "games": [] },
       "shown": { "pet": "pet_starter" }, "serverTime": "*"
     }
   },
@@ -19,7 +19,28 @@
     "name": "a game's inventory adds what is worn in that game",
     "rpc": "inventory.get", "as": "game", "game": "nobu",
     "request": { "v": 1 },
-    "answer": { "ok": true, "worn": { "hub": { "target": "hub", "seq": 0 }, "game": { "target": "nobu", "slots": {}, "seq": 0, "updatedAt": 0 } }, "shown": {} }
+    "answer": { "ok": true, "worn": { "hub": { "target": "hub", "seq": 0 }, "game": { "target": "nobu", "slots": {}, "seq": 0, "updatedAt": 0 }, "games": null }, "shown": {} }
+  },
+  {
+    "name": "the plaza reads back what is worn in each game, emptied slots too",
+    "rpc": "inventory.get", "as": "hub",
+    "given": { "player": { "items": ["pb_gavel", "arc_the_remote", "hpos_speed_trail"] } },
+    "steps": [
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "sproto", "slot": "bolt", "itemId": "arc_the_remote", "seq": 1000 }, "answer": { "ok": true } },
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "sproto", "slot": "staff_look", "itemId": "pb_gavel", "seq": 1001 }, "answer": { "ok": true } },
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "sproto-racer", "slot": "trail", "itemId": null, "seq": 1000 }, "answer": { "ok": true } },
+      { "rpc": "loadout.equip", "request": { "v": 1, "target": "hub", "slot": "trail", "itemId": "hpos_speed_trail", "seq": 1000 }, "answer": { "ok": true } }
+    ],
+    "request": { "v": 1 },
+    "answer": {
+      "worn": {
+        "hub": { "slots": { "trail": "hpos_speed_trail" } }, "game": null,
+        "games": [
+          { "target": "sproto", "slots": { "bolt": "arc_the_remote", "staff_look": null }, "seq": 1001 },
+          { "target": "sproto-racer", "slots": { "trail": null }, "seq": 1000 }
+        ]
+      }
+    }
   },
   {
     "name": "a guest has an inventory too",
@@ -55,28 +76,31 @@
     "name": "a version the hub does not have gets the whole catalog",
     "rpc": "inventory.get", "as": "hub",
     "request": { "v": 1, "catalogVersion": "0000000000000000" },
-    "answer": { "ok": true, "catalogVersion": "*", "catalog": "*" }
+    "answer": {
+      "ok": true, "catalogVersion": "*", "catalog": "*",
+      "targetNames": { "hub": "the plaza", "hpos10i": "HPOS10I", "sproto-racer": "Sproto Racer", "peoples-bitcoin": null }
+    }
   },
   {
     "name": "an 18+ item is left out until the account has said yes",
     "rpc": "inventory.get", "as": "hub",
     "given": { "player": { "items": ["pb_gavel"] } },
     "request": { "v": 1 },
-    "answer": { "items": [{ "id": "duel_staff_sproto" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_starter" }] }
+    "answer": { "matureOk": false, "items": [{ "id": "duel_staff_sproto" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_starter" }] }
   },
   {
     "name": "an 18+ item is listed for an account that has said yes",
     "rpc": "inventory.get", "as": "hub",
     "given": { "player": { "items": ["pb_gavel"], "matureOk": true } },
     "request": { "v": 1 },
-    "answer": { "items": [{ "id": "duel_staff_sproto" }, { "id": "pb_gavel", "from": "event" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_starter" }] }
+    "answer": { "matureOk": true, "items": [{ "id": "duel_staff_sproto" }, { "id": "pb_gavel", "from": "event" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_starter" }] }
   },
   {
     "name": "the 18+ game hides nothing",
     "rpc": "inventory.get", "as": "game", "game": "peoples-bitcoin",
     "given": { "player": { "items": ["pb_gavel"] } },
     "request": { "v": 1 },
-    "answer": {
+    "answer": { "matureOk": false, 
       "items": [{ "id": "duel_staff_sproto" }, { "id": "pb_gavel" }, { "id": "pet_condor" }, { "id": "pet_gorilla" }, { "id": "pet_starter" }],
       "worn": { "game": { "target": "peoples-bitcoin", "slots": {}, "seq": 0 } }
     }
@@ -170,6 +194,27 @@
     ],
     "request": { "v": 1, "target": "sproto-open-world", "slot": "outfit", "itemId": "duel_warlock_robe", "seq": 1001 },
     "answer": { "ok": true, "slots": { "pet": "pet_kennel_pup", "outfit": "duel_warlock_robe" }, "seq": 1001 }
+  },
+  {
+    "name": "Kennel Pup follows the player in HPOS10I",
+    "rpc": "loadout.equip", "as": "game", "game": "hpos10i",
+    "given": { "player": { "items": ["pet_kennel_pup"] } },
+    "request": { "v": 1, "target": "hpos10i", "slot": "pet", "itemId": "pet_kennel_pup", "seq": 1000 },
+    "answer": { "ok": true, "slots": { "pet": "pet_kennel_pup" }, "seq": 1000 }
+  },
+  {
+    "name": "Fighter has a nameplate that is not 18+: the Speed Trail",
+    "rpc": "loadout.equip", "as": "game", "game": "sproto-fighter",
+    "given": { "player": { "items": ["hpos_speed_trail"] } },
+    "request": { "v": 1, "target": "sproto-fighter", "slot": "nameplate", "itemId": "hpos_speed_trail", "seq": 1000 },
+    "answer": { "ok": true, "slots": { "nameplate": "hpos_speed_trail" }, "seq": 1000 }
+  },
+  {
+    "name": "Fighter has a nameplate that is not 18+: the Warlock Robe",
+    "rpc": "loadout.equip", "as": "game", "game": "sproto-fighter",
+    "given": { "player": { "items": ["duel_warlock_robe"] } },
+    "request": { "v": 1, "target": "sproto-fighter", "slot": "nameplate", "itemId": "duel_warlock_robe", "seq": 1000 },
+    "answer": { "ok": true, "slots": { "nameplate": "duel_warlock_robe" }, "seq": 1000 }
   },
   {
     "name": "an equip names its version",

@@ -1,10 +1,10 @@
 # Contract: items, inventory and rewards
 
-Agreed 2026-12-23. Not built yet: `hub-inventory` builds it in Phase 2.
+Agreed 2026-12-23. Built by `hub-inventory` in Phase 2, with migration `0092_hub_inventory`.
 
-What exists today:
+What was there before 0092:
 
-| Thing | Today |
+| Thing | Before |
 |---|---|
 | Relics | `game.relic_claim`, one row per account and Relic, 8 known ids |
 | Other items | `game.item_owned`, one row per account and item, no quantity. Pets are rows here too: there is no pet table |
@@ -17,7 +17,7 @@ What exists today:
 
 One bug is fixed on the way: when a Ticket cap refuses an event, `apply_event` returns before its item step. The player keeps the Relic and loses the item for good, because that answer is stored under the key.
 
-The SQL blocks below ran in a review on Postgres 16.8, on top of 0090. The functions that are only described in words are still to be written, `sync_items` and `equip_item` among them.
+The SQL blocks below ran in a review on Postgres 16.8, on top of 0090. The functions that are only described in words are in `server/modules/src/inventory.ts`, `sync_items` and `equip_item` among them.
 
 The other contracts are [registry-sdk-touch.md](registry-sdk-touch.md), [sign-in-import.md](sign-in-import.md) and [social-travel.md](social-travel.md).
 
@@ -45,7 +45,8 @@ The other contracts are [registry-sdk-touch.md](registry-sdk-touch.md), [sign-in
 | max_qty | 1 for every row in this release |
 | account_bound | true for every row in this release. There is no trading |
 | mature | §2.5 |
-| status | `live`; `unreleased` (nobody is told how to get it); `retired` (rules no longer grant it; owners keep it) |
+| signedInOnly | Not in the file: the generator sets it when every rule for the item has an `srv.` event, which only a match on the hub's server sends. Guests cannot win those (§5.4), so the panel does not offer them to a guest. The Gavel is `verified` too, but a guest can finish its quest |
+| status | `live`; `unreleased` (nobody is told how to get it); `retired` (rules no longer grant it; owners keep it). The panel lists only `live` items under "Still to earn" |
 | art | `{icon?, model?}`, paths that start with `/` and are served by the plaza. A missing icon means the panel draws one for the type. A missing model means each game draws its own version |
 
 The catalog has 66 rows: the nine in §5, and the rest in [Appendix A](#appendix-a-the-rest-of-the-catalog).
@@ -64,11 +65,13 @@ The generator also refuses:
 - an id twice, or a row that breaks §2.1;
 - a use for a target that is neither `hub` nor a registry game, or for a slot that is not in the table of §6.2. The one exception is `hub` → `pet`, for items of type `pet`;
 - a mature flag that differs from §2.5;
+- an item that comes only with retired Relics and is not `retired` itself;
 - an art path with no file under `apps/hub/public`;
 - a rule more trusted than the game's `trust` in the registry;
 - a `reported` rule for an item that is not account-bound, or not a pet, wearable, trophy or effect;
 - a rule for a Relic, a starter, an item in `fromRelic`, or an item that is sold;
-- a rule with an empty `match`, or a stackable item without `day_limit`.
+- a rule with an empty `match`, or a stackable item without `day_limit`;
+- a `live` item that nothing gives: no Relic, no starter, not on sale for a price, not in `fromRelic`, and no rule except a held one or one that `requires` an item that is not live itself. "Still to earn" would promise it to everyone.
 
 New art or a corrected name is an edit to this file, `npm run items`, and a hub release. It needs no migration, and no list of files has to be kept by hand.
 
@@ -134,9 +137,9 @@ They are the items earned in The People's Bitcoin, the only game the registry ma
 | `inventory.get`: `items`, `worn`, `shown` | Mature items are left out. In a session of a mature game nothing is left out |
 | `profile.get`: `worn` | the same |
 | `loadout.equip`: `slots` | Mature items are left out, as in `inventory.get`. The stored row keeps them |
-| `inventory.get`: `catalog` | Not filtered, because it is the same for every account. The panel never draws a mature row for an account without `matureOk` |
+| `inventory.get`: `catalog` | Not filtered, because it is the same for every account. The panel never draws a mature row when `matureOk` of the same answer is false |
 | Ownership, `init().items`, and the Relic and pet fields of `profile.get` | **Never filtered.** Players own and see these today. They must not vanish because a new question was not answered yet |
-| What others see: `lookOf`, and with it `lk` in the plaza roster | Mature items are left out for every target except `peoples-bitcoin`, whoever is looking |
+| What others see: `lookOf`, and with it `lk` in the plaza roster | Mature items are left out for every target except `peoples-bitcoin`, whoever is looking: it is the wearer's answer that counts |
 | What others see: `pt` (pet) and `r` (Relics) in the plaza roster | **Not filtered**, as today. Everyone in the plaza, guests included, sees a Moon Sproto, a Sproto Pup and the Genesis Block Shard on the players who have them. Whether that stays is a question for the owner, §16 |
 
 The account's answer is `account.matureOk` from [sign-in-import.md](sign-in-import.md). If it cannot be read, it counts as no.
@@ -210,9 +213,9 @@ None of the 11 is a key of any hub gate.
 `game.revoke_item(p_user_id uuid, p_item_id text, p_note text) RETURNS jsonb`. For operators, in SQL. It is not an RPC.
 
 1. Take the advisory lock `event:<user>`, the one every grant takes.
-2. If the item is a Relic, a starter or comes with a Relic: `{"error":"not_revocable"}`.
+2. If the item is a Relic, a starter or comes with a Relic: `{"error":"not_revocable"}`. If the id is in no table: `{"error":"unknown_item"}`, because a note for a typing mistake would block nothing.
 3. Delete the `item_owned` row **and** the `item_owned_pending` row.
-4. **Always** write one ledger row: `op = 'admin_revoke'`, `delta` = minus the owned quantity (0 when the account owned nothing), `source = 'admin: ' || p_note`. This row is what blocks later grants, so it is written also when the account has nothing yet.
+4. Then **always** write one ledger row: `op = 'admin_revoke'`, `delta` = minus the owned quantity (0 when the account owned nothing), `source = 'admin: ' || p_note`. This row is what blocks later grants, so it is written also when the account has nothing yet.
 5. Answer `{"revoked": <quantity>, "pending": <true or false>}`.
 
 After that no rule grants the item to that account again, whether the revoke came before or after the goal. The player can still buy it, if it is sold. To undo a revoke, an operator inserts the `item_owned` row (source `meta`) and a `grant_item` ledger row with the same `ref_id`.
@@ -372,7 +375,8 @@ All three are plpgsql and start with `PERFORM set_config('hub.event_trust','veri
 
 1. Set the trust. Take the `event:<user>` lock.
 2. Look up `(p_user_id, p_idem_key)` in `game.idempotency`. Found with another hash: `{"error":"idempotency_mismatch"}`. Found with the same hash: the stored answer.
-3. Build `{"granted_items": grant_rule_items(…)}`, store it with rpc `inventory.award`, and return it.
+3. No row in `users`: the account was deleted while the match ran. Return `{"granted_items":[]}` and store nothing. The ledger keeps a deleted account's first grant, so a second one would show as `item_over_max` for good.
+4. Build `{"granted_items": grant_rule_items(…)}`, store it with rpc `inventory.award`, and return it.
 
 A held item cannot be granted this way. It is skipped, because holding needs a game session.
 
@@ -382,12 +386,14 @@ namespace HubInventory {
   /** Server code only. Never throws: an error is logged and returned. */
   export function award(nk: nkruntime.Nakama, logger: nkruntime.Logger, who: AwardWho,
     eventId: string, data: { [k: string]: unknown }, key: string): { granted_items?: string[]; error?: string };
+  /** May this account win an item? Guests may not. Throws when the account cannot be read. */
+  export function mayWin(nk: nkruntime.Nakama, logger: nkruntime.Logger, userId: string): boolean;
   /** What each account shows at one target, for rosters and lobbies. At most 100 accounts a call. */
   export function lookOf(nk: nkruntime.Nakama, userIds: string[], target: string): { [userId: string]: { [slot: string]: string } };
 }
 ```
 
-`award` refuses a game that is not `GameRegistry.isLive`, and event ids or keys over 80 characters. Its request hash is `sha256("inventory.award\n" + stable({eventId, data}))`.
+`award` refuses a game that is not `GameRegistry.isLive`, and event ids or keys over 80 characters. Its request hash is `sha256("inventory.award\n" + stable({eventId, data}))`. The callers go on when it fails, so the log line names the player: `item award <error> user <id> event <event> …`.
 
 ### 4.6 Who calls what
 
@@ -452,13 +458,15 @@ Uses. `kind` is `look` except in the last row:
 | | `sproto-racer` | `trail` | A speed trail behind your kart. |
 | | `sproto-open-world` | `trail` | A speed trail when you run. |
 | | `nobu` | `trail` | A speed trail behind Nobu. |
-| `pet_kennel_pup` | `hub`, `sproto-open-world` | `pet` | Follows you. |
+| | `sproto-fighter` | `nameplate` | A speed trail on your nameplate. |
+| `pet_kennel_pup` | `hub`, `sproto-open-world`, `hpos10i` | `pet` | Follows you. |
 | | `sproto-coop-battle` | `pet` | Follows you. It does not fight. |
 | | `sproto-racer` | `passenger` | Rides in your kart. |
 | `pb_gavel` | `sproto` | `staff_look` | Your staff looks like the Gavel. |
 | | `sproto-coop-battle` | `weapon` | Your weapon looks like the Gavel. |
 | | `sproto-fighter` | `nameplate` | A gavel on your nameplate. |
 | `duel_warlock_robe` | `hub`, `sproto-open-world`, `sproto-coop-battle` | `outfit` | Wear the robe. |
+| | `sproto-fighter` | `nameplate` | A robe pattern on your nameplate. |
 | `pet_scrapjaw` | `hub`, `hpos10i`, `sproto-arcade` | `pet` | Follows you. |
 | | `sproto-racer` | `passenger` | Rides in your kart. |
 | `racer_racing_stripes` | `hpos10i` | `feet` | Striped shoes. |
@@ -487,7 +495,9 @@ The two new pets also go into `PETS` in `pets.ts` (`live: true`; the counts in `
 | Open World | `boss.scrapjaw.dead` is set | the same flag. A God Mode session saves nothing | does not count |
 | Arcade | the story sets `got_remote` | the same flag | **counts** |
 
-NOBU and Arcade save progress made in God Mode without marking it, so saved progress cannot be told apart and counts. This fits the hub's rule: God Mode blocks Tickets, not items.
+**Arcade can start at the last level,** so `got_remote` does not prove that the whole campaign was played. The rule stays as it is until the owner decides (§16). A stricter rule needs no new event: a rule matches when its own fields fit, and ignores the others. So Arcade sends what its save knows about the parts as `facts`, for example `reportGoal(sdk, init, 'arcade.campaign_complete', { parts: 3 })`, and the stricter rule is a change of `match` in `items.json`.
+
+NOBU and Arcade save progress made in God Mode without marking it, so saved progress cannot be told apart and counts. This fits the hub's rule: God Mode blocks Tickets, not items. These two games do not pass `godMode` in `facts`: `reportGoal` would then send nothing (§10), and the item would come only on the next visit, from the save.
 
 A goal may also be sent after a save was imported. It can only give an account-bound look or pet, and the import itself never grants anything.
 
@@ -513,10 +523,25 @@ When the hub is older than this migration, step 3 answers with an empty list. Th
 
 **Racing Stripes**, `games/racer_match.ts`:
 
-- The first time `raceTick` is 1,800 or more, remember the owner of every seat that is `human` and `connected`. The clock includes the start countdown.
-- In `clocks()`, in the block that runs once when the race has finished (it needs `nk` as a new argument): take the standing with place 1. Award its seat's owner when it is `human`, `finishUs` is not null, the owner is signed in, and at least one **other** signed-in account was remembered.
+The rule is one function, `RacerMatch.stripesOf(rows, seats)`. It reads the result rows of the race host. Each row says how many ticks the kart raced (`raceTicks`, from GO to its finish or to the end of the race) and how many of those its player drove (`drivenTicks`). Both must be true:
 
-An opponent who leaves later still counts. Computer drivers never count. `racer_online` is off, so nobody can earn the Stripes until the owner turns it on.
+- **The winner drove.** The row with place 1 is `human` and has a `finishUs`, and its player drove at least half of its ticks.
+- **Somebody else raced.** At least one other row belongs to another account, and that player drove at least half of its ticks. This player may be too slow to finish, or leave near the end.
+
+A row without the two numbers, from an older race version, does not count. A second seat of the winner's own account does not count either, and computer drivers never do.
+
+In `clocks()`, in the block that runs once when the race has finished (it needs `nk` as a new argument), the match asks this rule and awards the winner. The winner and at least one of the others must be signed in. The `RESULT` message is held until this has run, in the same loop, so a game that reads the inventory on `RESULT` finds the item.
+
+| Case | Stripes |
+|---|---|
+| The computer drove the race, and the player came back for the last stretch | no |
+| A phone locked for a few seconds | yes |
+| The other player joined and never drove | no |
+| Two seats of the same account | no |
+
+**Known limit:** a page that is open with hands off counts as driving, while its kart stands still. So a second account that only sits there counts. That is the same as two people who agree who loses, which §12 accepts: the prize is a look. `racer_online` is off, so nobody can earn the Stripes until the owner turns it on. The panel already lists them under "Still to earn": the catalog does not know the flag, and leaving them out would need a new release on the day it goes on.
+
+**When an account cannot be read** at the end of a race or duel, `HubChat.isGuest` says "guest". `HubInventory.mayWin` asks again and throws, so the log names the player and the item that was not given.
 
 **The Gavel**, live: the existing quest report from the People's Bitcoin world matches the new rule. No change.
 
@@ -594,7 +619,7 @@ Then:
 - Items the account no longer owns are dropped when read. "Owned" here is `owned_item_ids()` plus `relic_claim`, because Relics are not in that function.
 - Mature items follow §2.5.
 
-Example: Speed Trail and Scrapjaw are worn in the plaza, and the title is Duelist. In Racer the account shows `{"trail":"hpos_speed_trail","passenger":"pet_scrapjaw","title":"fighter_duelist_title"}`.
+Example: Speed Trail and Scrapjaw are worn in the plaza, and the title is Duelist. In Racer the account shows `{"trail":"hpos_speed_trail","passenger":"pet_scrapjaw","title":"fighter_duelist_title"}`, and in Fighter `{"nameplate":"hpos_speed_trail","title":"fighter_duelist_title"}`.
 
 ### 6.4 What other players see
 
@@ -636,6 +661,11 @@ Example: Speed Trail and Scrapjaw are worn in the plaza, and the title is Duelis
 4. A game never writes a shared item into its own save as owned. It asks the hub on each visit.
 5. If the inventory is missing or slow, the game starts without it.
 6. The hub does not know which modes are competitive. The game passes `competitive` to `usableHere`.
+7. A game may read at any time, also while the player changes something, and draw what it gets. `getInventory()` waits for the changes under way, asks the hub, waits for the changes that began meanwhile, and puts the rows from their answers into its own.
+   - `worn` and `shown` are never older than the last `equipItem` that the hub has confirmed. A change whose answer got lost may be missing until the next read. So may two rare ones: an 18+ item put on without the 18+ yes, over a plaza item that the slot shows (`shown` keeps the plaza item), and a change of the last player while `init` signs in the next one.
+   - `items` and `matureOk` are from the moment the hub was asked. An item won and put on after that is in `worn` and `shown`, and in `items` from the next read on.
+   - It waits at most five seconds for all changes together. With a hub that does not answer, a read takes that much longer than its request.
+   - It rejects with `no_session` when the player changes meanwhile, or when `init` is called again. That includes a next player who comes through `redeemTicket` alone and leaves again without a call of their own.
 
 The People's Bitcoin keeps its own bag, bank and gear. Nothing in them enters the shared inventory. Its ranked sessions keep Relic effects on, as today (`effects.ts`); a new shared item must not use that exception.
 
@@ -653,8 +683,14 @@ interface InventoryGetResponse {
   ok: true; v: 1;
   catalogVersion: string;
   catalog?: ItemDef[];                            // left out when the client has this version
+  targetNames?: Record<string, string>;           // comes with the catalog: target → its name for players
+  matureOk: boolean;                              // the account's answer, §2.5
   items: OwnedItem[];                             // each id once
-  worn: { hub: WornRow; game: WornRow | null };   // game: this session's game, null in the plaza
+  worn: {
+    hub: WornRow;
+    game: WornRow | null;                         // this session's game, null in the plaza
+    games?: WornRow[];                            // plaza sessions only: each live game with a row, by id
+  };
   shown: Record<string, string>;                  // slot → item id, §6.3, for this session's target
   serverTime: number;                             // ms
 }
@@ -662,8 +698,10 @@ interface InventoryGetResponse {
 
 Types: `packages/hub-sdk/src/inventory.ts`.
 
-- `catalogVersion` is the first 16 hex digits of the sha256 of the catalog in the bundle. `catalog` is served from the bundle too.
-- A target that was never changed is `{ target, slots: {}, seq: 0, updatedAt: 0 }`.
+- `catalogVersion` is the first 16 hex digits of the sha256 of `catalog` and `targetNames` in the bundle. Both are served from the bundle too.
+- `targetNames` has "the plaza" for `hub`, and every live game that an item can be used in. The SDK holds no game's name, because HPOS10I scans it, so the hub sends them. The 18+ game is left out: every account gets this.
+- A target that was never changed is `{ target, slots: {}, seq: 0, updatedAt: 0 }`. In `games` it has no row.
+- `games` is for the items panel, which dresses the account for every game from the plaza. Without it, the panel could not tell after a reload whether a slot of a game was chosen, emptied on purpose, or never touched. The rules of §2.5 apply to its rows too.
 - When an account has an item in two ways, it is listed once, with the first match of this table:
 
 | `from` | Item | `qty` | `acquiredAt` |
@@ -712,7 +750,8 @@ Checks, in this order:
 | Otherwise | written, `ok: true` |
 
 - `null` empties the slot on purpose, so nothing from the plaza shows there.
-- From `session_closed` on, the checks and the write are one plpgsql function, `game.equip_item(p_user_id, p_session_id, p_target, p_slot, p_item_id, p_seq)`, under the advisory lock `loadout:<user>`. `p_session_id` is null for a plaza session.
+- From `session_closed` on, the checks and the write are one plpgsql function, `game.equip_item(p_user_id, p_session_id, p_target, p_slot, p_item_id, p_seq)`, under the advisory lock `loadout:<user>`. `p_session_id` is null for a plaza session. It also locks the account's row in `users`, so a deletion waits for it, and answers `session_closed` when the account is gone.
+- The player's 18+ answer is read after the write. So a "no" that was stored before the change leaves 18+ items out of `slots`, and a read cannot bring one back.
 - Clients send the larger of the stored `seq` + 1 and the server's time, taken from `serverTime`. They do not use the device clock: one that runs a day ahead would be refused.
 - `loadout.set_hub` keeps its own `seq` rule.
 - After a write to the target `hub`, the plaza shards are told (§6.4). A refused or repeated call sends no signal. A signal that fails does not change the answer.
@@ -736,11 +775,13 @@ Types: `packages/hub-sdk/src/inventory.ts` (sub-path `./inventory`) and `src/typ
 |---|---|
 | `supports('items.v1')` | the inventory and equipping. Check it before showing a panel |
 | `supports('rewards.v1')` | the new goals grant something. `reportGoal` does not need it |
-| `getInventory()` | Keeps the catalog between calls, so it is downloaded once per version. Rejects with `inventory_unavailable` or a network error; the panel then keeps its last copy. Without a session: an empty inventory |
-| `equipItem({target, slot, itemId})` | Picks `seq` itself. Resolves with `ok: false` and a `reason` for a refusal the player can meet. Without a session: `ok: false`, `no_session` |
+| `getInventory()` | Keeps the catalog between calls, so it is downloaded once per version. Rejects with `inventory_unavailable` or a network error; the panel then keeps its last copy. Without a session: an empty inventory. Once the login of this visit has ended: `session_closed`, on every call, as for a save. An empty answer would read as "you own nothing". A new `init` is a new visit, like a reload: empty until it has a session |
+| `equipItem({target, slot, itemId})` | Picks `seq` itself, from the hub's clock: the first change of a page reads the inventory when nothing has read it yet. Resolves with `ok: false` and a `reason` for a refusal the player can meet. Without a session: `ok: false`, `no_session`. Once the login has ended it rejects with `session_closed`. When a new session starts on the page, another player may have signed in: a change that still waits is not sent, and it and an open read reject with `no_session` |
 | `init().worn` | what to draw at the start, with no extra call |
-| `reportGoal(sdk, init, goal)` | Does nothing when `init.items` already has the item. Otherwise sends the event once per page load and resolves with the ids granted. **Never throws.** Without a session: `[]` |
-| `usableHere(def, target, competitive)` | the use to apply, or null. A perk is null when `competitive` is true |
+| `reportGoal(sdk, init, goal, facts?)` | Does nothing when `init.items` already has the item. Does nothing with `godMode: true` in `facts`: that run does not count. Otherwise sends the event once per page load and resolves with the ids granted. **Never throws.** Without a session: `[]`. `facts` is what else the game knows, and goes out with the event data (§5.2) |
+| `announceEarned(sdk, init, show, granted?)` | "You earned X", once per item (§10.1) |
+| `earnedText(def, targetNames)` | the line on its own: "You earned Racing Stripes. Use it in HPOS10I, NOBU: Saviour Dog and Sproto Arcade." |
+| `usableHere(def, target, competitive)` | the use to apply, or null. A perk is null when `competitive` is true. A title is null in every game, because its only use is in the plaza: a game that draws name tags reads `init().worn.title` and takes the name from `defs` |
 
 | Goal | Event data | Item |
 |---|---|---|
@@ -749,6 +790,30 @@ Types: `packages/hub-sdk/src/inventory.ts` (sub-path `./inventory`) and `src/typ
 | `sproto.gauntlet_complete` | `{"complete":true,"godMode":false}` | `duel_warlock_robe` |
 | `openworld.boss_defeated` | `{"boss":"scrapjaw","godMode":false}` | `pet_scrapjaw` |
 | `arcade.campaign_complete` | `{"complete":true}` | `arc_the_remote` |
+
+### 10.1 "You earned X"
+
+`announceEarned` calls `show({ def, text })` once for each item the player has just earned in this game. The game draws the message.
+
+| When the game calls it | What it does |
+|---|---|
+| A match or a stage is over: `announceEarned(sdk, init, show)` | Asks for the inventory 2 and 6 seconds later, because the hub's server may grant the item after the page has the result. Shows the items of this game that are new. Nothing for a guest: a guest wins nothing in a match. The Gavel, which a guest can get, then shows up in the plaza without a line |
+| After a goal: `announceEarned(sdk, init, show, await reportGoal(…))` | Asks at once, for these items only. For guests too, because a guest does get them |
+
+**The line can be missing. The item never is:** it is in the plaza's Items page.
+
+| When | What to know |
+|---|---|
+| The connection drops while a goal is sent | `reportGoal` resolves with `[]`, and the SDK keeps the event. A game that calls both again on the same page, for example at the next menu, gets the item and the line. Otherwise the next visit delivers the event before `init` resolves, so the item is in `init.items` and is no news |
+| `init` could not read the profile | After a goal the line still comes. After a match it does not, because nobody can tell a new item from an old one |
+| The player leaves within the 6 seconds after a match | No line |
+
+- **Once:** what `init` listed (items and Relics), or what was shown before in this page, is not shown again. So it is once per account, with nothing stored on the device. Only two pages that are open at the same time both show it.
+- It does nothing offline, without a session, on a hub without `items.v1`, and when the session ends or another player comes while it waits. It compares the player with `init.playerId` before and after each read, because `redeemTicket` changes the player without an end of the session. An error of the hub never reaches the game.
+- A Relic is an item too. A game with its own Relic message skips `def.type === 'relic'`. The items that come with a Relic are never announced on their own.
+- The pets from before this release are items too: Honk and Spiral Sproto in HPOS10I, Mecha and Conehead Sproto in NOBU, Presidential Sproto in Duel. A game that already has a message for one of them skips it by `def.id`, or drops its own message. Else the player reads it twice.
+- It is in `@metaverse/hub-sdk/inventory`, in the root import, and on `HubSDK` for the games that load the classic script.
+- After a match it needs `init.account`, to know that this is no guest. That field comes with `hub-identity`; until then nothing is shown.
 
 The server names the features with `HubFeatures.add("items.v1")` and `HubFeatures.add("rewards.v1")` in `inventory.ts`. Neither has a flag; a single reward is switched off on its rule.
 
@@ -796,7 +861,8 @@ The migration is additive: do not register it with `breaksOlder`.
 | `"godMode": true` for HPOS10I, Duel or Open World | `granted_items: []`. NOBU and Arcade: granted, §5.2 |
 | Many goals from a script | 12 reported items a day per account. Gates stay locked for guests |
 | Two accounts trade instant forfeits for Duelist | No award before 30 s of play |
-| A loser quits to deny the title or the Stripes | The winner still gets it after 30 s, if ahead on hp (Fighter) |
+| A loser quits to deny the title | The winner still gets it after 30 s, if ahead on hp |
+| A loser quits to deny the Stripes | The winner still gets them when the loser drove half of the race. In a race with others, any one of them is enough |
 | A race against computers, or against one's own second seat | No award |
 | Two real accounts agree who loses | Possible, and accepted: the prize is a look |
 | Equip something not owned, or in a wrong slot | `not_owned` or `bad_slot`. The stored row does not change |
@@ -825,6 +891,8 @@ The migration is additive: do not register it with `breaksOlder`.
 | A reported rule for a title, or for an item that is not account-bound | Nothing |
 | `hub_v_coin` without the goggles; `hub_life_medal` | Nothing; pending |
 | `award_event` with an event that has a held rule | Skipped, no error |
+| `award_event` after the account was deleted | Nothing granted, no ledger row |
+| An account deleted while the server is rolled back to 0091 | Its `loadout` rows go too |
 | The Hatchery for an account with `arc_the_remote`, `hpos_speed_trail`, `pet_kennel_pup`, `duel_warlock_robe` and `pet_scrapjaw` | **Locked.** Also for a guest |
 | Items that a reported rule can grant, without held ones and those whose `requires` nobody can meet | At most 12 |
 | The old module (`reload` with a transform) on the new database | Moon Sproto and Sproto Pup are still granted |
@@ -839,6 +907,11 @@ The migration is additive: do not register it with `breaksOlder`.
 
 - `derived_item_owned` reads `item_from_relic` and the Relic rows of `item_def`, not a list.
 - `duplicate_item_grant` becomes: the sum of `delta` over `grant_item`, `purchase` and `admin_revoke` equals `qty` for each owned item. Counting `grant_item` rows would report a revoke that was undone.
+- `item_lost` is new: an item whose ledger rows add up to 1 or more, and that the account does not own. Accounts that are no longer in `users` are left out. An `admin_revoke` row written by hand before 0092 counts as +1, so look for those first (§3.1).
+- `item_over_max` is new: the ledger gave an account more of an item than its `max_qty`, or more than 1 of an id that is not in the catalog. It also looks at accounts that are deleted. An `admin_revoke` row from before 0092 counts as +1 here too.
+- `item_regranted` is new: a `grant_item` row with an `event_type` that came after an `admin_revoke` row of the same account and item. The operator who returns an item writes no `event_type`.
+- On a database from before 0092 the audit does the old checks, and says which new ones it leaves out.
+- `pg/item_audit.test.ts` breaks each of them once and expects the audit to fail.
 
 **Unit and game tests**
 
@@ -848,7 +921,7 @@ The migration is additive: do not register it with `breaksOlder`.
 | `unit/hub_match.test.ts`, `apps/hub/test/net.test.ts` | `lk` at join, without the pet and without mature items; the `look` signal changes it for everyone in the shard; `lookOf` fails: the player joins without a look; an entry with no `lk` |
 | `unit/item_catalog.test.ts` | the rules of §2.2; no name or how-to text contains a word from a list of real people |
 | `unit/sproto_duel_*.test.ts` | awards for `verified`, `time_up`, and `forfeit` after 30 s with more hp; none for an early forfeit, one with less hp, a draw, a cancel, a guest |
-| `games/racer_match.test.ts` | the conditions of §5.4, an opponent who leaves after 30 s, one award per race |
+| `games/racer_match.test.ts` | the rule of §5.4 on its own, case by case; one award per race, before the `RESULT`; an account that cannot be read |
 | `games/pb_world.test.ts` | the catch-up grants once, and changes nothing in the profile when it fails |
 | SDK | every case of `contract/items.json` on the mock; `reportGoal` never throws; `usableHere` drops perks |
 | Each game | with every shared item equipped, a ranked, PvP or time-trial run gives the same result as with none |
@@ -881,12 +954,14 @@ The migration is additive: do not register it with `breaksOlder`.
 
 **Art still needed:** Kennel Pup, a small Scrapjaw (the boss model has about 19,000 triangles), the robe, the trail, The Remote in the hand, the stripes and the icons. None of it blocks the server.
 
+Kennel Pup and Scrapjaw stand on shared bodies until then and have no box in `apps/hub/src/v2/pet-clearance.json`, so an arm can pass through a wall. Whoever adds the final models measures them. `pet_duelist_sproto` and `pet_sproto_pup` have no box either.
+
 ## 15. What the other areas rely on
 
 | Area | Agreement |
 |---|---|
 | Sign-in and import | A guest who signs up keeps the same account id, so no item moves. Import never grants an item; the game may send its goal afterwards (§5.2) |
-| | Deleting an account: `hub-identity` does it, and [sign-in-import.md §4.10](sign-in-import.md#410-deleting-an-account) lists every table. Its function deletes `item_owned` and `item_owned_pending`. This area adds `HubInventory.erase(nk, userId)`, which deletes the `loadout` rows, and its one call there. `item_ledger` and `relic_claim` stay |
+| | Deleting an account: `hub-identity` does it, and [sign-in-import.md §4.10](sign-in-import.md#410-deleting-an-account) lists every table. Its function deletes `item_owned` and `item_owned_pending`. This area adds `HubInventory.erase(nk, userId)`, which deletes the `loadout` rows, and its one call there. A server that is rolled back to 0091 has no such call, so 0092 also replaces `game.account_erase_run` with the same body and one line more: `DELETE FROM game.loadout WHERE user_id = p_user;`. `inventory_migration.test.ts` compares the two bodies, so a change in 0091 has to come into 0092 too. `item_ledger` and `relic_claim` stay |
 | Friends, parties, travel | They show no worn items in this release. A screen that does so later reads `HubInventory.lookOf`. Travel carries no items: the next game reads them at `init()` |
 | | Party rooms count for Duelist and Racing Stripes like any other room |
 | Registry | `game.game_ref` exists before 0092. Its `trust` is a ceiling, §4.1 |
@@ -957,10 +1032,10 @@ All rows: `max_qty` 1, account-bound. **S** = seeded by the migration (§2.3). W
 | `pet_presidential_sproto` | Presidential Sproto | `sproto` | Win the second fight of the Boss Gauntlet. | S |
 | `pet_moon_sproto` (mature) | Moon Sproto | `peoples-bitcoin` | Finish the Moonward quest. | S |
 | `pet_sproto_pup` (mature) | Sproto Pup | `peoples-bitcoin` | Finish the Hatchery quest. | S |
-| `pet_four_lights_sproto` | Four Lights Sproto | hub | Own all four Relics of the Four Lights. | |
-| `pet_baby_sproto` | Baby Sproto | hub | Make your first Ticket exchange. | |
-| `pet_hopium_sproto` | Hopium Sproto | hub | Not on sale yet. | |
-| `pet_coom_sproto` | Coom Sproto | hub | Not on sale yet. | |
+| `pet_four_lights_sproto` (unreleased) | Four Lights Sproto | hub | Empty: nothing gives it yet. Planned for all four Relics of the Four Lights | |
+| `pet_baby_sproto` (unreleased) | Baby Sproto | hub | Empty: nothing gives it yet. Planned for the first Ticket exchange | |
+| `pet_hopium_sproto` (unreleased) | Hopium Sproto | hub | Empty: not on sale yet | |
+| `pet_coom_sproto` (unreleased) | Coom Sproto | hub | Empty: not on sale yet | |
 | `pet_speed_sproto` | Speed Sproto | `hpos10i` | Comes with the HPOS10I Core. | S |
 | `pet_runner` | Runner Pet | `hpos10i` | Comes with the HPOS10I Core. | S |
 | `pet_president` | President Pet | `peoples-bitcoin` | Comes with the Genesis Block Shard. | S |
@@ -969,7 +1044,7 @@ All rows: `max_qty` 1, account-bound. **S** = seeded by the migration (§2.3). W
 | `pet_wizard` | Wizard Pet | `sproto` | Comes with the Archmage's Crown. | S |
 | `pet_fighter` | Fighter Pet | `sproto-fighter` | Comes with the Tidebreaker Belt. | S |
 | `pet_mecha` | Mecha Pet | `sproto-arcade` | Comes with the Breakwater Coin. | S |
-| `pet_soldier` | Soldier Pet | `sproto-shooter` | Comes with the Dragon Scale. | S |
+| `pet_soldier` (retired) | Soldier Pet | `sproto-shooter` | Comes with the Dragon Scale. | S |
 
 **Relic looks, staves and summons.** Type `wearable`, `uses: {}`, status `live`, all **S**. How to: "Comes with …" and the Relic of §3.2. Source: that Relic's game. Sort goes from 600 in steps of 10, in this order.
 
@@ -982,7 +1057,7 @@ All rows: `max_qty` 1, account-bound. **S** = seeded by the migration (§2.3). W
 | `duel_staff_fighter` | Fighter Staff |
 | `duel_staff_fighters_might` | Fighter's Might |
 | `duel_staff_alien_ray` | Alien Ray Staff |
-| `duel_staff_shooter` | Shooter Staff |
+| `duel_staff_shooter` (retired) | Shooter Staff |
 | `hpos_skin_golden_sproto` | Golden Sproto |
 | `hpos_skin_nobu` (source `nobu`) | Nobu Suit |
 | `hpos_skin_tidebreaker` | Tidebreaker Suit |

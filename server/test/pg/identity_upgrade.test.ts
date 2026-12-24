@@ -7,7 +7,7 @@ import { addUser, count, freshPg, openGameSession, seedTickets, type Transform }
 const ALL = 'MIGRATIONS.concat(REGISTERED)';
 const PROBE = '9999_probe';
 /** Boot steps that need a later migration. */
-const LATER_STEPS = ['SocialPresence.booted(nk);'];
+const LATER_STEPS = ['HubInventory.sync(nk, logger);', 'SocialPresence.booted(nk);'];
 /** The release whose newest migration is `last`, and the probe if there is one. */
 const upTo = (last: number): Transform => (source) => {
   for (const text of [ALL, ...LATER_STEPS]) assert.equal(source.split(text).length, 2, `the built module has one: ${text}`);

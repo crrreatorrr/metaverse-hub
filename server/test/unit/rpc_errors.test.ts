@@ -2,7 +2,7 @@
 // HTTP 500 with the error and its stack (index.js line numbers). They now throw Nakama's
 // { message, code } shape: a status that fits, the bare code as the message, and no stack.
 import assert from 'node:assert/strict';
-import { loadModule } from './harness';
+import { loadModule, plain } from './harness';
 
 const USER = '11111111-1111-4111-8111-111111111111';
 const mod = loadModule();
@@ -52,6 +52,29 @@ assert.deepEqual({ ...refusal('sproto.online_count', {}, {}) }, { message: 'wron
   assert.deepEqual(exchange(), { error: 'verse_cap', message: 'verse_cap' });
   answer = { error: 'insufficient_tickets' };
   assert.deepEqual(exchange(), { error: 'insufficient_tickets', message: 'insufficient_tickets' }, 'other refusals run no extra read');
+}
+
+// A Ticket cap refuses the Tickets of an event and still grants its items: the answer names both.
+{
+  const capped = loadModule();
+  const nobu = { userId: USER, vars: { scope: 'game', game: 'nobu', sid: '33333333-3333-4333-8333-333333333333' } };
+  let answer: Record<string, unknown> = {};
+  capped.nk.onSql('SELECT game.apply_event(', () => [{ result: JSON.stringify(answer) }]);
+  const report = () => plain(capped.call('session.event', nobu, { eventId: 'nobu.boss_defeated', data: { boss: 'bird' }, key: 'k1' }));
+  answer = { error: 'daily_ticket_cap', dailyCapLeft: 0, granted_items: ['pet_mecha_sproto'], relic_granted: false };
+  assert.deepEqual(report(), { error: 'daily_ticket_cap', message: 'daily_ticket_cap', dailyCapLeft: 0, relic_granted: false, granted_items: ['pet_mecha_sproto'] });
+  answer = { error: 'session_closed' };
+  assert.deepEqual(report(), { error: 'session_closed', message: 'session_closed' }, 'no list where nothing was granted');
+  answer = { error: 'daily_ticket_cap', granted_items: ['a', 7] };
+  assert.equal('granted_items' in report(), false, 'and never a broken one');
+  // What only a match decides is not for a browser to report.
+  assert.equal(plain(capped.call('session.event', nobu, { eventId: 'srv.racer.race_won', data: { online: true }, key: 'k2' })).error, 'server_reason');
+}
+
+// The items RPCs answer with their own codes.
+{
+  const { mapError } = mod.global.HubRpc as { mapError: (e: unknown) => string | null };
+  for (const code of ['bad_target', 'wrong_game', 'inventory_unavailable']) assert.equal(mapError(new Error(code)), code);
 }
 
 console.log('rpc error shape ok');

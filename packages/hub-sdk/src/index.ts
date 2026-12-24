@@ -71,8 +71,9 @@ export type { HubVisitEnv, HubVisitStart, SignInOptions } from './visit';
 export { SESSION_ENDED_TEXT } from './sessionState';
 export type { HubSessionState, SessionEndReason } from './sessionState';
 export type { HubFeature } from './features';
-export { reportGoal, usableHere } from './inventory';
+export { announceEarned, earnedText, reportGoal, usableHere } from './inventory';
 export type {
+  EarnedItem,
   EquipInput,
   EquipResponse,
   GoalEvent,
@@ -83,6 +84,7 @@ export type {
   ItemUse,
   Look,
   OwnedItem,
+  Worn,
   WornRow,
 } from './inventory';
 export { createSocial, isMissing, runPartyArrival, socialFromSdk } from './social';

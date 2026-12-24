@@ -7,11 +7,9 @@ import { freshPg, keepOpen } from './rig';
 import { difference, missingSeeds, play, type Sample } from './samples_kit';
 
 /** The areas the server has: packages/hub-sdk/contract/<area>.json. An area adds itself when its server is there. */
-const AREAS = ['core', 'identity'];
+const AREAS = ['core', 'identity', 'items'];
 /** Samples of a listed area that show the hub as it is once another area's server is there. They are played, and must fail until then. */
-const WAITING: Record<string, { area: string; why: string }> = {
-  'a Relic is not in the list of items, and what comes with it is': { area: 'items', why: 'migration 0092 adds the three starter pets to game.owned_item_ids (items-rewards.md §3.2)' },
-};
+const WAITING: Record<string, { area: string; why: string }> = {};
 
 const folder = fileURLToPath(new URL('../../../packages/hub-sdk/contract/', import.meta.url));
 const files = readdirSync(folder).filter((file) => file.endsWith('.json')).map((file) => file.slice(0, -5)).sort();
