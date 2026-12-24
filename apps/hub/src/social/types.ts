@@ -33,7 +33,7 @@ export function tripFields(trip?: PartyLaunch): { travel?: string; confirm?: tru
 export interface SocialHost {
   app: HTMLElement;
   hud: HTMLElement;
-  chat: Pick<Chat, 'setBlocked' | 'onSpeaker' | 'system'>;
+  chat: Pick<Chat, 'open' | 'setBlocked' | 'onSpeaker' | 'system'>;
   /** The plaza's own yes / no dialog. */
   confirm(question: string, detail: string, yes: string, no: string): Promise<boolean>;
   /** Enters a game with the party, as a normal launch does. Resolves with the error, or null when the page is leaving. */

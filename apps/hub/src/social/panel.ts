@@ -1,8 +1,12 @@
 /** The Friends panel: one window under the top-right buttons, with tabs, a way back and one line of news. */
 import { audio } from '../audio';
 import { button, el, redraw } from './dom';
+import { oldLine } from './party-bar';
 import type { Screens, Tab, View } from './screens';
-import { addForm, friendsView, partyView, personView, pickView, reportDraft, reportView, settingsView, travelView, type ReportDraft } from './views';
+import { addForm, friendsView, oldOf, partyView, personView, pickView, reportDraft, reportView, settingsView, travelView, type ReportDraft } from './views';
+
+/** No finger is faster than this at the next person, once a row has gone. */
+const MOVED_MS = 400;
 
 const TAB_NAMES: Record<Tab, string> = { friends: 'Friends', party: 'Party', settings: 'Settings' };
 
@@ -11,6 +15,8 @@ export interface Panel {
   readonly tab: Tab;
   readonly view: View;
   readonly root: HTMLElement;
+  /** A row went a moment ago, and the ones below it have moved up. */
+  readonly moved: boolean;
   show(tab?: Tab, view?: View): void;
   close(): void;
   /** One step back, or closed when there is none. */
@@ -50,15 +56,21 @@ export function createPanel(options: PanelOptions): Panel {
   tabBar.setAttribute('aria-label', 'Sections');
   const body = el('div', 'social-body');
   body.tabIndex = -1;
+  // Under the rows, so that they stay where they are when it comes and goes.
+  const foot = el('div', 'social-foot');
   const news = el('p', 'social-note');
   news.setAttribute('role', 'status');
-  root.append(head, tabBar, body, news);
+  root.append(head, tabBar, body, foot, news);
   options.hud.append(root);
 
   let tab: Tab = options.tabs[0]!;
   let view: View = { at: 'main' };
   let draft: ReportDraft | null = null;
   let openedFrom: HTMLElement | null = null;
+  /** The screen that is drawn, its rows, and when one of them went. */
+  let drawn = '';
+  let rows: (string | undefined)[] = [];
+  let movedAt = -Infinity;
   const form = addForm(options.screens);
 
   function draw(): Node[] {
@@ -96,7 +108,13 @@ export function createPanel(options: PanelOptions): Panel {
         return node;
       }));
     }
+    const c = options.screens();
     redraw(body, draw());
+    redraw(foot, oldLine(oldOf(c, tab, view), () => c.signIn()));
+    const before = drawn === tab + view.at ? rows : [];
+    drawn = tab + view.at;
+    rows = Array.from(body.querySelectorAll<HTMLElement>('.social-row')).map((row) => row.dataset.row);
+    if (before.some((row, i) => i < rows.length && rows[i] !== row)) movedAt = c.now();
   }
 
   function go(next: View): void {
@@ -132,6 +150,7 @@ export function createPanel(options: PanelOptions): Panel {
     const hadFocus = root.contains(document.activeElement);
     root.hidden = true;
     body.replaceChildren();
+    drawn = '';
     view = { at: 'main' };
     draft = null;
     if (hadFocus) {
@@ -159,6 +178,7 @@ export function createPanel(options: PanelOptions): Panel {
     get open() { return !root.hidden; },
     get tab() { return tab; },
     get view() { return view; },
+    get moved() { return options.screens().now() - movedAt < MOVED_MS; },
     root,
     show,
     close,

@@ -36,6 +36,7 @@ export function createInvites(options: InviteOptions): Invites {
   const card = el('section', 'guide-card social-card invite-card');
   card.hidden = true;
   card.setAttribute('role', 'status');
+  card.tabIndex = -1;
   options.hud.append(card);
 
   function paint(): void {
@@ -44,8 +45,9 @@ export function createInvites(options: InviteOptions): Invites {
     if (!invite || card.hidden) return card.replaceChildren();
     const off = options.pending(invite);
     const row = el('div', 'guide-row');
-    const yes = button('Accept', () => options.answer(invite, true), { key: 'yes', off });
-    const no = button('Not now', () => options.answer(invite, false), { key: 'no', off });
+    // With the id in the key, the focus does not go from an answered invite to the buttons of the next one.
+    const yes = button('Accept', () => options.answer(invite, true), { key: `yes:${invite.inviteId}`, off });
+    const no = button('Not now', () => options.answer(invite, false), { key: `no:${invite.inviteId}`, off });
     yes.className = 'guide-close guide-yes';
     no.className = 'guide-close guide-no';
     row.append(yes, no);

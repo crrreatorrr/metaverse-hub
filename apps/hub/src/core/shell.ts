@@ -162,7 +162,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       if (page && !traveling && !menu.open) launch(game, page);
     },
     releasePointer() { keys.clear(); releasePointer(); },
-    isBlocked: () => traveling || menu.open || chat.open,
+    isBlocked: () => traveling || menu.open || chat.open || social.panelOpen,
     petStore: { load: loadPetStore, buy: buyPet },
     onPetBought(id, owned, deploy) {
       // The Pets page shows it owned at once. The new pet starts following unless the answer came
@@ -336,6 +336,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     onRemoteLine(senderId, parsed) {
       overheads.show(senderId, parsed);
     },
+    // A trip that is about to start does not wait for the box to close.
+    onEscape: () => social.answerTrip(),
   });
   chat.system(isTouchFirst() ? touchPrompt(definition.welcome) : definition.welcome);
 
@@ -542,6 +544,10 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       const game = gameInfo(trip.game);
       const page = pageFor(trip.game);
       if (!game || !page || traveling) return Promise.resolve(new HubSdkError('game_unavailable', 'No page to open'));
+      // They would lie over the wipe, with buttons that still work.
+      menu.hide();
+      setAccountOpen(false);
+      social.closePanel();
       return travel(game, page, false, trip).then((error) => error ?? null);
     },
     saidMature() { matureOk = true; },
@@ -1419,7 +1425,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
 
   function considerPortal(dt: number): void {
     if (traveling) return;
-    if (!(content.portalsEnabled?.() ?? true) || menu.open || isTypingTarget(document.activeElement)) {
+    if (!(content.portalsEnabled?.() ?? true) || menu.open || social.panelOpen || isTypingTarget(document.activeElement)) {
       dwell = initialDwell();
       return;
     }

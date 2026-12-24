@@ -200,6 +200,8 @@ export interface ChatOptions {
   onClose: (sent: boolean) => void;
   /** Another player's live line, for their overhead bubble. */
   onRemoteLine?: (senderId: string, parsed: ParsedChat) => void;
+  /** Esc in the open box. True: the plaza had something more urgent for it, and the box stays open. */
+  onEscape?: () => boolean;
 }
 
 export interface Chat {
@@ -286,10 +288,7 @@ export function createChat(options: ChatOptions): Chat {
       event.preventDefault();
       const sent = send(field.value);
       close(sent);
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      close(false);
-    }
+    } else if (event.key === 'Escape') escape(event);
   });
   field.addEventListener('blur', (event) => {
     if (open && !(pressed && log.contains(event.relatedTarget as Node | null))) close(false);
@@ -328,6 +327,12 @@ export function createChat(options: ChatOptions): Chat {
     options.onClose(sent);
   }
 
+  function escape(event: KeyboardEvent): void {
+    event.preventDefault();
+    // Held down it repeats. The key that was for something else must not go on to throw the line away.
+    if (!event.repeat && !options.onEscape?.()) close(false);
+  }
+
   let channel: ChatChannel | null = null;
   let connection: ChatConnection | null = null;
   let unsubscribe: (() => void) | null = null;
@@ -353,10 +358,8 @@ export function createChat(options: ChatOptions): Chat {
     if (!open) return;
     // As in the field: the keys stay out of the plaza.
     event.stopPropagation();
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      close(false);
-    } else if (event.key === 'Enter' || event.key === ' ') {
+    if (event.key === 'Escape') escape(event);
+    else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       if (!event.repeat) press(event.target as Node);
     }

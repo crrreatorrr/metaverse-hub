@@ -1,11 +1,12 @@
 /** What the panel shows: friends, party, settings, one player, a report, and where the party goes. */
-import type { PartyMember, SocialFriend } from '@metaverse/hub-sdk';
+import type { PartyInvite, PartyMember, SocialFriend } from '@metaverse/hub-sdk';
 import { GAME_LIST, gameInfo } from '../game-list';
 import { addByName, befriend, block, cancelTravel, handOver, invite, joinFriend, kick, leaveParty, setOpen, travel, unblock, unfriend } from './actions';
 import { button, el, type ButtonOptions } from './dom';
 import { inviteText, sizeText } from './invites';
+import type { Old } from './link';
 import { leaderMark } from './party-bar';
-import { leads, memberOf, type Screens, type Someone, type View } from './screens';
+import { leads, memberOf, type Screens, type Someone, type Tab, type View } from './screens';
 import { REPORT_REASONS, REPORT_TEXT_MAX, blockedText, errorText, placeText, seatText } from './texts';
 
 type At<K extends View['at']> = Extract<View, { at: K }>;
@@ -23,6 +24,7 @@ const text = (words: string, look = ''): HTMLElement => el('p', `social-text ${l
 
 function personRow(c: Screens, who: Someone, status: string, buttons: HTMLElement[], look = '', mark = false): HTMLElement {
   const item = el('li', `social-row ${look}`.trim());
+  item.dataset.row = who.userId;
   const names = el('span', 'social-who');
   const name = el('span', 'social-name', who.name);
   if (mark) name.prepend(leaderMark());
@@ -41,7 +43,7 @@ function list(rows: HTMLElement[]): HTMLElement {
 /** A button for one person: its key and its spoken name carry who it is for. */
 function forWho(c: Screens, words: string, act: string, who: Someone, run: () => void, options: ButtonOptions = {}): HTMLButtonElement {
   const key = `${act}:${who.userId}`;
-  return button(words, run, { key, label: `${words}: ${who.name}`, off: c.pending(key), ...options });
+  return button(words, () => { if (!c.moved) run(); }, { key, label: `${words}: ${who.name}`, off: c.pending(key), ...options });
 }
 
 function inviteButton(c: Screens, who: Someone): HTMLButtonElement | null {
@@ -64,28 +66,44 @@ function guestPart(c: Screens): HTMLElement {
 const ORDER = { game: 0, plaza: 1, offline: 2 } as const;
 const byPlace = (a: SocialFriend, b: SocialFriend): number =>
   ORDER[a.place?.where ?? 'offline'] - ORDER[b.place?.where ?? 'offline'] || a.username.localeCompare(b.username);
+const idOf = (row: SocialFriend): string => row.userId;
+
+/** Sorted once for each time the panel opens. After that a friend who goes somewhere else keeps their row. */
+function inPlace(c: Screens, name: string, friends: SocialFriend[]): SocialFriend[] {
+  const { rows, late } = c.order.arrange(name, friends, idOf, c.people!.fresh);
+  return [...rows, ...late];
+}
+
+/** Whether the places on this screen may be old. A login that is over is said everywhere: nothing goes through any more. */
+export function oldOf(c: Screens, tab: Tab, view: View): Old | null {
+  if (c.guest) return null;
+  const friends = c.people?.loaded ? c.old('friends') : null;
+  const shown = view.at === 'person'
+    ? (c.people?.of(view.who.userId)?.state === 0 ? friends : memberOf(c.party, view.who.userId) ? c.old('party') : null)
+    : view.at !== 'main' || tab === 'settings' ? null : tab === 'friends' ? friends : c.old('party') ?? friends;
+  return shown ?? (c.old('friends') === 'login' ? 'login' : null);
+}
 
 export function friendsView(c: Screens, form: HTMLElement): Node[] {
   const people = c.people!;
   if (c.guest) return [guestPart(c)];
   const nodes: Node[] = [form];
   if (!people.loaded) {
-    nodes.push(text(people.failure ? errorText(people.failure, c.now()) : 'Looking for your friends…', 'soft'));
+    if (c.old('friends') !== 'login') nodes.push(text(people.failure ? errorText(people.failure, c.now()) : 'Looking for your friends…', 'soft'));
     return nodes;
   }
   const of = (state: SocialFriend['state']): SocialFriend[] => people.rows.filter((row) => row.state === state);
-  const received = of(2);
+  const received = c.order.arrange('received', of(2), idOf, people.fresh);
   const sent = of(1);
-  const friends = of(0).sort(byPlace);
-  if (received.length) {
-    nodes.push(part('They want to be friends', list(received.map((row) => {
-      const who = someone(row);
-      return personRow(c, who, 'Sent you a request', [
-        forWho(c, 'Accept', 'add', who, () => befriend(c, who)),
-        forWho(c, 'No', 'remove', who, () => unfriend(c, who), { look: 'quiet', label: `Say no: ${who.name}` }),
-      ], 'asks');
-    }))));
-  }
+  const friends = inPlace(c, 'friends', of(0).sort(byPlace));
+  const asks = (rows: SocialFriend[]): Node[] => (rows.length ? [part('They want to be friends', list(rows.map((row) => {
+    const who = someone(row);
+    return personRow(c, who, 'Sent you a request', [
+      forWho(c, 'Accept', 'add', who, () => befriend(c, who)),
+      forWho(c, 'No', 'remove', who, () => unfriend(c, who), { look: 'quiet', label: `Say no: ${who.name}` }),
+    ], 'asks');
+  })))] : []);
+  nodes.push(...asks(received.rows));
   nodes.push(part(friends.length ? `Friends (${friends.length})` : 'Friends', friends.length
     ? list(friends.map((row) => {
       const who = someone(row);
@@ -100,6 +118,8 @@ export function friendsView(c: Screens, form: HTMLElement): Node[] {
       return personRow(c, who, 'You sent a request', [forWho(c, 'Take back', 'remove', who, () => unfriend(c, who), { look: 'quiet' })], 'sent');
     }))));
   }
+  // One that came while the panel is open: on top it would push the row away that is just being tapped.
+  nodes.push(...asks(received.late));
   return nodes;
 }
 
@@ -130,23 +150,31 @@ export function addForm(c: () => Screens): HTMLElement {
 
 export function partyView(c: Screens): Node[] {
   if (c.guest) return [guestPart(c)];
+  const waiting = c.order.arrange('invites', c.invites!.all, (one) => one.inviteId);
+  // As with the requests: an invite that comes while the panel is open goes below the rest.
+  return [...invitePart(c, waiting.rows), ...partyParts(c), ...invitePart(c, waiting.late)];
+}
+
+function invitePart(c: Screens, invites: PartyInvite[]): Node[] {
+  if (!invites.length) return [];
+  return [part('Invites', list(invites.map((one) => {
+    const item = el('li', 'social-row asks');
+    item.dataset.row = one.inviteId;
+    const names = el('span', 'social-who');
+    names.append(el('span', 'social-name', inviteText(one)), el('span', 'social-place', sizeText(one.size)));
+    const off = c.pending(`answer:${one.inviteId}`);
+    item.append(
+      names,
+      button('Accept', () => { if (!c.moved) c.answer(one, true); }, { key: `yes:${one.inviteId}`, off, label: `Accept: ${inviteText(one)}` }),
+      button('Not now', () => { if (!c.moved) c.answer(one, false); }, { key: `no:${one.inviteId}`, off, look: 'quiet', label: `Not now: ${inviteText(one)}` }),
+    );
+    return item;
+  })))];
+}
+
+function partyParts(c: Screens): Node[] {
   const { party } = c;
   const nodes: Node[] = [];
-  const waiting = c.invites!.all;
-  if (waiting.length) {
-    nodes.push(part('Invites', list(waiting.map((one) => {
-      const item = el('li', 'social-row asks');
-      const names = el('span', 'social-who');
-      names.append(el('span', 'social-name', inviteText(one)), el('span', 'social-place', sizeText(one.size)));
-      const off = c.pending(`answer:${one.inviteId}`);
-      item.append(
-        names,
-        button('Accept', () => c.answer(one, true), { key: `yes:${one.inviteId}`, off, label: `Accept: ${inviteText(one)}` }),
-        button('Not now', () => c.answer(one, false), { key: `no:${one.inviteId}`, off, look: 'quiet', label: `Not now: ${inviteText(one)}` }),
-      );
-      return item;
-    }))));
-  }
   if (!party) {
     nodes.push(part('Party', text('You are not in a party. Invite a friend and play together.', 'soft')), ...friendsToInvite(c));
     return nodes;
@@ -191,7 +219,7 @@ export function partyView(c: Screens): Node[] {
 
 function friendsToInvite(c: Screens): Node[] {
   if (!c.people) return [];
-  const friends = c.people.rows.filter((row) => row.state === 0 && !memberOf(c.party, row.userId)).sort(byPlace);
+  const friends = inPlace(c, 'invite', c.people.rows.filter((row) => row.state === 0 && !memberOf(c.party, row.userId)).sort(byPlace));
   if (!friends.length) return c.people.loaded && !c.people.rows.some((row) => row.state === 0) ? [text('Your friends show up here once you have some.', 'soft')] : [];
   return [part('Invite a friend', list(friends.map((row) => {
     const who = someone(row);
@@ -213,8 +241,11 @@ export function settingsView(c: Screens): Node[] {
   const { prefs } = c;
   const people = c.people!;
   const nodes: Node[] = [];
-  if (!prefs) nodes.push(text('Loading your settings…', 'soft'));
-  else {
+  if (!prefs) {
+    // With a login that is over the panel offers a new one, and trying again would not help.
+    if (c.prefsError) nodes.push(text(errorText(c.prefsError, c.now()), 'soft'), ...(c.old('friends') === 'login' ? [] : [button('Try again', () => c.loadPrefs(), { key: 'again' })]));
+    else nodes.push(text('Loading your settings…', 'soft'));
+  } else {
     const set = (key: 'presence' | 'invites', value: 'friends' | 'nobody'): void => c.act(key, async () => {
       c.setPrefs(await c.social.setPrefs({ [key]: value }));
       return 'Saved.';
@@ -273,7 +304,10 @@ export function personView(c: Screens, { who }: At<'person'>): Node[] {
   }
   const column = el('div', 'social-column');
   column.append(...buttons.filter((node): node is HTMLElement => node !== null));
-  return [text([relation, place].filter(Boolean).join('  ·  ') || 'A player in the plaza', 'soft'), column];
+  return [
+    text([relation, place].filter(Boolean).join('  ·  ') || 'A player in the plaza', 'soft'),
+    column,
+  ];
 }
 
 // ---------- A report

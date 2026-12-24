@@ -1,5 +1,7 @@
 import type { GameId, HubSocial, PartyInvite, PartyMember, PartyView, SocialPrefs } from '@metaverse/hub-sdk';
 import type { Invites } from './invites';
+import type { Old, Places } from './link';
+import type { Order } from './order';
 import type { People } from './people';
 
 export type Tab = 'friends' | 'party' | 'settings';
@@ -29,7 +31,16 @@ export interface Screens {
   /** Null when the hub has no parties. */
   readonly invites: Invites | null;
   readonly party: PartyView | null;
+  /** Why the places of the friends or of the party may be old, or null when they are current. */
+  old(places: Places): Old | null;
+  /** A row has just gone, so another person stands under the finger: a second tap was for the first one. */
+  readonly moved: boolean;
+  /** Where the rows stand while the panel is open. */
+  readonly order: Order;
   readonly prefs: SocialPrefs | null;
+  /** Why the settings could not be read. Null while they are on their way. */
+  readonly prefsError: unknown;
+  loadPrefs(): void;
   now(): number;
   gameName(id: GameId): string;
   /** What the panel shows now. */

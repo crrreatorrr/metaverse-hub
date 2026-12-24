@@ -9,9 +9,11 @@ import { PAD, type PadFrame } from '../core/gamepad';
 import { isShortcut } from '../core/plaza-keys';
 import { gameInfo } from '../game-list';
 import { answerInvite } from './actions';
-import { button, el } from './dom';
+import { button, byKey, el } from './dom';
 import { createInvites, type Invites } from './invites';
+import { createLink } from './link';
 import { sayMatureOk } from './mature';
+import { createOrder } from './order';
 import { createPanel, type Panel } from './panel';
 import { createPartyBar, type PartyBar } from './party-bar';
 import { createPeople, type People } from './people';
@@ -49,6 +51,8 @@ export interface SocialScreens {
   handleKey(event: KeyboardEvent): boolean;
   /** Esc that came as a lost mouse. True when it closed something here. */
   back(): boolean;
+  /** Esc in the chat, for the trip card alone: "Stay here", or its second button. False when there is no card to answer. */
+  answerTrip(): boolean;
   /** One controller frame. True when these screens took it. */
   pad(frame: Pick<PadFrame, 'pressed' | 'nav'>): boolean;
 }
@@ -76,6 +80,7 @@ export function createSocialScreens(host: SocialHost): SocialScreens {
     closePanel: () => live?.panel.close(),
     handleKey: (event) => live?.handleKey(event) ?? false,
     back: () => live?.back() ?? false,
+    answerTrip: () => live?.answerTrip() ?? false,
     pad: (frame) => live?.pad(frame) ?? false,
   };
 }
@@ -98,7 +103,14 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       return () => { hear = null; };
     },
   } as unknown as HubRealtime;
-  const social: HubSocial = createSocial({ rpc, realtime: relay, supports: has, timers });
+  const link = createLink({
+    rpc,
+    timers,
+    // The bar shows the party with the panel closed. The panel reads its own list again (people.ts).
+    again: () => { if (social.party.current) void social.party.get().catch(() => undefined); },
+    changed: () => paint(),
+  });
+  const social: HubSocial = createSocial({ rpc: link.rpc, realtime: relay, supports: has, timers });
 
   const visible = (): boolean => document.visibilityState !== 'hidden';
   const gameName = (id: GameId): string => gameInfo(id)?.label ?? 'a game';
@@ -113,6 +125,22 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
   const pending = new Set<string>();
   const invitedAt = new Map<string, number>();
   let prefs: SocialPrefs | null = null;
+  let prefsError: unknown = null;
+  let prefsAsked = false;
+  const order = createOrder();
+
+  function loadPrefs(): void {
+    if (prefs || prefsAsked) return;
+    prefsAsked = true;
+    prefsError = null;
+    void social.prefs()
+      .then((next) => { prefs = next; }, (error: unknown) => { prefsError = error; })
+      .finally(() => {
+        prefsAsked = false;
+        paint();
+      });
+    paint();
+  }
 
   function tell(words: string, bad = false): void {
     if (panel.open) panel.note(words, bad);
@@ -162,7 +190,12 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
     people,
     get invites() { return invites; },
     get party() { return social.party.current; },
+    old: link.old,
+    get moved() { return panel.moved; },
+    order,
     get prefs() { return prefs; },
+    get prefsError() { return prefsError; },
+    loadPrefs,
     now: () => timers.now(),
     gameName,
     get view() { return panel.view; },
@@ -227,6 +260,8 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       mayTakeOver: () => ask('Rejoin here?', 'Your game may still be open in another window. It closes there.', 'Rejoin', 'Not now'),
       visible,
       busy: host.busy,
+      typing: () => (host.chat.open ? 'chat' : writing() ? 'panel' : null),
+      standIn: (gone) => (panel.open ? byKey(panel.root, gone.dataset.key) : null),
       signIn,
       showParty: () => panel.show('party'),
       releasePointer: host.releasePointer,
@@ -247,6 +282,8 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       chooseGame: () => panel.show('party', { at: 'travel' }),
       go: screens.go,
       rejoin: screens.rejoin,
+      old: () => link.old('party'),
+      signIn,
     })
     : null;
 
@@ -286,11 +323,15 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
 
   /** The panel opened, closed or shows another tab. */
   function moved(): void {
+    if (!panel.open) order.forget();
     people?.watch(panel.open);
-    if (panel.open && panel.tab === 'settings' && !prefs && people) {
-      void social.prefs().then((next) => { prefs = next; }, (error: unknown) => tell(errorText(error, timers.now()), true)).then(paint);
-    }
+    if (panel.open && panel.tab === 'settings' && people) loadPrefs();
     paint();
+  }
+
+  /** A name or a report in the panel that is not sent yet. The focus may be on another button of the panel, and on a phone nowhere. */
+  function writing(): boolean {
+    return panel.open && Array.from(panel.root.querySelectorAll<HTMLInputElement>('.social-field')).some((field) => field.value !== '');
   }
 
   function peopleChanged(): void {
@@ -375,6 +416,9 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
 
   paint();
 
+  /** The last Esc was for these screens. Held down, it repeats, and must not close one thing after the other. */
+  let escTaken = false;
+
   return {
     known,
     panel,
@@ -390,8 +434,9 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       const party = social.party.current;
       return party && party.leaderId !== me ? party.leaderShard : undefined;
     },
+    answerTrip: () => tripCard?.back() ?? false,
     back(): boolean {
-      if (tripCard?.back()) return true;
+      if (this.answerTrip()) return true;
       if (!panel.open) return false;
       panel.back();
       return true;
@@ -399,9 +444,12 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
     handleKey(event: KeyboardEvent): boolean {
       const escape = event.code === 'Escape' || event.key === 'Escape';
       // Esc that ends a Japanese or Chinese composition belongs to the input method.
-      if (escape && !event.isComposing && this.back()) {
-        event.preventDefault();
-        return true;
+      if (escape && !event.isComposing) {
+        if (!event.repeat) escTaken = this.back();
+        if (escTaken) {
+          event.preventDefault();
+          return true;
+        }
       }
       // The panel's buttons and fields use their keys themselves. The plaza behind it gets none.
       if (panel.open) return true;
@@ -425,6 +473,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
     stop() {
       stopped = true;
       social.stop();
+      link.stop();
       for (const off of offs) off();
       offSocket?.();
       hear = null;

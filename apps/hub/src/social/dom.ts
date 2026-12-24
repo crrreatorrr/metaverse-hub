@@ -48,6 +48,10 @@ export function redraw(root: HTMLElement, nodes: readonly Node[]): void {
     next = node;
   }
   if (!inside || root.contains(active)) return;
-  const again = key === undefined ? undefined : Array.from(root.querySelectorAll<HTMLElement>('[data-key]')).find((node) => node.dataset.key === key);
-  (again ?? root).focus({ preventScroll: true });
+  byKey(root, key).focus({ preventScroll: true });
+}
+
+/** The control that is drawn under this key now, or `root` itself. */
+export function byKey(root: HTMLElement, key: string | undefined): HTMLElement {
+  return (key !== undefined && Array.from(root.querySelectorAll<HTMLElement>('[data-key]')).find((node) => node.dataset.key === key)) || root;
 }

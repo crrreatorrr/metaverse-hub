@@ -4,7 +4,8 @@
  */
 import type { PartyView } from '@metaverse/hub-sdk';
 import { button, el, redraw } from './dom';
-import { placeText, seatText } from './texts';
+import type { Old } from './link';
+import { OLD_TEXTS, placeText, seatText } from './texts';
 
 export interface PartyBar {
   paint(party: PartyView | null): void;
@@ -21,6 +22,18 @@ export interface PartyBarOptions {
   chooseGame(): void;
   go(): void;
   rejoin(): void;
+  /** Why the places may be old, or null when they are current. */
+  old(): Old | null;
+  signIn(): void;
+}
+
+/** One line under places that may be old, so that nothing moves when it comes. With the way on when only a login helps. */
+export function oldLine(old: Old | null, signIn: () => void): HTMLElement[] {
+  if (!old) return [];
+  const line = el('div', 'social-old');
+  line.append(el('span', 'social-old-text', OLD_TEXTS[old]));
+  if (old === 'login') line.append(button('Log in', signIn, { key: 'login' }));
+  return [line];
 }
 
 export function leaderMark(): HTMLElement {
@@ -57,6 +70,7 @@ export function createPartyBar(options: PartyBarOptions): PartyBar {
       if (step === 'go') nodes.push(button('Join trip', options.go, { key: 'step' }));
       else if (step === 'rejoin') nodes.push(button('Rejoin', options.rejoin, { key: 'step' }));
       else if (party.leaderId === options.me && !travel) nodes.push(button('Travel', options.chooseGame, { key: 'travel', label: 'Travel: pick a game for your party' }));
+      nodes.push(...oldLine(options.old(), options.signIn));
       redraw(root, nodes);
     },
     stop() {

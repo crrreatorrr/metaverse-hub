@@ -110,6 +110,18 @@ export function errorText(error: unknown, now: number, here: Record<string, stri
 
 // ---------- Where someone is
 
+/** Above places that nobody can check now (link.ts). */
+/** Why the trip card does not count down, by where the player is writing. */
+export const WAIT_TEXTS = {
+  chat: 'This waits until you close the chat.',
+  panel: 'This waits until you are done writing.',
+} as const;
+
+export const OLD_TEXTS = {
+  silent: 'No news from the hub. This may be old.',
+  login: 'Your login has ended. This may be old.',
+} as const;
+
 export function placeText(place: Pick<Place, 'where' | 'game'> | undefined, gameName: (id: string) => string | undefined): string {
   if (!place || place.where === 'offline') return 'Offline';
   if (place.where === 'plaza') return 'In the plaza';

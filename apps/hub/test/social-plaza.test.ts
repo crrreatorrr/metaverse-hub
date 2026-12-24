@@ -1,12 +1,15 @@
 // What friends and parties change in the plaza's own parts: the chat hides blocked players, history
 // included, and names a line's sender for the player card; connectPlaza asks for the leader's instance
-// first; and every window that can lie over the trip card holds its countdown.
+// first; every window that can lie over the trip card holds its countdown; and with the friends panel
+// open no ring starts a game, and a party's launch leaves nothing over the wipe.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createMockRealtimeServer, type ChatChannel, type ChatMessage } from '@metaverse/hub-sdk';
+import { HubSdkError, createMockRealtimeServer, type ChatChannel, type ChatMessage } from '@metaverse/hub-sdk';
+import { transformSync } from 'esbuild';
 import { createChat, type ChatConnection } from '../src/chat';
 import { connectPlaza } from '../src/net/plaza';
 import { covered } from '../src/social/cover';
+import { initialDwell, stepPortalDwell } from '../src/travel';
 import { FakeElement, installFakeDom } from './support/fake-dom';
 
 const values = new Map<string, string>();
@@ -30,7 +33,14 @@ Object.assign(FakeElement.prototype, {
 {
   const doc = installFakeDom();
   const heard: string[] = [];
-  const chat = createChat({ name: () => 'me', onOpen() {}, onClose() {}, onOthers: (_sender: unknown, parsed: { text: string }) => heard.push(parsed.text) } as unknown as Parameters<typeof createChat>[0]);
+  /** The plaza has something that takes the next Esc. */
+  let urgent = false;
+  const onEscape = (): boolean => {
+    const taken = urgent;
+    urgent = false;
+    return taken;
+  };
+  const chat = createChat({ name: () => 'me', onOpen() {}, onClose() {}, onEscape, onOthers: (_sender: unknown, parsed: { text: string }) => heard.push(parsed.text) } as unknown as Parameters<typeof createChat>[0]);
   const line = (senderId: string, name: string, text: string) => ({ senderId, messageId: `${senderId}-${text}`, username: name, content: { text } }) as unknown as ChatMessage;
   let deliver: (message: ChatMessage) => void = () => {};
   const channel = {
@@ -127,6 +137,9 @@ Object.assign(FakeElement.prototype, {
   // Esc, and going on to something else, close the box and name nobody.
   chat.show();
   walkTo(nameIn('hello there'));
+  urgent = true;
+  assert.deepEqual(keyOn('Escape', nameIn('hello there')), { kept: false, reached: false });
+  assert.deepEqual([chat.open, doc.activeElement], [true, nameIn('hello there')], 'the first Esc was for something else');
   keyOn('Escape', nameIn('hello there'));
   assert.deepEqual([chat.open, doc.activeElement], [false, null]);
   chat.show();
@@ -158,6 +171,62 @@ Object.assign(FakeElement.prototype, {
   const shell = readFileSync(new URL('../src/core/shell.ts', import.meta.url), 'utf8');
   assert.match(shell, /createSocialScreens\(\{[\s\S]*?busy: \(\) => covered\(\{ gate, guide, content, feedback, traveling \}\),/);
   assert.match(shell, /createSocialScreens\(\{[\s\S]*?saidMature\(\) \{ matureOk = true; \},/);
+  assert.match(shell, /createChat\(\{[\s\S]*?onEscape: \(\) => social\.answerTrip\(\),/);
+}
+
+// ---------- The friends panel and the ways into a game
+
+{
+  const shell = readFileSync(new URL('../src/core/shell.ts', import.meta.url), 'utf8');
+  /** A piece of the shell as it stands there, run with these stand-ins. */
+  const run = <T>(piece: RegExp, before: string, after: string, names: Record<string, unknown>): T => {
+    const found = piece.exec(shell)?.[1];
+    assert.ok(found, `core/shell.ts has ${piece}`);
+    const { code } = transformSync(`(() => { ${before}${found}${after} })()`, { loader: 'ts' });
+    return new Function(...Object.keys(names), `return ${code}`)(...Object.values(names)) as T;
+  };
+  const social = { panelOpen: false, closePanel() { social.panelOpen = false; } };
+  const menu = { open: false, hide() { menu.open = false; } };
+
+  // Friends opened while standing in a ring: the game does not start under the panel.
+  const launched: string[] = [];
+  const consider = run<(dt: number) => void>(/\n( {2}function considerPortal\([\s\S]*?\n {2}\}\n)/, 'let traveling = false, dwell = initialDwell();', 'return considerPortal;', {
+    content: {}, menu, social, initialDwell, stepPortalDwell, isTypingTarget: () => false, document: { activeElement: null }, PORTALS: [],
+    portalContaining: () => ({ id: 'nobu' }), player: { position: { x: 0, z: 0 } }, onboarding: { reachedGate: true }, paintOnboarding() {},
+    pageFor: () => 'https://play.hub.test/nobu/', launch: (game: { id: string }) => launched.push(game.id),
+  });
+  const stand = (seconds: number): void => { for (let i = 0; i < seconds * 10; i += 1) consider(0.1); };
+  stand(0.3);
+  social.panelOpen = true;
+  stand(20);
+  assert.deepEqual(launched, []);
+  social.panelOpen = false;
+  stand(0.3);
+  assert.deepEqual(launched, [], 'the time in the ring counts from the moment the panel is closed');
+  stand(20);
+  assert.deepEqual(launched, ['nobu']);
+
+  // The same for what the realm offers by itself.
+  const blocked = run<() => boolean>(/isBlocked: (\(\) => .*),\n/, 'return ', ';', { traveling: false, menu, chat: { open: false }, social });
+  assert.equal(blocked(), false);
+  social.panelOpen = true;
+  assert.equal(blocked(), true);
+
+  // A party's launch: what lies over the wipe is closed, but only when there is a launch.
+  let account = true;
+  menu.open = true;
+  const over = (): boolean[] => [menu.open, account, social.panelOpen];
+  const games: Record<string, object> = {};
+  const covers: boolean[][] = [];
+  const { launch } = run<{ launch(trip: object): Promise<unknown> }>(/createSocialScreens\(\{[\s\S]*?\n( {4}launch\(trip\) \{[\s\S]*?\n {4}\},)\n/, 'return {', '};', {
+    HubSdkError, menu, social, traveling: false, setAccountOpen: (open: boolean) => { account = open; }, gameInfo: (id: string) => games[id], pageFor: () => 'https://play.hub.test/nobu/',
+    travel: async () => void covers.push(over()),
+  });
+  assert.equal(((await launch({ game: 'nobu' })) as HubSdkError).code, 'game_unavailable');
+  assert.deepEqual([over(), covers], [[true, true, true], []]);
+  games.nobu = { id: 'nobu' };
+  assert.equal(await launch({ game: 'nobu' }), null);
+  assert.deepEqual(covers, [[false, false, false]], 'closed before the wipe comes up');
 }
 
 // ---------- The leader's instance
