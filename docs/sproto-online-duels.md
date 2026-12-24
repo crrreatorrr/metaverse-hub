@@ -230,7 +230,8 @@ a queue of its own. It moves no Tickets and gives no items, the Duelist title in
    Refusals: `check_first` (no check in the last 15 minutes), `ranked_off`, `sign_in_required`,
    `maintenance`, `version_mismatch`.
 
-Every other ticket passes as it did before.
+Every other ticket passes as it did before. The hub makes sure that its query asks for its own game, so it finds
+no ranked ticket.
 
 ### Rating
 
@@ -267,8 +268,9 @@ a match id counts; a repeat answers what that one did.
 | `{state: "later"}` | Only in `OUTCOME`: the database did not take the rating at once. `RATING` follows |
 
 The result of the fight never waits for long: each lock is given up after a second, and `OUTCOME` then says
-`later`. The match tries again every second for half a minute, and once more when the server stops. Then each
-player gets `RATING {record}` with `changed`, or with `not_saved` when nothing was written. A player who
+`later`. The match tries again every second for half a minute; when the server stops, at once and then for as
+long as the match may still go on. Then each player gets `RATING {record}` with `changed`, or with `not_saved`
+when nothing was written. A player who
 has left finds the rating in `fighter.ranked_check`.
 
 ### List

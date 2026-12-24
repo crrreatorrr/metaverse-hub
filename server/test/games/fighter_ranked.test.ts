@@ -401,19 +401,29 @@ for (const [reason, winner, frames, end] of ENDS) {
   assert.equal(duel.m.ticks(2 * SECOND + 1), false);
   assert.equal(calls('game.fighter_ranked_record').length, 31);
 }
-// The server stops while it is owed: one more try.
-for (const [fails, expected] of [[1, 'changed'], [9, 'unchanged']] as const) {
+// The server stops while it is owed: a try at once, and then one each second while the match may still go on.
+const stop = (grace: number, fails: number, seconds: number, owedFor = 3) => {
   mod = server();
   db.fails = fails;
   fight(0);
   const duel = start();
   duel.frames(6);
-  duel.m.ticks(3);
-  duel.m.terminate(10);
-  assert.deepEqual(records(duel, OP.RATING).flat().map((record) => record?.state), [expected, expected]);
-  assert.equal(calls('game.fighter_ranked_record').length, 2);
+  duel.m.ticks(owedFor);
+  duel.m.terminate(grace, seconds * SECOND);
   db.fails = 0;
-}
+  assert.equal(new Set(records(duel, OP.RATING).map((own) => own.length)).size, 1);
+  return { told: records(duel, OP.RATING)[0]!.map((record) => record?.reason ?? record?.state), tries: calls('game.fighter_ranked_record').length, given: lines('error', 'rating given up').length };
+};
+for (const grace of [60, 10, 0]) assert.deepEqual(stop(grace, 1, 0), { told: ['changed'], tries: 2, given: 0 }, `${grace} s: one before OUTCOME, one at the stop`);
+assert.deepEqual(stop(60, 6, 6), { told: ['changed'], tries: 7, given: 0 }, 'the database is back after a few seconds');
+// Never: said before the server is gone. A try can take a second itself, so half of the time counts, less some to spare.
+assert.deepEqual(stop(60, 1000, 26.5), { told: [], tries: 28, given: 0 });
+assert.deepEqual(stop(60, 1000, 60), { told: ['not_saved'], tries: 29, given: 1 });
+assert.deepEqual(stop(10, 1000, 10).told, ['not_saved']);
+for (const grace of [4, 0]) assert.deepEqual(stop(grace, 1000, 0), { told: ['not_saved'], tries: 2, given: 1 }, `${grace} s: no time left`);
+// The half minute does not start again.
+assert.deepEqual(stop(60, 1000, 4.5, 25 * SECOND).told, []);
+assert.deepEqual(stop(60, 1000, 5, 25 * SECOND), { told: ['not_saved'], tries: 32, given: 1 });
 
 // One network for both: a duel with a row and without a rating.
 {

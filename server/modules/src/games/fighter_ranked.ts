@@ -201,8 +201,8 @@ namespace FighterRanked {
     unrated: string;
     /** What START told each seat about a defeat. */
     lose: number[];
-    /** A result whose rating the database has not taken yet, and the tick it was first offered. */
-    owed: { winnerSeat: number | null; reason: string; since: number } | null;
+    /** A result whose rating the database has not taken yet: the ticks of the next try and of the last one. */
+    owed: { winnerSeat: number | null; reason: string; next: number; last: number } | null;
   }
 
   /** What a duel did to a player's rating: `record` in OUTCOME, CANCEL and RATING. Each player gets their own. */
@@ -255,10 +255,10 @@ namespace FighterRanked {
   }
 
   /** A ranked duel is over: writes the rating, and answers what each player is told in OUTCOME. Never throws. */
-  export function settle(nk: nkruntime.Nakama, logger: nkruntime.Logger, matchId: string, tick: number, state: SprotoDuel.DuelState, winnerSeat: number | null, reason: string): Rating[] {
+  export function settle(nk: nkruntime.Nakama, logger: nkruntime.Logger, matchId: string, tick: number, state: SprotoDuel.DuelState, tickRate: number, winnerSeat: number | null, reason: string): Rating[] {
     if (state.ranked!.unrated) return both({ state: "unchanged", reason: state.ranked!.unrated });
     if (FighterRecords.RESULTS.indexOf(reason) < 0) return both({ state: "unchanged", reason: "no_result" });
-    state.ranked!.owed = { winnerSeat: winnerSeat, reason: reason, since: tick };
+    state.ranked!.owed = { winnerSeat: winnerSeat, reason: reason, next: tick + tickRate, last: tick + RETRY_S * tickRate };
     return write(nk, logger, matchId, state) || both({ state: "later" });
   }
 
@@ -287,14 +287,26 @@ namespace FighterRanked {
   }
 
   /**
-   * The duel is over and its rating is still owed: tries again once a second, or at once when it is the last
-   * chance. Answers what the players are told now, or null while it goes on. Never throws.
+   * The server stops in `graceS` seconds, and the match may go on until then. A try waits for a lock for up to a
+   * second, so only half of that time counts, less a few seconds to tell the players. The next try is now.
    */
-  export function again(nk: nkruntime.Nakama, logger: nkruntime.Logger, matchId: string, tick: number, state: SprotoDuel.DuelState, tickRate: number, last: boolean): Rating[] | null {
-    var waited = tick - state.ranked!.owed!.since;
-    if (!last && waited % tickRate !== 0) return null;
+  export function stopping(state: SprotoDuel.DuelState, tick: number, tickRate: number, graceS: number): void {
+    var owed = state.ranked!.owed!;
+    owed.next = tick;
+    owed.last = Math.min(owed.last, tick + Math.max(0, Math.floor(graceS / 2) - 3) * tickRate);
+  }
+
+  /**
+   * The duel is over and its rating is still owed: tries again once a second. Answers what the players are told
+   * now, or null while it goes on. Never throws.
+   */
+  export function again(nk: nkruntime.Nakama, logger: nkruntime.Logger, matchId: string, tick: number, state: SprotoDuel.DuelState, tickRate: number): Rating[] | null {
+    var owed = state.ranked!.owed!;
+    if (tick < owed.next) return null;
+    var last = tick >= owed.last;
+    owed.next = Math.min(tick + tickRate, Math.max(tick, owed.last));
     var written = write(nk, logger, matchId, state);
-    if (written || (!last && waited < RETRY_S * tickRate)) return written;
+    if (written || !last) return written;
     state.ranked!.owed = null;
     logger.error("sproto duel " + matchId + " rating given up, players=" + state.players.join(","));
     return both({ state: "unchanged", reason: "not_saved" });

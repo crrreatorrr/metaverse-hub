@@ -277,7 +277,7 @@ namespace SprotoDuel {
       if (shown.status !== expected || shown.wagerError) logOutcome(logger, ctx, state, "wager " + shown.status, "error=" + String(shown.wagerError));
     }
     // Only a ranked duel writes before the result, because the result says what the rating is now.
-    var ratings = state.ranked ? FighterRanked.settle(nk, logger, String(ctx.matchId), tick, state, winnerSeat, reason) : null;
+    var ratings = state.ranked ? FighterRanked.settle(nk, logger, String(ctx.matchId), tick, state, TICK_RATE, winnerSeat, reason) : null;
     finish(dispatcher, tick, state, outcome, ratings);
     // After the result, so the title can neither delay nor change it or the wager. Ranked gives no items.
     if (winnerSeat !== null && !state.ranked) awardDuelist(nk, logger, ctx, state, winnerSeat, reason);
@@ -286,8 +286,8 @@ namespace SprotoDuel {
   }
 
   /** The rating of a finished ranked duel is still owed: writes it, and tells the players once it is settled. */
-  function settleLate(nk: nkruntime.Nakama, logger: nkruntime.Logger, dispatcher: nkruntime.MatchDispatcher, ctx: nkruntime.Context, tick: number, state: DuelState, last: boolean): void {
-    var ratings = FighterRanked.again(nk, logger, String(ctx.matchId), tick, state, TICK_RATE, last);
+  function settleLate(nk: nkruntime.Nakama, logger: nkruntime.Logger, dispatcher: nkruntime.MatchDispatcher, ctx: nkruntime.Context, tick: number, state: DuelState): void {
+    var ratings = FighterRanked.again(nk, logger, String(ctx.matchId), tick, state, TICK_RATE);
     if (!ratings) return;
     state.doneTick = tick;
     for (var s = 0; s < 2; s++) sendTo(dispatcher, state, state.players[s], OP_RATING, { record: ratings[s] });
@@ -512,7 +512,7 @@ namespace SprotoDuel {
     },
     matchLoop: function (ctx, logger, nk, dispatcher, tick, state, messages) {
       if (state.phase === "done") {
-        if (state.ranked && state.ranked.owed) settleLate(nk, logger, dispatcher, ctx, tick, state, false);
+        if (state.ranked && state.ranked.owed) settleLate(nk, logger, dispatcher, ctx, tick, state);
         else if (tick - state.doneTick > LINGER) return null;
         return { state: state };
       }
@@ -632,9 +632,13 @@ namespace SprotoDuel {
       if (tick - state.startedTick > MAX_PLAY) close(nk, logger, dispatcher, ctx, tick, state, null, "timeout");
       return { state: state };
     },
-    matchTerminate: function (ctx, logger, nk, dispatcher, tick, state) {
+    matchTerminate: function (ctx, logger, nk, dispatcher, tick, state, graceSeconds) {
       if (state.phase !== "done") cancel(nk, logger, dispatcher, ctx, tick, state, "server_shutdown", null);
-      else if (state.ranked && state.ranked.owed) settleLate(nk, logger, dispatcher, ctx, tick, state, true);
+      else if (state.ranked && state.ranked.owed) {
+        // The match goes on until that time is up.
+        FighterRanked.stopping(state, tick, TICK_RATE, graceSeconds);
+        settleLate(nk, logger, dispatcher, ctx, tick, state);
+      }
       return { state: state };
     },
     matchSignal: function (ctx, logger, nk, dispatcher, tick, state, data) {
