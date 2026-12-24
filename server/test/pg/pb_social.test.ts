@@ -17,7 +17,10 @@ const [ann, ben, cat, dan, eve, fay] = ['ann', 'ben', '<cat>', 'dan', 'eve', 'fa
 const sid = new Map([ann, ben].map((id) => [id, openGameSession(pg, id, GAME)]));
 const open = (id: string) => pg.mod.call<{ worlds: { matchId: string }[] }>('pb.worlds', gameCtx(id, GAME, sid.get(id)!)).worlds;
 const blocks = (me: string) => pg.run('SELECT destination_id::text AS id FROM user_edge WHERE source_id = $1::uuid AND state = 3', [me]).map((one) => one.id!).sort();
-const row = (id: string) => plain(nk.storage.get(`pb_social/main/${id}`)?.value);
+const row = (id: string) => {
+  const { only, hub } = plain(nk.storage.get(`pb_social/main/${id}`)!.value) as { only: string[]; hub: string[] };
+  return { only: only.sort(), hub: hub.sort() };
+};
 
 // The copy: a stranger is blocked, also one who has asked the player. A hub friend, a member of the party and somebody whom
 // the player has asked stay in the game, and so do the friendship, the party and the request.
@@ -34,10 +37,12 @@ const ignores = [ben, gone, ann, dan, cat, eve, fay].map((id, n) => ({ id, name:
 nk.storage.set(`pb_character/main/${ann}`, { value: { save: { player: { social: { ignores } } } }, version: 'v', permissionRead: 0, permissionWrite: 0 });
 open(ann);
 assert.deepEqual(blocks(ann), [ben, cat].sort());
-assert.deepEqual(row(ann), { only: [dan, eve, fay], hub: [ben, gone, ann, cat] });
+assert.deepEqual(row(ann), { only: [dan, eve, fay].sort(), hub: [ben, gone, ann, cat].sort() });
 assert.deepEqual([state(ann, dan), state(dan, ann), state(ann, fay), state(fay, ann)], [[0], [0], [1], [2]]);
 assert.equal(pg.run('SELECT 1 AS x FROM game.party_member WHERE user_id IN ($1::uuid, $2::uuid)', [ann, eve]).length, 2);
-for (const one of [ben, cat, dan, eve, fay]) assert.deepEqual(sentTo(pg, one), []);
+// Nobody hears of it. The request that waited ends as after any "no".
+assert.deepEqual(sentTo(pg, ben), [[-9, 'ann removed you as a friend'], [1104, 'friends_changed']]);
+for (const one of [cat, dan, eve, fay]) assert.deepEqual(sentTo(pg, one), []);
 open(ann);
 assert.deepEqual(blocks(ann), [ben, cat].sort());
 
@@ -70,7 +75,7 @@ world.loop([{ sender: seats[0]!, opCode: 5, data: { op: 'addIgnore', name: 'ben'
 assert.deepEqual(blocks(ann), [ben, cat].sort());
 assert.deepEqual(list(ann)[0], { id: ben, name: 'ben' });
 world.ticks(30);
-assert.deepEqual(row(ann), { only: [], hub: [cat, ben] });
+assert.deepEqual(row(ann), { only: [], hub: [ben, cat].sort() });
 assert.deepEqual(pg.mod.logger.lines.filter((line) => /pb_social/.test(line.message)), []);
 
 // How long the one query of a full world takes, with few blocks and with the most there can be. No limit is asserted.
