@@ -129,4 +129,12 @@ assert.deepEqual(misses(meter.phaseRow('quick enough')), []);
 meter.error(FRIENDS, 'not friends after 150 s');
 meter.error(FRIENDS, 'a friend who is there is shown offline');
 assert.deepEqual(misses(meter.phaseRow('two hours')).slice(1), ['friends: 2 times a friend was not there or shown offline']);
+
+// This computer was busy in one step. That is under 1% of the whole run and would not show there; for the step it does.
+for (const [phase, late] of [['long hold', 0], ['busy step', 30], ['next step', 0]] as const) {
+  meter.phase = phase;
+  for (let i = 0; i < 1500; i += 1) meter.ownDelay(i < late ? 300 : 1);
+}
+assert.deepEqual(['long hold', 'busy step', 'next step'].map((name) => meter.phaseRow(name).ownLateMs), [1, 300, 1]);
+assert.equal(meter.phaseRow('never ran').ownLateMs, 0);
 console.log('load meter ok');

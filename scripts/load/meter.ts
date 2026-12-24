@@ -38,9 +38,11 @@ export interface PhaseRow extends Row {
   apart: number;
   /** How often a friend was not there or shown offline. */
   friendless: number;
+  /** How late this computer's own timers ran, but for the worst 1%. A busy computer makes every answer look slow. */
+  ownLateMs: number;
 }
 
-interface Bucket { ms: Map<string, number[]>; errors: Map<string, number>; lost: number; worldMs: Map<string, number[]>; silent: Map<string, number> }
+interface Bucket { ms: Map<string, number[]>; errors: Map<string, number>; lost: number; worldMs: Map<string, number[]>; silent: Map<string, number>; ownLate: number[] }
 
 export class Meter {
   /** The phase new results count for. Null: nothing is counted (before the start and after the end). */
@@ -57,7 +59,7 @@ export class Meter {
   private bucket(): Bucket | null {
     if (this.phase === null) return null;
     let bucket = this.phases.get(this.phase);
-    if (!bucket) this.phases.set(this.phase, (bucket = { ms: new Map(), errors: new Map(), lost: 0, worldMs: new Map(), silent: new Map() }));
+    if (!bucket) this.phases.set(this.phase, (bucket = { ms: new Map(), errors: new Map(), lost: 0, worldMs: new Map(), silent: new Map(), ownLate: [] }));
     return bucket;
   }
 
@@ -115,6 +117,11 @@ export class Meter {
     this.seen(true, true);
   }
 
+  /** One look at this computer's own timers. */
+  ownDelay(lateMs: number): void {
+    this.bucket()?.ownLate.push(lateMs);
+  }
+
   /** Something to report that is not an error. */
   note(what: string): void {
     if (this.bucket()) this.notes.set(what, (this.notes.get(what) ?? 0) + 1);
@@ -158,14 +165,14 @@ export class Meter {
   phaseRow(name: string): PhaseRow {
     const bucket = this.phases.get(name);
     const passwords = row('passwords', [...PASSWORDS].flatMap((kind) => bucket?.ms.get(kind) ?? []), 0);
-    if (!bucket) return { ...row(name, [], 0), lost: 0, inside: { answers: 0, silent: 0 }, passwords, apart: 0, friendless: 0 };
+    if (!bucket) return { ...row(name, [], 0), lost: 0, inside: { answers: 0, silent: 0 }, passwords, apart: 0, friendless: 0, ownLateMs: 0 };
     const sum = (counts: Iterable<number>): number => [...counts].reduce((a, b) => a + b, 0);
     const size = (lists: Map<string, number[]>): number => sum([...lists.values()].map((ms) => ms.length));
     return {
       ...row(name, [...bucket.ms].flatMap(([kind, ms]) => (PASSWORDS.has(kind) ? [] : ms)), sum(bucket.errors.values())),
       answers: size(bucket.ms), lost: bucket.lost,
       inside: { answers: size(bucket.worldMs), silent: sum(bucket.silent.values()) },
-      passwords, apart: bucket.errors.get(TRIP) ?? 0, friendless: bucket.errors.get(FRIENDS) ?? 0,
+      passwords, apart: bucket.errors.get(TRIP) ?? 0, friendless: bucket.errors.get(FRIENDS) ?? 0, ownLateMs: pct(bucket.ownLate, 99),
     };
   }
 
