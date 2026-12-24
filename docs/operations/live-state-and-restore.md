@@ -80,10 +80,11 @@ they be found. The restore has printed the command for it. The `0` is how many y
 sudo scripts/list-deleted-accounts.sh <the name that the restore printed> 0
 ```
 
-When it says `STOP`, do not go on: `deploy/README.md`,
-[After a restore](../../deploy/README.md#after-a-restore-repeat-the-account-deletions), has what to do
-then, and what to do with the list. Password resets made since the dump have to be repeated too; the
-next section there has the steps. When there is no `STOP`:
+When it says `STOP`, do what it says first. The details, and what to do with the list, are in
+`deploy/README.md`, [After a restore](../../deploy/README.md#after-a-restore-repeat-the-account-deletions).
+The section after it is about password resets made since the dump, which have to be repeated too.
+
+Then start Nakama:
 
 ```bash
 docker compose --env-file .env -f compose.yml start nakama

@@ -223,7 +223,7 @@ for (const live of [start(), start()]) {
   if (live.rows.size % 2 === 0) live.join('id-900').play();
   const { stdout, ids } = deletedSince([dump, live]);
   assert.deepEqual(ids, []);
-  assert.match(stdout, /^No account of the dump was deleted after it\. You can start Nakama\.$/m);
+  assert.match(stdout, /^As far as the databases know, no account of the dump was deleted after it\. You can start Nakama\.$/m);
 }
 
 // Two restores in a row, with the name that the last one printed. Two were deleted while the game was live.
@@ -283,6 +283,13 @@ for (const after of [(db) => db.join('id-900').play(), (db) => db]) {
     if (expected) assert.match(stderr, /^You expected 2\. Look for the others by name/m);
   }
 }
+// One of them was deleted while the game was live. The older dump does not know either of them, but one database that knows is enough.
+{
+  const { live, older, newer } = twice({ between: (db) => db.join('id-061', 'id-062'), after: (db) => db.delete('id-061') });
+  const { ids, stdout, stderr } = deletedSince([newer, live, older.copy()], { expected: 1 });
+  assert.deepEqual(ids, ['id-061'], stderr);
+  assert.match(stdout, kept('id-062'));
+}
 // Nobody played between the join and the dump, but somebody else joined. That is enough to know.
 {
   const live = start().join('id-061', 'id-062');
@@ -323,9 +330,10 @@ for (const [what, databases, options, says] of [
   ['far more than expected', [dump, few], {}, /run this again with\n--many and 57\./],
   ['more than the limit', [dump, few], { expected: 57 }, /^More than 20 .* put --many first$/m],
   ['many, and the wrong number', [dump, few], { args: ['--many', 'nakama_before_1', '56'] }, /^You expected 56\./m],
-  ['no replaced database', [dump], { old: 'nakama_before_1' }, /^The last restore replaced no database, not nakama_before_1\./m],
-  ['another name', [dump, live], { old: 'nakama_before_3', expected: 2 }, /^The last restore replaced nakama_before_1, not nakama_before_3\./m],
+  ['no replaced database', [dump], { old: 'nakama_before_20261221t000000z' }, /^The last restore replaced no database, not nakama_before_20261221t000000z\./m],
+  ['another name', [dump, live], { old: 'nakama_before_20261221t000000z', expected: 2 }, /^The last restore replaced nakama_before_1, not nakama_before_20261221t000000z\./m],
   ['the name before the last', [dump, live, dump.copy()], { old: 'nakama_before_1', expected: 2 }, /^The last restore replaced nakama_before_2, not nakama_before_1\./m],
+  ['a name made by hand', [dump, Object.assign(live.copy(), { name: 'nakama_before_20261220' }), live], { expected: 2 }, /^nakama_before_1 was renamed by hand/m],
   ['no restored database', [null, live], { expected: 2 }, /database "nakama" does not exist/],
   ['the databases cannot be listed', [dump, live], { expected: 2, failing: 'postgres' }, /out of shared memory/],
   ['the dump breaks off', [dump, live], { failing: 'nakama' }, /out of shared memory/],
@@ -346,7 +354,7 @@ for (const [what, databases, options, says] of [
   assert.ok(stdout.includes(`${people(4, 60).join('\n')}\nThe list is`), 'with --many it shows everybody');
 }
 assert.match(deletedSince([dump, few]).stdout, /^id-053\n\.\.\. and 7 more$/m);
-for (const args of [[], ['nakama_before_1'], ['nakama', '0'], ['nakama_undone', '0'], ['nakama_before_1', 'two'], ['nakama_before_1', '1', '2'], ["nakama_before_1'", '1'], ['--many'], ['nakama_before_1', '2', '--many']]) {
+for (const args of [[], ['nakama_before_1'], ['nakama', '0'], ['nakama_undone', '0'], ['nakama_before_20261220', '0'], ['nakama_before_old', '0'], ['nakama_before_1', 'two'], ['nakama_before_1', '1', '2'], ["nakama_before_1'", '1'], ['--many'], ['nakama_before_1', '2', '--many']]) {
   assert.equal(deletedSince([dump, live], { args }).status, 2, args.join(' '));
 }
 
