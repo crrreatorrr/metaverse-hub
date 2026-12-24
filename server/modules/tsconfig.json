@@ -48,6 +48,10 @@
     "src/item_catalog.gen.ts",
     "src/inventory.ts",
     "src/play_lease.ts",
+    "src/social_presence.ts",
+    "src/friends.ts",
+    "src/party.ts",
+    "src/party_travel.ts",
     "src/main.ts"
   ],
   // Game files (Contract C3): emitted after `files`, alphabetically, so they can

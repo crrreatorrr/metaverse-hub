@@ -178,4 +178,4 @@ Rooms are `hub.<shard>` from `hub.join`. `HubChat` (RT before-hooks) enforces: r
 
 ## Not built yet (stretch)
 
-The mid avatar tier and a name-label atlas, a shard switcher, friends / `/block` / `/w` whispers in the UI (the server already checks blocks for DMs; the SDK's `friends` rejects with `not_implemented`), `chat.mute` RPC with `HUB_MODERATORS`, the 14-day history purge, binary deltas.
+The mid avatar tier and a name-label atlas, a shard switcher, `/w` whispers and every other direct chat (closed on the server; friends, blocks and parties are built and switched off, see [social.md](social.md)), `chat.mute` RPC with `HUB_MODERATORS`, the 14-day history purge, binary deltas.

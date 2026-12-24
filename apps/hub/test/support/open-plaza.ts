@@ -2,6 +2,7 @@
 // pet store, on the login page of login-page.ts.
 // The shell itself needs WebGL, so its own functions are cut out of the file and run with an empty world.
 import { readFileSync } from 'node:fs';
+import type { PartyLaunch } from '../../src/social/types';
 import type { HubBackend } from './hub-backend';
 import { Store, Tab, pageScript } from './login-page';
 
@@ -16,7 +17,7 @@ function cut(name: string, indent: 0 | 2): string {
 }
 
 /** Every name the shell imports from its own folders, the same ones here. */
-const OWN = /import (?:type )?\{[^}]*\} from '(?:\.\.\/(?:auth|login|travel|game-list|guide\/trip|wallet|v2\/sprotel-store)|\.\/(?:launch-errors|graphics))';/g;
+const OWN = /import (?:type )?\{[^}]*\} from '(?:\.\.\/(?:auth|login|travel|game-list|guide\/trip|social\/types|social\/renewed|wallet|v2\/sprotel-store)|\.\/(?:launch-errors|graphics))';/g;
 const imports = (shell.match(OWN) ?? []).map((line) => line.replace("'../", "'./").replace(/'\.\/(launch-errors|graphics)'/, "'./core/$1'"));
 
 const script = await pageScript(`
@@ -40,14 +41,20 @@ const ENTER_FADE_MS = 0, REFRESH_MARGIN_MS = 300_000;
 let traveling = false, matureOk = false, portalError = '', portalErrorAt = 0;
 let sessionPromise = null, renewal = null, leaving = false, earlySession = prefetchSession();
 earlySession.catch(nothing);
+// The screens for friends and parties, which get the player and their way to the hub.
+let screens = null, partyKnown = null, accountButton = null;
+const social = { open: async (session) => { screens = session; } };
 ${['prefetchSession'].map((name) => cut(name, 0)).join('')}
-${['writeStored', 'launch', 'travel', 'boot', 'openSession', 'bindAccount', 'tokenExpiry', 'plazaToken', 'loadAgain', 'renewToken', 'loadWallet', 'exchangeTickets', 'loadPetStore', 'buyPet'].map((name) => cut(name, 2)).join('')}
+${['writeStored', 'launch', 'travel', 'boot', 'openSession', 'bindAccount', 'tokenExpiry', 'plazaToken', 'loadAgain', 'renewToken', 'openSocial', 'loadWallet', 'exchangeTickets', 'loadPetStore', 'buyPet'].map((name) => cut(name, 2)).join('')}
 globalThis.openPlaza = {
   /** The world is up: the shell opens its session. */
   ready: () => boot().then(nothing, nothing),
   enter: () => travel({ id: 'nobu', label: 'NOBU', color: '#000' }, 'https://play.hub.test/nobu/'),
+  enterWithParty: (trip) => travel({ id: 'nobu', label: 'NOBU', color: '#000' }, 'https://play.hub.test/nobu/', false, trip),
   /** Everything else in the plaza that asks the hub, for example the wallet. */
   token: async () => plazaToken(await boot()),
+  /** A call of the friends and party screens. */
+  social: (id, body) => screens.rpc(id, body),
   signOut: (userId) => signOut(false, userId),
   launch: (id) => launch({ id, label: 'the game', color: '#000', mature: id === 'peoples-bitcoin' }, 'https://play.hub.test/' + id + '/'),
   exchange: () => exchangeTickets('nobu', 10),
@@ -63,7 +70,10 @@ globalThis.openPlaza = {
 interface OpenPlaza {
   ready(): Promise<void>;
   enter(): Promise<void>;
+  /** The same on a seat of the party's trip. Resolves with the refusal, or with nothing when the page leaves. */
+  enterWithParty(trip: PartyLaunch): Promise<unknown>;
   token(): Promise<string>;
+  social(id: string, body: object): Promise<unknown>;
   /** What "Sign out" does to this browser. */
   signOut(userId: string): void;
   /** A game from the plaza, with its 18+ question if there is one. */

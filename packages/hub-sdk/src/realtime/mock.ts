@@ -342,13 +342,8 @@ export function createMockRealtimeServer(options?: MockRealtimeServerOptions): M
     }
   }
 
-  function channelIdFor(conn: Conn, target: string, type: number): string {
-    if (type === 2) {
-      const [a, b] = [conn.presence.userId, target].sort();
-      return `4.${a}.${b}.`;
-    }
-    if (type === 3) return `3.${target}..`;
-    return `2...${target}`;
+  function channelIdFor(target: string, type: number): string {
+    return type === 3 ? `3.${target}..` : `2...${target}`;
   }
 
   function joinChannel(conn: Conn, cid: string | undefined, body: Record<string, unknown>): void {
@@ -358,7 +353,12 @@ export function createMockRealtimeServer(options?: MockRealtimeServerOptions): M
       errorReply(conn, cid, 0, 'Error: room_not_allowed at mockChannelJoin (mock)');
       return;
     }
-    const id = channelIdFor(conn, target, type);
+    if (type === 2) {
+      // Closed for everyone on the live hub (docs/contracts/social-travel.md §9).
+      errorReply(conn, cid, 0, 'Error: not_allowed at mockChannelJoin (mock)');
+      return;
+    }
+    const id = channelIdFor(target, type);
     const channel = channels.get(id) ?? { id, members: new Map(), history: [] };
     channels.set(id, channel);
     const others = [...channel.members.values()].filter((c) => c !== conn).map((c) => wire(c.presence));

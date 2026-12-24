@@ -537,11 +537,13 @@ namespace HubIdentity {
         [userId],
       );
       dropSessions(nk, logger, userId);
-      // hub-social adds: SocialPresence.clear(nk, userId);
     } catch (e) {
       // The link is used and the old logins are cut off. A new link repeats everything.
       logger.error("password reset did not finish for " + userId + ": " + String(e));
       return HubRpc.fail("reset_failed", RESET_FAILED_TEXT);
+    } finally {
+      // Also when it did not finish: the old logins are cut off either way.
+      SocialPresence.clear(nk, userId);
     }
     logger.info("password reset for " + userId);
     return JSON.stringify({ reset: true, username: String(consumed.username) });
@@ -592,11 +594,10 @@ namespace HubIdentity {
   // ---------------------------------------------------------------- hub sign-out
 
   /** account.sign_out {} → { ok: true }. Ends the player's game session on every device. The login itself stays good. */
-  export function signOut(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama): string {
+  export function signOut(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama): string {
     var userId = HubRpc.requireHub(ctx);
     requireLogin(ctx, nk);
-    nk.sqlExec("SELECT game.account_sign_out($1::uuid)", [userId]);
-    // hub-social adds: SocialPresence.clear(nk, userId);
+    SocialPresence.signOut(ctx, logger, nk, userId, function () { nk.sqlExec("SELECT game.account_sign_out($1::uuid)", [userId]); });
     return JSON.stringify({ ok: true });
   }
 
@@ -712,7 +713,7 @@ namespace HubIdentity {
    */
   export function erase(nk: nkruntime.Nakama, logger: nkruntime.Logger, userId: string): boolean {
     if (accountExists(nk, userId)) return false;
-    // hub-social adds:    HubParty.erase(nk, userId);
+    HubParty.erase(nk, logger, userId);
     HubInventory.erase(nk, userId);
     // Last, because it also marks the note that brings the hourly run back here as done.
     var done = nk.sqlQuery("SELECT game.account_erase_run($1::uuid)::text AS result", [userId]);

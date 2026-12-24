@@ -19,6 +19,8 @@ interface Bubble {
 
 export interface Overheads {
   show(userId: string, parsed: ParsedChat): void;
+  /** Takes away what this player is saying. */
+  hide(userId: string): void;
   update(dt: number, camera: Camera, positionOf: (userId: string, out: Vector3) => Vector3 | null, viewport: { width: number; height: number }): void;
 }
 
@@ -58,7 +60,15 @@ export function createOverheads(hud: HTMLElement): Overheads {
     b.h = 0;
   }
 
+  function clear(b: Bubble): void {
+    b.userId = null;
+    b.node.hidden = true;
+  }
+
   return {
+    hide(userId) {
+      for (const b of pool) if (b.userId === userId) clear(b);
+    },
     show(userId, parsed) {
       const b = pool.find((x) => x.userId === userId) ?? pool.find((x) => x.userId === null) ?? pool.reduce((a, c) => (c.left < a.left ? c : a));
       b.userId = userId;
@@ -71,8 +81,7 @@ export function createOverheads(hud: HTMLElement): Overheads {
         if (!b.userId) continue;
         b.left -= dt;
         if (b.left <= 0) {
-          b.userId = null;
-          b.node.hidden = true;
+          clear(b);
           continue;
         }
         if (b.left < 0.4) b.node.style.opacity = String(b.left / 0.4);
