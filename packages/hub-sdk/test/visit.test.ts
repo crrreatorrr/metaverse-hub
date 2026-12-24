@@ -28,6 +28,7 @@ interface Load {
   /** Default: what a game on `play.hub.test` gives. Null: the game gives none. */
   hubUrl?: string | null;
   referrer?: string;
+  navigation?: string;
   tab?: KeyValue;
   now?: number;
 }
@@ -40,6 +41,7 @@ function load(at: Load): { env: HubVisitEnv; begin(game?: GameId): HubVisitStart
     session: at.tab ?? memoryKeyValue(),
     now: () => at.now ?? NOW,
     referrer: at.referrer ?? '',
+    ...(at.navigation === undefined ? {} : { navigation: at.navigation }),
     location,
     replaceUrl(url) {
       const next = new URL(url, `https://${location.host}`);
@@ -190,6 +192,47 @@ const REFUSED = { kind: 'refused', reason: 'origin' };
   assert.deepEqual(page.begin(), first, 'also after init has taken the ticket');
   page.env.location!.hash = '#t=two';
   assert.deepEqual(page.begin(), UNVERIFIED);
+}
+
+// The player came from the hub, so the page's referrer is the hub for as long as it is open, also after a reload.
+// A link pasted into its address is not from the hub.
+{
+  const referrer = 'https://hub.test/';
+  const page = load({ hash: '#t=one', referrer });
+  assert.deepEqual(page.begin(), VERIFIED);
+  page.env.location!.hash = '#t=two';
+  assert.deepEqual(page.begin(), UNVERIFIED, 'put into the open page');
+  assert.deepEqual(page.begin('sproto'), UNVERIFIED, 'whichever game asks');
+  const two = load({ hash: '#t=one', referrer });
+  assert.deepEqual([two.begin(), two.begin('sproto')], [VERIFIED, VERIFIED]);
+  const empty = load({ referrer });
+  assert.deepEqual(empty.begin(), { kind: 'none' });
+  empty.env.location!.hash = '#t=one';
+  assert.deepEqual(empty.begin(), UNVERIFIED, 'the page came without a ticket');
+
+  for (const navigation of ['reload', 'back_forward']) {
+    const tab = memoryKeyValue();
+    assert.deepEqual(load({ tab, hash: '#t=one', referrer }).begin(), VERIFIED);
+    assert.deepEqual(load({ tab, hash: '#t=one', referrer, navigation }).begin(), VERIFIED, `${navigation}: the first verdict`);
+    assert.deepEqual(load({ tab, hash: '#t=two', referrer, navigation }).begin(), UNVERIFIED, navigation);
+    assert.deepEqual(load({ tab, hash: '#t=two', referrer }).begin(), UNVERIFIED, 'and it stays so');
+    assert.deepEqual(load({ tab, hash: '#t=three', referrer }).begin(), VERIFIED, 'through the hub again');
+    assert.deepEqual(load({ hash: '#t=one', referrer: 'https://evil.example/', navigation }).begin(), REFUSED);
+  }
+
+  // The browser says it itself. An old one that does not, and one that has nothing to say, count as a fresh page.
+  const real = performance.getEntriesByType;
+  const says = (answer: () => unknown[]) => Object.defineProperty(performance, 'getEntriesByType', { configurable: true, writable: true, value: answer });
+  try {
+    says(() => [{ type: 'reload' }]);
+    assert.deepEqual(load({ hash: '#t=one', referrer }).begin(), UNVERIFIED);
+    says(() => []);
+    assert.deepEqual(load({ hash: '#t=one', referrer }).begin(), VERIFIED);
+    says(() => { throw new TypeError('not a function'); });
+    assert.deepEqual(load({ hash: '#t=one', referrer }).begin(), VERIFIED);
+  } finally {
+    says(real as () => unknown[]);
+  }
 }
 
 // Arcade's front page sends the visit on, so its second page passes the first one's referrer.

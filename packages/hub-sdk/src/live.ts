@@ -1074,7 +1074,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     const arrived = resolved.readHash();
     const { kind } = beginHubVisit(game, visitEnvOf(env, { ...resolved, readHash: () => arrived }));
     const hash = resolved.readHash();
-    const ticket = readTicketParam(hash) ?? readTicketParam(arrived);
+    const ticket = readTicketParam(arrived);
     if (ticket !== null) resolved.writeHash(stripTicketParam(hash));
     return kind === 'refused' ? null : ticket;
   }
