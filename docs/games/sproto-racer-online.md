@@ -86,8 +86,9 @@ places. The server picks the circuit.
 
 The race starts when all of them are in the lobby and ready. A friend who stays in the plaza, is removed from
 the party or leaves it on the way is no longer waited for, and one who just does not come is waited for 60 s
-from the moment the first page asked. Somebody who is removed while in the room keeps the place or the kart
-they have, and does not go along to the next race.
+from the moment the first page asked. One who was in the lobby and left it, as a page does that loads again,
+is waited for at least 30 s from then on. Somebody who is removed while in the room keeps the place or the
+kart they have, and does not go along to the next race.
 
 It is off until `party_racer` is on ([social.md](../social.md#running-it)), and `racer_online` has to be on
 for every friend. The rules are in [social-travel.md §7.3](../contracts/social-travel.md#73-sproto-racer).

@@ -980,6 +980,7 @@ The adapter is `RacerMatch.partyRoom`. The match gets its roster and `waitS` as 
 | Who | the travellers and nobody else, for as long as the match lives. The join check asks, `matchJoin` asks, and in the lobby every HELLO asks, because that is where a player claims a place. `admit:<userId>`, which brings somebody into a room with a code, answers `room_closed` |
 | Circuit | the server picks it, as in a quick race that nobody asked a circuit for. Any option is `bad_options` |
 | Start | when everybody in the lobby is ready and everybody on the roster has a place in it. After `waitS` (60 s from the moment the first page asked) without those who are missing. Whoever is in the lobby and not ready is waited for, up to the 15 minutes a lobby may last |
+| Reload in the lobby | whoever leaves the lobby loses the place in it and gets one again with the next HELLO. The start waits for them for at least 30 s from the moment they left, also when `waitS` is over, and in the next race too. When both times are over it goes on as for a friend who never came: the start no longer waits, and whoever comes after it hears `race_started`. A `drop` ends the wait at once |
 | Alone | with everybody else dropped or missing, the one who is there races against the computer |
 | Late | `race_started`. Whoever has a kart may come back to it until the race is over |
 | Room slots | one of the 12, as every race |
@@ -1233,7 +1234,7 @@ Each later adapter brings its own version of 20 to 24. Fighter is exempt from "r
 
 20r. Nobody but the roster gets in: in the lobby, in the race, after it, and in the next race. Not with the match id, not by the signal that rooms with a code use, not by quick play, and not when the roster is empty.
 21r. Six friends: all get in, and the race starts when the last one is there and ready. `racer_online` off for one of them: `members_unavailable`, and only they see `not_open`. The switch without a row is off.
-22r. A missing friend: the first who is ready does not start alone, and the race starts after 60 s. A dropped friend: at once. A late friend hears `race_started`. One whose HELLO is on its way at that moment still gets in.
+22r. A missing friend: the first who is ready does not start alone, and the race starts after 60 s. A dropped friend: at once. A late friend hears `race_started`. One whose HELLO is on its way at that moment still gets in. One who leaves the lobby after the 60 s has 30 s to come back, in the next race too.
 23r. Dropped with a place or a kart: they keep it, and cannot come back to the lobby once they have left. Dropped without one: every way in is refused. Dropped after the race: the next room refuses them too, and a next room that did not confirm is told again.
 24r. Quick races, rooms with a code, rematches and what they pay pass `racer_pin.test.ts`, which was recorded before the change, message by message.
 

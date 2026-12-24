@@ -233,6 +233,8 @@ namespace RacerMatch {
     awaited: { [userId: string]: number };
     /** The accounts with a place in the lobby. The host's own list has no ids. */
     placed: { [userId: string]: number };
+    /** The loop each account last left on. */
+    left: { [userId: string]: number };
   }
 
   /** Everything a match keeps besides its state. One per match VM, made in matchInit. */
@@ -686,6 +688,14 @@ namespace RacerMatch {
     return true;
   }
 
+  /** Somebody a party's lobby waits for was here a moment ago. A page that loads again must not cost them the race. */
+  function mayBeBack(room: Room, trip: Trip): boolean {
+    for (var id in trip.left) {
+      if (trip.awaited[id] && !trip.placed[id] && room.loops - trip.left[id] <= RacerProto.PARTY_BACK_S * RacerProto.TICK_RATE) return true;
+    }
+    return false;
+  }
+
   /** In a party's lobby: they were dropped and had no place, so they get none. */
   function placeless(room: Room, userId: string): boolean {
     return !!room.trip && !room.trip.placed[userId] && !room.admitted[userId];
@@ -719,7 +729,7 @@ namespace RacerMatch {
       // Looked at twice a second: the lobby list is a fresh array each time.
       if (room.loops % 30 !== 0) return "";
       // With everyone expected here, READY starts it (minPlayers). This is for when someone is missing.
-      var due = state.waitS > 0 && room.loops > state.waitS * rate && allReady(room);
+      var due = state.waitS > 0 && room.loops > state.waitS * rate && allReady(room) && !(room.trip && mayBeBack(room, room.trip));
       // minPlayers was fixed when the room was made. A party that got smaller since starts here.
       if (room.trip && partyIsHere(room.trip) && allReady(room)) due = true;
       if (!state.privateRoom) {
@@ -1060,7 +1070,7 @@ namespace RacerMatch {
           for (var r = 0; r < roster.length; r++) made.joining[roster[r]] = RacerProto.ROSTER_HOLD_S * RacerProto.TICK_RATE;
           for (var g = 0; g < group.length; g++) made.admitted[group[g]] = 1;
           if (params["party"] === "1") {
-            made.trip = { awaited: {}, placed: {} };
+            made.trip = { awaited: {}, placed: {}, left: {} };
             for (var p = 0; p < roster.length; p++) made.admitted[roster[p]] = made.trip.awaited[roster[p]] = 1;
           }
           roomBag()[matchId] = made;
@@ -1148,7 +1158,10 @@ namespace RacerMatch {
         // A socket that was replaced leaves after its successor joined: the account is still here.
         if (!current || current.sessionId !== presence.sessionId) continue;
         delete room.present[presence.userId];
-        if (room.trip) delete room.trip.placed[presence.userId];
+        if (room.trip) {
+          delete room.trip.placed[presence.userId];
+          room.trip.left[presence.userId] = room.loops;
+        }
         room.everyone = null;
         // In a race the seat stays this account's and the AI drives it until the account is back.
         room.host.leave(presence.userId);

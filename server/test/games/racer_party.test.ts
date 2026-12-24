@@ -324,6 +324,65 @@ const nextOf = (party: Party, userId = ANN) => new Party(party.sent<Rematch>(OP.
   assert.deepEqual(away.karts(), ['ann', 'ben']);
 }
 
+// ---- a page that loads again in the lobby: the others wait 30 s for it, also when the 60 s are over
+{
+  server();
+  // Cat never comes. Ben has to leave the lobby after the 60 s, and Ann is ready.
+  const lobby = () => {
+    const party = trip(ANN, BEN, CAT);
+    const [ann, ben] = party.fill(ANN, BEN);
+    party.ready(ann!);
+    party.seconds(70);
+    party.m.leave([ben!]);
+    return party;
+  };
+  const party = lobby();
+  party.seconds(29);
+  assert.equal(party.phase, 'lobby');
+  const back = party.come(BEN, 's2');
+  party.hello(back);
+  party.seconds(40);
+  assert.equal(party.phase, 'lobby', 'he is there again, and not ready');
+  party.ready(back);
+  party.seconds(1);
+  assert.deepEqual(party.karts(), ['ann', 'ben']);
+
+  // Back and ready after a few seconds: the race starts then, not when the 30 s are over.
+  const quick = lobby();
+  quick.seconds(3);
+  const soon = quick.come(BEN, 's2');
+  quick.hello(soon);
+  quick.ready(soon);
+  quick.seconds(1);
+  assert.deepEqual(quick.karts(), ['ann', 'ben']);
+
+  // He does not come back.
+  const gone = lobby();
+  gone.seconds(29);
+  assert.equal(gone.phase, 'lobby');
+  gone.seconds(2);
+  assert.deepEqual(gone.karts(), ['ann']);
+
+  // He is removed from the party meanwhile: nobody waits.
+  const kicked = lobby();
+  kicked.seconds(5);
+  assert.equal(kicked.phase, 'lobby');
+  kicked.drop(BEN);
+  kicked.seconds(1);
+  assert.deepEqual(kicked.karts(), ['ann']);
+
+  // The 30 s also count from just before the 60 s are over.
+  const early = trip(ANN, BEN);
+  const [first, second] = early.fill(ANN, BEN);
+  early.ready(first!);
+  early.seconds(50);
+  early.m.leave([second!]);
+  early.seconds(29);
+  assert.equal(early.phase, 'lobby');
+  early.seconds(2);
+  assert.deepEqual(early.karts(), ['ann']);
+}
+
 // ---- a reload in the race: the kart is kept, and the page comes back to it
 {
   server();
@@ -485,6 +544,25 @@ const nextOf = (party: Party, userId = ANN) => new Party(party.sent<Rematch>(OP.
   assert.equal(next.phase, 'lobby');
   next.seconds(2);
   assert.deepEqual(next.karts(), ['ben']);
+
+  // Both came along, and one page loads again after those 30 s.
+  const third = trip(ANN, BEN);
+  const both = third.fill(ANN, BEN);
+  third.ready(...both);
+  third.toTheFlag();
+  third.again(both[0]!);
+  const later = nextOf(third);
+  const [a3, b3] = later.fill(ANN, BEN);
+  later.ready(a3!);
+  later.seconds(40);
+  later.m.leave([b3!]);
+  later.seconds(20);
+  assert.equal(later.phase, 'lobby');
+  const b4 = later.come(BEN, 's2');
+  later.hello(b4);
+  later.ready(b4);
+  later.seconds(1);
+  assert.deepEqual(later.karts(), ['ann', 'ben']);
 }
 
 console.log('racer party tests ok');
