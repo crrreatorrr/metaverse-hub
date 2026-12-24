@@ -3,6 +3,7 @@ import type { PartyInvite, PartyMember, SocialFriend } from '@metaverse/hub-sdk'
 import { GAME_LIST, gameInfo } from '../game-list';
 import { addByName, befriend, block, cancelTravel, handOver, invite, joinFriend, kick, leaveParty, setOpen, travel, unblock, unfriend } from './actions';
 import { button, el, type ButtonOptions } from './dom';
+import { createFresh } from './fresh';
 import { inviteText, sizeText } from './invites';
 import type { Old } from './link';
 import { leaderMark } from './party-bar';
@@ -386,12 +387,15 @@ export function pickView(c: Screens, view: At<'pick'>): Node[] {
     // With room for one, a pick takes the place of the last one.
     const full = !on && places !== 1 && going.length >= places;
     const toggle = (): void => {
+      if (view.last?.userId === member.userId && view.last.fresh.on) return;
+      const fresh = createFresh(c.now);
+      fresh.start();
       const next = new Set(chosen);
       if (!next.delete(member.userId)) {
         if (places === 1) next.clear();
         next.add(member.userId);
       }
-      c.show({ ...view, chosen: next });
+      c.show({ ...view, chosen: next, last: { userId: member.userId, fresh } });
     };
     const item = el('li', 'social-row');
     const names = el('span', 'social-who');

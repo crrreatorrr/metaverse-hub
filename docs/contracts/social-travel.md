@@ -218,7 +218,7 @@ A member who leaves or is removed also gets 1101, with the new `rev`, and finds 
 | Invites | waiting invites between the two are deleted, and so is an invite from anybody else into a party that the other one is in. No such invite is delivered later. When someone joins a party, the waiting invites of people they have a block with are deleted. Neither can join a party that the other is in. Nothing says so to anyone: an invite that goes away looks like one that ran out |
 | A shared party | if the blocker leads, the other person is removed. Otherwise the blocker leaves. The page says so before it confirms |
 | Travel seats | go with the party place (§5.5) |
-| Plaza chat, bubbles, emotes | the blocker's page hides them, history included, and a bubble that is up goes at once. The browser keeps the last known list for each account, so it holds from the first line on, also while the hub's list does not come (§5.8). The server cannot filter a shared channel per person |
+| Plaza chat, bubbles, emotes | the blocker's page hides them, history included, and a bubble that is up goes at once. The browser keeps the last known list for each account, so it holds from the first line on, also while the hub's list does not come (§5.8). The server cannot filter a shared channel per person. What a blocked player says is not kept: after an unblock those lines come back when the chat joins a room again |
 | Plaza avatar | stays visible, without actions on the name |
 | Public matchmaking | not affected in version 1 |
 
@@ -426,7 +426,7 @@ The refusals come in this order. "Rejoin" sends no `confirm` the first time, so 
 
 ### 5.8 The plaza's screens
 
-- **Rows stay where they are** while the panel is open. Requests both ways, friends, blocked players and invites are put in order once, when the first read for this opening has ended, also when it failed. What comes later stands below. When a screen of the panel has just come up, or another button takes the place of the last one (the next row, "Take back request" after "Add friend", "Join party" after "Accept"), presses on the panel's buttons count again after 0.4 s. So a double tap never answers the next person and never does more than the first tap said. It does not undo itself either, except on "Who goes?": "Pick" is a switch, and the second press takes the pick back. The same 0.4 s hold on the invite card, when another invite comes up on it; on the trip card, whenever it opens, asks something else, or comes out from under a window, also for Esc and Y; in the panel and on the invite card, when the trip card or a question over them has gone; and for a yes to a question that these screens open. Such a yes brings the question up again.
+- **Rows stay where they are** while the panel is open. Requests both ways, friends, blocked players and invites are put in order once, when the first read for this opening has ended, also when it failed. What comes later stands below. When a screen of the panel has just come up, or another button takes the place of the last one (the next row, "Take back request" after "Add friend", "Join party" after "Accept"), presses on the panel's buttons count again after 0.4 s. So a double tap never answers the next person and never does more than the first tap said. It does not undo itself either: on "Who goes?" a second press on the same name counts after 0.4 s, and one on another name at once. The same 0.4 s hold on the invite card, when another invite comes up on it; on the trip card, whenever it opens, asks something else, or comes out from under a window, also for Esc and Y; in the panel, on the invite card and in the party bar, when the trip card or a question over them has gone; for a second Esc after the one that answered the trip card, so that a report or a chat line stays; and for a yes to a question that these screens open. Such a yes brings the question up again.
 - **Whom the player blocks** is known before the first line of the chat. The plaza gives the chat the list that this browser kept from the last visit (`apps/hub/src/social/blocked.ts`, one per account, kept after a sign-out like the list of `/ignore`), until the hub's list takes its place. A browser without one waits for the hub's first list before it joins the plaza and its chat, for a second at most.
 - **After "Add friend"** the page says what the hub made of it: friends when the other one had asked as well (`state: 0`), or a request that waits.
 - **Places that may be old.** Two lost reads in a row, at least 2 s apart, bring the line "No news from the hub. This may be old." under the rows and under the party bar, so nothing moves. The friends (`friends.list`) and the party (`party.get`, `social.beat`) are counted apart, and a screen shows the line only for places that are on it. After the first lost read the page asks once more, 5 s later. An answer takes the line away, and for the party so does every call that brings a new one, such as an accepted invite. On a touch screen or in a low window the party bar leaves the line out; the panel has it.
@@ -1050,12 +1050,14 @@ COPY modules/lua/social_hooks.lua /nakama/data/modules/social_hooks.lua
 | Today, in the game | Then |
 |---|---|
 | One-sided friends list | the player picks people to send hub requests to. Never automatic, because hub friends need consent. This has its own allowance of 50 per account, once, outside the hourly limit. The limit of 50 waiting requests still holds |
-| Ignore list | copied to hub blocks once, silently |
-| Private filter on / friends / off | the hub setting `dms` |
-| Private messages | stay in the game, and check hub friends and blocks |
+| Ignore list | **done:** copied to hub blocks, each person once, silently. After that the list is the hub's blocks, and who is ignored in this game only |
+| Private filter on / friends / off | stays in the game. The hub setting `dms` cannot take its place: it has no value for "everyone", it starts at `friends`, and only the plaza may set it |
+| Private messages | stay in the game. **Done:** they check hub blocks, both ways, and so do trade requests |
 | No reports | `social.report` |
 
 For that, `friends.ts` has server functions that `pb_world.ts` can call: `HubFriends.friendIds(nk, userId)` and `HubFriends.blockedIds(nk, userId)`, each kept for up to 30 s, and only until the player's friends or blocks change (the counts mark of §5.3), `HubFriends.askMoved(…)` (the allowance) and `HubFriends.report(…)`. No RPC takes the `moved` argument.
+
+`HubFriends.blockFor(server, me, others)` blocks many people with one call of Nakama and answers who did not fit into the 500. `friends.block` uses it too. It has no hourly limit of its own: the RPC and the game count before they call it, and the copy does not count. What the worlds do with it is in [pb-world.md](../games/pb-world.md#blocks-of-the-hub).
 
 ## 11. The mock
 
@@ -1136,6 +1138,7 @@ The load test adds beats at this rate before launch. With a second Nakama node, 
 10g. Without `social_friends`, `party.v1` is not listed and its RPCs answer `unsupported`. A flag that cannot be read answers `rpc_failed`. With `party_coop_battle` off during a trip, no room opens and a running one goes on.
 10g2. While `social_party` cannot be read, `party.arrival` answers a session without a seat `null` at once and one with a seat `room_failed`. When the seat cannot be read either, it answers `rpc_failed`.
 10h. 120 requests can be declined in an hour, 5 friends blocked from a game page. `friendIds` and `blockedIds` never keep a list that was read before a change.
+10i. Blocks in The People's Bitcoin's worlds: `server/test/games/pb_social.test.ts`, and on Postgres `server/test/pg/pb_social.test.ts` and `social_block_for.test.ts`.
 
 **Database** (`server/test/pg/party.test.ts`; the rig needs a stand-in for Nakama's `user_edge`)
 

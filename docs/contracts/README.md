@@ -15,8 +15,8 @@ What the plaza, the nine games and the server agree on for accounts, items, frie
 
 ## Status
 
-- **Built:** the documents, the SDK's optional members and types, one mock hub, and the features list in `profile.get`. Accounts, sign-out, password reset, import and the 18+ answer on the server and in the plaza ([sign-in-import.md](sign-in-import.md), migration 0091).
-- **Not built:** a feature that `profile.get` does not name in `features`. The SDK members for it do nothing until its area has merged. There is no new SDK version yet.
+- **Built:** the documents, the SDK's optional members and types, one mock hub, and the features list in `profile.get`. Accounts, sign-out, password reset, import and the 18+ answer on the server and in the plaza ([sign-in-import.md](sign-in-import.md), migration 0091). Items, how they are earned and what is worn ([items-rewards.md](items-rewards.md)). SDK 0.17.0 has all of it; what a game does to take it is in [sdk-0.17.0-upgrade.md](../sdk-0.17.0-upgrade.md).
+- **Not built:** a feature that `profile.get` does not name in `features`. The SDK members for it do nothing until its area has merged. With this release that is friends and parties ([social-travel.md](social-travel.md)).
 - **When a page and merged server code disagree,** the code wins. Fix the page in the same pull request.
 
 ## Rules that hold in every area

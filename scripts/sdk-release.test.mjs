@@ -21,7 +21,7 @@ try {
   assert.match(releaseProblem({ version: '1.3.0', sources: 'bbbb' }, released), /RELEASED\.json says 1\.2\.0/);
   assert.match(releaseProblem({ version: '1.2.0', sources: 'bbbb' }, released), /has changed since SDK 1\.2\.0/);
 
-  // 0.16.1 is the last release until the session that releases 0.17.0 says otherwise.
+  // Between releases the source is newer than the last release, and no script copies it.
   const pin = JSON.parse(readFileSync(join(root, 'packages/hub-sdk/SOURCE.pin.json'), 'utf8'));
   if (releaseProblem()) {
     const vendored = join(tmp, 'game/vendor/hub-sdk/dist');

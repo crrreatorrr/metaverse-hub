@@ -46,15 +46,17 @@ function sdkFile({ games }) {
   const boards = live.flatMap((game) => game.boards).filter((board) => board.sdk);
   return `// ${NOTE}
 // Ids only, one per line, and no display names: HPOS10I scans its vendored copy for other games' names.
+import type { RelicId } from './types';
 
 /** Game ids stored on the server and used in \`/hub#from=<game>\` and \`play/<game>\`. */
 export const GAME_IDS = [
 ${live.map((game) => `  ${ts(game.id)},`).join('\n')}
 ] as const;
 
-export const GAME_RELICS = {
+/** The type is written out: the built types then name no game a second time. */
+export const GAME_RELICS: Readonly<Partial<Record<(typeof GAME_IDS)[number], RelicId>>> = {
 ${live.filter((game) => game.relic).map((game) => `  ${ts(game.id)}: ${ts(game.relic)},`).join('\n')}
-} as const;
+};
 
 /**
  * Nakama leaderboard ids. Sort direction matches the architecture:

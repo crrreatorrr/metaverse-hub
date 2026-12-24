@@ -28,6 +28,8 @@ export interface LoadOptions {
   steps: number;
   /** Seconds at each step's number. */
   stepHoldS: number;
+  /** Friends and parties, where the server has them. False: the same players without them. */
+  social: boolean;
 }
 
 /**
@@ -42,6 +44,7 @@ export const DEFAULTS: LoadOptions = {
   step: 100,
   steps: 7,
   stepHoldS: 900,
+  social: true,
 };
 
 export class OptionError extends Error {}
@@ -56,6 +59,7 @@ export const USAGE = `npm run load:mixed -- --url <address> --test-server <host>
   --step <n>       more players per step, in the same mix (100)
   --steps <n>      number of steps after the hold (7)
   --step-hold <time>  time at each step's number (15m)
+  --without social  the same players without friends and parties, on a server that has them
 A part set to 0 is left out. A time is 90, 90s, 5m or 2h.
 --url or NAKAMA_URL is required. --test-server is required unless the address is this computer.
 The server key is read from NAKAMA_SERVER_KEY.`;
@@ -90,6 +94,10 @@ export function parseOptions(argv: readonly string[]): LoadOptions {
     else if (flag === '--step') out.step = whole(value, flag);
     else if (flag === '--steps') out.steps = whole(value, flag);
     else if (flag === '--step-hold') out.stepHoldS = seconds(value, flag);
+    else if (flag === '--without') {
+      if (value !== 'social') throw new OptionError(`--without "${value}" is not known. Only friends and parties can be left out: --without social.`);
+      out.social = false;
+    }
     else if (flag !== '--url' && flag !== '--test-server') throw new OptionError(`Unknown option ${flag}.`);
   }
   if (total(out.players) === 0) throw new OptionError('Every part is 0: there is nothing to run.');

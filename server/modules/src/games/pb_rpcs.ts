@@ -78,6 +78,7 @@ namespace PbRpcs {
 
   export function rpcWorlds(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, _payload: string): string {
     if (!ctx.userId) refuse("unauthenticated", 16);
+    PbSocial.copy({ nk: nk, logger: logger }, ctx.userId as string);
     var count = highestRegistered(nk, wanted(ctx));
     var out: WorldRow[] = [];
     var allBusy = true;

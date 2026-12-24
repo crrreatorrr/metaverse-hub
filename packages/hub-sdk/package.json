@@ -1,6 +1,6 @@
 {
   "name": "@metaverse/hub-sdk",
-  "version": "0.17.0-dev",
+  "version": "0.17.0",
   "private": false,
   "type": "module",
   "sideEffects": false,
@@ -68,6 +68,6 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json && node scripts/copy-third-party.mjs",
-    "prepack": "npm run build"
+    "prepack": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && npm run build"
   }
 }

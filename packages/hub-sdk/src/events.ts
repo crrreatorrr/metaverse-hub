@@ -1,3 +1,4 @@
+import { SERVER_ONLY_GAME } from './earnRules';
 import { RELIC_BY_GAME, type GameId, type RelicId } from './types';
 
 /**
@@ -45,7 +46,7 @@ export function relicForEvent(game: GameId, eventId: string, data: object): Reli
     return undefined;
   }
 
-  if (eventId === HubEvent.PbQuestComplete && game === 'peoples-bitcoin') {
+  if (eventId === HubEvent.PbQuestComplete && game === SERVER_ONLY_GAME) {
     if (payload.questId === 'quest_tutorial') return own;
     return undefined;
   }
