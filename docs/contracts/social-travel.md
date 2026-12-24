@@ -908,7 +908,7 @@ Rules for every private room:
 - **The match refuses anyone who is not on its roster**, in the join check and wherever a player claims a place.
 - **A party room stays one when its roster gets empty.** After a `drop`, an empty roster means "nobody", never "anyone". The match remembers `party: "1"` from its parameters, and keeps it in a checkpoint.
 - Shared match parameters, as strings: `party: "1"`, `roster` (JSON list of ids), `waitS` (how long the lobby waits for people who are missing) or `joinS` (how long a two-player room waits for both). The code is `""`: no code is reserved, listed or shown.
-- `drop:<userId>` is a match signal. It takes the account off the roster at once, and the match stops waiting for it. Someone who is in the room is not put out: they keep the seat they hold and still count for "everyone there is ready". Without a seat they get none. Once they have left they cannot come back, except to a seat the match still holds for them after a lost connection. The match answers `{"ok":true}`. A match without a room for parties echoes unknown signals back (Duel, and Fighter's duels from the matchmaker) or answers nothing (every other room of Arcade), so only a parsed `ok: true` counts.
+- `drop:<userId>` is a match signal. It takes the account off the roster at once, and the match stops waiting for it. Someone who is in the room is not put out: they keep the seat they hold and still count for "everyone there is ready". Without a seat they get none. Once they have left they cannot come back, except to a seat the match still holds for them after a lost connection. Arcade's room is the exception: before the start it ends (§7.3). The match answers `{"ok":true}`. A match without a room for parties echoes unknown signals back (Duel, and Fighter's duels from the matchmaker) or answers nothing (every other room of Arcade), so only a parsed `ok: true` counts.
 - A dropped person who is wanted back needs a new trip.
 - `seats` is never more than `GameRegistry.get(game).seats`. A test checks it.
 - A join by match id never needs the game's own room code.
@@ -979,13 +979,13 @@ The adapter is `ArcadeCoop.partyRoom`. A match with a `roster` among its paramet
 |---|---|
 | Who | the two travellers and nobody else, for as long as the match lives. It has no code, and its label is never `open`, so no code and no quick search leads to it |
 | Seats | whoever comes first has the first seat, as in every co-op room |
-| Level | the trip's `level`, else 1. The plaza sends none today. As in a room with a code, the server does not ask what a player has unlocked |
+| Level | the trip's `level`, else 1. The plaza sends none today. Whoever has not unlocked it plays it all the same, as with a friend's code |
 | Time | as in Fighter (§7.2): 120 s to be there. When the second of the two is there for the first time, both have 120 s from then on, this once. When it is over: `CANCEL` `lobby_timeout`. The room stays for all that time, also while nobody is in it |
 | Start | by itself, as soon as both pages have said HELLO, as in every co-op room. Then both have 120 s to load the level |
 | What it counts for | what a run in a room with a code counts for: 20 Tickets for a clear and the Breakwater Coin for level 1, inside the same limits, and the record for the check with its title ([result-checks.md §2.1](result-checks.md#21-sproto-arcade)) |
 | Another run | a room of the game's own, or another trip |
 
-**`drop:<userId>`** before the start ends the room at once with `CANCEL` `peer_left`, whether that player is in it or not. Fighter's rule, to keep the seat of somebody who is in the room, does not fit here: there is no Ready to wait for, so the run could start by itself in the next moment. From `START` on a drop changes nothing. The run goes on, both are paid, and a lost connection has its 15 seconds as always.
+**`drop:<userId>`** before the start ends the room at once with `CANCEL` `peer_left`, whether that player is in it or not. Fighter's rule, to keep the seat of somebody who is in the room, does not fit here: there is no Ready to wait for, so the run could start by itself in the next moment. From `START` on a drop changes nothing: the run goes on, a clear pays both, and a lost connection has its 15 seconds as always.
 
 **A reload** works until the run is over. The hub leads the page back to the room, it hears `START` again and loads the level anew, and the partner waits for it. A new connection takes the place of one that is still open, which is kicked.
 
