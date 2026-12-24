@@ -2,6 +2,13 @@
 
 Client for a game page that was opened from the hub. The hub puts a one-time ticket in the URL fragment (`#t=`). `redeemTicket` strips that fragment immediately and exchanges it for a Nakama session using the server key only. Later calls use that session. With no ticket and no saved session, every method no-ops, so the game still runs on its own.
 
+Version 0.17.1 (not released yet) repairs what 0.17.0 left open. No method, type or option changes, and a game's code stays as it is.
+- **More than one `init` on a page.** After an ending, a second `init` that opens no session leaves the state `ended` and `exit()` working. Calls that overlap keep what was known, and name each new item once. A look that the hub has confirmed is in `init().worn`, also when `init` gets no answer.
+- **Another player's session on its way** (the browser's Back). Until that `init` is through, `submitScore`, `getInventory`, `equipItem`, `setMatureOk` and `recordImport` reject with `session_closed` and `details.arriving: true`, as saves do. A progress store that is attached early waits.
+- **The import question.** When the device's progress is emptied while it is open, `accept()` answers `failed`, and the question can come again.
+- **A device clock that is hours off** no longer delays the one repeat of a waiting reward that was `too_soon`.
+- **The mock hub** has ghosts of best runs, and asks a page that arrives with a party in Sproto Fighter for its `sim`, as the server does.
+
 Version 0.17.0 adds accounts, items and touch, and the client for friends and parties, which are still switched off on the hub. Everything new is optional, and a game's code compiles and runs as on 0.16.1. Against an older hub every new feature is off. What each game does to upgrade: `docs/sdk-0.17.0-upgrade.md` in the hub's repository.
 
 What changes without a change in the game:

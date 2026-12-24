@@ -598,7 +598,9 @@ async function tripsThatDoNotHappen(): Promise<void> {
   travel = await trip(FIGHTER);
   const alone = await open(await enter(hub, 'ann', FIGHTER, travel), FIGHTER);
   await at('bob').party.stay(travel);
-  assert.deepEqual(await runPartyArrival(alone.social, game({})), { result: 'failed', code: 'party_too_small' });
+  // The server compares the version that the page's HELLO carries, so a page has to name it.
+  assert.deepEqual(await runPartyArrival(alone.social, game({})), { result: 'failed', code: 'version_mismatch' });
+  assert.deepEqual(await runPartyArrival(alone.social, game({ sim: '7' })), { result: 'failed', code: 'party_too_small' });
   assert.equal(await codeOf(at('ann').party.travel('sproto-racer', { options: { courseId: 'reef' } })), 'ok');
   await at('bob').party.leave();
   assert.equal(await codeOf(at('ann').party.travel(FIGHTER)), 'party_too_small');

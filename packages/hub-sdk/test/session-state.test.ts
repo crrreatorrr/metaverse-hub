@@ -1567,7 +1567,7 @@ for (const his of ['has no `worn`', 'cannot be read', 'has no `worn`, after a re
   assert.equal((await sdk.getInventory!()).worn.game!.slots.trail ?? null, null, his);
 }
 
-// The player has put something on since the profile was read. An `init` without an answer does not bring the old look back.
+// The player has put something on since the profile was read. An `init` without an answer has the confirmed look, not the old one.
 for (const how of ['before', 'during'] as const) {
   const hub = newHub();
   hub.player().give('hpos_speed_trail');
@@ -1589,7 +1589,7 @@ for (const how of ['before', 'during'] as const) {
   });
   if (how === 'before') await putOn;
   const again = await sdk.init(GAME);
-  assert.deepEqual([again.playerId, again.worn, again.features], ['player-1', undefined, init.features], how);
+  assert.deepEqual([again.playerId, again.worn, again.features], ['player-1', { trail: 'hpos_speed_trail' }, init.features], how);
   env.client!.rpc = rpc;
   assert.deepEqual((await sdk.init(GAME)).worn, { trail: 'hpos_speed_trail' }, how);
 }
@@ -1619,7 +1619,7 @@ for (const how of ['before', 'during'] as const) {
   go();
   await putOn;
   hub.network('offline');
-  assert.equal((await sdk.init(GAME)).worn, undefined);
+  assert.deepEqual((await sdk.init(GAME)).worn, { trail: 'hpos_speed_trail' });
 }
 
 // Her change is answered while Bob's `init` is on its way. It says nothing about what he wears.
@@ -1833,11 +1833,22 @@ for (const by of ['the tab', 'the tab, and no answer', 'a ticket']) {
     assert.equal((await refusal(sdk.writeSave!({ level: 7 }))).code, 'session_closed', what);
     assert.equal((await refusal(sdk.loadSave!())).code, 'session_closed', what);
     assert.equal((await refusal(sdk.getTicketBalance())).code, 'session_closed', what);
-    await sdk.submitScore('nobu_trial_time', 1000);
+    const forHer: (() => Promise<unknown>)[] = [
+      () => sdk.submitScore('nobu_trial_time', 1000),
+      () => sdk.getInventory!(),
+      () => sdk.equipItem!({ target: GAME, slot: 'trail', itemId: null }),
+      () => sdk.setMatureOk!(true),
+      () => sdk.recordImport!('imported'),
+    ];
+    for (const call of forHer) {
+      const error = await refusal(call());
+      assert.deepEqual([error.code, error.details], ['session_closed', { arriving: true }], `${what}: ${call}`);
+    }
+    assert.equal(await sdk.importStatus!(), null, what);
     await over(sdk.exchange(10, 'p1'), { queued: false }, what);
     await over(sdk.spendTickets('shop', 'item', 1, 'p2'), { queued: false }, what);
     await over(sdk.sellItem('shop', 'item', 1, 'p3'), { queued: false }, what);
-    for (const id of ['score.submit', 'tickets.exchange', 'tickets.spend', 'tickets.sell']) assert.equal(hub.calls(id).length, 0, `${what}: ${id}`);
+    for (const id of ['score.submit', 'tickets.exchange', 'tickets.spend', 'tickets.sell', 'inventory.get', 'loadout.equip', 'account.mature_set', 'account.import_decide']) assert.equal(hub.calls(id).length, 0, `${what}: ${id}`);
     late.go();
     assert.equal((await init).playerId, 'player-2', what);
     assert.equal(hub.player('player-2').save(GAME).data, null, what);

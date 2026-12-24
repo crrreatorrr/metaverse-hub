@@ -57,10 +57,11 @@ interface Room {
   options?: Record<string, (value: unknown) => boolean>;
 }
 
-const ROOMS: Partial<Record<GameId, Room>> = {
+/** Each row is as the server's adapter for that game, where it has one (server/test/unit/mock_rooms.test.ts). */
+export const ROOMS: Partial<Record<GameId, Room>> = {
   'sproto-coop-battle': { kind: 'private', match: 'sproto_coop', min: 1, seats: 4, versions: ['protocol', 'fingerprint'] },
   'sproto-racer': { kind: 'private', match: 'sproto_racer', min: 2, seats: 6, options: { courseId: (id) => typeof id === 'string' && id !== '' } },
-  'sproto-fighter': { kind: 'private', match: 'sproto_duel', min: 2, seats: 2 },
+  'sproto-fighter': { kind: 'private', match: 'sproto_duel', min: 2, seats: 2, versions: ['sim'] },
   sproto: { kind: 'private', match: 'sproto_arena', min: 2, seats: 2 },
   'sproto-arcade': { kind: 'private', match: 'sproto_arcade_coop', min: 2, seats: 2, options: { level: (n) => Number.isInteger(n) && Number(n) >= 1 && Number(n) <= 14 } },
   [SERVER_ONLY_GAME]: { kind: 'world', match: 'pb_world', min: 1, seats: 6 },

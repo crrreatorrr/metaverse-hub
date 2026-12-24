@@ -606,6 +606,56 @@ for (const how of ['gone', 'not JSON', 'empty', 'blocked', 'gone at the second t
   assert.deepEqual([next.store.get().levels, decided(hub)], [atTheSecondTry ? ['1', '2', 'tablet'] : ['1', '2'], 1], how);
 }
 
+// Less is on the device than the question was about, but something is: another tab has emptied the levels and kept the
+// coins, or only a part is gone, or an earlier visit of this player had begun to add it.
+for (const how of ['the coins stay', 'a part is gone', 'begun on an earlier visit', 'gone at the second try'] as const) {
+  const hub = newHub();
+  await playAlone(hub, ['1', '2'], { coins: 3 });
+  const visit = await signIn(hub);
+  const local = visit.page.env.local!;
+  const mark = how === 'begun on an earlier visit' ? 'player-1' : null;
+  if (mark) local.setItem(`${KEY}:imported-by`, JSON.stringify(mark));
+  const offer = await offerOf(visit);
+  const copy = local.getItem(KEY)!;
+  const lose = (): void => {
+    if (mark) local.removeItem(KEY);
+    else local.setItem(KEY, JSON.stringify({ run: 1, levels: how === 'a part is gone' ? ['1'] : [], coins: 3 }));
+  };
+  if (how !== 'gone at the second try') lose();
+  else {
+    whilePutting(visit, () => {
+      hub.player().save(GAME, { run: 1, levels: ['tablet'], coins: 0 });
+      lose();
+    });
+  }
+  const before = how === 'gone at the second try' ? ['tablet'] : null;
+  assert.equal(await offer.accept(), 'failed', how);
+  assert.deepEqual([(cloud(hub) as Save | null)?.levels ?? null, stored(visit, `${KEY}:imported-by`), decided(hub)], [before, mark, 0], how);
+  local.setItem(KEY, copy);
+  assert.equal(await (await offerOf(await signIn(hub))).accept(), 'imported', how);
+  assert.deepEqual([(cloud(hub) as Save).levels, decided(hub)], [['1', '2', ...(before ?? [])], 1], how);
+}
+// The levels are gone from the device, and the account has them by now: nothing is missing.
+{
+  const hub = newHub();
+  await playAlone(hub, ['1', '2'], { coins: 3 });
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  hub.player().save(GAME, { run: 1, levels: ['1', '2'], coins: 0 });
+  visit.page.env.local!.setItem(KEY, JSON.stringify({ run: 1, levels: [], coins: 3 }));
+  assert.equal(await offer.accept(), 'imported');
+}
+// Played on in the meantime, or a new story begun: there is more on the device than the question said, not less.
+for (const now of [{ run: 1, levels: ['1', '2', '3'], coins: 3 }, { run: 2, levels: ['1'], coins: 3 }]) {
+  const hub = newHub();
+  await playAlone(hub, ['1', '2'], { coins: 3 });
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  visit.page.env.local!.setItem(KEY, JSON.stringify(now));
+  assert.equal(await offer.accept(), 'imported');
+  assert.deepEqual((cloud(hub) as Save).levels, now.levels);
+}
+
 // A game whose `normalize(null)` is not its `empty()`: a missing copy is a missing copy all the same.
 {
   const hub = newHub();
