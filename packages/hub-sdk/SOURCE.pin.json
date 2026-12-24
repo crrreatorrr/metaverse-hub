@@ -41,14 +41,14 @@
     "src/progressImport.ts": "14a3a8ab2bd7835b90d157ffd89153dd7004a3add6b06665862c0ffb5c6156e0",
     "src/realtime/chatRules.ts": "26913facb5c4c28c0a3529a4ecb6a3a50fadfe067736c74fb571184a9aa81b0e",
     "src/realtime/client.ts": "92c3b932bec39e89a49167cc57748c7bfab86013af1f05bf8bd8ceb93cc7471d",
-    "src/realtime/friends.ts": "28968cdd659bc582397ffad0cee785db3563d6c11c5f1910bf516d518cf66b64",
+    "src/realtime/friends.ts": "961e61bbcc8c01ecbfa32416010a8d20d3f1dd6651db137bfd167926ea4d98ec",
     "src/realtime/mock.ts": "135401c1dc596707da5907f4ff9b2cf3520658001f6335353a674b6aa98627ef",
     "src/realtime/protocol.ts": "9f25c52103c82110eb518043395fed92a71f5c713f70c6e7369072ce988ea14e",
     "src/realtime/types.ts": "0c125964d05f806bdc4acd328c417116652ed6544fceaa18f6f6f5117398fcf5",
     "src/registry.gen.ts": "65917c34817cea428a05ad8efa113b29106ee479eaee933d0eed373b50f0e8f5",
     "src/save.ts": "a42acd5274896cc6e4eb4a6324e61f8f1b82befd2fa6f0ba93345dc7d7c5db20",
     "src/sessionState.ts": "011dfba0e313361ccabf8115ebdfe3ab9d966f48940232862c2615936a9ac8c3",
-    "src/social.ts": "0830a9aa4d9bf8f3382524b0cdbc39b14d865dce1ae9cfc652f16ae32b44113c",
+    "src/social.ts": "5901657d075e703dfee8ecd950642b1628d382b4a6a323d84a844c234e78f5ab",
     "src/storage.ts": "8fdabe80ed5857386073b653e15644825f7729a1dae9b4a26a8a2dfcdcff86aa",
     "src/third_party/modern-screenshot.d.ts": "22372ef230b98655ee2597c8c741d75e397405f22dbb5c2f45521e6fe9950056",
     "src/third_party/modern-screenshot.js": "c1d44ba7cf8a296754c7013a12c79266235550b0564d17487a76e006f8472721",
@@ -65,5 +65,5 @@
     "src/types.ts": "e9ed987514e37564c714e107fa9f45a4f9e9d543c3978fac30754be58e339281",
     "src/visit.ts": "796425b986dfe52ff2d2aa353e5428ac5d44bbd79f7c97eede01a87d0aae67d3"
   },
-  "iifeSha256": "66cc95b5bc2dbfea846a58e79c6df2dde9052c8a65872c2ca9caa35b8786aca0"
+  "iifeSha256": "07eba001c121e352c3910bc39bcdd904deb4000ff9acf1df7c6c0d85400ce8e2"
 }

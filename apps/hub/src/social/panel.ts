@@ -1,12 +1,10 @@
 /** The Friends panel: one window under the top-right buttons, with tabs, a way back and one line of news. */
 import { audio } from '../audio';
 import { button, el, redraw } from './dom';
+import { createFresh } from './fresh';
 import { oldLine } from './party-bar';
 import type { Screens, Tab, View } from './screens';
 import { addForm, friendsView, oldOf, partyView, personView, pickView, reportDraft, reportView, settingsView, travelView, type ReportDraft } from './views';
-
-/** Nobody means the button that has come under their finger since a shorter time than this. */
-const MOVED_MS = 400;
 
 const TAB_NAMES: Record<Tab, string> = { friends: 'Friends', party: 'Party', settings: 'Settings' };
 
@@ -72,7 +70,7 @@ export function createPanel(options: PanelOptions): Panel {
   /** The screen that is drawn, its buttons from top to bottom, and when they last changed places. */
   let drawn = '';
   let buttons: (string | undefined)[] = [];
-  let movedAt = -Infinity;
+  const fresh = createFresh(() => options.screens().now());
   const form = addForm(options.screens);
 
   function draw(): Node[] {
@@ -122,7 +120,7 @@ export function createPanel(options: PanelOptions): Panel {
     drawn = tab + view.at;
     buttons = Array.from(body.querySelectorAll<HTMLElement>('[data-key]'), (node) => node.dataset.key);
     // Without the foot the list is taller, and one that is scrolled to its end comes down.
-    if (another || before.some((key, i) => i < buttons.length && buttons[i] !== key) || (hadFoot && !foot.firstElementChild)) movedAt = c.now();
+    if (another || before.some((key, i) => i < buttons.length && buttons[i] !== key) || (hadFoot && !foot.firstElementChild)) fresh.start();
   }
 
   function go(next: View): void {
@@ -187,11 +185,7 @@ export function createPanel(options: PanelOptions): Panel {
     get open() { return !root.hidden; },
     get tab() { return tab; },
     get view() { return view; },
-    get moved() {
-      const passed = options.screens().now() - movedAt;
-      // A clock that was set back says nothing.
-      return passed >= 0 && passed < MOVED_MS;
-    },
+    get moved() { return fresh.on; },
     root,
     show,
     close,

@@ -33,7 +33,7 @@ export interface Screens {
   readonly party: PartyView | null;
   /** Why the places of the friends or of the party may be old, or null when they are current. */
   old(places: Places): Old | null;
-  /** The buttons have just changed places, or another screen came up: a second tap was for the first button. */
+  /** The buttons have just changed places, another screen came up, or what lay over them has closed: a second tap was for the first button. */
   readonly moved: boolean;
   /** Where the rows stand while the panel is open. */
   readonly order: Order;
