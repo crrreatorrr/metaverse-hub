@@ -1072,8 +1072,11 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       serverTime = clockMs(profile.serverTime);
     } catch {
       // The session token is still valid. The next init can load the profile.
+      shownItems = undefined;
+      shownGates = undefined;
     }
     if (!vars.sid) return serverTime;
+    live.forget();
     writeCached({
       game,
       playerId,
@@ -1143,6 +1146,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     shownItems = undefined;
     shownGates = undefined;
     clearResend();
+    const before = lost;
     lost = null;
     endedGame = null;
     let refused: unknown = null;
@@ -1159,6 +1163,11 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       const cached = readCached(game);
       if (!cached) {
         active = null;
+        // The sign-out was noticed before this `init`. It is still that player's page.
+        if (before?.game === game) {
+          loseSession(before);
+          live.end('signed_out', false);
+        }
       } else {
         type Profile = {
           playerId?: string;
@@ -1172,6 +1181,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         let profile: Profile | null = null;
         let dead = false;
         let current = cached;
+        /** Another call was faster: a ticket opened a new session, or an `init` found this one gone. That counts. */
+        const replaced = (): boolean => readCached(game)?.sid !== current.sid;
         const retryProfile = async (): Promise<void> => {
           try {
             profile = await loadProfile(current.token);
@@ -1188,10 +1199,12 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
             const staleToken = current.token;
             try {
               const fresh = await refreshShared(current.refreshToken);
-              current.token = fresh.token;
-              current.refreshToken = fresh.refreshToken || current.refreshToken;
-              writeCached(current);
-              await retryProfile();
+              if (!replaced()) {
+                current.token = fresh.token;
+                current.refreshToken = fresh.refreshToken || current.refreshToken;
+                writeCached(current);
+                await retryProfile();
+              }
             } catch (refreshError) {
               // Another path may already have rotated the token: keep that session.
               const newer = refreshRefused(refreshError) ? newerSession(game, staleToken) : null;
@@ -1206,7 +1219,9 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
             dead = deadSession(error);
           }
         }
-        if (dead) {
+        if (replaced()) {
+          // Nothing to do.
+        } else if (dead) {
           // Run standalone until the hub sends a fresh ticket. Do not keep showing it as live.
           resolved.session.removeItem(sessionKey(game));
           active = null;

@@ -32,6 +32,8 @@ export interface LiveFeatures {
   readonly members: LiveMembers;
   /** A new `init` starts: forget what the last one learned. Call the answer when that `init` is through, in every case. */
   begin(): () => void;
+  /** Another session begins, perhaps another player's: nothing that is known about the one before counts. */
+  forget(): void;
   /** Takes one `profile.get` answer. */
   read(profile: object): void;
   /** Adds the 0.17.0 fields to `init`'s answer. Nothing from an older server. */
@@ -168,7 +170,8 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     askedAt = link.resolved.now();
     features = readFeatures(body.features);
     if (body.account !== undefined) account = readAccount(body.account);
-    worn = body.worn === undefined ? undefined : readLook(body.worn);
+    // Left out when the hub could not read it: what it said before still counts.
+    if (body.worn !== undefined) worn = readLook(body.worn);
     readSession(body.session, body.serverTime);
   }
 
@@ -294,26 +297,31 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     },
   };
 
+  function forget(): void {
+    asking = null;
+    askedAt = 0;
+    features = null;
+    account = undefined;
+    worn = undefined;
+    inventory.forget();
+    clearLease();
+    setState(NONE);
+  }
+
   return {
     members,
     begin() {
       visit += 1;
-      if (!loading && link.active()) had = true;
+      if (!loading && (link.active() || link.lost())) had = true;
       loading = !had;
-      asking = null;
-      askedAt = 0;
-      features = null;
-      account = undefined;
-      worn = undefined;
-      inventory.forget();
-      clearLease();
-      setState(NONE);
+      forget();
       const mine = visit;
       return () => {
         // From here on an ending comes in the middle of a visit. A newer `init` is still on its way.
         if (mine === visit) loading = false;
       };
     },
+    forget,
     read,
     decorate(result) {
       if (features?.length) result.features = [...features];

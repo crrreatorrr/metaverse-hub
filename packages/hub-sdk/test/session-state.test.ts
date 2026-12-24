@@ -602,6 +602,159 @@ for (const how of ['the hub says so', 'the login is refused'] as const) {
   assert.deepEqual(sdk.sessionState!(), { status: 'ended', reason: 'signed_out', savesContinue: false, atLoad: true });
 }
 
+/** Keeps the answer of the n-th call of `method` back until `go()`. `there` resolves when the hub has given it. */
+function holdBack(env: HubSdkEnv, method: 'profile.get' | 'tickets.earn' | 'sessionRefresh' | 'authenticateCustom', n = 1): { there: Promise<void>; go(): void } {
+  const client = env.client as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  const name = method.includes('.') ? 'rpc' : method;
+  const real = client[name]!;
+  let go = (): void => undefined;
+  let arrived = (): void => undefined;
+  const gate = new Promise<void>((resolve) => { go = resolve; });
+  const there = new Promise<void>((resolve) => { arrived = resolve; });
+  let calls = 0;
+  client[name] = async (...args) => {
+    const held = (name !== 'rpc' || args[0] === method) && (calls += 1) === n;
+    const answer = real(...args);
+    if (held) {
+      await answer.catch(() => undefined);
+      arrived();
+      await gate;
+    }
+    return answer;
+  };
+  return { there, go };
+}
+
+// The answer of an `init` comes when another player has signed in on this page. It changes nothing: the page is theirs.
+for (const by of ['init', 'redeemTicket'] as const) {
+  for (const before of ['signed in', 'signed out', 'login renewed'] as const) {
+    const what = `${before}, then ${by}`;
+    const hub = newHub();
+    const page = hub.page(GAME, { hash: await hub.enter(GAME) });
+    const env = envOf(page);
+    const sdk = createHubSdk(env);
+    await sdk.init(GAME);
+    if (before === 'signed out') await hub.plaza().rpc('account.sign_out');
+    if (before === 'login renewed') hub.fail('profile.get', { error: 'unauthorized', status: 401 });
+    const late = holdBack(env, before === 'login renewed' ? 'sessionRefresh' : 'profile.get');
+    const first = sdk.init(GAME);
+    await late.there;
+    env.writeHash!(await hub.enter(GAME, { player: 'player-2' }));
+    if (by === 'init') assert.equal((await sdk.init(GAME)).playerId, 'player-2', what);
+    else await sdk.redeemTicket!({ game: GAME });
+    late.go();
+    assert.equal((await first).playerId, 'player-2', what);
+    assert.equal(sdk.getSession!()?.playerId, 'player-2', what);
+    assert.equal(sdk.sessionState!().status, 'live', what);
+    await sdk.earnTickets(5, 'level_end', 'theirs');
+    assert.deepEqual([tickets(hub), hub.player('player-2').tickets[GAME]], [0, 5], what);
+  }
+}
+
+// The page loaded after a sign-out and asks twice. The second answer comes first, and what it says stays.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  await hub.plaza().rpc('account.sign_out');
+  const env = envOf(tab.page.reload());
+  const late = holdBack(env, 'profile.get');
+  const sdk = createHubSdk(env);
+  const first = sdk.init(GAME);
+  await late.there;
+  await sdk.init(GAME);
+  late.go();
+  await first;
+  assert.deepEqual(sdk.sessionState!(), { status: 'ended', reason: 'signed_out', savesContinue: false, atLoad: true });
+  assert.equal((await sdk.earnTickets(5, 'level_end', 'nobody')).reason, 'no_session');
+  assert.deepEqual(await rows(), []);
+}
+
+// The first `init` still sends what waits when the second one finds the sign-out: the page is still loading.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.fail('tickets.earn', 'offline');
+  await earn(tab, 'r1').catch(() => undefined);
+  const env = envOf(tab.page.reload());
+  const late = holdBack(env, 'tickets.earn');
+  const sdk = createHubSdk(env);
+  const first = sdk.init(GAME);
+  await late.there;
+  await hub.plaza().rpc('account.sign_out');
+  await sdk.init(GAME);
+  assert.deepEqual(sdk.sessionState!(), { status: 'ended', reason: 'signed_out', savesContinue: false, atLoad: true });
+  late.go();
+  await first;
+}
+
+// A call has noticed the sign-out, and then the game calls `init` again, and again: it is still that player's page.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  await hub.plaza().rpc('account.sign_out');
+  await over(earn(tab, 'r1'), { queued: true, waiting: 1 });
+  for (const [i, key] of ['r2', 'r3'].entries()) {
+    assert.notEqual((await tab.sdk.init(GAME)).playerId, hub.player().id);
+    assert.deepEqual(tab.sdk.sessionState!(), { status: 'ended', reason: 'signed_out', savesContinue: false });
+    await over(earn(tab, key), { queued: true, waiting: i + 2 });
+    await over(tab.sdk.writeSave!({ level: 2 }), undefined as never);
+  }
+  // Another game on this page is not.
+  await tab.sdk.init('hpos10i');
+  assert.deepEqual(tab.sdk.sessionState!(), { status: 'none' });
+  await enter(hub);
+  assert.equal(tickets(hub), 15);
+}
+
+// `exit()` while the page loads, and then a new ticket: a sign-out after that comes in the middle of the visit.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.fail('tickets.earn', 'offline');
+  await earn(tab, 'r0').catch(() => undefined);
+  const env = envOf(tab.page.reload());
+  const late = holdBack(env, 'tickets.earn');
+  const sdk = createHubSdk(env);
+  const first = sdk.init(GAME);
+  await late.there;
+  sdk.exit('return');
+  late.go();
+  await first;
+  assert.deepEqual([sdk.getSession!(), sdk.sessionState!()], [null, { status: 'none' }]);
+  env.writeHash!(await hub.enter(GAME));
+  await sdk.redeemTicket!({ game: GAME });
+  await hub.plaza().rpc('account.sign_out');
+  await over(sdk.earnTickets(5, 'level_end', 'r1'), { queued: true, waiting: 1 });
+  assert.deepEqual(sdk.sessionState!(), { status: 'ended', reason: 'signed_out', savesContinue: false });
+}
+
+// Another player signs in while the `init` before still asks about its own, and their profile cannot be read.
+// Nothing of the player before is shown to them.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.fail('session.event', 'offline');
+  await tab.sdk.reportEvent('nobu.boss_defeated', { boss: 'cone' }, 'cone').catch(() => undefined);
+  const env = envOf(tab.page.reload());
+  const secondLook = holdBack(env, 'profile.get', 2);
+  const redeemed = holdBack(env, 'authenticateCustom');
+  const sdk = createHubSdk(env);
+  const first = sdk.init(GAME);
+  await secondLook.there;
+  env.writeHash!(await hub.enter(GAME, { player: 'player-2' }));
+  const second = sdk.init(GAME);
+  await redeemed.there;
+  secondLook.go();
+  const mine = await first;
+  assert.ok(mine.account && mine.worn && mine.items?.length && sdk.supports!('items.v1'));
+  hub.fail('profile.get', 'offline');
+  redeemed.go();
+  const theirs = await second;
+  assert.deepEqual([theirs.playerId, theirs.account, theirs.worn, theirs.items], ['player-2', undefined, undefined, undefined]);
+  assert.equal(sdk.supports!('items.v1'), false);
+  assert.deepEqual(sdk.sessionState!(), { status: 'live' });
+}
+
 // The first waiting reward finds out that the login is over: still while the page loads.
 {
   const hub = newHub();

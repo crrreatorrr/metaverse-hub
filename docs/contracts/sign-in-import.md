@@ -110,7 +110,7 @@ The port is part of the host. A referrer that is not an http(s) address counts a
 - The record is deleted the first time a `state` arrives, whether it matches or not.
 - **A `g` key in the arriving address is kept** when the player's address is put back. Otherwise a phone would lose the Low hint after every sign-in.
 - The verdict is kept in `sessionStorage` as `hub:<game>:visit` = `{ t, kind, verified }`, so a reload cannot turn an unverified visit into a verified one. A session without a mark counts as unverified.
-- If the fragment gets a new ticket without a page load, that ticket is judged anew.
+- If the fragment gets a new ticket without a page load, that ticket is judged anew, and is never `verified`.
 - After `cancelled` or `refused`, `init` goes on with the session this tab already had, if any. `redeemTicket` answers `ticket_invalid`.
 
 **Arcade.** `index.html` sends a visit on to `legacy.html`, so `legacy.html` sees Arcade itself as the referrer. Before it forwards, `index.html` saves `document.referrer` in `sessionStorage` as `hub:sproto-arcade:referrer`, but an empty text when the browser says that `index.html` was reloaded (§2.3): `legacy.html` cannot see that. `legacy.html` reads it once, deletes it and passes it as `env.referrer`. `index.html` forwards `#signin=cancelled&…` as well as `#t=`.
@@ -254,7 +254,9 @@ Every game shows `SESSION_ENDED_TEXT` and a Sign in button that calls `signIn()`
 | `savesContinue: false`, the page was open | `device` | "Your hub session has ended. Your progress is kept on this device until you sign in. Sign in again to keep earning rewards." |
 | `savesContinue: false`, `atLoad: true` | `loaded` | "You are signed out of the hub. Sign in to continue with your account's progress. What you do before that stays on this device." |
 
-So the key is `savesContinue ? 'saved' : atLoad ? 'loaded' : 'device'`. `atLoad` says that the session was already gone when the page loaded. Nobody knows who sits there now, so the page shows the device's own save and not the account's. A page that had its session never gets `atLoad`, also when a second `init` finds the sign-out. A page that noticed the sign-out while it was open and is then reloaded has no session to lose: its state is `none`, and the game shows its normal Sign in button.
+So the key is `savesContinue ? 'saved' : atLoad ? 'loaded' : 'device'`. `atLoad` says that the session was already gone when the page loaded. Nobody knows who sits there now, so the page shows the device's own save and not the account's. A page that had its session never gets `atLoad`, also when a second `init` finds the sign-out, or when a call found it before that `init`. Its rewards go on waiting for the player.
+
+**Two `init` calls at once,** or an `init` and a `redeemTicket`: when a new ticket has opened a session, or one `init` has found the session gone, a late answer to the other changes nothing. A new session starts with nothing known about the player before. When a new ticket is refused or gets no answer, the page keeps the session it had, as in 0.16.1. A page that noticed the sign-out while it was open and is then reloaded has no session to lose: its state is `none`, and the game shows its normal Sign in button.
 
 `signIn()` brings the player back to the same place. `exit()` still goes to the plaza.
 

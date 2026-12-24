@@ -195,7 +195,9 @@ for (const player of ['player-1', 'player-2']) {
 /** NOBU's first boss waits on the device. The next page load delivers it, and `second` stands in for its second look at the profile. */
 async function delivered(second: (hub: MockHub, read: () => Promise<unknown>, page: ReturnType<MockHub['page']>, sdk: () => HubSdk) => Promise<unknown>) {
   const hub = fresh();
+  hub.player().give('hpos_speed_trail');
   const { sdk } = await visit(hub, 'nobu');
+  await sdk.equipItem!({ target: 'nobu', slot: 'trail', itemId: 'hpos_speed_trail' });
   hub.fail('session.event', 'offline');
   await caught(sdk.reportEvent('nobu.boss_defeated', { boss: 'cone' }, 'cone'));
   const page = hub.page('nobu', { hash: await hub.enter('nobu') });
@@ -235,9 +237,10 @@ async function delivered(second: (hub: MockHub, read: () => Promise<unknown>, pa
 }
 // The hub could not read the lists this time: it answers with empty ones, and what the first look said stays.
 {
-  const { init } = await delivered(async (_hub, read) => ({ ...((await read()) as object), items: [], gates: [] }));
+  const { init } = await delivered(async (_hub, read) => ({ ...((await read()) as object), items: [], gates: [], worn: undefined }));
   assert.ok(init.relics.includes('cones_tip'));
   assert.ok(init.items!.length > 0 && init.gates!.length > 0);
+  assert.deepEqual(init.worn, { trail: 'hpos_speed_trail' });
 }
 // A full cap refuses the Tickets, and the refusal says that the Relic was given all the same.
 {

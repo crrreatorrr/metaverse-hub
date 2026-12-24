@@ -259,9 +259,9 @@ export function visitEnvOf(env: HubSdkEnv, resolved: ResolvedEnv): HubVisitEnv {
     const hash = env.readHash && visit.location ? resolved.readHash() : '';
     const ticket = readHashParam(hash, 't');
     if (!visit.location || ticket === null || ticket === readHashParam(visit.location.hash, 't')) return visit;
-    const location = Object.assign(pages.get(env) ?? { ...visit.location }, { hash });
-    pages.set(env, location);
-    return { ...visit, location };
+    // By name: a `URL` or `window.location` has nothing of its own to copy. The page was not opened with this ticket.
+    const { host, pathname, search } = visit.location;
+    return { ...visit, location: { host, pathname, search, hash }, navigation: { type: 'reload', name: '' } };
   }
   if (!env.readHash && typeof window !== 'undefined') return base;
   const page = typeof window === 'undefined' ? null : window.location;

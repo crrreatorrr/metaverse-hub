@@ -482,6 +482,22 @@ for (const referrer of ['https://evil.example/', '']) {
   assert.equal(sdk.getSession!() === null, referrer !== '', `from "${referrer}"`);
   assert.equal(page.env.readHash!(), '', 'the ticket is out of the address');
 }
+// The page came from the hub, and the ticket did not come with it: whoever put it there, it is not verified.
+{
+  const hub = createMockHub();
+  const page = hub.page(GAME);
+  const shown: string[] = [];
+  // A `URL`, as `window.location`, has no fields of its own that a spread would copy.
+  const location = new URL('https://play.hub.test/nobu/?room=A');
+  const sdk = createHubSdk({ ...page.env, hubUrl: '/hub/', visit: { ...page.visit, location, referrer: 'https://hub.test/', navigation: undefined, replaceUrl: (url) => shown.push(url) } });
+  await sdk.init(GAME);
+  page.env.writeHash!(`${await hub.enter(GAME)}&signin=cancelled`);
+  await sdk.init(GAME);
+  assert.ok(sdk.getSession!());
+  assert.deepEqual(JSON.parse(page.env.session!.getItem(`hub:${GAME}:visit`)!).verified, false);
+  assert.equal(await sdk.importStatus!(), null);
+  assert.ok(shown.every((url) => url.startsWith('/nobu/?room=A#t=')) && shown.length === 1, String(shown));
+}
 
 /** A browser page for the parts of the SDK that use `window` by themselves. */
 async function onPage<T>(address: string, referrer: string, fixed: boolean, test: (page: { address(): string }) => Promise<T>): Promise<T> {
