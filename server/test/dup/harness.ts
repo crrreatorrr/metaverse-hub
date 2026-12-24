@@ -304,6 +304,9 @@ export async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Every request here refuses a redirect: the load scripts use this harness too, and must reach no
+// server but the one that was named (scripts/load/target.ts).
+
 /** How a test sends an RPC: `call` here, or pb_server.ts for People's Bitcoin's own server. */
 export type Sender = (name: string, body: object, token?: string) => Promise<RpcResult>;
 
@@ -326,6 +329,7 @@ export async function call(
         headers,
         body: JSON.stringify(body),
         signal: timeout,
+        redirect: 'error',
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -430,6 +434,7 @@ export async function authenticate(deviceId: string): Promise<Guest> {
     headers: { Authorization: authHeader(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: deviceId }),
     signal: AbortSignal.timeout(20_000),
+    redirect: 'error',
   });
   const text = await response.text();
   if (!response.ok) throw new Error(`auth ${response.status} ${text}`);
@@ -461,6 +466,7 @@ export async function authenticateCustom(id: string | undefined, game?: string):
     headers: { Authorization: authHeader(), 'Content-Type': 'application/json' },
     body: JSON.stringify(account),
     signal: AbortSignal.timeout(20_000),
+    redirect: 'error',
   });
   const body = await response.text();
   let token: string | undefined;
@@ -510,6 +516,7 @@ async function notReady(timeoutMs: number): Promise<string> {
     headers: { Authorization: authHeader(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: 'wait-ready-no-such-device' }),
     signal: AbortSignal.timeout(timeoutMs),
+    redirect: 'error',
   });
   const text = await response.text();
   return response.status === 404 && text.includes('"code":5') ? '' : `login ${response.status} ${text}`;
