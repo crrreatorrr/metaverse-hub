@@ -403,11 +403,24 @@ export interface LoadOptions {
   jsonState?: boolean;
   /**
    * Hand each callback the state as Nakama's JS runtime does (see gojaView): a copy that came back
-   * from Go, where assigning a value into it stores a copy of that value. Implies jsonState.
+   * from Go, where assigning a value into it stores a copy of that value. Functions in it stay usable.
    */
   gojaState?: boolean;
   /** Rewrites the built index.js before it runs, e.g. to load a reference build with a change undone. */
   transform?: (source: string) => string;
+}
+
+/**
+ * A value as goja exports it to Go and gives it back: plain objects and arrays are copied, functions stay what they
+ * are, undefined becomes null.
+ */
+function exported<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value ?? (null as T);
+  if (Array.isArray(value)) return Array.from(value, (v: unknown) => exported(v)) as unknown as T;
+  // The module has its own Object.prototype. Anything but a plain object (the fake nk's Maps) stays as it is.
+  const proto = Object.getPrototypeOf(value) as object | null;
+  if (proto && Object.getPrototypeOf(proto) !== null) return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, exported(v)])) as unknown as T;
 }
 
 /**
@@ -425,7 +438,7 @@ export function gojaView<T>(value: T): T {
       return typeof key === 'string' && v !== null && typeof v === 'object' ? gojaView(v) : v;
     },
     set(target, key, v) {
-      return Reflect.set(target, key, plain(v));
+      return Reflect.set(target, key, exported(v));
     },
   }) as unknown as T;
 }
@@ -784,7 +797,7 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
       const match: FakeMatch = {
         matchId,
         module,
-        state: opts.gojaState ? plain(init.state) : init.state,
+        state: opts.gojaState ? exported(init.state) : init.state,
         label: init.label ?? '',
         tickRate: init.tickRate,
         tick: 0,
@@ -831,7 +844,7 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
     const h = registered.matches.get(match.module)!;
     const d = match.dispatcher;
     const view = () => (opts.gojaState ? gojaView(match.state) : match.state);
-    const keep = (state: unknown) => (opts.jsonState || opts.gojaState ? plain(state) : state);
+    const keep = (state: unknown) => (opts.gojaState ? exported(state) : opts.jsonState ? plain(state) : state);
     const step = (name: string, ...rest: unknown[]) => {
       const res = h[name]!(makeCtx({ matchId: match.matchId }), logger, nk, d, match.tick, view(), ...rest) as { state: unknown } | null;
       if (res === null || res === undefined) {
