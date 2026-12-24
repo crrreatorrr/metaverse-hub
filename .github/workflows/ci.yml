@@ -70,9 +70,16 @@ jobs:
         env:
           HUB_PG_REQUIRED: '1'
 
-  duplication:
+  dup-part:
+    # The duplication suite, split so that the parts take about the same time (server/test/dup/parts.ts).
+    # Each part has its own runner, and so its own new Postgres and Nakama.
+    name: dup-part (${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -110,15 +117,27 @@ jobs:
           done
           exit 1
       - run: npm run test:dup
-        timeout-minutes: 120
+        timeout-minutes: 60
         env:
           HUB_MIGRATION_FIXTURE: verification-history
-      - run: npm run test:rt
+          DUP_PART: ${{ matrix.part }}
+          DUP_RESULT: ${{ github.workspace }}/dup-part-${{ matrix.part }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dup-part-${{ matrix.part }}
+          path: dup-part-${{ matrix.part }}.json
+          overwrite: true
+          retention-days: 7
+      - if: matrix.part == 2
+        run: npm run test:rt
         timeout-minutes: 10
       - name: Coop authoritative match
+        if: matrix.part == 2
         run: npx tsx scripts/load/coop-bots.ts
         timeout-minutes: 15
       - name: Coop H5 acceptance
+        if: matrix.part == 2
         run: npx tsx scripts/load/coop-acceptance.ts
         timeout-minutes: 20
       - name: Economy audit
@@ -128,3 +147,34 @@ jobs:
           docker compose -f server/docker-compose.yml exec -T postgres psql -U postgres -d nakama -v ON_ERROR_STOP=1 -q -f - < server/test/dup/sproto_wager_audit.sql
       - if: failure()
         run: docker compose -f server/docker-compose.yml logs --no-color --tail 200 nakama
+
+  duplication:
+    # The one result to wait for: it passes only if every part passed and their reports add up.
+    needs: dup-part
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dup-part-*
+          path: dup-parts
+          merge-multiple: true
+      - name: One report of all parts
+        env:
+          # merge.ts imports the suite, which wants a key. It calls no server.
+          NAKAMA_HTTP_KEY: not-a-server-key
+        run: npx tsx server/test/dup/merge.ts dup-parts
+      - name: Every part passed
+        if: always()
+        env:
+          RESULT: ${{ needs.dup-part.result }}
+        run: |
+          echo "dup-part: $RESULT"
+          test "$RESULT" = success
