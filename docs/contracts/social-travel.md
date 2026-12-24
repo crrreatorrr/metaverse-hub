@@ -69,7 +69,7 @@ Types: `packages/hub-sdk/src/social.ts`, sub-path `@metaverse/hub-sdk/social`.
 - On a hub that never had `friends.v1` or `party.v1` on this page, `arrival()` answers null, `start()` does nothing, and the other methods reject with `unsupported`.
 - `unsupported` has two meanings, and `isMissing(error)` tells them apart. True: this hub does not have friends and parties. The SDK throws that one itself, with status 404. False: the hub answered it, because a switch was off at that moment. The next call may go through, so nothing gives up for good: the heartbeat goes on, `runPartyArrival` asks again, and the plaza reads its list again.
 - Once a page has seen a feature, it asks the hub itself and not its own list any more. That list can be read again in a moment in which the hub cannot read a switch, and then it has no friends in it.
-- `arrival()` always asks the hub, also when the page's list has no parties: the list may come from such a moment, and the party waits for this player. When both say that there are none, the answer is null. While the hub cannot read its switch, it still answers null at once to a player who came alone (§4), so only a player with a seat waits. When the hub answers, a heartbeat that `start()` could not begin for want of a feature begins then: a page calls `start()` first.
+- `arrival()` always asks the hub, also when the page's list has no parties: the list may come from such a moment, and the party waits for this player. When both say that there are none, the answer is null. While the hub cannot read its switch, it still answers null at once to a player who came alone, and `room_failed` to one with a seat (§4), so only that player waits. When the hub answers, a heartbeat that `start()` could not begin for want of a feature begins then: a page calls `start()` first.
 - When the SDK knows of no feature at all, `socialFromSdk` reads `profile.get` once more before it says so ([registry-sdk-touch.md §3.2](registry-sdk-touch.md)). Otherwise one lost request in `init` would keep a player out of their party's room.
 
 ### 3.1 Heartbeat and pushes
@@ -94,7 +94,9 @@ Types: `packages/hub-sdk/src/social.ts`, sub-path `@metaverse/hub-sdk/social`.
 | error `room_failed`, `unsupported` from the hub, a retryable one (`HubSdkError.retryable`), or no answer at all | asks again after 2 s |
 | error `version_mismatch` | result `failed`. The page shows "This page is out of date. Reload." |
 | any other error | result `failed` with its code |
+| on a page without parties in its list: no answer within 6 s, or an error that does not show a seat | see below: result `none` |
 
+- A page whose own list has no `party.v1` gives up sooner, because nearly everybody there came alone. When the hub cannot be reached, it starts no try after 6 s, and stops waiting for an answer then: three tries that fail at once end after 4 s, silence after 6 s, both with `none`. A refusal such as `session_closed` is `none` at once. So a player who never had a party reads nothing about a party's room. All this ends when an answer shows a seat: one that names the trip, or `version_mismatch`, `room_failed` or `game_unavailable`, which the hub only sends after it has found the seat. While nobody can read the list, the rules above stay as they are, and nothing waits for it.
 - Asking again stops 30 s after the first call, also when a call gets no answer at all: the result is `failed` with `room_failed`. It reports `arrived(room_failed)` when an answer named the trip.
 - `adapter.join` has 60 s, as long as a room waits for its players. Then the seat is given back with `arrived(timeout)`, and the result is `failed` with `timeout`.
 - The player waits at most 2 s for `party.arrived` to be answered. If the report is lost, the seat stays `entered`, which harms nothing.
@@ -115,7 +117,7 @@ Bodies and answers are JSON. A refusal is `{ error, message, …details }` with 
 
 **A hub login must still be good.** For a plaza session, every RPC below first checks `game.login_ok`, as `portal.enter` does, and otherwise answers `unauthorized`. So a login from before a password reset cannot read friends or show the player as online. The login that called `account.sign_out` gets `unauthorized` here too, also after a restart of the hub (`game.social_signed_out`): another tab with the same login would otherwise put the player back in the plaza with its next beat. A login on another device goes on. `portal.enter` is the exception. The login itself stays good after a sign-out ([sign-in-import.md](sign-in-import.md)), so a player who starts a game in that other tab plays it, and friends see it.
 
-**Feature flags.** `friends.v1` covers `friends.*` and `social.*` (flag `social_friends`). `party.v1` covers `party.*` and the `travel` field, and needs both flags, `social_party` and `social_friends`: the heartbeat that keeps a member in their party belongs to the friends. Off answers `unsupported`, before the scope and everything else about the call is checked. `portal.enter` with `travel` answers it too, at the place given in §6.4. A flag that cannot be read answers `rpc_failed`, not `unsupported`: a page must not take a moment without the database for a feature that is gone. One exception: `party.arrival` answers `{ arrival: null }` at once when the caller's session has no seat, so a player who came alone does not wait.
+**Feature flags.** `friends.v1` covers `friends.*` and `social.*` (flag `social_friends`). `party.v1` covers `party.*` and the `travel` field, and needs both flags, `social_party` and `social_friends`: the heartbeat that keeps a member in their party belongs to the friends. Off answers `unsupported`, before the scope and everything else about the call is checked. `portal.enter` with `travel` answers it too, at the place given in §6.4. A flag that cannot be read answers `rpc_failed`, not `unsupported`: a page must not take a moment without the database for a feature that is gone. One exception: `party.arrival` answers `{ arrival: null }` at once when the caller's session has no seat, so a player who came alone does not wait. With a seat it answers `room_failed`, so a page whose list has no parties at that moment learns that it has to ask again.
 
 **The wrong kind of session has two names**, and a page treats them alike:
 
@@ -1093,7 +1095,7 @@ It does not copy: calls per minute, a game's gates, `maintenance`, `drop` messag
 | Game on SDK 0.16.1, new hub | works as now. No beats: friends see the game while it holds a socket |
 | Solo game on 0.16.1 | friends see "offline". The party place lasts through 2 hours of play. The lead moves after 150 s |
 | Party travel to such a game | its adapter flag is off, so the kind is `none`: everyone opens the game, and nobody was promised a shared room |
-| New game, old hub | no `party.v1`: `arrival()` is null after one more `profile.get`. No friends or party call is made |
+| New game, old hub | one `party.arrival`, which the old hub does not know, so `arrival()` is null. No other friends or party call is made. `start()`, or any other method, reads `profile.get` once more and finds no friends |
 | `portal.enter` without `travel` | unchanged |
 | A plaza page from before the release | sends no `travel` and shows no party. The member's seat lapses at `enter_by` |
 
@@ -1134,7 +1136,7 @@ The load test adds beats at this rate before launch. With a second Nakama node, 
 10e. Someone who left the party or was kicked while in the room: no "Rejoin" after they come back to the party, `portal.enter` refuses and leaves the game they play open, and they have a seat on the next trip.
 10f. The note about a sign-out, or the clean-up it sets off, fails: the sign-out goes through. The party part of an account deletion fails: the note stays, and the hourly run finishes it.
 10g. Without `social_friends`, `party.v1` is not listed and its RPCs answer `unsupported`. A flag that cannot be read answers `rpc_failed`. With `party_coop_battle` off during a trip, no room opens and a running one goes on.
-10g2. While `social_party` cannot be read, `party.arrival` answers a session without a seat `null` at once and one with a seat `rpc_failed`.
+10g2. While `social_party` cannot be read, `party.arrival` answers a session without a seat `null` at once and one with a seat `room_failed`. When the seat cannot be read either, it answers `rpc_failed`.
 10h. 120 requests can be declined in an hour, 5 friends blocked from a game page. `friendIds` and `blockedIds` never keep a list that was read before a change.
 10i. Blocks in The People's Bitcoin's worlds: `server/test/games/pb_social.test.ts`, and on Postgres `server/test/pg/pb_social.test.ts` and `social_block_for.test.ts`.
 
