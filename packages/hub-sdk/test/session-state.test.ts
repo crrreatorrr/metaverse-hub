@@ -192,6 +192,9 @@ for (const refused of ['the session is over', 'too few Tickets'] as const) {
     const error = await refusal(tab.sdk.exchange(10, 'p1'));
     assert.deepEqual([error.code, error.details?.queued], [refused === 'too few Tickets' ? 'insufficient_tickets' : 'session_closed', true], refused);
     assert.deepEqual(await rows(), ['p1']);
+    // Pressed again in a new page, which finds the row in the browser.
+    resetOutboxHandle();
+    assert.equal((await refusal(tab.sdk.exchange(10, 'p1'))).details?.queued, true, `${refused}, again`);
   } finally {
     IDBObjectStore.prototype.delete = remove;
   }
@@ -199,11 +202,74 @@ for (const refused of ['the session is over', 'too few Tickets'] as const) {
   await enter(hub);
   assert.deepEqual([tickets(hub), hub.player().verse, await rows()], [90, 1, []], `${refused}: as the answer said`);
 }
+// Or it cannot even try, because its storage has stopped answering: after the purchase was stored, or while it was being
+// stored. Where the browser refuses the storage, the row was only in memory, and it is gone.
+for (const [storage, refused] of [
+  ['silent later', 'too few Tickets'],
+  ['silent later', 'the session is over'],
+  ['slow to store', 'too few Tickets'],
+  ['refused', 'too few Tickets'],
+] as const) {
+  const what = `${storage}, ${refused}`;
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.player().tickets[GAME] = refused === 'too few Tickets' ? 0 : 100;
+  let answer = (): void => {};
+  const slow = new Promise<void>((resolve) => (answer = resolve));
+  const { client } = tab.page.env;
+  const rpc = client!.rpc.bind(client!);
+  client!.rpc = async (id, ...rest) => {
+    if (id === 'tickets.exchange') await slow;
+    return rpc(id, ...rest);
+  };
+  const sdk = createHubSdk(envOf(tab.page));
+  await sdk.init(GAME);
+  const { get, put } = IDBObjectStore.prototype;
+  const browser = globals.indexedDB!;
+  if (storage === 'slow to store') {
+    IDBObjectStore.prototype.put = function (...args) {
+      const until = Date.now() + 2300;
+      const busy = (): void => {
+        if (Date.now() < until) this.count().onsuccess = busy;
+      };
+      busy();
+      return put.apply(this, args);
+    };
+  } else if (storage === 'refused') {
+    resetOutboxHandle();
+    globals.indexedDB = { open: () => { throw new Error('blocked'); } } as unknown as IDBFactory;
+  }
+  try {
+    const buying = refusal(sdk.exchange(10, 'p1'));
+    if (storage === 'silent later') {
+      while (!(await rows()).length) await wait(10);
+      IDBObjectStore.prototype.get = () => ({}) as IDBRequest;
+      await sdk.reportEvent(HubEvent.NobuBossDefeated, { boss: 'cone' }, 'e1');
+    }
+    if (refused === 'the session is over') hub.advance(6 * HOUR);
+    answer();
+    const error = await buying;
+    assert.equal(error.code, refused === 'too few Tickets' ? 'insufficient_tickets' : 'session_closed', what);
+    assert.equal(error.details?.queued, storage === 'refused' ? undefined : true, what);
+  } finally {
+    Object.assign(IDBObjectStore.prototype, { get, put });
+    globals.indexedDB = browser;
+  }
+  if (storage === 'slow to store') await wait(500);
+  assert.deepEqual(await rows(), storage === 'refused' ? [] : ['p1'], `${what}: as the answer said`);
+}
 {
   const hub = newHub();
   const tab = await enter(hub);
   const error = await refusal(tab.sdk.exchange(10, 'p1'));
   assert.deepEqual([error.code, error.details?.queued, await rows()], ['insufficient_tickets', undefined, []], 'deleted, as nearly always');
+  const { get } = IDBObjectStore.prototype;
+  IDBObjectStore.prototype.get = () => ({}) as IDBRequest;
+  try {
+    assert.equal((await refusal(tab.sdk.exchange(10, 'p1'))).details?.queued, undefined, 'pressed again, only in memory this time');
+  } finally {
+    IDBObjectStore.prototype.get = get;
+  }
 }
 
 // The hub paid, then the answer was lost and the session ended: the same key gets the first answer.

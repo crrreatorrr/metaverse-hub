@@ -30,7 +30,10 @@ jobs:
         run: node scripts/check-coop-sim-version.mjs
       - name: Caddy for the check of the Caddyfile
         run: |
-          id=$(docker create "$(grep -om1 'caddy:[0-9][^ ]*' server/docker-compose.yml)")
+          set -eu
+          image=$(grep -om1 'caddy:[0-9][^ ]*' server/docker-compose.yml)
+          docker pull "$image" || { sleep 15; docker pull "$image"; }
+          id=$(docker create "$image")
           docker cp "$id:/usr/bin/caddy" "$RUNNER_TEMP/caddy"
           docker rm "$id"
           "$RUNNER_TEMP/caddy" version

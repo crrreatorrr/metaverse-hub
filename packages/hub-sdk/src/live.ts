@@ -147,6 +147,8 @@ function cloneBody(body: Record<string, unknown>): Record<string, unknown> {
 const STORAGE_SILENT_MS = 2000;
 /** Operations past that limit and still unanswered. While there is one, rows are kept in memory. */
 let silentOps = 0;
+/** Ids of the rows that IndexedDB has, or may still get from a write past that limit. */
+const inBrowser = new Set<string>();
 
 /**
  * `work`, or a rejection once it has been silent for STORAGE_SILENT_MS: some browsers neither open
@@ -236,6 +238,7 @@ function openOutbox(name: string): Promise<IDBDatabase> {
 /** Test hook: close and forget the shared handles (fake-indexeddb resets between cases). */
 export function resetOutboxHandle(): void {
   silentOps = 0;
+  inBrowser.clear();
   const dbs = [...outboxDbs.values()];
   outboxDbs.clear();
   for (const db of dbs) void db.then((d) => d.close()).catch(() => undefined);
@@ -304,7 +307,9 @@ async function readWrite(box: Outbox, id: string): Promise<OutboxRecord | null> 
   const held = box.memory.get(id);
   if (held || !useIndexedDb(box)) return held ?? null;
   try {
-    return (await withStore(HUB_OUTBOX_DB_SCOPED, 'readonly', (store) => requestDone<OutboxRecord | undefined>(store.get(id)))) ?? null;
+    const row = (await withStore(HUB_OUTBOX_DB_SCOPED, 'readonly', (store) => requestDone<OutboxRecord | undefined>(store.get(id)))) ?? null;
+    if (row) inBrowser.add(id);
+    return row;
   } catch (error) {
     warnStorage(error);
     return null;
@@ -330,9 +335,11 @@ async function putWrite(box: Outbox, record: OutboxRecord): Promise<void> {
       await withStore(HUB_OUTBOX_DB_SCOPED, 'readwrite', (store) => {
         store.put(row);
       });
+      inBrowser.add(row.id!);
       box.memory.delete(row.id!);
       return;
     } catch (error) {
+      if (silentOps > 0) inBrowser.add(row.id!);
       warnStorage(error);
     }
   }
@@ -476,11 +483,12 @@ function fitsNextSession(row: OutboxRecord, error: unknown): boolean {
 async function forget(box: Outbox, row: OutboxRecord): Promise<boolean> {
   const id = row.id ?? rowId(row);
   box.memory.delete(id);
-  if (!useIndexedDb(box)) return true;
+  if (!useIndexedDb(box)) return !inBrowser.has(id);
   try {
     await withStore(HUB_OUTBOX_DB_SCOPED, 'readwrite', (store) => {
       store.delete(id);
     });
+    inBrowser.delete(id);
     return true;
   } catch (error) {
     // The server has answered. A copy left behind is sent again on the next init with the same key. A write
@@ -488,7 +496,7 @@ async function forget(box: Outbox, row: OutboxRecord): Promise<boolean> {
     // never moves Tickets it has sent to a new key (docs/contracts/sign-in-import.md §3.4). A refused purchase
     // may go through then, so its refusal says `details.queued: true`.
     warnStorage(error);
-    return false;
+    return !inBrowser.has(id);
   }
 }
 

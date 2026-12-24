@@ -153,8 +153,6 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
   let status: ProgressSync = 'local';
   let persistent = !!storage;
   let cloud: ProgressCloud | null = null;
-  /** The player of `cloud`'s session when the store was attached. */
-  let attachedTo: string | undefined;
   let pushTimer: ReturnType<typeof setTimeout> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryMs = retryBase;
@@ -265,7 +263,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
    */
   function otherPlayer(): boolean {
     const now = cloud?.getSession?.()?.playerId;
-    return attachedTo !== undefined && now !== undefined && now !== attachedTo;
+    return owner.kind === 'account' && now !== undefined && now !== owner.playerId;
   }
 
   function checkPlayer(): void {
@@ -466,63 +464,75 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
   async function addDevice(rules: ProgressImport<T>, o: ProgressOwner & { kind: 'account' }, api: ProgressCloud, at: number): Promise<'added' | 'pending' | 'failed'> {
     let remote: SaveResult = await api.loadSave!();
     const takenBefore = importedBy();
-    for (let attempt = 0; ; attempt += 1) {
-      if (at !== epoch) return 'failed';
-      // Everything as it is now, not as it was when the question opened. Another account may have been quicker.
-      const takenBy = importedBy();
-      if (takenBy !== null && takenBy !== o.playerId) return 'failed';
-      const theirs = remote.data ? fromCloud(remote.data) : null;
-      const ours = model.merge(value, readSlot(o));
-      const account = theirs ? model.merge(ours, theirs) : ours;
-      const added = rules.from(readSlot({ kind: 'device' }), account);
-      const next = added ? mergeToFit(account, added) : account;
-      if (!next) {
-        writeMark(importedByKey, takenBefore);
-        return 'failed';
+    const missing = (account: T): boolean => rules.from(readSlot({ kind: 'device' }), account) !== null;
+    /** Nothing was added, so the mark goes back, unless another tab of this player has added it meanwhile. */
+    const refused = (): 'failed' => {
+      if (takenBefore === null && importedBy() === o.playerId && missing(readSlot(o))) writeMark(importedByKey, null);
+      return 'failed';
+    };
+    try {
+      for (let attempt = 0; ; attempt += 1) {
+        if (at !== epoch) return refused();
+        // Everything as it is now, not as it was when the question opened. Another account may have been quicker.
+        const takenBy = importedBy();
+        if (takenBy !== null && takenBy !== o.playerId) return 'failed';
+        const theirs = remote.data ? fromCloud(remote.data) : null;
+        const ours = model.merge(value, readSlot(o));
+        const account = theirs ? model.merge(ours, theirs) : ours;
+        const added = rules.from(readSlot({ kind: 'device' }), account);
+        const next = added ? mergeToFit(account, added) : account;
+        if (!next) return refused();
+        const body = toCloud(next);
+        const base = remote.data ? remote.version : '';
+        const sent = revision;
+        // Before the write: when the page closes now, no other account is offered what may already be in this one.
+        writeMark(importedByKey, o.playerId);
+        if (importedBy() !== o.playerId) throw new Error('This browser cannot store whose progress this is');
+        let version = base;
+        let lost: unknown = null;
+        try {
+          checkPlayer();
+          if (stable(body) !== stable(toCloud(theirs ?? model.empty()))) {
+            const saved = await api.writeSave!(body, base === undefined ? undefined : { ifVersion: base });
+            version = saved?.data ? saved.version : undefined;
+          }
+        } catch (error) {
+          const current = conflictSave(error);
+          if (current && attempt + 1 < CONFLICT_RETRIES) {
+            remote = current;
+            continue;
+          }
+          if (current || isFinal(error)) throw error;
+          lost = error;
+        }
+        if (at !== epoch) return 'pending';
+        // The hub has it, or may have it: from here on an error in the game's own code is no refusal.
+        try {
+          value = model.merge(model.merge(value, readSlot(o)), next);
+          writeSlot(o, value);
+          if (lost !== null) {
+            setDirty(o, true);
+            failed(lost);
+          } else {
+            cloudVersion = version;
+            if (revision === sent) {
+              setDirty(o, false);
+              status = 'synced';
+            } else {
+              status = 'syncing';
+            }
+          }
+          if (theirs && stable(account) !== stable(ours)) options.onRemote?.(value);
+          emit();
+          return status === 'synced' && !missing(value) ? 'added' : 'pending';
+        } catch (error) {
+          options.onError?.(error);
+          return 'pending';
+        }
       }
-      const body = toCloud(next);
-      const base = remote.data ? remote.version : '';
-      const sent = revision;
-      // Before the write: when the page closes now, no other account is offered what may already be in this one.
-      writeMark(importedByKey, o.playerId);
-      let version = base;
-      let lost: unknown = null;
-      try {
-        checkPlayer();
-        if (stable(body) !== stable(toCloud(theirs ?? model.empty()))) {
-          const saved = await api.writeSave!(body, base === undefined ? undefined : { ifVersion: base });
-          version = saved?.data ? saved.version : undefined;
-        }
-      } catch (error) {
-        const current = conflictSave(error);
-        if (current && attempt + 1 < CONFLICT_RETRIES) {
-          remote = current;
-          continue;
-        }
-        if (current || isFinal(error)) {
-          writeMark(importedByKey, takenBefore);
-          throw error;
-        }
-        lost = error;
-      }
-      if (at !== epoch) return 'pending';
-      value = model.merge(model.merge(value, readSlot(o)), next);
-      writeSlot(o, value);
-      if (lost !== null) {
-        setDirty(o, true);
-        failed(lost);
-      } else {
-        cloudVersion = version;
-        if (revision === sent) {
-          setDirty(o, false);
-          status = 'synced';
-        } else {
-          status = 'syncing';
-        }
-      }
-      if (theirs && stable(account) !== stable(ours)) options.onRemote?.(value);
-      emit();
-      return status === 'synced' && !rules.from(readSlot({ kind: 'device' }), value) ? 'added' : 'pending';
+    } catch (error) {
+      options.onError?.(error);
+      return refused();
     }
   }
 
@@ -541,7 +551,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
     const next = rules.from(device, value);
     if (next ? !mergeToFit(value, next) : takenBy !== o.playerId) return null;
     const hub = await api.importStatus!();
-    if (at !== epoch || !hub || hub.decision !== null) return null;
+    if (at !== epoch || otherPlayer() || !hub || hub.decision !== null) return null;
     if (!next) {
       // Added on an earlier visit that ended before the hub heard of it.
       await api.recordImport!('imported');
@@ -623,7 +633,6 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
       if (owner.kind === 'pending') return;
       moveTo({ kind: 'pending' });
       cloud = null;
-      attachedTo = undefined;
       value = model.empty();
       status = 'local';
       emit();
@@ -635,7 +644,6 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
       const next: ProgressOwner = { kind: 'account', playerId };
       moveTo(next);
       cloud = api;
-      attachedTo = api.getSession?.()?.playerId;
       if (options.import && !warned && (!api.importStatus || !api.recordImport)) {
         warned = true;
         console.warn('hub-sdk: the import question never appears: attach() got an object without importStatus and recordImport. Pass the SDK itself, or add both to the wrapper.');
