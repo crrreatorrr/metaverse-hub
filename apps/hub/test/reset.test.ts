@@ -534,6 +534,36 @@ for (const how of ['ada logged in there', 'kenji signed out there'] as const) {
   tab.backend.next('authenticate/email?create=false', 'offline');
   await tab.press('Create account');
   assert.equal(tab.local.getItem('hub:account'), null, 'the log-in after the claim failed');
+  // The account is there, and a guest would start with nothing: the form says both.
+  const MADE = 'Your account was created, but the log-in did not go through. Try again. It opens with this username and password.';
+  assert.deepEqual(tab.alerts, [MADE]);
+  assert.deepEqual(tab.buttons, ['Create account', 'Continue as a new guest']);
+  // As long as the hub stays away, whichever request finds out, and on both forms.
+  for (const [call, how] of [
+    ['authenticate/device', 'offline'],
+    ['account.claim', { error: 'claim_failed' }],
+    ['authenticate/email?create=false', { status: 429, body: { code: 8, message: 'Too many requests' } }],
+  ] as const) {
+    tab.backend.next(call, how);
+    await tab.press('Create account');
+    assert.deepEqual(tab.alerts, [MADE], call);
+  }
+  await tab.choose('login');
+  tab.backend.next('authenticate/email?create=false', 'offline');
+  await tab.press('Log in');
+  assert.deepEqual(tab.alerts, [MADE]);
+  assert.deepEqual(tab.buttons, ['Forgot password?', 'Log in', 'Continue as a new guest']);
+  // What is wrong with the typed words is still said.
+  await tab.type('Password', 'password2');
+  await tab.press('Log in');
+  assert.deepEqual(tab.alerts, ['Wrong username or password.']);
+  await tab.type('Username', 'somebody');
+  tab.backend.next('authenticate/email?create=false', 'offline');
+  await tab.press('Log in');
+  assert.deepEqual(tab.alerts, ['The hub server is not answering. Try again in a moment.'], 'nobody is sent on as a guest');
+  await tab.type('Username', 'mika');
+  await tab.type('Password', 'password1');
+  await tab.choose('signup');
   const downloads = tab.plazaDownloads;
   await tab.press('Create account');
   assert.ok(tab.text.includes(', mika'), tab.text);

@@ -13,6 +13,7 @@ const PB = 'https://play.hub.test/peoples-bitcoin/';
 const PB_SIGN_IN = `#signin=peoples-bitcoin&state=${STATE}`;
 const NOTE = "Creating an account keeps a guest's Relics and Verse. Logging in to another account does not.";
 const SILENT = 'The hub server is not answering. Try again in a moment.';
+const MADE = 'Your account was created, but the log-in did not go through. Try again. It opens with this username and password.';
 
 /** A tab whose browser remembers kenji. */
 async function kenji(backend: HubBackend = createHubBackend(), leftS?: number): Promise<{ tab: Tab; userId: string }> {
@@ -473,6 +474,85 @@ for (const way of ['button', 'browser'] as const) {
     assert.equal(tab.left, CANCELLED, `${way}, ${JSON.stringify(how)}`);
     assert.equal(tab.local.getItem('hub:account'), null);
     assert.equal(tab.backend.count('portal.enter'), 0);
+  }
+}
+// The claim works and the log-in after it does not. The player is told once that the account is there; the next press leaves.
+for (const way of ['button', 'browser'] as const) {
+  const goBack = (tab: Tab, label: string) => (way === 'button' ? tab.press(label) : tab.back());
+  const LOG_IN = 'authenticate/email?create=false';
+  const signUpMika = async (): Promise<Tab> => {
+    const tab = new Tab();
+    await tab.open(SIGN_IN);
+    await tab.type('Username', 'mika');
+    await tab.type('Password', 'password1');
+    await tab.type('Backup email', 'mika@example.test');
+    return tab;
+  };
+  const assertTold = (tab: Tab, name: string): void => {
+    assert.equal(tab.left, null, name);
+    assert.equal(tab.focused, 'Your account was created', `${name}: read out`);
+    assert.ok(tab.text.includes('You are not logged in yet. Next time, log in as mika with the password you just typed.'), tab.text);
+    assert.deepEqual(tab.buttons, ['Back to NOBU'], name);
+  };
+  for (const again of ['button', 'browser'] as const) {
+    // Back from the form that says so.
+    const name = `${way}, then ${again}`;
+    const tab = await signUpMika();
+    tab.backend.next(LOG_IN, 'offline');
+    await tab.press('Create account');
+    assert.deepEqual(tab.alerts, [MADE]);
+    assert.deepEqual(tab.buttons, ['Create account', 'Back to NOBU without signing in']);
+    await goBack(tab, 'Back to NOBU without signing in');
+    assertTold(tab, name);
+    if (again === 'button') await tab.press('Back to NOBU');
+    else await tab.back();
+    // The page answers the browser's Back once. The second one is the browser's own, to the game's old address.
+    assert.equal(tab.left, name === 'browser, then browser' ? `${GAME}?room=ABCD` : CANCELLED, name);
+    assert.equal(tab.backend.count('portal.enter'), 0);
+  }
+  for (const [held, how] of [['account.claim', 'offline'], ['account.claim', 'silent'], [LOG_IN, 'offline']] as const) {
+    // Back while it is under way: the page waits for the hub first, for at most 12 s, and then says it.
+    const name = `${way}, ${held}, ${how}`;
+    const tab = await signUpMika();
+    const release = tab.backend.hold(held);
+    tab.backend.next(LOG_IN, how);
+    await tab.press('Create account');
+    await goBack(tab, 'Back to NOBU without signing in');
+    assert.ok(tab.text.includes('Back to NOBU… Saving your account first.'), tab.text);
+    release();
+    await tab.settle();
+    assertTold(tab, name);
+    await tab.press('Back to NOBU');
+    assert.equal(tab.left, CANCELLED, name);
+  }
+  {
+    // The 12 s are over and the log-in is still out: the button works all the same.
+    const tab = await signUpMika();
+    const release = tab.backend.hold('account.claim');
+    tab.backend.next(LOG_IN, 'silent');
+    tab.tap('Create account');
+    while (!tab.backend.holding) await new Promise((next) => { setImmediate(next); });
+    if (way === 'button') tab.tap('Back to NOBU without signing in');
+    else void tab.back();
+    await new Promise((next) => { setTimeout(next, 6_000); });
+    release();
+    while (!tab.text.includes('Your account was created')) await new Promise((next) => { setImmediate(next); });
+    tab.tap('Back to NOBU');
+    assert.equal(tab.left, CANCELLED, way);
+    await tab.settle();
+  }
+  {
+    // The second try logs in to it. From then on there is nothing to tell.
+    const tab = await signUpMika();
+    tab.backend.next(LOG_IN, 'offline');
+    await tab.press('Create account');
+    tab.backend.next('portal.enter', 'offline');
+    await tab.press('Create account');
+    assert.deepEqual(tab.alerts, [SILENT], 'the ticket failed, not the log-in');
+    await goBack(tab, 'Back to NOBU');
+    assert.equal(tab.left, CANCELLED, way);
+    await tab.open(SIGN_IN);
+    assert.equal(tab.buttons[0], 'Continue to NOBU as mika', `${way}: the next visit`);
   }
 }
 {
