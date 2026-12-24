@@ -170,9 +170,10 @@ try {
   stand(again);
   awake.set(again, HERE);
   await until('the new page to be visible', () => again.mail.some(({ op, body }) => op === OP.near && body.all));
-  // What the old page still sends does not count.
+  // What the old page still sends does not count. The new one hears nothing of the blocked player either, wherever they go.
   const seenFrom = again.mail.length;
   stand(ann);
+  walk(bob, [25_850, 1_350, 9_600, 64, 2]);
   await sleep(1_000);
   assert.deepEqual([again.mail.slice(seenFrom), sentAway(ann)], [[], 'replaced']);
 
