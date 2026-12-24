@@ -362,7 +362,7 @@ It copies the released SDK from the hub checkout into the game. It refuses, and 
 - the hub has uncommitted changes in `packages/hub-sdk` or `scripts`, or its commit is not on `origin/main`. `--allow-unmerged` is for trials: it allows a commit that is not on `origin/main`, never uncommitted changes, and `VENDOR.md` then says so;
 - the classic script it builds does not match `SOURCE.pin.json`;
 - the game is on `main`, `master` or no branch, the path is a folder inside the game's repository, or the game has uncommitted changes in `vendor/hub-sdk`;
-- git gives any error in the game's folder other than "not a git repository". Then nobody knows what a copy would destroy.
+- git cannot read the game's repository: it gives any error other than "not a git repository", or that one although there is a `.git`. Then nobody knows what a copy would destroy.
 
 **Copy from the release commit.** After the first change to `src/` that follows a release, the newest `main` is unreleased and the command refuses there. `git log -1 --first-parent --format=%H origin/main -- packages/hub-sdk/RELEASED.json` names the commit that brought the last release into `main`. A checkout of it without a branch is fine: `VENDOR.md` says `branch: main` for every commit on `origin/main`, unless `--branch` names another.
 
@@ -395,10 +395,10 @@ Tried on a copy of each game's `main` on 2026-12-23. The steps for a game's own 
 |---|---|---|
 | HPOS10I | alias `@hub-sdk` | line numbers in `tools/qa/originality_allow.txt` (§7.3) |
 | NOBU | package | `tests/sdk-vendor.test.js`: version and source line of `VENDOR.md`, and the two hashes `IIFE_SHA256` and `CONTENT_MANIFEST_SHA256`. The second covers `VENDOR.md`, so its notes come first and this hash last. Also the Relic and game ids, when a release adds one |
-| The People's Bitcoin | package | `tests/sdk-hash.test.ts`: version and three hashes; its notes in `VENDOR.md` |
+| The People's Bitcoin | package | its notes in `VENDOR.md`, then `tests/sdk-hash.test.ts`: version and three hashes, two of them with `VENDOR.md` |
 | Sproto Duel | package | its notes in `VENDOR.md` |
 | Sproto Fighter | package, plus `src/` | the version in `README.md` (`tests/readme-counts.test.ts` checks it), its notes in `VENDOR.md` |
-| Sproto Arcade | classic script | run its own `tools/vendor-hub-sdk.mjs`, which refreshes the `?v=` keys. It does not pass `--with-mock` on |
+| Sproto Arcade | classic script | run its own `tools/vendor-hub-sdk.mjs <hub> --branch main`, which refreshes the `?v=` keys. It does not pass `--with-mock` on |
 | Sproto Coop Battle | classic script | version and hash in `scripts/build.mjs` and `tests/hub.test.js`; `docs/coop-hub.md`, `docs/coop-online.md`. New files need `git add -f`: it ignores `dist/` |
 | Sproto Open World | package | its notes in `VENDOR.md` |
 | Sproto Racer | package | version in `src/hub/` comments (`tests/sdk-version-notes.test.js` checks them) and `README.md`; its notes in `VENDOR.md` |

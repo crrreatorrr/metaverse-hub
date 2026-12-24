@@ -191,16 +191,27 @@ try {
   assert.match(gameProblem(hub), /uncommitted changes in vendor\/hub-sdk/);
   assert.equal(gameProblem(plain), null, 'a folder without git');
   git(hub, 'checkout', '-q', '.');
+  // Some people have git leave new files out of its status.
+  git(hub, 'config', 'status.showUntrackedFiles', 'no');
+  leave(hub, 'vendor/hub-sdk/dist/new.js');
+  assert.match(gameProblem(hub), /uncommitted changes in vendor\/hub-sdk/, 'a new file');
+  rmSync(join(hub, 'vendor/hub-sdk/dist'), { recursive: true });
+  leave(hub, 'packages/hub-sdk/new.ts');
+  assert.match(hubProblem(hub, { allowUnmerged: true }), /uncommitted changes/, 'a new file in the hub');
+  rmSync(join(hub, 'packages/hub-sdk/new.ts'));
+  git(hub, 'config', '--unset', 'status.showUntrackedFiles');
   assert.match(gameProblem(join(hub, 'vendor')), /a folder inside the game's repository/);
   git(hub, 'checkout', '-q', '--detach');
   assert.match(gameProblem(hub), /on no branch/);
   // Only one answer of git says that there is no repository. After any other, nobody knows what a copy would destroy.
-  for (const [name, broken] of [['config', '.git/config'], ['worktree', '.git']]) {
-    const repo = join(tmp, `broken-${name}`);
-    if (name === 'config') execFileSync('git', ['init', '-q', repo]);
+  // It gives that answer for a damaged repository too, so the folder is looked for as well.
+  for (const [broken, text] of [['.git/config', 'not a config'], ['.git', `gitdir: ${join(tmp, 'removed')}`], ['.git/HEAD', '']]) {
+    const repo = join(tmp, `broken-${broken.replaceAll(/\W/g, '')}`);
+    if (broken !== '.git') execFileSync('git', ['init', '-q', repo]);
     mkdirSync(join(repo, 'vendor/hub-sdk'), { recursive: true });
-    writeFileSync(join(repo, broken), name === 'config' ? 'not a config' : `gitdir: ${join(tmp, 'removed')}`);
-    assert.match(gameProblem(repo), /^git cannot read .*fatal: /s, name);
+    writeFileSync(join(repo, broken), text);
+    assert.match(gameProblem(repo), /^git cannot read .*fatal: /s, broken);
+    assert.match(gameProblem(join(repo, 'vendor')), /^git cannot read .*fatal: /s, `${broken}, from a folder below`);
   }
 
   for (const args of [[], ['--branch'], ['--branch', '--with-mock', plain], ['--mock', plain], [plain, plain]]) {

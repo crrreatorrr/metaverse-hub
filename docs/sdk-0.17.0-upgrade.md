@@ -25,7 +25,7 @@ npm run vendor:sdk -- /absolute/path/to/the-game
 - **The mock hub is not in the copy.** Add `--with-mock` only when the game's tests or local play use `createMockHub()`. A game that imports the SDK, such as HPOS10I, takes `--with-mock-module`: the same without the classic script. Build output never contains the mock: `node scripts/check-prod-bundle.mjs <the folder that is published>`.
 - **Read its last lines.** When the game's `.gitignore` would keep some of the files out of a commit, it says so and gives the `git add -f` command. That happens in Sproto Coop Battle, which ignores every folder called `dist`.
 - Then, in the game, `npm install` where the SDK is a package, so that the lock file gets the new version. No check needs it.
-- The command keeps the game's own notes below the header of `VENDOR.md`. Correct those that name the old version or commit, or add a line for 0.17.0: NOBU, The People's Bitcoin, Sproto Duel, Sproto Fighter, Sproto Open World and Sproto Racer have some. Do it before you set a hash: NOBU's covers this file too.
+- The command keeps the game's own notes below the header of `VENDOR.md`. Correct those that name the old version or commit, or add a line for 0.17.0: NOBU, The People's Bitcoin, Sproto Duel, Sproto Fighter, Sproto Open World and Sproto Racer have some. Do it before you set a hash: one of NOBU's and two of The People's Bitcoin's cover this file too.
 
 ## 2. What the game must change
 
@@ -35,9 +35,9 @@ npm run vendor:sdk -- /absolute/path/to/the-game
 |---|---|
 | HPOS10I | `tools/qa/originality_allow.txt`: of the 14 allowed lines with the id of The People's Bitcoin, six have moved and eight are gone. The allowed line of the SDK's `README.md` about version 0.7.2 has moved too. Two are new: the constant `SERVER_ONLY_GAME` in `dist/earnRules.js` and in `dist/hub-sdk.iife.js`. **Allow them only with the owner's yes** ([registry-sdk-touch.md §7.3](contracts/registry-sdk-touch.md#73-hpos10is-word-scan)) |
 | NOBU | First its notes in `VENDOR.md`. Then `tests/sdk-vendor.test.js`: version and source line of `VENDOR.md`, and `IIFE_SHA256` (the classic script). **Last `CONTENT_MANIFEST_SHA256`:** it is over the whole copy, with `VENDOR.md` |
-| The People's Bitcoin | `tests/sdk-hash.test.ts`: version and three hashes. `tests/shop-prices.test.ts`, "returns unknown_item when spending an item with no price row": rewrite it. The built-in mock refuses this game's Tickets and shop now, as the hub does |
+| The People's Bitcoin | First its notes in `VENDOR.md`. Then `tests/sdk-hash.test.ts`: version and three hashes. `tests/shop-prices.test.ts`, "returns unknown_item when spending an item with no price row": rewrite it. The built-in mock refuses this game's Tickets and shop now, as the hub does |
 | Sproto Fighter | the version in `README.md` |
-| Sproto Arcade | copy the SDK in with its own `node tools/vendor-hub-sdk.mjs <hub checkout>`: it runs the command of §1 and refreshes the `?v=` keys in `index.html` and `legacy.html`. The tool does not pass `--with-mock` on, and says nothing about it: for the mock, run the command of §1 and then `node tools/refresh-script-keys.mjs` |
+| Sproto Arcade | copy the SDK in with its own `node tools/vendor-hub-sdk.mjs <the new folder of §1> --branch main`: it runs the command of §1 and refreshes the `?v=` keys in `index.html` and `legacy.html`. Without `--branch main` it writes into `VENDOR.md` that the copy is not from the hub's `main`. The tool does not pass `--with-mock` on, and says nothing about it: for the mock, run the command of §1 and then `node tools/refresh-script-keys.mjs` |
 | Sproto Coop Battle | version and hash in `scripts/build.mjs` and `tests/hub.test.js`; `docs/coop-hub.md`, `docs/coop-online.md` |
 | Sproto Racer | the version in `README.md` and in comments in `src/hub/config.js` and `src/hub/link.js` |
 | Sproto Duel, Sproto Open World | only the notes in `VENDOR.md` (§1). No test reads them |
@@ -163,6 +163,6 @@ The classic script grows from 267,527 to about 313,000 bytes, and from 62 to 75 
 
 1. The game's own checks pass.
 2. `vendor/hub-sdk/VENDOR.md` names a commit on the hub's `main`, and not a trial.
-3. `git status --ignored vendor/hub-sdk` lists nothing as ignored, and no mock is in the published folder (§1).
+3. `git status --ignored vendor/hub-sdk` lists no file of the SDK as ignored, and no mock is in the published folder (§1).
 4. One visit by hand from the plaza into the game and back: a reward arrives, the save is there after a reload.
 5. A build with the real server key has no practice key of Nakama in it. In HPOS10I, NOBU, The People's Bitcoin, Duel, Fighter, Racer and Open World such a build fails by itself when a practice value is left. 0.17.0 adds none.

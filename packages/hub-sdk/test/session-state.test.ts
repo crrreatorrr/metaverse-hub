@@ -902,7 +902,7 @@ for (const by of ['init', 'redeemTicket'] as const) {
 // The same, but the older ticket gets no answer. It goes back into the address only when nothing newer has happened:
 // a reload would sign its player in, and that one would get the rewards.
 for (const by of ['init', 'redeemTicket'] as const) {
-  for (const newer of ['has opened the page', 'waits for its answer', 'waits for its profile', 'was refused'] as const) {
+  for (const newer of ['has opened the page', 'waits for its answer', 'waits for its profile', 'was refused', 'waits, and is refused then'] as const) {
     const what = `${by}, the newer one ${newer}`;
     const hub = newHub();
     const old = await hub.enter(GAME);
@@ -912,10 +912,12 @@ for (const by of ['init', 'redeemTicket'] as const) {
     let fail = (): void => undefined;
     const silence = new Promise<never>((_, reject) => { fail = () => reject(new TypeError('Failed to fetch')); });
     env.client!.authenticateCustom = (...args) => (old.endsWith(args[0].slice('t:'.length)) ? silence : authenticateCustom!(...args));
-    const held = newer.startsWith('waits') ? holdBack(env, newer === 'waits for its answer' ? 'authenticateCustom' : 'profile.get', newer === 'waits for its answer' ? 2 : 1) : null;
+    const profile = newer === 'waits for its profile';
+    const held = newer.startsWith('waits') ? holdBack(env, profile ? 'profile.get' : 'authenticateCustom', profile ? 1 : 2) : null;
+    const refused = newer.includes('refused');
     const sdk = createHubSdk(env);
     const first = assert.rejects(by === 'init' ? sdk.init(GAME) : sdk.redeemTicket!({ game: GAME }), TypeError, what);
-    env.writeHash!(newer === 'was refused' ? '#t=not-a-ticket' : await hub.enter(GAME, { player: 'player-2' }));
+    env.writeHash!(refused ? '#t=not-a-ticket' : await hub.enter(GAME, { player: 'player-2' }));
     const second = sdk.init(GAME).catch((error: unknown) => error);
     if (held) await held.there;
     else await second;
@@ -924,7 +926,10 @@ for (const by of ['init', 'redeemTicket'] as const) {
     assert.equal(env.readHash!(), newer === 'was refused' ? old : '', what);
     held?.go();
     await second;
-    if (newer === 'was refused') continue;
+    if (refused) {
+      assert.equal(env.readHash!(), old, `${what}: nobody came in, so the older one may try again`);
+      continue;
+    }
     assert.equal(sdk.getSession!()?.playerId, 'player-2', what);
     assert.equal((await createHubSdk(envOf(page.reload())).init(GAME)).playerId, 'player-2', what);
   }

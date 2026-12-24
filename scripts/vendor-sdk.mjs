@@ -57,7 +57,7 @@ export function branchName(hub = root, named = undefined) {
 
 /** Why nobody could find the source of a copy made from this hub checkout later, or null. */
 export function hubProblem(hub = root, { allowUnmerged = false } = {}) {
-  if (gitIn(hub)('status', '--porcelain', '--', 'packages/hub-sdk', 'scripts')) return 'The hub has uncommitted changes in packages/hub-sdk or scripts.';
+  if (gitIn(hub)('status', '--porcelain', '--untracked-files=all', '--', 'packages/hub-sdk', 'scripts')) return 'The hub has uncommitted changes in packages/hub-sdk or scripts.';
   if (allowUnmerged || isMerged(hub)) return null;
   return 'This hub commit is not on origin/main. Merge it first, or use --allow-unmerged for a trial.';
 }
@@ -91,14 +91,18 @@ export function clearLeftovers(repo) {
   return gone;
 }
 
-/** Throws when git says anything else than yes or "not a git repository". One whose folder is gone gives another text. */
+/** Throws when git says anything else than yes or "not a git repository", and when it says that of a damaged one. */
 function isRepository(dir) {
   try {
     gitIn(dir)('rev-parse', '--git-dir');
     return true;
   } catch (error) {
-    if (/^fatal: not a git repository \(or any /m.test(error.stderr ?? '')) return false;
-    throw error;
+    if (!/^fatal: not a git repository \(or any /m.test(error.stderr ?? '')) throw error;
+    // git gives the same answer when .git has no readable HEAD or no objects.
+    for (let at = resolve(dir); ; at = dirname(at)) {
+      if (existsSync(join(at, '.git'))) throw error;
+      if (at === dirname(at)) return false;
+    }
   }
 }
 
@@ -124,7 +128,7 @@ function repositoryProblem(repo) {
   const branch = git('rev-parse', '--abbrev-ref', 'HEAD');
   if (branch === 'main' || branch === 'master' || branch === 'HEAD') return `The game is on ${branch === 'HEAD' ? 'no branch' : branch}. Make a branch there first.`;
   if (rescue) return rescue;
-  if (!git('status', '--porcelain', '--', 'vendor/hub-sdk')) return null;
+  if (!git('status', '--porcelain', '--untracked-files=all', '--', 'vendor/hub-sdk')) return null;
   const back = [`git -C "${repo}" checkout HEAD -- vendor/hub-sdk`, `git -C "${repo}" clean -fdq -- vendor/hub-sdk`];
   return `The game has uncommitted changes in vendor/hub-sdk.${left.some(({ half }) => half) ? ` A run of this command was stopped halfway. These lines bring the last commit's copy back. They throw away every other change in that folder, your notes in VENDOR.md too:\n  ${back.join('\n  ')}` : ''}`;
 }

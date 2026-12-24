@@ -589,11 +589,13 @@ for (const own of ['visit.location', 'readHash'] as const) {
           }),
     });
     await sdk.init(GAME);
+    // The game has shown another place since.
+    window.history.replaceState(window.history.state, '', '/nobu/endless?room=B#level=4');
     if (own === 'readHash') kept = theirs;
-    else window.location.hash = theirs;
+    else window.location.hash = `${theirs}&level=4`;
     await sdk.init(GAME);
     assert.equal(sdk.getSession!(), null, own);
-    assert.deepEqual([hub.calls('authenticateCustom').length, readTicketParam(kept), readTicketParam(page.address())], [0, null, null], own);
+    assert.deepEqual([hub.calls('authenticateCustom').length, readTicketParam(kept), page.address()], [0, null, '/nobu/endless?room=B#level=4'], own);
   });
 }
 
