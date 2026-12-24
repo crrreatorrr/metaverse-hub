@@ -8,7 +8,7 @@ Agreed 2026-12-23. The registry, migration 0090 and the touch helpers are in `ma
 | Touch helpers, the plaza on phones | built, the graphics hint (§8.3) included | `hub-touch` |
 | SDK types and functions, contract mock, sample runner | built | the integrating session |
 | Server features list | built. Each area adds its features with its own RPCs | `hub-identity` |
-| The RPCs behind each feature | not built | `hub-identity`, `hub-inventory`, `hub-social`, Phase 2 |
+| The RPCs behind each feature | `identity.v1`, `import.v1`, `items.v1`, `rewards.v1`: built. `friends.v1`, `party.v1`: not yet | `hub-identity`, `hub-inventory`, `hub-social`, Phase 2 |
 | Vendor command, size check, the test against 0.16.1, the 0.17.0 release | built (§2.2, §7) | the integrating session, end of Phase 2 |
 
 The last SDK release is 0.17.0. On 2026-12-23 all nine games still had 0.16.1, from hub commit `b67ac08`. They change over one by one ([sdk-0.17.0-upgrade.md](../sdk-0.17.0-upgrade.md)).
@@ -96,7 +96,7 @@ Games call new members with `?.`: `if (hub.supports?.('party.v1')) showPartyMenu
 | | Server before Phase 2 | Server after Phase 2 |
 |---|---|---|
 | **SDK 0.16.1** | as today | Works. It ignores fields it does not know, and puts Relics it does not know in `otherRelics` |
-| **SDK 0.17.0** | Works as 0.16.1. `supports()` is false, so new menus stay hidden | everything |
+| **SDK 0.17.0** | Works as 0.16.1. `supports()` is false, so new menus stay hidden | everything that `supports()` names. Friends and parties come with `hub-social` |
 
 **While games are on both versions,** four tests hold what 0.16.1 uses. A failure means that a change breaks games that are out there. Change it back, or add the new behaviour under a new name.
 
@@ -237,7 +237,7 @@ await sdk.init('nobu');
 | Two mocks, or one after `reset()` | They share nothing: no player, no login, no waiting reward. A login from before is refused with 401 |
 | A Ticket cap that is hit | The refusal names that cap only, as on the server: `sessionCapLeft` or `dailyCapLeft` |
 
-`fail(rpc, how, times = 1)` makes the next calls fail. `*` means any RPC. `times` 0 cancels what was planned for that RPC, and with `*` everything. A name the hub does not have, such as `equipItem` for `loadout.equip`, throws. A game's own functions, such as `racer.room_create`, are not in the mock, but a failure can be planned for them.
+`fail(rpc, how, times = 1)` makes the next calls fail. `*` means any RPC. `times` 0 cancels what was planned for that RPC, and with `*` everything. A name the mock does not have, such as `equipItem` for `loadout.equip` or `inventory.gte`, throws. A game's own functions, such as `racer.room_create`, are not in the mock, but a failure can be planned for them. So a misspelt first part (`inventroy.get`) is not noticed.
 
 | `how` | What happens |
 |---|---|
@@ -267,7 +267,7 @@ An area is one `MockArea` in `src/mock/<area>.ts`: `identity.ts`, `items.ts` and
 
 `createMockHub({ items: [{ id, uses, … }] })` adds catalog rows for a test, for example an 18+ item with a use in the game, or a perk where the real catalog has none. `id` and `uses` are required; the rest is filled in as a plain, live wearable of the hub. An id that is taken or not valid, and a game, slot or status that does not exist, throw. A test hands the item over with `give`.
 
-`createMockHub({ storyBosses: [{ game, boss, itemId }] })` adds story bosses that the mock does not know. One is missing in Sproto Duel, because its id is a real person's name (§7.3). On the hub it pays 20 Tickets and gives `pet_presidential_sproto`. Without the option, a win over it gives nothing in the mock: no Tickets and `granted_items: []`. A story boss added without `itemId` gives its Tickets only.
+`createMockHub({ storyBosses: [{ game, boss, itemId }] })` adds story bosses that the mock does not know. One is missing in Sproto Duel, because its id is a real person's name (§7.3). On the hub it pays 20 Tickets and gives `pet_presidential_sproto`. Without the option, a win over it gives nothing in the mock: no Tickets and `granted_items: []`. A story boss added without `itemId` gives its Tickets only. A game that has no story bosses, or an item that is not in the catalog, throws.
 
 ### 5.3 People's Bitcoin Tickets
 
@@ -339,7 +339,7 @@ A file cannot name an id the server makes up. A flow that needs one goes in the 
 - A list must match item by item.
 - `{ "$text": n }` in a request stands for a text of `n` characters, to test a size limit.
 
-**Every case has to pass twice.** So far all of them have run against the mock only.
+**Every case has to pass twice:** on the mock (`packages/hub-sdk/test/contract.test.ts`) and on the server with Postgres (`server/test/pg/samples.test.ts`). `social.json` has run against the mock only.
 
 1. Against the mock, in `npm test`, now.
 2. Against the real server module, when its session builds the area. Caps, replays, `idempotency_mismatch` and grants are decided in SQL, so these run on the Postgres rig (`server/test/pg/rig.ts`, `npm run test:pg`, CI job `economy-pg`). The harness in `server/test/unit` answers SQL with what the test typed in, so it only suits a case that no SQL decides. What needs Nakama itself (sign-in, sockets) is tested in `npm run test:dup` and `npm run test:rt`.
@@ -418,16 +418,16 @@ HPOS10I's scan bans the id and name of The People's Bitcoin and allows them only
 
 | What | 0.16.1, bytes | 2026-12-23 | Limit |
 |---|---|---|---|
-| `hub-sdk.iife.js` | 267,527 | 295,109 | 320,000 |
-| the same, gzip level 9 | 62,131 | 70,599 | 75,000 |
-| the whole module from the root, minified, gzip level 9 | 46,732 | 52,082 | 60,000 |
-| `createHubSdk` alone from `/core`, minified, gzip level 9 | 14,206 | 16,559 | 20,000 |
+| `hub-sdk.iife.js` | 267,527 | 308,459 | 320,000 |
+| the same, gzip level 9 | 62,131 | 74,550 | 75,000 |
+| the whole module from the root, minified, gzip level 9 | 46,732 | 54,879 | 60,000 |
+| `createHubSdk` alone from `/core`, minified, gzip level 9 | 14,206 | 18,123 | 20,000 |
 | `/touch` with its imports, bundled | | 13,576 | 24,000 |
 | `hub-touch.iife.js`, minified | | 7,891 | 14,000 |
-| `registry.gen.js` | | 1,247 | 4,000 |
-| a game's copy | 707,089 | 876,443 | 950,000 |
-| the same with the mock hub | | 1,183,073 | 1,300,000 |
-| the same with `src/` (Fighter) | 1,068,417 | 1,339,061 | 1,500,000 |
+| `registry.gen.js` | | 1,149 | 4,000 |
+| a game's copy | 707,089 | 922,292 | 950,000 |
+| the same with the mock hub | | 1,283,994 | 1,300,000 |
+| the same with `src/` (Fighter) | 1,068,417 | 1,409,583 | 1,500,000 |
 
 ## 8. Touch and phones
 

@@ -309,6 +309,20 @@ async function delivered(second: (hub: MockHub, read: () => Promise<unknown>, pa
   assert.deepEqual([(reward as HubSdkError).details!.queued, (purchase as HubSdkError).details!.queued], [true, false]);
 }
 
+// A purchase without an answer is not decided: the next `init` sends it. One that is refused has taken nothing.
+{
+  const hub = fresh();
+  const { sdk } = await visit(hub, 'nobu');
+  for (let i = 0; i < 5; i += 1) await sdk.earnTickets(20, 'level_end', `e${i}`);
+  hub.network('offline');
+  const lost = await caught(sdk.exchange(10, 'x1'));
+  hub.network('up');
+  const refused = await caught(sdk.exchange(100_000, 'x2'));
+  assert.deepEqual([rewardWaits(lost), rewardWaits(refused), hub.player().tickets.nobu], [true, false, 100]);
+  await visit(hub, 'nobu');
+  assert.deepEqual([hub.player().tickets.nobu, hub.player().verse], [90, 1]);
+}
+
 // Without `queued` the rule of the outbox decides: a session that is over is no final refusal.
 assert.equal(rewardWaits(new HubSdkError('session_closed', 'over')), true);
 assert.equal(rewardWaits(new HubSdkError('session_closed', 'over', undefined, undefined, undefined, undefined, { queued: false })), false);

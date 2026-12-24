@@ -103,6 +103,7 @@ The port is part of the host. A referrer that is not an http(s) address counts a
   - `visit`: `location` with the fragment as it arrived, and `replaceUrl(url)`. After a sign-in, `url` is the address the player left **with `#t=<ticket>` in it again**. Such a page keeps the ticket and shows the rest.
   - `readHash`: the kept fragment, with the ticket, until `writeHash` is called.
   - `writeHash(hash)`: forgets the ticket.
+  - `signIn` takes the way back from `visit`, which is the first address. When the player has moved on since, the page passes `signIn(game, { search, hash })`. A ticket that comes later through `readHash` is judged as one that did not open the page (§2.3).
 - **A game with its own `readHash` and `writeHash` only** handles the fragment. The SDK puts the query back itself, in `init`. A game that reads its query earlier calls `beginHubVisit` first.
 - **A game with its own `assign`** goes to the address it is given. `exit` and `signIn` give different ones.
 - A record older than 15 minutes still counts as a match. The only difference is that the old address is not put back.
@@ -193,7 +194,7 @@ The state changes from the hub's answer. Only when the 6 hours are over and the 
 
 The session is known to be over once `sessionState()` says `ended`. From then on the SDK sends only a key that was sent before, and only while it still has the session, because the hub looks the key up before the session and gives the first answer.
 
-`getTicketBalance` rejects with `session_closed` once the session is gone. 0.16.1 did so for the call that found out, and resolved with 0 Tickets after it. 0.17.0 often knows before any call, so the player would see 0 at once.
+`getTicketBalance` rejects with `session_closed` after `signed_out`. 0.16.1 resolved with 0 Tickets once the login was refused, and 0.17.0 often knows before any call, so the player would see 0 at once. While saves continue, it gives the real balance: the hub does not ask for an open session there.
 
 A page that **loads** after the login is gone (`signed_out`, `atLoad`) plays standalone, as in 0.16.1. Nothing is stored, and the answers differ: `earnTickets` gives `{ ok: false, reason: 'no_session' }`, `reportEvent` gives `{}` and `reportGoal` gives `[]`. An empty answer does not say why. What waited before stays for the player's next session.
 
@@ -203,9 +204,9 @@ A page that **loads** after the login is gone (`signed_out`, `atLoad`) plays sta
 
 **With `atLoad`, it does call `release()`,** as for every visit that did not get a session. The store may still hold progress in memory for a login that will not come, and without `release()` that progress is gone when the page closes.
 
-**A game asks `rewardWaits(error)`** in the `catch` of `reportEvent` and `earnTickets`. It is true exactly when the SDK keeps the reward and sends it later, by the rule the outbox itself uses. Codes are not enough: a lost connection rejects with a plain `TypeError`, without `code` or `details`, and the reward still waits. `waitingText(name, error)` has the line for the player: sign in to receive it, or it will be sent again.
+**A game asks `rewardWaits(error)`** in the `catch` of `reportEvent` and `earnTickets`. It is true exactly when the SDK keeps the reward and sends it later, by the rule the outbox itself uses. Codes are not enough: a lost connection rejects with a plain `TypeError`, without `code` or `details`, and the reward still waits. `waitingText(name, error)` has the line for the player: sign in to receive it, or it will be sent again. Where the browser refuses IndexedDB, the SDK can keep the reward only until the page closes, as in 0.16.1.
 
-A purchase must not happen by itself days later. A game that says "will be sent later" reads `details.queued`. Duel's `stillQueued` follows it.
+**A purchase that finds the session over must not happen by itself days later,** so its row is deleted. One that got no answer stays, as in 0.16.1: it may have worked, and the next `init` sends it with the same key. `rewardWaits(error)` tells the two apart. False: nothing was taken, and nothing will be. True: not decided. The game says "not confirmed", and tries again only with the same key. Duel's `stillQueued` does not do this yet: it takes every `session_closed` for undecided.
 
 **Sending what waits.** `init` sends the rows only when the session is open. A refused row does not drop the session any more, because that would also stop the saves. The exception is an older hub (§3.1).
 
@@ -253,7 +254,7 @@ Every game shows `SESSION_ENDED_TEXT` and a Sign in button that calls `signIn()`
 | `savesContinue: false`, the page was open | `device` | "Your hub session has ended. Your progress is kept on this device until you sign in. Sign in again to keep earning rewards." |
 | `savesContinue: false`, `atLoad: true` | `loaded` | "You are signed out of the hub. Sign in to continue with your account's progress. What you do before that stays on this device." |
 
-So the key is `savesContinue ? 'saved' : atLoad ? 'loaded' : 'device'`. `atLoad` says that the session was already gone when the page loaded. Nobody knows who sits there now, so the page shows the device's own save and not the account's. A page that noticed the sign-out while it was open and is then reloaded has no session to lose: its state is `none`, and the game shows its normal Sign in button.
+So the key is `savesContinue ? 'saved' : atLoad ? 'loaded' : 'device'`. `atLoad` says that the session was already gone when the page loaded. Nobody knows who sits there now, so the page shows the device's own save and not the account's. A page that had its session never gets `atLoad`, also when a second `init` finds the sign-out. A page that noticed the sign-out while it was open and is then reloaded has no session to lose: its state is `none`, and the game shows its normal Sign in button.
 
 `signIn()` brings the player back to the same place. `exit()` still goes to the plaza.
 

@@ -2,14 +2,14 @@
 
 Client for a game page that was opened from the hub. The hub puts a one-time ticket in the URL fragment (`#t=`). `redeemTicket` strips that fragment immediately and exchanges it for a Nakama session using the server key only. Later calls use that session. With no ticket and no saved session, every method no-ops, so the game still runs on its own.
 
-Version 0.17.0 adds accounts, items, friends, parties and touch. Everything new is optional, and a game's code compiles and runs as on 0.16.1. Against an older hub every new feature is off. What each game does to upgrade: `docs/sdk-0.17.0-upgrade.md` in the hub's repository.
+Version 0.17.0 adds accounts, items and touch, and the client for friends and parties, which the hub does not have yet. Everything new is optional, and a game's code compiles and runs as on 0.16.1. Against an older hub every new feature is off. What each game does to upgrade: `docs/sdk-0.17.0-upgrade.md` in the hub's repository.
 
 What changes without a change in the game:
-- **After the session has ended.** A session can end during a visit: the player signed out or reset the password. In 0.16.1 the call that found out rejected, and every later reward, exchange and purchase was answered as if there were no hub: the reward was lost. Now `reportEvent` and `earnTickets` keep the reward on this device for the player's next session and reject with `session_closed` and `details.queued: true`. `exchange`, `spendTickets` and `sellItem` reject with `session_closed`; with `details.queued: false` nothing was taken, and nothing will be. `queued: true` means that an earlier try with the same key got no answer and may have worked.
+- **After the session has ended.** A session can end during a visit: after 6 hours, when the player opens another game, signs out or resets the password. In 0.16.1 each call then rejected, until the login was refused too (a password reset, 7 days without a visit). From then on every reward, exchange and purchase was answered as if there were no hub, and the reward was lost. Now `reportEvent` and `earnTickets` keep the reward on this device for the player's next session and reject with `session_closed` and `details.queued: true`. `exchange`, `spendTickets` and `sellItem` reject with `session_closed`; with `details.queued: false` nothing was taken, and nothing will be. `queued: true` means that an earlier try with the same key got no answer and may have worked.
 - **Waiting rewards.** A waiting earn that finds the session's Ticket cap full goes on waiting, for the player's next session. 0.16.1 deleted it. `init` sends a reward that was `too_soon` once more in the same visit. A waiting reward that finds its session closed no longer ends the cloud saves, on a hub with `identity.v1`.
 - **Tickets from another site.** `init` and `redeemTicket` remove a portal ticket and do not redeem it when the browser says that another site sent the player. When it says nothing, the ticket is used as before. A game that passes an absolute `hubUrl` must name the host the plaza really runs on; the hub itself opens games from there.
 - **The rest of the address** stays as it was written when the ticket is taken out: `#t=…&level-3` leaves `#level-3`, not `#level-3=`.
-- **`getTicketBalance`** rejects with `session_closed` once the session is gone. 0.16.1 did so once and then answered 0 Tickets.
+- **`getTicketBalance`** rejects with `session_closed` after a sign-out. 0.16.1 answered 0 Tickets once the login was refused. While saves go on, it gives the real balance.
 - **Friends on the realtime client** call the hub. On a hub without `friends.v1` they reject with `unsupported`, not `not_implemented`.
 - **The built-in mock** (`createHubSdk()` with no server) refuses Tickets, events and the shop for the one game whose own server grants them, as the hub does.
 
@@ -18,8 +18,9 @@ What a game can use:
 - **Sign-in:** `signIn(gameId)`, `beginHubVisit(gameId)`, `init().account`, `sessionState()`, `onSessionState(listener)`, `SESSION_ENDED_TEXT`, `setMatureOk(ok)`.
 - **Progress made before sign-in:** the option `import` of `createProgressStore`, and `store.importOffer()`. `IMPORT_TEXT` has the question, its three buttons and the line for each result.
 - **Items:** `getInventory()`, `equipItem(input)`, `init().worn`, `usableHere`, `reportGoal`, `announceEarned`, `readLook`, and the words `equipText(result)` and `ITEM_TEXT` (also in `/inventory`). See [Items](#items).
-- **A reward that was refused:** `rewardWaits(error)` says whether the SDK keeps it and sends it later, and `waitingText(name, error)` has the words for the player.
-- **Friends, parties and travel:** `socialFromSdk(sdk)`, `createSocial`, `runPartyArrival` (also in `/social`).
+- **A reward that was refused:** `rewardWaits(error)` says whether the SDK keeps it and sends it later, and `waitingText(name, error)` has the words for the player. For an exchange or a purchase, false means that nothing was taken and nothing will be.
+- **Event data that is not JSON** (a loop, a `BigInt`) is refused with `bad_event`. It was a plain `TypeError`.
+- **Friends, parties and travel,** once the hub has `friends.v1` and `party.v1`: `socialFromSdk(sdk)`, `createSocial`, `runPartyArrival` (also in `/social`).
 - **`rpc(id, body)`** calls the hub on this session. Never use it for rewards: it does not queue.
 - **`init().waiting`:** how many rewards of this player and game wait on this device.
 - **Touch helpers** in `/touch`, and as the classic script `dist/hub-touch.iife.js`. See [Touch](#touch-optional).
@@ -128,7 +129,8 @@ export const progress = createProgressStore({ key: 'my-game-progress-v1', model 
 if (hubVisitStarting('my-game')) progress.hold();
 // When init resolves with a live session (sdk.getSession() is not null):
 await progress.attach(sdk, profile.playerId);
-// When the visit turns out to be standalone or init fails:
+// When the visit turns out to be standalone or init fails. Not when `signed_out` comes while the page is open:
+// then the progress stays with the account until the next sign-in.
 progress.release();
 
 // Advance progress only through the store:
@@ -274,7 +276,7 @@ onBeforeExit?(callback: () => void): () => void
 supports?(feature: HubFeature): boolean
 rpc?<T>(id: string, body?: object): Promise<T>
 signIn?(gameId: GameId, opts?: { search?: string; hash?: string }): void
-sessionState?(): { status: 'none' } | { status: 'live'; leaseUntil? } | { status: 'ended'; reason; savesContinue }
+sessionState?(): { status: 'none' } | { status: 'live'; leaseUntil? } | { status: 'ended'; reason; savesContinue; atLoad? }
 onSessionState?(listener): () => void
 setMatureOk?(ok: boolean): Promise<{ matureOk: boolean }>
 importStatus?(): Promise<{ decision; accountName } | null>
@@ -421,6 +423,8 @@ async function refreshPanel(): Promise<void> {
   if (inventory) drawPanel(inventory);
   else showRetry(ITEM_TEXT.failed);
 }
+// Once at the start: `perkIn` needs it too.
+void refreshPanel();
 
 async function wear(slot: string, itemId: string | null): Promise<void> {
   try {

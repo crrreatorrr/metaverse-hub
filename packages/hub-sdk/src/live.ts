@@ -470,7 +470,8 @@ function finalRefusal(error: unknown): boolean {
 
 /**
  * For an error of `reportEvent` or `earnTickets` (0.17.0): true when the SDK keeps the reward on this device and sends
- * it later by itself. A lost connection is a plain `TypeError` without a code, and still true.
+ * it later by itself. A lost connection is a plain `TypeError` without a code, and still true. For an exchange or a
+ * purchase, false means that nothing was taken and nothing will be; true, that it is not decided.
  */
 export function rewardWaits(error: unknown): boolean {
   const queued = error instanceof HubSdkError ? error.details?.queued : undefined;

@@ -25,13 +25,13 @@
     "src/feedback.ts": "58382fd951381849d244d98a0c4f85dd9e9dbeedaa4fee73c7383bb130403c50",
     "src/index.ts": "e884e2a84f78adcf6bcb098b17c5943a7d9dda9c5848b4225c140750078a1f16",
     "src/inventory.ts": "a36700985783d78077f87f5b4a0f372565688de4ccb5d6548bbbc0d124a337b1",
-    "src/live.ts": "6b210350cd99f179f39229032fb3dbd7041af418ae401216b20a67330f8f9d52",
-    "src/liveFeatures.ts": "ea541b67c879aaf6a8618ed3c7ddfa21f83500fde88d508072595521cca15c36",
+    "src/live.ts": "fc03de08763ebade9f374103a7d8fbe672dde4accaf681e7cd46ee08e21c1cc0",
+    "src/liveFeatures.ts": "dad4a50d3737228704221d013a94c2935b871f9b023f0e9957dc214b23fdff01",
     "src/mock/core.ts": "375595ca9fbd9a9af2e5fa0b8510a00df7ef267ee6a73578dcc883a4f5c2e2a1",
-    "src/mock/hub.ts": "a6a424b9590affb4fa9c81018b7a7d26d2037e0fe9796b4e86c01fefe64c043b",
+    "src/mock/hub.ts": "ae06a6aded0277c08d309fa11d8957dc76a3f610d94436bdbd572def3e591ecf",
     "src/mock/identity.ts": "02ddb6098520683d092d89fa3dc274699e4618bd7045b42e50895fcf13251554",
     "src/mock/items.gen.ts": "f4edd7e87d0a75f5a6a24ae4d8ee681179b944577e302f1050e04a02e8626e74",
-    "src/mock/items.ts": "608f3daac0de3069e0ca346f7686d1cc7089138242095121643bbded50b64d6d",
+    "src/mock/items.ts": "504113b8e4b51355e6377c43b044a40e71dc5222597db9c078fbf68922ba55e2",
     "src/mock/refuse.ts": "7ae0696c69483072fe17bebde1f980e062ea7c63ca93baa201c879fa6732d77a",
     "src/mock/social.ts": "6f66652250c7a94bf5442622ee383e324990d2dc170aedbe284fb1b21679f5bd",
     "src/mock/types.ts": "fe712d2b6672db294716827784e50156e3e76ddc58af97d699a89702a8bc557f",
@@ -64,7 +64,7 @@
     "src/touch/rotate.ts": "e654176201465ae029166540af5e9d04d08812ae2519d0fd1ac001755cc5f55d",
     "src/touch/safeArea.ts": "8c3b60a65ca8a39aaf49573cc8cc83a4670d14203b300a661756a1095842d02b",
     "src/types.ts": "98bb11b2b076896cdcdbbb735b83c8ebfeeb92e4abc6e5cd24bee53bb920f76e",
-    "src/visit.ts": "fdc3a20b1c28aad55b16969789786a67cd4af536ca236a0b386874252fb64c18"
+    "src/visit.ts": "29561d1ca9869f60910f4aac6b9327c0042baf7196d4218ba0f6d28c39aa2296"
   },
-  "iifeSha256": "221542104a1abb2e1d3dc4998d4b803467e5e2aa6962b3c5ce5da7ba85cf15b5"
+  "iifeSha256": "89f16bf4ad9b22542f8dce2184553dd1f9c27ddb8250fea8d4d9afe43fd83411"
 }
