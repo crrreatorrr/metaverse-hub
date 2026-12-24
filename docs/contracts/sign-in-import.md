@@ -71,7 +71,7 @@ The port is part of the host. A referrer that is not an http(s) address counts a
 
 | Referrer | Verdict on a ticket without a matching sign-in |
 |---|---|
-| The hub's host | `portal`, `verified: true` |
+| The hub's host | `portal`, `verified: true`, if the ticket came with this page (see below). Else `verified: false` |
 | This page's own host, when that is not the hub | `portal`, `verified: false` |
 | Empty | `portal`, `verified: false` |
 | Another host, hub host unknown | `portal`, `verified: false`. Never refused, or local play would break |
@@ -79,6 +79,7 @@ The port is part of the host. A referrer that is not an http(s) address counts a
 | Another host, hub host known | `refused`, reason `origin`. The ticket is removed, and nothing redeems it |
 
 - **"The developer's own machine"** is `localhost`, a name under `.localhost`, `127.0.0.1` or `[::1]`, with any port. A page on `play.<domain>` is never that, so there a referrer on `localhost` is refused like any other host.
+- **The referrer is about the page, not about the ticket.** It stays the hub while the page is open and after a reload. A ticket from another place can get into that address, for example a pasted link. So a ticket counts as the hub's only when the browser says that the page was opened anew (`navigate`, not `reload` or `back_forward`) and the ticket was there from the start. Entering through the hub again always counts.
 - **Names in the fragment are compared decoded**, both to read a key and to remove it: `#%74=` and `#?t=` are a `t` too. All other keys keep their exact text.
 - `init` and `redeemTicket` both ask `beginHubVisit` before they use a ticket. After `refused` they take none. A refused ticket that is put into the address again is refused and removed again.
 
@@ -105,7 +106,7 @@ The port is part of the host. A referrer that is not an http(s) address counts a
 - If the fragment gets a new ticket without a page load, that ticket is judged anew.
 - After `cancelled` or `refused`, `init` goes on with the session this tab already had, if any. `redeemTicket` answers `ticket_invalid`.
 
-**Arcade.** `index.html` sends a visit on to `legacy.html`, so `legacy.html` sees Arcade itself as the referrer. Before it forwards, `index.html` saves `document.referrer` in `sessionStorage` as `hub:sproto-arcade:referrer`. `legacy.html` reads it once, deletes it and passes it as `env.referrer`. `index.html` forwards `#signin=cancelled&…` as well as `#t=`.
+**Arcade.** `index.html` sends a visit on to `legacy.html`, so `legacy.html` sees Arcade itself as the referrer. Before it forwards, `index.html` saves `document.referrer` in `sessionStorage` as `hub:sproto-arcade:referrer`, but an empty text when the browser says that `index.html` was reloaded (§2.3): `legacy.html` cannot see that. `legacy.html` reads it once, deletes it and passes it as `env.referrer`. `index.html` forwards `#signin=cancelled&…` as well as `#t=`.
 
 ### 2.5 What the player sees on the hub
 
@@ -997,6 +998,7 @@ Samples in `packages/hub-sdk/contract/identity.json`, at least:
 | Someone else's ticket in a link on another site | `refused`, `origin`. The ticket is not used |
 | The same with a hidden referrer | Plays, the name is shown, no import (§2.7) |
 | A ticket link posted on a page of another game | `verified: false`, no import |
+| A ticket link pasted into a game's open page, then a reload | `verified: false`, no import |
 | Used or expired ticket | Refused, as today |
 | Reset for an account that does not exist | Same answer, one row written, no mail |
 | Flooding a mailbox | 3 mails per 30 min |

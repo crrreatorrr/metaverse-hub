@@ -26,6 +26,8 @@ export interface HubVisitEnv {
   now?: () => number;
   /** Defaults to `document.referrer`. */
   referrer?: string;
+  /** How the browser loaded this page: `navigate`, `reload` or `back_forward`. Defaults to what it says itself. */
+  navigation?: string;
   /** Page address. Later calls with the same object return the first answer. */
   location?: { host: string; pathname: string; search: string; hash: string };
   /** Replaces the address (path, query and fragment) without navigating. */
@@ -135,8 +137,18 @@ function ticketOrigin(referrer: string, pageHost: string, hubHost: string | null
   return null;
 }
 
+/** A browser that does not say it counts as `navigate`. */
+function navigationType(): string {
+  try {
+    const [page] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+    return page?.type ?? 'navigate';
+  } catch {
+    return 'navigate';
+  }
+}
+
 /** One answer per page: `window.location`, or the object a test passed, stands for the page. */
-const answers = new WeakMap<object, { game: GameId; ticket: string | null; start: HubVisitStart }>();
+const answers = new WeakMap<object, { game: GameId; ticket: string | null; came: boolean; start: HubVisitStart }>();
 
 /**
  * How did this page load begin (0.17.0)? Call it once at page start, before the game reads its own
@@ -153,12 +165,15 @@ export function beginHubVisit(gameId: GameId, env: HubVisitEnv = {}): HubVisitSt
   // So is a refused one that is put back, because judging is what removes it.
   const same = ticket === null || (ticket === before?.ticket && before.start.kind !== 'refused');
   if (before && before.game === game && same) return { ...before.start };
-  const start = judge(game, env, location, ticket);
-  answers.set(location, { game, ticket, start });
+  // The referrer tells where the page came from. It says nothing about a ticket that was put into the address
+  // of the open page, now or before a reload: the page's first ticket may be the hub's, and this one is not.
+  const came = before ? before.came && before.ticket === ticket : (env.navigation ?? navigationType()) === 'navigate';
+  const start = judge(game, env, location, ticket, came);
+  answers.set(location, { game, ticket, came, start });
   return { ...start };
 }
 
-function judge(game: GameId, env: HubVisitEnv, location: NonNullable<HubVisitEnv['location']>, ticket: string | null): HubVisitStart {
+function judge(game: GameId, env: HubVisitEnv, location: NonNullable<HubVisitEnv['location']>, ticket: string | null, came: boolean): HubVisitStart {
   const session = env.session ?? browserKeyValue('session');
   const now = env.now ?? (() => Date.now());
   const replaceUrl = env.replaceUrl ?? ((url: string) => window.history.replaceState(window.history.state, '', url));
@@ -217,8 +232,9 @@ function judge(game: GameId, env: HubVisitEnv, location: NonNullable<HubVisitEnv
     return { kind: 'refused', reason: 'origin' };
   }
   if (cancelled || state !== null) show(location.search, own, ticket);
-  remember({ t: ticket, kind: 'portal', verified: from.verified });
-  return { kind: 'portal', verified: from.verified };
+  const verified = from.verified && came;
+  remember({ t: ticket, kind: 'portal', verified });
+  return { kind: 'portal', verified };
 }
 
 /** Did the hub itself send the ticket that opened this session? */
