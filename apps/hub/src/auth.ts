@@ -83,6 +83,13 @@ export const RETRY_LATER = 'The hub server is busy. Try again in a moment.';
 
 export const OFFLINE = "Can't reach the hub server. Try again, or continue as a guest.";
 
+/** Instead of `OFFLINE` once the account is there: a guest would be a new, empty one. By now the fields may hold other words. */
+export const ACCOUNT_MADE = {
+  long: 'Your account was created, but the log-in did not go through. Try again. It opens with the username and password you signed up with.',
+  /** For short screens. */
+  short: 'Account created. Use the password you signed up with.',
+};
+
 /** The account a token belongs to; '' when it cannot be read. */
 function ownerOf(token: string): string {
   try {
@@ -186,8 +193,13 @@ export interface LogInOptions {
   left?: AbortSignal;
 }
 
-/** The account that this page's guest has become (`account.claim`), also when the log-in after it failed. */
+/** The account that this page's guest has become (`account.claim`), until a log-in works. The one after the claim may fail. */
 let claimedHere = '';
+
+/** That account, or '': it exists, and this browser has no login for it. */
+export function unopenedAccount(): string {
+  return claimedHere;
+}
 
 function stopIfLeft(left?: AbortSignal): void {
   if (left?.aborted) throw new AuthError('form', 'Cancelled.');
@@ -203,6 +215,7 @@ function signedIn(session: NakamaSession, username: string, { left }: LogInOptio
   const stored = toStored(session, username);
   const account = asSignedIn(stored);
   playAs(account.userId, { wasGuest: username === claimedHere });
+  claimedHere = '';
   writeStored(stored);
   return account;
 }
