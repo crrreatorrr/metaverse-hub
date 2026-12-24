@@ -3,7 +3,7 @@
 // real Postgres and Nakama in docs/operations/live-state-and-restore.md.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,7 +69,19 @@ assert.ok(at(full, 'pg_restore -f /dev/null') < at(full, 'CREATE DATABASE'), 'th
 assert.ok(at(full, '--single-transaction') < at(full, 'RENAME TO'));
 assert.match(full.calls.at(-1), /BEGIN; ALTER DATABASE nakama RENAME TO nakama_before_\S+; ALTER DATABASE nakama_restore_\S+ RENAME TO nakama; COMMIT$/);
 assert.ok(!has(full, 'DROP DATABASE'), 'the old database is kept');
-assert.match(full.stdout, /dropdb -U postgres nakama_before_/);
+// What it tells the operator to do next. The old database is the only source of the list, and a running Nakama spoils it.
+{
+  const old = full.calls.at(-1).match(/TO (nakama_before_\w+);/)[1];
+  const steps = [`  scripts/list-deleted-accounts.sh ${old} 0\n`, '  docker compose --env-file .env -f compose.yml start nakama\n', 'Repeat those deletions', `exec postgres dropdb -U postgres ${old}\n`].map((step) => full.stdout.indexOf(step));
+  assert.ok(steps[0] > 0 && steps.every((place, i) => i === 0 || place > steps[i - 1]), full.stdout);
+}
+// The two pages with the commands have the same order.
+for (const page of ['deploy/README.md', 'docs/operations/live-state-and-restore.md']) {
+  const text = readFileSync(join(root, page), 'utf8');
+  const block = text.split('```').find((part) => /restore-postgres\.sh \/var/.test(part) && part.includes('start nakama'));
+  const places = ['stop nakama', 'restore-postgres.sh /var', 'list-deleted-accounts.sh nakama_before_', 'start nakama'].map((step) => block.indexOf(step));
+  assert.ok(places[0] > 0 && places.every((place, i) => i === 0 || place > places[i - 1]), page);
+}
 
 // --check drops its scratch database, never renames, and is allowed while Nakama runs.
 const check = run(['--check', 'DUMP'], { env: { STUB_RUNNING: '1' } });
@@ -104,13 +116,32 @@ assert.equal(run(['DUMP'], { dump: '' }).status, 1);
 
 // list-deleted-accounts.sh, after a restore: the accounts to delete once more. A wrong name or a failed command
 // must leave no list, because everybody on it loses their account.
-const day = (id) => `${id}|name-${id}|2026-12-01`;
+for (const name of ['list-deleted-accounts.sh', 'restore-postgres.sh']) assert.ok(statSync(join(root, 'deploy/scripts', name)).mode & 0o100, `${name} is executable`);
 
-/**
- * `databases`: the account ids in each one. An unknown name fails, as psql does. `used`: when each one was last
- * used. The script stops on its own, whatever was wrong, when `ids` is null.
- */
-function deletedSince(databases, { old = 'nakama_before_1', expected = 0, running = false, args, used = {}, noTmp = false } = {}) {
+/** Answers the script's own queries from the files of each database, and fails for any other one. */
+const DATABASE = String.raw`cd "$(dirname "$0")/../state"
+while [ "$1" != -f ]; do shift; done
+shift 2
+if [ "$1" = ps ]; then cat running; exit 0; fi
+while [ "$1" != -d ]; do shift; done
+name="$2"
+query="${'$'}{!#}"
+fail() { echo "FATAL: $1" >&2; exit 2; }
+printf '%s\n' "$query" >> queries
+failing="$(cat failing)"
+if [ -n "$failing" ] && [[ "$name: $query" == *"$failing"* ]]; then fail 'out of shared memory'; fi
+if [[ "$name: $query" == 'postgres: SELECT datname'* ]]; then cat names; exit 0; fi
+[ -e "$name.ids" ] || fail "database \"$name\" does not exist"
+later=">= '([^']*)'::timestamptz.*session_id::text = '([^']*)'"
+if [ "$query" = 'SELECT id FROM users' ]; then cat "$name.ids"
+elif [[ "$query" == *'ORDER BY opened_at DESC LIMIT 1)' ]]; then echo "$(cat "$name.used")|$(tail -n 1 "$name.sessions")"
+elif [[ "$query" =~ $later ]]; then
+  if [[ ! "$(cat "$name.used")" < "${'$'}{BASH_REMATCH[1]}" ]] && grep -qxF -- "${'$'}{BASH_REMATCH[2]}" "$name.sessions"; then echo t; else echo f; fi
+else fail "unknown query $query"; fi
+`;
+
+/** `databases`: accounts, game sessions [id, time] and the last time somebody joined. `ids` is null when it made no list. */
+function deletedSince(databases, { old = 'nakama_before_1', expected = 0, running = false, args, failing, noTmp = false, root: isRoot = true } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), 'restore-list-'));
   try {
     const scripts = join(tmp, 'deploy', 'scripts');
@@ -118,25 +149,32 @@ function deletedSince(databases, { old = 'nakama_before_1', expected = 0, runnin
     mkdirSync(scripts, { recursive: true });
     mkdirSync(bin);
     for (const name of ['list-deleted-accounts.sh', 'lib.sh', 'games.gen.sh']) copyFileSync(join(root, 'deploy/scripts', name), join(scripts, name));
-    for (const [name, ids] of Object.entries(databases)) writeFileSync(join(tmp, `${name}.db`), ids.map((id) => `${day(id)}\n`).join(''));
-    for (const name of Object.keys(databases)) writeFileSync(join(tmp, `${name}.used`), `${used[name] ?? '2026-12-22 10:00:00.000000'}\n`);
-    writeFileSync(join(tmp, 'postgres.db'), Object.keys(databases).filter((name) => name !== 'nakama').map((name) => `${name}\n`).join(''));
+    const state = { running: running ? 'cid\n' : '', failing: failing ?? '', queries: '' };
+    state.names = Object.keys(databases).filter((name) => name !== 'nakama').sort().map((name) => `${name}\n`).join('');
+    for (const [name, { ids, sessions, joined }] of Object.entries(databases)) {
+      state[`${name}.ids`] = ids.map((id) => `${id}\n`).join('');
+      state[`${name}.sessions`] = sessions.map(([id]) => `${id}\n`).join('');
+      state[`${name}.used`] = [joined, ...sessions.map(([, time]) => time)].sort().at(-1);
+    }
+    mkdirSync(join(tmp, 'state'));
+    for (const [name, text] of Object.entries(state)) writeFileSync(join(tmp, 'state', name), text);
     writeFileSync(join(tmp, 'deleted.txt'), 'from an earlier restore\n');
-    exe(join(bin, 'id'), 'echo 0\n');
-    exe(join(bin, 'docker'), `case "$*" in *"ps --status running"*) ${running ? 'echo cid' : ':'}; exit 0 ;; esac
-while [ "$1" != -d ]; do shift; done
-case "$*" in *opened_at*) cat "${tmp}/$2.used" ;; *) cat "${tmp}/$2.db" ;; esac
-`);
+    exe(join(bin, 'id'), `echo ${isRoot ? 0 : 501}\n`);
+    exe(join(bin, 'docker'), DATABASE);
     if (noTmp) exe(join(bin, 'mktemp'), 'echo "mktemp: No space left on device" >&2; exit 1\n');
     const res = spawnSync('bash', [join(scripts, 'list-deleted-accounts.sh'), ...(args ?? [old, String(expected)])], {
       encoding: 'utf8',
       env: { PATH: `${bin}:${process.env.PATH}`, BACKUP_FOLDER: tmp },
     });
     const list = join(tmp, 'deleted.txt');
+    if (!isRoot) rmSync(list); // Only root can remove root's list, or read it.
     const ids = existsSync(list) ? readFileSync(list, 'utf8').split('\n').filter(Boolean) : null;
     // One of the two, always: a list, or the sentence that there is none. An old list never survives.
-    assert.equal(res.status === 0, ids !== null);
-    assert.equal(/^STOP\. There is no list: delete nobody\.$/m.test(res.stderr), ids === null, res.stderr);
+    assert.equal(res.status === 0, ids !== null, res.stderr);
+    assert.equal(/^STOP\. This run made no list: delete nobody\.$/m.test(res.stderr), ids === null, res.stderr);
+    const queries = readFileSync(join(tmp, 'state', 'queries'), 'utf8');
+    assert.deepEqual(readdirSync(tmp).filter((name) => name.startsWith('.')), [], 'nothing is left beside the list');
+    assert.doesNotMatch(queries, /\b(INSERT|UPDATE|DELETE|ALTER|DROP|CREATE|email|username|display_name)\b/i, 'it only reads, and never who somebody is');
     return { ...res, ids };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -144,47 +182,82 @@ case "$*" in *opened_at*) cat "${tmp}/$2.used" ;; *) cat "${tmp}/$2.db" ;; esac
 }
 
 const accounts = Array.from({ length: 60 }, (_, i) => `id-${String(i).padStart(3, '0')}`);
-// Two were deleted after the dump, and id-900 joined after it. Postgres gives the rows in no order.
-const live = accounts.filter((id) => id !== 'id-007' && id !== 'id-030').concat('id-900').reverse();
+const without = (...gone) => accounts.filter((id) => !gone.includes(id));
+const [s1, s2, s3, s4] = ['20', '21', '22', '23'].map((day, i) => [`session-${i + 1}`, `2026-12-${day} 10:00:00.000000+00`]);
+const joined = '2026-12-19 08:00:00.000000+00';
+/** The dump, and the database that was live until the restore. Two were deleted after the dump, and id-900 joined. */
+const dump = { ids: accounts, sessions: [s1, s2], joined };
+const live = { ids: without('id-007', 'id-030').concat('id-900').reverse(), sessions: [s1, s2, s3], joined: '2026-12-22 09:00:00.000000+00' };
 {
-  const { status, stdout, stderr, ids } = deletedSince({ nakama: accounts, nakama_before_1: live }, { expected: 2 });
+  const { status, stdout, stderr, ids } = deletedSince({ nakama: dump, nakama_before_1: live }, { expected: 2 });
   assert.equal(status, 0, stderr);
   assert.deepEqual(ids, ['id-007', 'id-030']);
-  assert.match(stdout, /^2 of 60 accounts are not in nakama_before_1$/m);
-  assert.ok(stdout.includes(`\n${day('id-007')}\n${day('id-030')}\n`), 'the names are there to check');
-  assert.ok(!stdout.includes('more than one'));
+  assert.match(stdout, /^deleted since the dump: 2 of 60\nid-007\nid-030\nThe list is .*deleted\.txt\./m);
 }
-assert.deepEqual(deletedSince({ nakama: accounts, nakama_before_1: accounts }).ids, [], 'nobody was deleted');
+// Nobody was deleted. Nobody has played since the dump either.
+for (const before of [{ ...live, ids: accounts }, dump]) {
+  const { stdout, ids } = deletedSince({ nakama: dump, nakama_before_1: before });
+  assert.deepEqual(ids, []);
+  assert.match(stdout, /^Nobody has to be deleted again\.$/m);
+}
 
-// The wrong dump first, then the right one: the second restore replaced the first dump, not the live database.
-{
-  const databases = { nakama: accounts, nakama_before_1: accounts.filter((id) => id !== 'id-007'), nakama_before_2: accounts.slice(0, 59) };
-  const used = { nakama_before_1: '2026-12-23 09:00:00.000000', nakama_before_2: '2026-12-21 23:59:59.999999' };
-  // One was deleted, and one joined between the two dumps: the number is right by chance.
-  const wrong = deletedSince(databases, { old: 'nakama_before_2', expected: 1, used });
-  assert.equal(wrong.ids, null);
-  assert.match(wrong.stderr, /^nakama_before_2 was last used on 2026-12-21 .*, before the end of the dump \(2026-12-22 /m);
-  assert.match(wrong.stdout, /the first of them:\nnakama_before_1\nnakama_before_2\n/);
-  assert.deepEqual(deletedSince(databases, { old: 'nakama_before_1', expected: 1, used }).ids, ['id-007']);
-  // Somebody played in the first dump before the second restore: then the number has to stop it.
-  assert.equal(deletedSince({ ...databases, nakama_before_2: accounts.slice(0, 57) }, { old: 'nakama_before_2', expected: 1 }).ids, null);
+// Two restores in a row. The second one replaced only the first dump, so the live database is the older name.
+// The command that the second restore printed finds it, whichever of the two dumps was the older one.
+const older = { ids: accounts.slice(0, 58), sessions: [s1], joined };
+const newer = { ids: without('id-007'), sessions: [s1, s2, ['session-2b', '2026-12-21 20:00:00.000000+00']], joined };
+for (const [what, first, says, ...later] of [
+  ['the first dump was older', older, /^nakama_before_2: left out, it was not live after the dump$/m],
+  ['the first dump was newer', newer, /^nakama_before_2: 1 accounts of the dump are missing$/m],
+  // It was open for a day, and id-031 was deleted then.
+  ['played in the first dump', { ...newer, ids: without('id-007', 'id-031'), sessions: [...newer.sessions, s4] }, /^nakama_before_2: 2 accounts/m, 'id-031'],
+  // The same with the older dump: two joined between the dumps. They never left.
+  ['played in the older dump', { ...older, sessions: [s1, s4] }, /^nakama_before_2: left out/m],
+]) {
+  const wanted = ['id-007', 'id-030', ...later];
+  const databases = { nakama: dump, nakama_before_1: live, nakama_before_2: first };
+  const { ids, stdout, stderr } = deletedSince(databases, { old: 'nakama_before_2', expected: wanted.length });
+  assert.deepEqual(ids, wanted, `${what}: ${stderr}`);
+  assert.match(stdout, says, what);
+  const other = deletedSince(databases, { old: 'nakama_before_1', expected: wanted.length });
+  assert.equal(other.ids, null, what);
+  assert.match(other.stderr, /^The last restore replaced nakama_before_2, not nakama_before_1\./m);
 }
+// The database of a restore long ago. Nearly everybody in today's dump joined after it.
+{
+  const { ids, stdout } = deletedSince({ nakama: dump, nakama_before_0: { ids: accounts.slice(0, 3), sessions: [s1], joined }, nakama_before_1: live }, { expected: 2 });
+  assert.deepEqual(ids, ['id-007', 'id-030']);
+  assert.match(stdout, /^nakama_before_0: left out/m);
+}
+
+const few = { ...live, ids: accounts.slice(0, 3) };
 for (const [what, databases, options, says] of [
-  ['fewer than expected', { nakama: accounts, nakama_before_1: live }, { expected: 3 }, /^You expected 3\./m],
-  ['more than expected', { nakama: accounts, nakama_before_1: live }, { expected: 1 }, /run this again with 2:/],
-  ['far more than expected', { nakama: accounts, nakama_before_1: accounts.slice(0, 3) }, {}, /run this again with 57:/],
-  ['no such database', { nakama: accounts }, { expected: 60 }, /No such file/],
-  ['the live database cannot be read', { nakama_before_1: live }, {}, /No such file/],
-  ['Nakama is running', { nakama: accounts, nakama_before_1: live }, { expected: 2, running: true }, /^Nakama is running/m],
-  ['the disk is full', { nakama: accounts, nakama_before_1: live }, { expected: 2, noTmp: true }, /No space left/],
+  ['fewer than expected', { nakama: dump, nakama_before_1: live }, { expected: 3 }, /^You expected 3\./m],
+  ['more than expected', { nakama: dump, nakama_before_1: live }, { expected: 1 }, /run this\nagain with 2\./],
+  ['far more than expected', { nakama: dump, nakama_before_1: few }, {}, /run this\nagain with --many and 57\./],
+  ['more than the limit', { nakama: dump, nakama_before_1: few }, { expected: 57 }, /^More than 20 .* put --many first$/m],
+  ['many, and the wrong number', { nakama: dump, nakama_before_1: few }, { args: ['--many', 'nakama_before_1', '56'] }, /^You expected 56\./m],
+  ['no such database', { nakama: dump }, {}, /^The last restore replaced no database, not nakama_before_1\./m],
+  ['another name', { nakama: dump, nakama_before_1: live }, { old: 'nakama_before_3', expected: 2 }, /^The last restore replaced nakama_before_1, not nakama_before_3\./m],
+  ['the live database cannot be read', { nakama_before_1: live }, {}, /database "nakama" does not exist/],
+  ['the databases cannot be listed', { nakama: dump, nakama_before_1: live }, { expected: 2, failing: 'SELECT datname' }, /out of shared memory/],
+  ['the accounts of the dump cannot be read', { nakama: dump, nakama_before_1: live }, { expected: 2, failing: 'nakama: SELECT id' }, /out of shared memory/],
+  ['the replaced accounts cannot be read', { nakama: dump, nakama_before_1: live }, { args: ['--many', 'nakama_before_1', '60'], failing: 'nakama_before_1: SELECT id' }, /out of shared memory/],
+  ['one of two cannot be asked', { nakama: dump, nakama_before_1: live, nakama_before_2: older }, { old: 'nakama_before_2', expected: 2, failing: 'nakama_before_2: SELECT coalesce' }, /out of shared memory/],
+  ['Nakama is running', { nakama: dump, nakama_before_1: live }, { expected: 2, running: true }, /^Nakama is running/m],
+  ['Nakama has run since', { nakama: { ...dump, sessions: [s1, s2, s4] }, nakama_before_1: live }, { expected: 2 }, /^No replaced database was live after the dump\./m],
+  ['a guest came since, and played nothing', { nakama: { ...dump, joined: s4[1] }, nakama_before_1: live }, { expected: 2 }, /^No replaced database was live after the dump\./m],
+  ['a new server', { nakama: dump, nakama_before_1: { ids: accounts.slice(0, 1), sessions: [], joined: '2026-12-23 12:00:00.000000+00' } }, { args: ['--many', 'nakama_before_1', '59'] }, /^No replaced database/m],
+  ['the disk is full', { nakama: dump, nakama_before_1: live }, { expected: 2, noTmp: true }, /No space left/],
+  ['not root', { nakama: dump, nakama_before_1: live }, { expected: 2, root: false }, /^run as root$/m],
 ]) {
   const { stderr, ids } = deletedSince(databases, options);
   assert.equal(ids, null, what);
   assert.match(stderr, says, what);
 }
-assert.match(deletedSince({ nakama: accounts, nakama_before_1: accounts.slice(0, 3) }).stdout, /^id-052\|.*\n\.\.\. and 7 more$/m);
-for (const args of [[], ['nakama_before_1'], ['nakama', '0'], ['nakama_before_1', 'two'], ['nakama_before_1', '1', '2'], ["nakama_before_1'", '1']]) {
-  assert.equal(deletedSince({ nakama: accounts, nakama_before_1: live }, { args }).status, 2, args.join(' '));
+assert.equal(deletedSince({ nakama: dump, nakama_before_1: few }, { args: ['--many', 'nakama_before_1', '57'] }).ids.length, 57);
+assert.match(deletedSince({ nakama: dump, nakama_before_1: few }).stdout, /^id-052\n\.\.\. and 7 more$/m);
+for (const args of [[], ['nakama_before_1'], ['nakama', '0'], ['nakama_undone', '0'], ['nakama_before_1', 'two'], ['nakama_before_1', '1', '2'], ["nakama_before_1'", '1'], ['--many'], ['nakama_before_1', '2', '--many']]) {
+  assert.equal(deletedSince({ nakama: dump, nakama_before_1: live }, { args }).status, 2, args.join(' '));
 }
 
 console.log('restore-postgres test ok');

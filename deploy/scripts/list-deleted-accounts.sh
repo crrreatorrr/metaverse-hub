@@ -2,14 +2,13 @@
 # After a restore: which accounts were deleted since the dump? The dump brings them back, so they have to be
 # deleted once more. deploy/README.md, Backups, has the steps.
 #
-#   list-deleted-accounts.sh <nakama_before_...> <number>
+#   list-deleted-accounts.sh [--many] <nakama_before_...> <number>
 #
-# <nakama_before_...>  the database that the restore replaced. restore-postgres.sh prints its name.
-# <number>             how many accounts that the dump has were deleted after it. Usually 0.
+# restore-postgres.sh prints this command when it ends. <number> is how many accounts of the dump were deleted
+# after it, usually 0. More than 20 needs --many.
 #
-# Run it before Nakama starts again. It compares the two databases and changes neither. It writes a list only
-# when the number is right and the replaced database is newer than the dump: a wrong one names players who
-# never left.
+# Run it before Nakama starts again. It only reads the databases, and prints ids and counts, no names. It writes
+# a list only when the number is right: a wrong list has players who never left.
 set -euo pipefail
 
 # shellcheck source=lib.sh
@@ -18,12 +17,13 @@ source "$(dirname "$(readlink -f "$0")")/lib.sh"
 file="$(deploy_dir)/.env"
 folder="${BACKUP_FOLDER:-/var/backups/metaverse}"
 list="${folder}/deleted.txt"
+limit=20
 tmp=""
 listed=0
 finish() {
   local status=$?
   if [ -n "$tmp" ]; then rm -rf "$tmp"; fi
-  if [ "$listed" = 0 ]; then echo "STOP. There is no list: delete nobody." >&2; fi
+  if [ "$listed" = 0 ]; then echo "STOP. This run made no list: delete nobody." >&2; fi
   exit "$status"
 }
 trap finish EXIT
@@ -32,13 +32,22 @@ require_root
 # First of all: a list from an earlier restore must not be taken for this one.
 rm -f "$list"
 
+many=0
+if [ "${1:-}" = "--many" ]; then
+  many=1
+  shift
+fi
 old="${1:-}"
 expected="${2:-}"
 if [ "$#" -ne 2 ] || ! [[ "$old" =~ ^nakama_before_[a-z0-9]+$ && "$expected" =~ ^[0-9]{1,6}$ ]]; then
-  echo "usage: list-deleted-accounts.sh <nakama_before_...> <how many accounts of the dump were deleted after it>" >&2
+  echo "usage: list-deleted-accounts.sh [--many] <nakama_before_...> <how many accounts of the dump were deleted after it>" >&2
   exit 2
 fi
 expected=$((10#$expected))
+if [ "$expected" -gt "$limit" ] && [ "$many" = 0 ]; then
+  echo "More than ${limit} deleted accounts is unusual. If you are sure of ${expected}, put --many first" >&2
+  exit 2
+fi
 
 compose() {
   docker compose --project-directory "$(deploy_dir)" --env-file "$file" -f "$(deploy_dir)/compose.yml" "$@"
@@ -54,45 +63,65 @@ if [ -n "$running" ]; then
   exit 1
 fi
 
-umask 077
-tmp="$(mktemp -d)"
-accounts="SELECT id, username, create_time::date FROM users"
-last_used="SELECT to_char(greatest((SELECT max(create_time) FROM users), (SELECT max(opened_at) FROM game.game_session)) AT TIME ZONE 'utc', 'YYYY-MM-DD HH24:MI:SS.US')"
-rows "$old" "$accounts" > "$tmp/before"
-rows nakama "$accounts" > "$tmp/now"
-used_before="$(rows "$old" "$last_used")"
-used_now="$(rows nakama "$last_used")"
 replaced="$(rows postgres "SELECT datname FROM pg_database WHERE datname LIKE 'nakama\_before\_%' ORDER BY datname")"
-for side in before now; do cut -d '|' -f 1 "$tmp/$side" | LC_ALL=C sort > "$tmp/$side.ids"; done
-LC_ALL=C comm -13 "$tmp/before.ids" "$tmp/now.ids" > "$tmp/deleted"
-found="$(grep -c . "$tmp/deleted" || true)"
-
-echo "${found} of $(grep -c . "$tmp/now" || true) accounts are not in ${old}"
-if [ "$found" -gt 0 ]; then
-  echo "id | name | joined"
-  awk -F '|' 'NR == FNR { gone[$1]; next } $1 in gone && ++n <= 50' "$tmp/deleted" "$tmp/now"
-  if [ "$found" -gt 50 ]; then echo "... and $((found - 50)) more"; fi
-fi
-if [ "$(wc -l <<< "$replaced")" -gt 1 ]; then
-  echo "There is more than one replaced database. After two restores in a row, the right one is from the first of them:"
-  echo "$replaced"
+last="$(tail -n 1 <<< "$replaced")"
+if [ "$old" != "$last" ]; then
+  echo "The last restore replaced ${last:-no database}, not ${old}. Use the command that it printed" >&2
+  exit 1
 fi
 
-if [[ "$used_before" < "$used_now" ]]; then
+umask 077
+# Beside the list, so that the last step is a rename: the whole list, or none.
+tmp="$(mktemp -d "${folder}/.deleted.XXXXXX")"
+# Where the dump ends: the last time somebody joined or entered a game, and that game session. Session rows are
+# never deleted, so a database without this one was not live after the dump. It misses players who never left.
+used="greatest((SELECT max(create_time) FROM users), (SELECT max(opened_at) FROM game.game_session))"
+end="$(rows nakama "SELECT ${used}, (SELECT session_id FROM game.game_session ORDER BY opened_at DESC LIMIT 1)")"
+later="SELECT coalesce(${used} >= '${end%%|*}'::timestamptz, false)
+  AND EXISTS (SELECT 1 FROM game.game_session WHERE session_id::text = '${end#*|}')"
+
+# After two restores in a row the last one replaced only the first dump, and the database that was live is an
+# older one. So all of them are asked.
+rows nakama "SELECT id FROM users" | LC_ALL=C sort > "$tmp/dump"
+: > "$tmp/missing"
+compared=0
+for name in $replaced; do
+  live="$(rows "$name" "$later")"
+  if [ "$live" != t ]; then
+    echo "${name}: left out, it was not live after the dump"
+    continue
+  fi
+  compared=1
+  rows "$name" "SELECT id FROM users" | LC_ALL=C sort > "$tmp/live"
+  LC_ALL=C comm -13 "$tmp/live" "$tmp/dump" > "$tmp/gone"
+  echo "${name}: $(grep -c . "$tmp/gone" || true) accounts of the dump are missing"
+  cat "$tmp/gone" >> "$tmp/missing"
+done
+if [ "$compared" = 0 ]; then
   cat >&2 <<END
-${old} was last used on ${used_before:-(never)}, before the end of the dump (${used_now}).
-So it is not the database that was live after the dump: use another name. Only if nobody has played since the
-dump can it be the right one. Then delete by hand the accounts that you know were deleted.
+No replaced database was live after the dump. Either Nakama has run since the restore, or this is a new server.
+Repeat only the deletions that you know of.
 END
   exit 1
 fi
+
+LC_ALL=C sort -u "$tmp/missing" > "$tmp/deleted"
+found="$(grep -c . "$tmp/deleted" || true)"
+echo "deleted since the dump: ${found} of $(grep -c . "$tmp/dump" || true)"
+head -n 50 "$tmp/deleted"
+if [ "$found" -gt 50 ]; then echo "... and $((found - 50)) more"; fi
+
 if [ "$found" -ne "$expected" ]; then
   cat >&2 <<END
-You expected ${expected}. Check every name. If one was never deleted, this is the wrong database. If all are
-right, run this again with ${found}: an account that joined after the dump is not in it, so do not count it.
+You expected ${expected}. Look up every id. If one was never deleted, do not go on. If all of them were, run this
+again with $([ "$found" -le "$limit" ] || echo "--many and ")${found}. Do not count an account that joined after the dump: it is not in it.
 END
   exit 1
 fi
 mv "$tmp/deleted" "$list"
 listed=1
-echo "The list is ${list}. Check every name before you delete it again."
+if [ "$found" = 0 ]; then
+  echo "Nobody has to be deleted again."
+else
+  echo "The list is ${list}. Compare each name with your own notes before you delete an account again."
+fi
