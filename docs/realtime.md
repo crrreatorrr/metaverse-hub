@@ -157,6 +157,8 @@ Bandwidth at 100 players in one shard: a full delta is ≈ 2.4 KB of JSON (asser
 
 Players of Sproto Open World see each other in rooms of the match module `open_world` (`server/modules/src/games/open_world_room.ts`). The rooms are off until both flags, `social_friends` and `open_world_presence`, are on; a flag without a row is off. The feature `openworld.v1` in `profile.get` follows the same two flags. A room only passes on where people stand and who waves. It gives nothing, saves nothing, and nothing is decided from what a player sends about themselves.
 
+**Before `open_world_presence` is switched on for anyone, one decision is still open:** Nakama itself tells everyone in a room the user id and the raw username of everybody else in it ([who sees whom](#who-sees-whom)). Either that is accepted, or the rooms have to be changed first.
+
 This is version 1 of the message format. The hub and the game both follow it: change this section first, then the code.
 
 ### Constants
@@ -192,19 +194,21 @@ Over the socket: `rt.joinViaRpc('openworld.join', { v: 1 }, { v: '1' })`. Reques
 
 "1 min" is 60 s plus a random 0 to 30 s, "5 min" is 5 min plus 0 to 60 s, "never" is until the page loads again or the player changes the setting "Other players". Errors of the SDK itself: `no_session` never, a timeout or a lost connection after 1 min, any other code after 5 min. The player sees no error message, and the game goes on alone.
 
-The match checks everything again. Join data is `{ v: "1" }` and nothing else. A refusal arrives as `match_rejected:<reason>`: `unauthorized`, `wrong_scope`, `wrong_game`, `session_closed`, `version_mismatch` (never), `unsupported` (5 min), `full` (60 connections, and this account has none of them) and `try_later` (a flag or the session cannot be read; both 1 min).
+The match checks everything again. Join data is `{ v: "1" }` and nothing else. A refusal arrives as `match_rejected:<reason>`: `unauthorized`, `wrong_scope`, `wrong_game`, `session_closed`, `version_mismatch` (never), `unsupported` (5 min), `full` (60 connections, and this account has none of them) and `try_later` (a flag or the session cannot be read, or a room has sent this account away with `flood` in the last 60 s; both 1 min).
 
 ### Game to room
 
 Every body is JSON text. The room ignores what it cannot read, without an answer. Unknown extra fields are ignored alone.
+
+At 150 messages at once, or when more than 20 a second go on for longer, the room ends the connection with `OUT` and `flood`, and no room takes the account for 60 s. Messages the room cannot read count too. The game stays far below: it sends about 5 a second, and a line that hung for 25 s, after which Nakama ends it, delivers about 125 together.
 
 | Op | Body | Limit | Rules |
 | --- | --- | --- | --- |
 | 1 `POSE` | `[x, y, z, yaw, anim]`, five whole numbers | 64 bytes | the newest in a tick counts. A wrong one keeps the old position and is no sign of life |
 | 1 `POSE` (hide me) | the text `0` | | hides at once, also when a pose follows in the same tick. Shown again 1 s after the hide at the earliest, with the newest pose since then |
 | 2 `SETTINGS` | `{"class":2,"show":0,"slow":0}`: `show` 0 everyone, 1 friends; `slow` 0 or 1. All three, always | 64 bytes | the newest in a tick counts. `class` counts once per connection. `show: 1` works at once, going back to 0 only 5 s after the last change. A wrong one keeps the old settings |
-| 3 `GREET` | `{"to":17}`, a slot | 32 bytes | one in 3 s, only to someone the room has shown you. Dropped without a word when you are muted or hidden, or they have gone |
-| 4 `REFRESH` | `{}` | 16 bytes | reads your blocks, friends and preference again at once. Once in 2 s; one that comes sooner waits and is never lost |
+| 3 `GREET` | `{"to":17}`, a slot | 32 bytes | one in 3 s, only to someone the room has shown you. Dropped without a word when you are muted (`game.chat_mute`) or that cannot be read, when you are hidden, or they have gone |
+| 4 `REFRESH` | `{}` | 16 bytes | reads your blocks, friends, preference and mute again at once. Once in 2 s; one that comes sooner waits and is never lost |
 
 After `joinViaRpc` and after every `onRejoin` the game sends `SETTINGS`, then `POSE`. Until both have arrived nobody sees you and you see nobody. The game sends a pose at most 5 times a second when one of the five numbers changed, otherwise one every 2 s.
 
@@ -224,7 +228,7 @@ Order within a tick: 15, 12, 13, 14. The game ignores a message with an unknown 
 
 `all: 1` means "forget everyone first". It is on the first `NEAR` each time you become visible, also when nobody is near. After a join, a rejoin or a hide the game ignores 12, 13 and 14 until it comes.
 
-`OUT` reasons: `replaced` (a newer connection of this account) and `session_closed`: never again on this page. `off` (a flag was turned off): 5 min. `restart` (the server stops), `full` or an unknown reason: 1 min. `idle` (no valid pose for 10 minutes): join again when the player plays on. The game calls `rt.disconnect()` itself: Nakama says nothing to a connection that was sent away, and the SDK's match stays `open`.
+`OUT` reasons: `replaced` (a newer connection of this account) and `session_closed`: never again on this page. `off` (a flag was turned off): 5 min. `restart` (the server stops), `full`, `flood` (far too many messages) or an unknown reason: 1 min. `idle` (no valid pose for 10 minutes): join again when the player plays on. The game calls `rt.disconnect()` itself: Nakama says nothing to a connection that was sent away, and the SDK's match stays `open`.
 
 `slow: 1` holds 13 back to the ticks where `tick % 5` is 0 or 2, with everything that changed since the last one. 12, 14 and 15 are never slowed.
 
@@ -237,7 +241,7 @@ A and B see each other only when all of this holds, and then both do:
 3. Neither has the other in the list of `HubFriends.blockedIds`, and both lists could be read.
 4. If one of them has `show: 1`, they are friends: each is in the other's `friendIds`.
 
-No message ever holds a row, an entry or a wave of someone the receiver may not see. People who see the same share one text per cell; everyone else gets their own. The table is about these messages, not about what Nakama itself sends to a match.
+None of the room's own messages (11 to 15) ever holds a row, an entry or a wave of someone the receiver may not see. People who see the same share one text per cell; everyone else gets their own. The table is about these messages.
 
 | | Stranger (guests too) | Friend |
 | --- | --- | --- |
@@ -245,9 +249,9 @@ No message ever holds a row, an entry or a wave of someone the receiver may not 
 | Name `n` | never; shown as the class | `HubMatch.cleanName`, left out when it is empty, when `HubChat.filter` masks or refuses it, or when that friend's preference is `presence: nobody` |
 | Level, items, health, progress, number of players, "they blocked you", "you are muted" | never | never |
 
-The game takes people from these messages only. It never reads, shows, counts or logs `match.presences`, `match.onPresence` or `match.label`.
+**Nakama itself tells more, and the room cannot stop it.** The answer to a match join and every `match_presence_event` hold the user id and the raw username of everyone who is, comes into or leaves the room: strangers, hidden players and people with a block too. So the rules above decide what the game shows, and they do not keep a name or somebody's presence in the room secret from whoever reads the connection itself. The game takes people from the room's own messages only. It never reads, shows, counts or logs `match.presences`, `match.onPresence` or `match.label`.
 
-The room checks every player again every 30 s, spread over the ticks: blocks, friends, preference, name, both flags, and that the session is still open. A flag or session that cannot be read changes nothing. While blocks or friends cannot be read, this player sees nobody and is seen by nobody, and the room tries again every 5 s. A block or a new friend works in the next tick when the game sends `REFRESH`, otherwise within 30 s. To the other person a block looks like someone who left.
+The room checks every player again every 30 s, spread over the ticks: blocks, friends, preference, name, mute, both flags, and that the session is still open. A flag or session that cannot be read changes nothing; while names and mutes cannot be read, friends see the class and waves are dropped. While blocks or friends cannot be read, this player sees nobody and is seen by nobody, and the room tries again every 5 s. A block or a new friend works in the next tick when the game sends `REFRESH`, otherwise within 30 s. In the room's own messages a block looks to the other person like someone who left; what Nakama sends does not change with a block or a hide.
 
 ### What the game does
 

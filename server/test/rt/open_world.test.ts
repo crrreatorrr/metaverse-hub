@@ -120,6 +120,31 @@ try {
   ann.match.send(OP.greet, { to: bob.slot });
   await until('the wave', () => bob.mail.some(({ op, body }) => op === OP.greeted && body.from === ann.slot && body.to === bob.slot));
 
+  // Nobody hears of a muted player's waves, and they are not told.
+  psql(`INSERT INTO game.chat_mute (user_id, until) VALUES ('${ann.userId}', now() + interval '1 hour')`);
+  ann.match.send(OP.refresh, {});
+  await sleep(3_200);
+  const waves = () => bob.mail.filter(({ op }) => op === OP.greeted).length;
+  ann.match.send(OP.greet, { to: bob.slot });
+  await sleep(1_000);
+  assert.equal(waves(), 1);
+  psql(`DELETE FROM game.chat_mute WHERE user_id = '${ann.userId}'`);
+  ann.match.send(OP.refresh, {});
+  await sleep(3_200);
+  ann.match.send(OP.greet, { to: bob.slot });
+  await until('a wave after the mute', () => waves() === 2);
+
+  // Whoever sends far more than the game does is sent away for a minute. The others play on.
+  const loud = await player();
+  stand(loud);
+  await until('the third player', () => sees(ann, loud) && sees(bob, loud));
+  for (let i = 0; i < 600; i += 1) loud.match.send(OP.refresh, {});
+  await until('flood', () => sentAway(loud) === 'flood');
+  await until('the third player to be gone', () => !sees(ann, loud) && !sees(bob, loud));
+  assert.equal(await refusal(loud.rt.joinMatch({ matchId: ann.match.matchId }, { v: '1' })), 'match_rejected:try_later');
+  bob.match.send(OP.pose, [25_750, 1_350, 9_600, 64, 2]);
+  await until('a row after it', () => ann.mail.some(({ op, body }) => op === OP.moves && body.p!.some(([slot, x]) => slot === bob.slot && x === 25_750)));
+
   // A block takes both away, for good.
   await ann.rt.rpc('friends.block', { userId: bob.userId });
   ann.match.send(OP.refresh, {});

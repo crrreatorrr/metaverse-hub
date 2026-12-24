@@ -51,6 +51,13 @@ namespace OpenWorldRoom {
   var CHECKS_A_TICK = 8;
   /** Entries in one NEAR. */
   var ADD_MAX = 16;
+  /** Messages of one connection: this many at once, and this many a second for longer. The game sends about five a
+   *  second, and a line that hung for as long as Nakama waits (25 s) delivers all of them together. Sixty people at
+   *  this rate still fit into the room's queue (match.input_queue_size). */
+  var BURST = 150;
+  var A_SECOND = 20;
+  /** So long no room takes an account that sent more. */
+  var FLOOD_S = 60;
   /** How long an accepted join holds its place until the player is really there. */
   var SEAT_MS = 10000;
   /** The RPC's note of the room an account stands in. Every check renews it. */
@@ -111,6 +118,10 @@ namespace OpenWorldRoom {
     refresh: boolean;
     refreshAt: number;
     greetAt: number;
+    /** Nobody hears of their waves. True as well while it is not known. */
+    muted: boolean;
+    /** Messages they sent, less what they may send in the time since. */
+    heard: number;
 
     /** They see and are seen. */
     up: boolean;
@@ -145,6 +156,8 @@ namespace OpenWorldRoom {
     clock: number;
     wall: number;
     emptyAt: number;
+    /** When the messages were last counted. */
+    heardAt: number;
     label: string;
     people: Person[];
     bySlot: (Person | null)[];
@@ -224,6 +237,7 @@ namespace OpenWorldRoom {
       clock: 0,
       wall: Date.now(),
       emptyAt: 0,
+      heardAt: 0,
       label: "",
       people: [],
       bySlot: [],
@@ -309,6 +323,8 @@ namespace OpenWorldRoom {
       refresh: false,
       refreshAt: -Infinity,
       greetAt: -Infinity,
+      muted: true,
+      heard: 0,
       up: false,
       needAll: false,
       pending: false,
@@ -364,6 +380,10 @@ namespace OpenWorldRoom {
     return "owroom:" + userId;
   }
 
+  function floodKey(userId: string): string {
+    return "owroom:flood:" + userId;
+  }
+
   function notePlace(room: Room, nk: nkruntime.Nakama, userId: string): void {
     nk.localcachePut(placeKey(userId), room.matchId, STANDS_S);
   }
@@ -373,7 +393,7 @@ namespace OpenWorldRoom {
     if (!room.byUser[userId] && nk.localcacheGet(placeKey(userId)) === room.matchId) nk.localcacheDelete(placeKey(userId));
   }
 
-  // ---------------------------------------------------------------- blocks, friends, names, flags, sessions
+  // ---------------------------------------------------------------- blocks, friends, names, mutes, flags, sessions
 
   function setOf(ids: string[]): Ids {
     var set: Ids = {};
@@ -434,7 +454,8 @@ namespace OpenWorldRoom {
   }
 
   var ABOUT = "SELECT u.id::text AS id, u.username, COALESCE(p.presence, 'friends') AS presence,"
-    + " EXISTS (SELECT 1 FROM game.game_session s WHERE s.session_id = ANY($2::uuid[]) AND s.user_id = u.id AND s.state = 'open')::text AS open"
+    + " EXISTS (SELECT 1 FROM game.game_session s WHERE s.session_id = ANY($2::uuid[]) AND s.user_id = u.id AND s.state = 'open')::text AS open,"
+    + " EXISTS (SELECT 1 FROM game.chat_mute m WHERE m.user_id = u.id AND m.until > now())::text AS muted"
     + " FROM users u LEFT JOIN game.social_prefs p ON p.user_id = u.id WHERE u.id = ANY($1::uuid[])";
 
   /** Whose turn it is: first who asked for it, then who waits longest. */
@@ -484,13 +505,15 @@ namespace OpenWorldRoom {
       for (var r = 0; r < rows.length; r++) about[String(rows[r].id)] = rows[r];
     } catch (e) {
       about = null;
-      unread(room, logger, "names and sessions", e);
+      unread(room, logger, "names, mutes and sessions", e);
     }
 
     for (var k = 0; k < turn.length; k++) {
       var person = turn[k];
       var row = about ? about[person.userId] : null;
-      // Not read: nothing changes, but the name. They may just have asked that nobody sees it.
+      // Not read: the session goes on, but without a name and without waves. They may just have asked that nobody
+      // sees the name, and a mute may just have begun.
+      person.muted = !row || HubIdentity.isTrue(row.muted);
       var name = row ? shownName(row.username, row.presence) : "";
       if (name !== person.name) {
         person.name = name;
@@ -512,6 +535,29 @@ namespace OpenWorldRoom {
   }
 
   // ---------------------------------------------------------------- messages from the players
+
+  function senderOf(room: Room, message: nkruntime.MatchMessage): Person | null {
+    var p = room.byUser[message.sender.userId];
+    return p && p.who.sessionId === message.sender.sessionId ? p : null;
+  }
+
+  /** The room has one queue for the messages of all. Whoever sends far more than the game does has to leave. */
+  function sendFloodAway(room: Room, nk: nkruntime.Nakama, logger: nkruntime.Logger, d: nkruntime.MatchDispatcher, messages: nkruntime.MatchMessage[], now: number): void {
+    var allowed = ((now - room.heardAt) / 1000) * A_SECOND;
+    room.heardAt = now;
+    for (var i = 0; i < room.people.length; i++) room.people[i].heard = Math.max(0, room.people[i].heard - allowed);
+    for (var m = 0; m < messages.length; m++) {
+      var from = senderOf(room, messages[m]);
+      if (from) from.heard++;
+    }
+    for (var k = room.people.length - 1; k >= 0; k--) {
+      var p = room.people[k];
+      if (p.heard < BURST) continue;
+      out(room, nk, d, p, "flood");
+      nk.localcachePut(floodKey(p.userId), "1", FLOOD_S);
+      logger.warn("open world " + room.shard + ": too many messages from " + p.userId);
+    }
+  }
 
   function setPose(room: Room, p: Person, pose: number[], now: number, tick: number): void {
     p.poseTick = tick;
@@ -558,8 +604,8 @@ namespace OpenWorldRoom {
     var set: { [slot: number]: boolean } = {};
     for (var i = messages.length - 1; i >= 0; i--) {
       var message = messages[i];
-      var p = room.byUser[message.sender.userId];
-      if (!p || p.who.sessionId !== message.sender.sessionId) continue;
+      var p = senderOf(room, message);
+      if (!p) continue;
       var op = message.opCode;
       if (op === OP.SETTINGS && set[p.slot]) continue;
       var data = body(nk, message);
@@ -761,14 +807,14 @@ namespace OpenWorldRoom {
     send(d, OP.MOVES, start + rows.join(",") + "]}", to);
   }
 
-  function sendGreets(room: Room, nk: nkruntime.Nakama, logger: nkruntime.Logger, d: nkruntime.MatchDispatcher, greets: Greet[], now: number): void {
+  function sendGreets(room: Room, d: nkruntime.MatchDispatcher, greets: Greet[], now: number): void {
     for (var i = 0; i < greets.length; i++) {
       // Who hides or has just left was shown nobody.
       var from = greets[i].from;
       var to = room.bySlot[greets[i].to];
       if (!to || from.seesId[to.slot] !== to.id || now - from.greetAt < GREET_MS) continue;
       from.greetAt = now;
-      if (HubChat.mutedUntil(nk, logger, from.userId) > Date.now()) continue;
+      if (from.muted) continue;
       var others: nkruntime.Presence[] = [];
       for (var p = 0; p < room.people.length; p++) {
         var one = room.people[p];
@@ -785,13 +831,14 @@ namespace OpenWorldRoom {
 
   function tickRoom(room: Room, nk: nkruntime.Nakama, logger: nkruntime.Logger, d: nkruntime.MatchDispatcher, tick: number, messages: nkruntime.MatchMessage[]): void {
     var now = room.clock;
+    sendFloodAway(room, nk, logger, d, messages, now);
     var greets = read(room, nk, messages, now, tick);
     sendIdleAway(room, nk, d, now);
     check(room, nk, logger, d, now);
     rise(room, d, now, tick);
     sendNear(room, d);
     sendMoves(room, d, tick);
-    sendGreets(room, nk, logger, d, greets, now);
+    sendGreets(room, d, greets, now);
     relabel(room, d);
   }
 
@@ -828,6 +875,7 @@ namespace OpenWorldRoom {
     if (vars.scope !== "game") return "wrong_scope";
     if (vars.game !== SprotoOpenWorld.GAME_ID) return "wrong_game";
     try {
+      if (nk.localcacheGet(floodKey(userId))) return "try_later";
       if (!sessionOpen(nk, userId, sid)) return "session_closed";
       if (!metadata || metadata.v !== String(VERSION)) return "version_mismatch";
       if (!flagsOn(nk, logger, userId)) return "unsupported";

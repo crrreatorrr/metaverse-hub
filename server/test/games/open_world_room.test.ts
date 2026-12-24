@@ -142,8 +142,8 @@ class World {
         username: this.people.get(id)!.name,
         presence: this.preference.get(id) ?? 'friends',
         open: String(list(sids).some((sid) => open(sid, id))),
+        muted: String(this.muted.has(id)),
       })));
-    answer('FROM game.chat_mute', ([id]) => [{ until: this.muted.has(String(id)) ? String(clock!.now + 3_600_000) : '0' }]);
   }
 
   get now(): number {
@@ -672,6 +672,74 @@ test('ten minutes without a valid pose end the connection', () => {
   assert.deepEqual(last(c.mail), { v: 1, reason: 'idle' });
 });
 
+/** Sends this many messages at once. The room counts them all, also those it cannot read. */
+const many = (w: World, one: Player, count: number) => {
+  for (let i = 0; i < count; i += 1) w.say(one, i % 2 ? 99 : OP.refresh, i % 2 ? 'x' : {});
+};
+
+test('150 messages at once end that connection only, and its account waits a minute', () => {
+  const w = world();
+  const [a, b, c] = [w.player(), w.player(), w.player()];
+  w.gather([a, b, c]);
+  many(w, a, 149);
+  w.tick();
+  assert.deepEqual([a.get(OP.out), w.room.dispatcher.kicks], [[], []]);
+  w.tick(50);
+  many(w, a, 150);
+  w.move(b, step(3));
+  w.tick();
+  assert.deepEqual([a.get(OP.out).map(({ body }) => body), plain(w.room.dispatcher.kicks)], [[{ v: 1, reason: 'flood' }], [[a.socket]]]);
+  assert.deepEqual([w.names(b), w.names(c)], [[c.name], [b.name]], 'gone for the others in the same tick');
+  assert.deepEqual(c.drawn!.get(b.slot)!.p, step(3), 'nobody else lost anything');
+  a.awake = false;
+
+  // No other room takes the account either, and nobody asks the database about it.
+  const again = { ...a.socket, sessionId: uuid('d', 1) };
+  const asked = w.mod.nk.sqlCalls.length;
+  const other = w.mod.startMatch('open_world', { shard: '2' });
+  for (const room of [w.room, other]) assert.equal(room.joinAttempt(again, a.ctx, { v: '1' }).rejectMessage, 'try_later');
+  assert.equal(w.mod.nk.sqlCalls.length, asked);
+  assert.equal(other.joinAttempt(b.socket, b.ctx, { v: '1' }).accept, true, 'it is about one account');
+  w.tick(299);
+  assert.equal(w.attempt(a), 'try_later');
+  w.tick();
+  assert.equal(w.attempt(a), 'ok');
+});
+
+test('who keeps sending far more than the game does is sent away too, a line that hung is not', () => {
+  const w = world();
+  const [a, b, c] = [w.player(), w.player(), w.player()];
+  w.gather([a, b, c]);
+  // Three messages a tick are three times what the game sends.
+  for (let i = 0; i < 1500; i += 1) {
+    many(w, a, 3);
+    w.tick();
+  }
+  // Nakama gives a line up after 25 seconds. What waited until then comes at once, again and again.
+  for (let round = 0; round < 4; round += 1) {
+    b.awake = false;
+    w.tick(124);
+    b.awake = true;
+    w.say(b, OP.settings, { class: 1, show: 0, slow: 1 }).say(b, OP.refresh, {}).say(b, OP.greet, { to: a.slot });
+    for (let i = 0; i < 125; i += 1) w.move(b, step(i));
+    w.tick();
+    for (let i = 0; i < 25; i += 1) {
+      w.move(b, step(i));
+      w.tick();
+    }
+  }
+  assert.deepEqual(w.room.dispatcher.kicks, []);
+  assert.deepEqual([w.names(a), w.names(b)], [[b.name, c.name], [a.name, c.name]]);
+  let ticks = 0;
+  while (!c.get(OP.out).length && ticks < 100) {
+    many(w, c, 30);
+    w.tick();
+    ticks += 1;
+  }
+  assert.deepEqual([ticks, last(c.mail)], [6, { v: 1, reason: 'flood' }]);
+  assert.equal(w.room.dispatcher.kicks.length, 1);
+});
+
 // ---------------------------------------------------------------- blocks and friends
 
 test('a blocked pair is never in each other\'s messages, whoever blocked', () => {
@@ -937,6 +1005,30 @@ test('a wave from someone muted or hidden is dropped', () => {
   w.say(a, OP.greet, { to: b.slot });
   w.tick();
   assert.equal(b.get(OP.greeted).length, 1);
+});
+
+test('a wave is dropped while it cannot be read whether its sender is muted', () => {
+  const w = world();
+  const [a, b] = [w.player(), w.player()];
+  w.broken.add('FROM game.chat_mute');
+  w.gather([a, b]);
+  const wave = () => {
+    w.say(a, OP.greet, { to: b.slot });
+    w.tick(16);
+  };
+  wave();
+  assert.deepEqual([w.names(b), b.get(OP.greeted)], [[a.name], []], 'seen, but not heard of');
+  w.broken.clear();
+  w.tick(26);
+  wave();
+  assert.equal(b.get(OP.greeted).length, 1, 'read again after five seconds');
+  // It was readable once, and is not any more.
+  w.muted.add(a.id);
+  w.broken.add('FROM game.chat_mute');
+  w.tick(151);
+  w.clear();
+  wave();
+  assert.deepEqual(b.get(OP.greeted), []);
 });
 
 // ---------------------------------------------------------------- near and far, and the size of it all
