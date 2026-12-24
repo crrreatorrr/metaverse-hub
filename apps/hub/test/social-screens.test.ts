@@ -401,6 +401,12 @@ async function party(ids: string[], options: MockHubOptions = {}) {
   return { ...w, pages, start, seat };
 }
 
+/** Lets the time go by until this is so. It fails after five minutes. */
+async function until(pass: (ms: number) => Promise<void>, so: () => boolean): Promise<void> {
+  for (let i = 0; i < 300 && !so(); i += 1) await pass(1000);
+  assert.ok(so(), String(so));
+}
+
 // ---------- Features off (§4): no element, no call, no timer
 
 for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
@@ -802,9 +808,10 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   await w.pass(6000);
   const reads = (): number => w.hub.calls('friends.list').length;
   w.hub.fail('friends.list', { error: 'rpc_failed', status: 500 }, 2);
-  while (!ann.text('social-foot')) await w.pass(1000);
+  await until(w.pass, () => ann.text('social-foot') !== '');
   const answer = ann.hold('friends.list');
-  for (const before = reads(); reads() === before;) await w.pass(1000);
+  const before = reads();
+  await until(w.pass, () => reads() > before);
   await answer();
   assert.equal(ann.text('social-foot'), '');
   await ann.click('Invite: Bob');
@@ -848,7 +855,7 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   const reads = (): number => hub.calls('friends.list').filter((call) => call.userId === 'ann').length;
   const before = reads();
   hub.fail('friends.list', { error: 'rpc_failed', status: 500 });
-  while (reads() === before) await pass(1000);
+  await until(pass, () => reads() > before);
   assert.ok(!ann!.shown('social-old'));
   await pass(5000);
   assert.equal(reads(), before + 2, 'not only after 30 seconds');
@@ -887,10 +894,10 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   await ann!.click('Friends and party');
   await pass(6000);
   for (const rpc of ['friends.list', 'social.beat', 'party.get']) hub.fail(rpc, { error: 'unauthorized', status: 401 });
-  while (!ann!.shown('social-foot') || !ann!.text('social-foot')) await pass(1000);
+  await until(pass, () => ann!.text('social-foot') !== '');
   ann!.page.app.querySelector('.social-foot')!.all((node) => node.tagName === 'button')[0]!.focus();
   assert.equal(ann!.page.document.activeElement?.textContent, 'Log in');
-  while (ann!.text('social-foot')) await pass(1000);
+  await until(pass, () => ann!.text('social-foot') === '');
   assert.deepEqual([ann!.text('social-foot'), ann!.page.document.activeElement?.className], ['', 'social-body']);
 }
 {
@@ -954,8 +961,8 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   await ann.click('Friends and party');
   await w.pass(6000);
   w.hub.fail('social.beat', { error: 'unauthorized', status: 401 });
-  while (!ann.text('social-foot')) await w.pass(1000);
-  while (ann.text('social-foot')) await w.pass(1000);
+  await until(w.pass, () => ann.text('social-foot') !== '');
+  await until(w.pass, () => ann.text('social-foot') === '');
   const before = w.hub.calls('social.beat').length;
   await w.pass(100_000);
   const beats = w.hub.calls('social.beat').slice(before);
