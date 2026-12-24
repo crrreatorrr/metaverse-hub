@@ -1,9 +1,9 @@
-// Sproto Fighter: private rooms with a code (docs/sproto-online-duels.md, Rooms).
+// Sproto Fighter: private rooms, with a code or for a party (docs/sproto-online-duels.md, Rooms).
 //
 // `fighter.room_create` makes a duel match with one player and a code. `fighter.room_join` turns the code
 // into that match and has the match take the caller as its second player: the code is the invitation, a
 // match id alone lets nobody in. Codes, room slots and limits work as in Sproto Racer's rooms
-// (racer_match.ts), with rows of their own.
+// (racer_match.ts), with rows of their own. A party's trip has a room for its two travellers (`partyRoom`).
 //
 // The second half of this file is what sproto_duel.ts asks while a room waits for its players. A duel is a
 // room when its match parameters have `joinS`. Without it `state.room` is null and nothing here runs.
@@ -17,7 +17,7 @@ namespace FighterRooms {
   var SLOT_FRESH_MS = 10000;
   /** How long a room waits for the second player. The code is good for as long. */
   export var WAIT_S = 600;
-  /** How long two players have to be ready. */
+  /** How long two players have to be ready, and before that, how long a party's room waits for both. */
   export var JOIN_S = 120;
   /** How long the second place is kept for a player who used the code and has not arrived. */
   export var HOLD_S = 30;
@@ -144,7 +144,7 @@ namespace FighterRooms {
   /** What a room answered to a signal. A match that is gone answers {}. */
   function signal(nk: nkruntime.Nakama, matchId: string, data: string): { ok?: boolean; error?: string } {
     try {
-      return JSON.parse(nk.matchSignal(matchId, data) || "{}") as { ok?: boolean; error?: string };
+      return (JSON.parse(nk.matchSignal(matchId, data) || "{}") || {}) as { ok?: boolean; error?: string };
     } catch (_e) {
       return {};
     }
@@ -205,17 +205,57 @@ namespace FighterRooms {
     return HubRpc.fail("room_not_found", "Room not found");
   }
 
+  // ---- two friends of a party
+
+  /**
+   * The room of a party's trip (docs/contracts/social-travel.md §7), for its two travellers and nobody else.
+   * It has no code and takes none of the MAX_ROOMS slots, as a matchmade duel takes none.
+   */
+  export var partyRoom: PartyTravel.RoomAdapter = {
+    game: SprotoDuel.GAME_ID,
+    room: "private",
+    min: 2,
+    seats: 2,
+    // No migration adds a row for it. A missing row is off, and the owner's INSERT turns it on (docs/social.md).
+    flag: "party_fighter",
+    // The pin that HELLO carries: a page with another one would cancel the duel for both.
+    versions: function () {
+      return { sim: SPROTO_SIM_VERSION };
+    },
+    member: function () {
+      return "";
+    },
+    check: function (_ctx, _logger, nk, options) {
+      if (Object.keys(options || {}).length) return "bad_options";
+      return Maint.on(nk) ? "maintenance" : "";
+    },
+    // The first seat, and with it the choice of the stage, is for the player who started the trip.
+    open: function (_ctx, logger, nk, req) {
+      var players = req.roster[1] === req.leaderId ? [req.roster[1], req.roster[0]] : req.roster;
+      var matchId = nk.matchCreate(SprotoDuel.MATCH_NAME, {
+        players: JSON.stringify(players), names: JSON.stringify(req.names), wager: "0", sim: SPROTO_SIM_VERSION, joinS: String(JOIN_S),
+      });
+      logger.info("sproto duel party room created " + matchId);
+      return matchId;
+    },
+    drop: function (nk, _logger, matchId, userId) {
+      return signal(nk, matchId, "drop:" + userId).ok === true;
+    },
+  };
+
   // ---- in the match, for a duel that is a room
 
   export interface Room {
     /** Ticks the room waits for the second player. 0 when the match was made with both. */
     waitTicks: number;
-    /** Ticks two players have to be ready. */
+    /** Ticks two players have to be ready. A room that was made for both waits as long for them to arrive. */
     joinTicks: number;
     /** The code while it still leads here, or "". */
     code: string;
     /** Tick the current wait began: the room's first tick, then the second player's arrival. */
     since: number;
+    /** Who has been here, in a room that was made for both. */
+    came: { [userId: string]: boolean };
     /** Tick the second player last knocked, while they are on the way. Otherwise -1. */
     admitted: number;
     /** Tick from which nobody was here, or -1. */
@@ -229,7 +269,7 @@ namespace FighterRooms {
     if (!params["joinS"]) return null;
     return {
       waitTicks: (Number(params["waitS"]) || 0) * tickRate, joinTicks: (Number(params["joinS"]) || JOIN_S) * tickRate,
-      code: String(params["code"] || ""), since: 0, admitted: -1, emptySince: -1, dropped: {},
+      code: String(params["code"] || ""), since: 0, came: {}, admitted: -1, emptySince: -1, dropped: {},
     };
   }
 
@@ -246,15 +286,21 @@ namespace FighterRooms {
   }
 
   /**
-   * A player's socket is in. The second player of a room with a code starts the time to be ready. HELLO
-   * means "ready" here and can be minutes old, so a page that joins before the start has to say it itself.
+   * A player's socket is in. The time to be ready starts when the second of the two is here for the first
+   * time, with a code or for a party: whoever comes late has to pick a fighter as well. HELLO means "ready"
+   * here and can be minutes old, so a page that joins before the start has to say it itself.
    */
   export function joined(nk: nkruntime.Nakama, state: SprotoDuel.DuelState, presence: nkruntime.Presence, tick: number): void {
     state.names[presence.userId] = HubMatch.cleanName(presence.username, 32);
     if (state.phase === "joining") delete state.hello[presence.userId];
-    if (state.room!.admitted < 0 || presence.userId !== state.players[1]) return;
-    state.room!.admitted = -1;
-    state.room!.since = tick;
+    var room = state.room!;
+    if (!room.waitTicks && !room.came[presence.userId]) {
+      room.came[presence.userId] = true;
+      if (room.came[state.players[1 - state.players.indexOf(presence.userId)]]) room.since = tick;
+    }
+    if (room.admitted < 0 || presence.userId !== state.players[1]) return;
+    room.admitted = -1;
+    room.since = tick;
     releaseCode(nk, state);
   }
 
@@ -316,6 +362,8 @@ namespace FighterRooms {
     return "";
   }
 }
+
+PartyTravel.registerRoom(FighterRooms.partyRoom);
 
 function rpcFighterRoomCreate(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
   return HubRpc.guard(FighterRooms.rpcRoomCreate, ctx, logger, nk, payload);

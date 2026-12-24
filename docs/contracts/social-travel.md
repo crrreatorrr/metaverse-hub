@@ -1,6 +1,6 @@
 # Contract: friends, blocking, presence, parties, party travel
 
-Agreed and built 2026-12-23 (`hub-social`, migration 0093). All three switches are off: `social_friends`, `social_party` and `party_coop_battle`. How to use it: [social.md](../social.md).
+Agreed and built 2026-12-23 (`hub-social`, migration 0093). All three switches are off: `social_friends`, `social_party` and `party_coop_battle`. Sproto Fighter's room came after it (§7.2), with the switch `party_fighter`, off as well. How to use it: [social.md](../social.md).
 
 The other contracts are [registry-sdk-touch.md](registry-sdk-touch.md), [sign-in-import.md](sign-in-import.md) and [items-rewards.md](items-rewards.md).
 
@@ -908,7 +908,7 @@ Rules for every private room:
 - **The match refuses anyone who is not on its roster**, in the join check and wherever a player claims a place.
 - **A party room stays one when its roster gets empty.** After a `drop`, an empty roster means "nobody", never "anyone". The match remembers `party: "1"` from its parameters, and keeps it in a checkpoint.
 - Shared match parameters, as strings: `party: "1"`, `roster` (JSON list of ids), `waitS` (how long the lobby waits for people who are missing) or `joinS` (how long a two-player room waits for both). The code is `""`: no code is reserved, listed or shown.
-- `drop:<userId>` is a match signal. It takes the account off the roster at once, and the match stops waiting for it. Someone who is in the room is not put out: they keep the seat they hold and still count for "everyone there is ready". Without a seat they get none. Once they have left they cannot come back, except to a seat the match still holds for them after a lost connection. The match answers `{"ok":true}`. Today's Coop, Duel and Fighter matches echo unknown signals back and Arcade answers nothing, so only a parsed `ok: true` counts.
+- `drop:<userId>` is a match signal. It takes the account off the roster at once, and the match stops waiting for it. Someone who is in the room is not put out: they keep the seat they hold and still count for "everyone there is ready". Without a seat they get none. Once they have left they cannot come back, except to a seat the match still holds for them after a lost connection. The match answers `{"ok":true}`. A match without a room for parties echoes unknown signals back (Duel, and Fighter's duels from the matchmaker) or answers nothing (Arcade), so only a parsed `ok: true` counts.
 - A dropped person who is wanted back needs a new trip.
 - `seats` is never more than `GameRegistry.get(game).seats`. A test checks it.
 - A join by match id never needs the game's own room code.
@@ -917,7 +917,7 @@ Rules for every private room:
 |---|---|---|---|---|---|
 | **Coop Battle** (Phase 2) | 1–4 | §7.1 | §7.1 | joins a running match if a place is free | expose the existing `join(matchId)` on the controller |
 | **Racer** | 2–6 | `RacerRooms.claimSlot`; `matchCreate("sproto_racer", { private, host: "", code: "", maxSeats, courseId, slot, roster, waitS: "60" })`; `bindSlot(nk, slot, matchId)`; signal `admit:<uid>` for each seat. If anything throws after the claim: `releaseSlot`. `host` stays empty, because the match lets that account in without a seat | In `clocks()`, a party room calls `room.host.start()` when everyone in the lobby is ready and either all live roster accounts are there or `waitS` has passed. Without the roster the first to press ready would start alone. With only the roster, one missing friend would block the start until the lobby closes. `drop` also deletes the entry in `room.admitted` | `race_started`; an account with a kart may come back | the online screens (`racer-online`, Phase 4). `member` answers `not_open` when `racer_online` is off for that account |
-| **Fighter** | 2 | `matchCreate("sproto_duel", { players, names, wager: "0", sim, joinS: "120" })` | read `joinS` in place of the fixed 30 s. `drop` before the start cancels | cancelled after `joinS` | `joinRoom(matchId)` that also sends HELLO. A reload before the start works. **A reload during the match loses it**: START is sent once. When `joinRoom` gets OP_ACK before any START, the page leaves and reports `match_over` |
+| **Fighter** | 2 | `matchCreate("sproto_duel", { players, names, wager: "0", sim, joinS: "120" })` | built, §7.2 | cancelled after `joinS` | `joinRoom(matchId)`, and HELLO only when the player presses Ready. A reload before the start works. **A reload during the match loses it**: START is sent once. When the page gets OP_ACK before any START, it leaves and reports `match_over` |
 | **Duel** | 2 | `matchCreate("sproto_arena", { players, names, v, private, code: "", joinS: "120" })` | Read `joinS`. Before the start, someone who leaves frees their place and does not cancel the room. A new socket of a listed player replaces the old one with `matchKick`, as Fighter does. `drop` before the start cancels | cancelled after `joinS` | `lobby.joinMatch(matchId)` exists. A rematch is a new match and cannot be resumed through the party |
 | **Arcade** | 2 | `matchCreate("sproto_arcade_coop", { code: "", level, quick: "0", roster })` | the join check refuses accounts outside the roster; `drop` before the start cancels | `started` once loading begins | join by match id beside the code path |
 | **People's Bitcoin** | 1–6 | `room: "world"`. Picks one world with players + party ≤ 90 and calls `PbRpcs.ensureWorld` | none. The world is public, so it checks no roster, and `drop` does nothing | always, while the world has room | skip the world list and call `join(matchId)` |
@@ -927,7 +927,8 @@ Rules for every private room:
 - **No wagers in party rooms.** Fighter's adapter always sends `wager: "0"`.
 - Places in a People's Bitcoin world are not reserved. `world_full` or `already_online` shows as a failed seat.
 - In Fighter and Duel, a hello with a wrong version cancels the room for both players. The version check in `party.arrival` runs before anyone joins, so `versions` must have the same pins the hello carries.
-- `hub-social` builds only Coop Battle's adapter. Each other game's session builds its own, in its own match file, and turns its flag on after its own test.
+- `hub-social` builds only Coop Battle's adapter. Each other game's session builds its own, in its own match file, and turns its flag on after its own test. Fighter's is in `games/fighter_rooms.ts` (§7.2).
+- An adapter's flag needs no migration. A flag without a row in `game.server_flags` is off, and the owner's `INSERT` turns it on ([social.md](../social.md#running-it)).
 
 ### 7.1 Coop Battle
 
@@ -942,6 +943,33 @@ Rules for every private room:
 | `saveCheckpoint`, `matchInit` | save and restore `party`. Otherwise a resumed party room lets anyone in |
 
 Rooms made with a code, and matchmade rooms, behave as before.
+
+### 7.2 Sproto Fighter
+
+The adapter is `FighterRooms.partyRoom`. The match was already a room by its `joinS`, because rooms with a code came first ([sproto-online-duels.md](../sproto-online-duels.md#rooms)), and the trip adds only the rule for the time below. `versions()` answers `sim`, the pin that HELLO carries. `check` covers maintenance, and any option is `bad_options`.
+
+| Point | Rule |
+|---|---|
+| Who | the two travellers and nobody else, for as long as the match lives. A third member of the party has no seat, and no code leads to the room |
+| Seats | whoever started the trip has the first seat, so the fight is on their stage |
+| Parameters | those of the table above and no others. A duel with `joinS` never holds a wager. `party: "1"` is not needed: both places are given when the match is made, and nothing gives them again |
+| Time | both have 120 s to be there, from the moment the first page asked for the room. When the second of the two is there for the first time, both have 120 s to be ready, as in a room with a code. The time begins anew only this once, not after a reload. When it is over: `CANCEL` `join_timeout` |
+| Room slots | none. The 12 places are for rooms with a code |
+| Rematch | a match of its own through the matchmaker, outside the trip |
+
+**`drop:<userId>` for a player who is in the room.** They keep their seat, and the fight starts when both are ready. In the fight a drop changes nothing: a lost connection has its 10 seconds as always. When they leave before the start, the room ends with `CANCEL` `player_left`, and they cannot come back.
+
+- They stay because a kick or a block says who is in the party. It must not decide or undo a fight, and the player at the other end has the same button as ever: leave.
+- The room ends with them because it is for these two. Nobody else can take the seat, so whoever is left would wait for the 120 s to pass.
+- Before the start a reload or a lost connection counts as leaving, for a player who was dropped. Anybody else may come back until the time is up.
+
+For a player who is **not** in the room, the room ends at once with `player_left`, and the other one hears it.
+
+**The page.** Besides the table above:
+
+- `versions` is `{ sim }`, taken from the same constant as the `sim` in HELLO. The mock of SDK 0.17.0 lets a page without it in (§11), so the game's own test has to look at it.
+- A join that the room refuses with `match_over` goes on to `runPartyArrival` as `match_ended`. The room ended before this page was in it, and it can still be found for 2 s. The page then asks again, and the hub makes another room or says `room_ended`. With `match_over` the seat would be given up for good. An `ACK` before any `START` stays `match_over`.
+- The 120 s to be ready can be shown from the moment both players are in the match's presences for the first time. Before that, or after a reload, the page does not know how much is left, and shows no number.
 
 ## 8. Limits
 
@@ -1067,7 +1095,7 @@ One `MockArea` in `packages/hub-sdk/src/mock/social.ts`, part of `createMockHub(
 - `hub.plaza(id).social` is a `HubSocial` of the plaza page. `player.befriend(other)` skips the request.
 - `party.v1` without `friends.v1` is no hub: as on the server, parties are then off as well.
 - Every adapter of §7 is on. A room is a match on `hub.realtime`: the one the game's test registered there under the server's match name, with the parameters of §7, or else a relay match.
-- The server's own versions are not known to the mock. The first page that asks sets them for the trip, and another page must have the same. Coop Battle's page must send both of its keys.
+- The server's own versions are not known to the mock. The first page that asks sets them for the trip, and another page must have the same. Coop Battle's page must send both of its keys. The mock of SDK 0.17.0 does not know that Sproto Fighter's page must send `sim` (§7.2). That is one word in its list of rooms, for the next SDK release.
 - Pushes go through `hub.realtime`, with the codes and the exact contents of §4.5. A mock that sent a friendlier shape once hid that the SDK dropped every real invite push.
 - `advance(ms)` applies §5.4 and §5.5: away, new leader, dropped, invites and trips that end.
 - `await mockArrival({ game, size, state? })` seeds a party that has just travelled to `game` and answers `{ hub, page, others, travelId }`. The game's test runs the real SDK on `page.env`, then `runPartyArrival`. `others` are the pages of the other members. `state` is what the first page is told: `ready` (default), `wait` for the first 10 s, `solo`, or `ended`.
@@ -1162,9 +1190,18 @@ The load test adds beats at this rate before launch. With a second Nakama node, 
 
 Each later adapter brings its own version of 20 to 24. Fighter is exempt from "reload after the start".
 
+**Sproto Fighter** (`server/test/games/fighter_party.test.ts`, `server/test/pg/fighter_party.test.ts`)
+
+20f. Nobody but the two gets in: before the start, in the fight, after it, with one of them away or dropped. A quick duel never leads into the room.
+21f. The switch without a row is off. Three members: the leader picks one friend. One alone: `party_too_small`.
+22f. A friend who never comes: over after 120 s. One who comes late: both have 120 s from then on, once. One whose join meets a room that has just ended: with `match_ended` the SDK leads them into a new one. One who stays in the plaza, is kicked or leaves the party on the way: over at once.
+23f. Kicked, blocked or gone from the party while in the room: they stay, the fight starts and goes on. When they leave before the start: over, and no way back.
+24f. No wager, also with the switch for wagers on. Quick, rematch and wagered duels pass `sproto_duel_pin.test.ts` unchanged.
+
 **Live stack** (`server/test/rt/party.test.ts`)
 
 25. Two accounts: request, accept, invite, travel to Coop Battle, same match id. One reloads and is back in the match.
+25f. The same with Sproto Fighter, up to the result: a reload before the start, a stranger with the match id, two others in the queue, and `drop` for a friend who is in the room and for one who never comes.
 26. Stop and start the server: the party is still there with the same leader.
 
 **SDK and browser**
