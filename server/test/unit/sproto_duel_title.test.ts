@@ -178,7 +178,7 @@ for (const guest of [0, 1]) {
   }
 }
 
-// A wager is settled before the award, exactly as without it, also when the award fails.
+// A wager is settled before the award, and the duel is recorded after it, also when the award fails.
 {
   const award = (mod.global.HubInventory as { award: unknown }).award;
   const answer = awardAnswer;
@@ -188,7 +188,7 @@ for (const guest of [0, 1]) {
     const run = playing({ wager: true });
     forfeit(run, 1800, [700, 400]);
     const calls = mod.nk.sqlCalls.map((c) => (/game\.(\w+)/.exec(c.sql) ?? [])[1]);
-    assert.deepEqual(calls, broken === 'the award itself' ? ['sproto_wager_settle'] : ['sproto_wager_settle', 'award_event'], broken || 'works');
+    assert.deepEqual(calls, broken === 'the award itself' ? ['sproto_wager_settle', 'fighter_duel_record'] : ['sproto_wager_settle', 'award_event', 'fighter_duel_record'], broken || 'works');
     assert.deepEqual(plain(mod.nk.sqlCalls[0]!.args), [run.id, U0, 'forfeit']);
     const expected = { status: 'settled', winnerSeat: 0, reason: 'forfeit', wager: true, stake: 10, deltas: { [U0]: 10, [U1]: -10 } };
     assert.deepEqual(outcome(run.state()), expected);
