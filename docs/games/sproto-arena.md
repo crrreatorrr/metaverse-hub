@@ -2,7 +2,9 @@
 
 Server side of Sproto Duel's online mode (game id `sproto`; repo `sproto-duel`, client in `src/net/`).
 Code: `server/modules/src/games/sproto_arena.ts`, and `sproto_arena_record.ts` for [the record](#the-record). Tests:
-`server/test/games/sproto_arena.test.ts`; those of the record are named there.
+`server/test/games/sproto_arena.test.ts`; those of the record are named there. `sproto_arena_pin.test.ts` compares 57
+matches around their start with what they did before a party had a room here. A change that must not touch the other
+matches leaves `sproto_arena_pin.json` as it is.
 It follows the realtime contract in `docs/realtime.md` (C1–C14).
 
 ## Model
@@ -100,6 +102,24 @@ Response: `{online: number, queued: number, ageMs: number}`.
 - Only game-scope sessions of `sproto` may join (`wrong_scope` otherwise); `ctx.vars.sid` is kept per player
   for Ticket grants. Label: `{"game":"sproto","kind":"sproto_arena","v":"2","open":bool,"code":""|"ABC234"}`.
   Private rooms do not use the accept window.
+
+### Friends of a party
+
+A party's leader starts the trip in the plaza with one friend. Each page then asks the hub for the match, and the first
+one to ask has it made (`SprotoArena.partyRoom`), with the parameter `joinS`. It is a private room without a code, for
+these two and nobody else. Until the duel starts it differs from a room with a code in this:
+
+- A player who leaves keeps their place and can come back. A new socket takes the place of the old one, and then has to
+  say HELLO again.
+- Both have 120 s to be there. When the second one has arrived, both have 120 s to say HELLO. Then CANCEL `join_timeout`.
+- The hub ends it with CANCEL `opponent_left` when a friend is not coming (the signal `drop:<userId>`).
+
+In the duel, a new socket that replaces an open one gets START again too. Everything else is as in a room with a code:
+the referee, the limits below and the record.
+
+It is off until `party_duel` is on ([social.md](../social.md#running-it)). The rules, and what the page has to do, are in
+[social-travel.md §7.4](../contracts/social-travel.md#74-sproto-duel). Tests: `server/test/games/duel_party.test.ts`,
+`server/test/pg/duel_party.test.ts` and the Duel cases in `server/test/rt/party.test.ts`.
 
 ## Standalone session (no portal ticket)
 
