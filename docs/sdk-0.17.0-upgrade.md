@@ -2,9 +2,9 @@
 
 For the session that upgrades one game. Each game changes over on its own, in its own pull request. Until then 0.16.1 keeps working on the new hub, and games on both versions share their waiting rewards without paying one twice.
 
-**In short:** copy the SDK in, update what the game pins, look at one kind of call. Two places in game code change **before** the upgrade: NOBU's Ticket carry and the exchange in The People's Bitcoin (§2). One test of The People's Bitcoin changes with the upgrade. Everything new is optional and can come in later pull requests.
+**In short:** copy the SDK in, update what the game pins, look at one kind of call. Two places in game code change **before** the upgrade: NOBU's Ticket carry and the exchange in The People's Bitcoin (§2). Both were on the games' `main` on 2026-12-24. One test of The People's Bitcoin changes with the upgrade. Everything new is optional and can come in later pull requests.
 
-**Is the game's code for 0.17.0 already on its `main`,** and only the SDK missing? (HPOS10I, NOBU, Sproto Racer and Sproto Coop Battle have such code; the table names a file to look for.) Then the upgrade is one small pull request: §1, the pins in §2, [the table for these games](#the-code-is-already-there) and §6. Only Sproto Racer changes a line of game code in it.
+**Is the game's code for 0.17.0 already on its `main`,** and only the SDK missing? (Every game but Sproto Open World has such code, on `main` or on a branch; the table names a file to look for.) Then the upgrade is one small pull request: §1, the pins in §2, [the table for these games](#the-code-is-already-there) and §6. Only Sproto Racer has to change a line of game code in it.
 
 The upgrade was tried on a copy of each game's `main` on 2026-12-23, with the checks that need no browser, server or Docker. With the edits in §2 all of them passed, except HPOS10I's word scan (two lines for the owner) and that one test.
 
@@ -37,7 +37,7 @@ npm run vendor:sdk -- /absolute/path/to/the-game
 | NOBU | First its notes in `VENDOR.md`. Then `tests/sdk-vendor.test.js`: version and source line of `VENDOR.md`, and `IIFE_SHA256` (the classic script). **Last `CONTENT_MANIFEST_SHA256`:** it is over the whole copy, with `VENDOR.md` |
 | The People's Bitcoin | First its notes in `VENDOR.md`. Then `tests/sdk-hash.test.ts`: version and three hashes. `tests/shop-prices.test.ts`, "returns unknown_item when spending an item with no price row": rewrite it. The built-in mock refuses this game's Tickets and shop now, as the hub does |
 | Sproto Fighter | the version in `README.md` |
-| Sproto Arcade | copy the SDK in with its own `node tools/vendor-hub-sdk.mjs <the new folder of §1> --branch main`: it runs the command of §1 and refreshes the `?v=` keys in `index.html` and `legacy.html`. Without `--branch main` it writes into `VENDOR.md` that the copy is not from the hub's `main`. The tool does not pass `--with-mock` on, and says nothing about it: for the mock, run the command of §1 and then `node tools/refresh-script-keys.mjs` |
+| Sproto Arcade | copy the SDK in with its own `node tools/vendor-hub-sdk.mjs <the new folder of §1> --branch main`: it runs the command of §1 and refreshes the `?v=` keys in `index.html` and `legacy.html`. Without `--branch main` it writes into `VENDOR.md` that the copy is not from the hub's `main`. At `6fb639b` it always copies the mock too, which that commit's tests need. The older tool does not pass `--with-mock` on, and says nothing about it: for the mock, run the command of §1 and then `node tools/refresh-script-keys.mjs` |
 | Sproto Coop Battle | version and hash in `scripts/build.mjs` and `tests/hub.test.js`; `docs/coop-hub.md`, `docs/coop-online.md` |
 | Sproto Racer | the version in `README.md` and in comments in `src/hub/config.js` and `src/hub/link.js` |
 | Sproto Duel, Sproto Open World | only the notes in `VENDOR.md` (§1). No test reads them |
@@ -86,18 +86,22 @@ No game had an unhandled rejection in the trial. NOBU and The People's Bitcoin c
 
 ### The code is already there
 
-Four games have branches that were written for 0.17.0 while 0.16.1 was still in `vendor/`. The new screens stay hidden until the copy is there, and appear with it: nothing has to be switched on. What §2 asks of NOBU and Sproto Coop Battle after the end of a session is done in these branches. HPOS10I's `canPay()` is as it was, and stays so (§2).
+Eight games have code that was written for 0.17.0 while 0.16.1 was still in `vendor/`. On 2026-12-24 that of Sproto Duel and Sproto Arcade was still on a branch, and the rest on `main`. The new screens stay hidden until the copy is there, and appear with it: nothing has to be switched on. What §2 asks of NOBU, Sproto Coop Battle, Sproto Duel, The People's Bitcoin and Sproto Arcade after the end of a session is done in this code. HPOS10I's `canPay()` is as it was, and stays so (§2).
 
 The code is on the game's `main` when the file in the first column is there. Tried on 2026-12-24 at the commits in the table, with the copy alone. Besides the pins above, this is what the small pull request needs. With both, every test that had failed passed, except HPOS10I's word scan:
 
-| Game, commit of its branch, file | Copy with | Changes |
+| Game, commit, file | Copy with | Changes |
 |---|---|---|
 | HPOS10I, `305671f4`, `src/hub/sdk_next.ts` | `--with-mock-module` | No code. **The word scan stays red until the owner allows the two new lines** (the pins above). Without the mock, the type check and `tests/hub/one_login_mock.test.ts` fail |
 | NOBU, `2bbeb949`, `src/hub/nextSdk.js` | `--with-mock-module` | `tests/next-account.test.js`, "is added although the hub cannot be reached": cut only `save.put`, not `save.get`. When the hub cannot even be read, `accept()` answers `failed` and changes nothing |
 | Sproto Racer, `e25e2b7a`, `src/hub/sdk-next.js` | `--with-mock-module` | **`accept()` in `src/hub/records.js`:** the store writes the account's copy after the hub's answer now, when `adding` is empty again. So a ghost that is too big for the browser would keep the whole copy out. Put the imported ghosts into a list of their own, which `setItem` reads together with `adding`, and empty it and reset `quiet` in `.finally()` of the promise. Not `adding` itself: a run that ends meanwhile empties it. `tests/hub-session-end.test.js`, the session that was over at load: the text says `signed out of the hub` now |
 | Sproto Coop Battle, `41b7720b`, `tests/hub-mock.cjs` | `--with-mock` | `tests/hub-visit.test.js`, the visit that is refused: the message is empty, because the game shows the SDK's words, and `unlocked` is 5, because the page stays on the player's own copy. Then the exact sizes: `UPDATE_BASELINE=1 COOP_ALLOW_DEV_KEY=1 node scripts/check-budgets.mjs` |
+| Sproto Duel, `6458f6a`, `src/hub/sdkNext.ts` | `--with-mock-module` | None |
+| The People's Bitcoin, `c91bece`, `src/hub/sdkNext.ts` | `--with-mock-module` | None besides the pins above. The test about an item with no price row is one of them |
+| Sproto Fighter, `1ade29bb`, `src/hub/nextSdk.ts` | `--with-mock-module` | None that it must make. The end of its [pull request 110](https://github.com/crrreatorrr/Sproto-Fighter/pull/110) lists what can go then: `src/hub/nextSdk.ts` with `ONE_LOGIN`, `tests/without-one-login.test.ts`, every `skipIf` for the new parts, and the SKIP line in `scripts/account-browser.mjs`. The Relic that unlocks Yelnacio gets the hub's name there, Archmage's Crown |
+| Sproto Arcade, `6fb639b`, `runtime/fixtures/hub-page.js` | nothing: its own tool (the pins above) copies the mock | None. The tool changes the `?v=` keys |
 
-NOBU's tests for the new parts **skip** when the mock is missing, and the run stays green, so check that they ran. Sproto Racer's fail then. If the code has changed since, run the tests first and change only what fails. Comments that say "0.16.1 has none of it" are out of date then: HPOS10I's `src/hub/sdk_next.ts`, `src/items/sdk_items.ts` and `docs/CONTRACTS.md`, NOBU's `src/hub/nextSdk.js` and `src/hub/sharedItems.js`.
+**Without the mock, the tests of the new parts skip in NOBU, Sproto Duel (34 tests), The People's Bitcoin (23) and Sproto Fighter, and nothing turns red.** So check that they ran. In HPOS10I, Sproto Racer, Sproto Coop Battle and Sproto Arcade they fail then. If the code has changed since, run the tests first and change only what fails. Comments that say "0.16.1 has none of it" are out of date then: HPOS10I's `src/hub/sdk_next.ts`, `src/items/sdk_items.ts` and `docs/CONTRACTS.md`, NOBU's `src/hub/nextSdk.js` and `src/hub/sharedItems.js`, Sproto Duel's `README.md`, `src/hub/sdkNext.ts`, `src/hub/sdkItems.ts` and `src/hub/testing/mockHub.ts`, The People's Bitcoin's `README.md`, `TODO.md` and `src/hub/sdkNext.ts`.
 
 ## 3. What a game can use
 
