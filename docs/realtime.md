@@ -266,7 +266,9 @@ The room checks every player again every 30 s, spread over the ticks: blocks, fr
 | Connection lost | removes everyone at once. The SDK joins the same room again for up to 60 s, then 1 min | `del` when Nakama notices, at the latest after 10 s without a pose |
 | `kicked` or `ended` without `OUT` | 1 min | |
 
-The game shows the room 0.4 s late, 1 s with `slow: 1`. After a gap of more than 0.6 s (1.2 s) between two rows the person stood still until just before the new row. More than 45 m/s is a jump: fade out and in. Everyone up to 64 m away is always in the list, farther ones only sometimes, so nobody is drawn beyond 64 m.
+**Drawing.** The game shows the room 0.4 s late, 1 s with `slow: 1`. On a later line it shows it as late as the latest message of the last 10 s was (at most 3 s) and 0.25 s more, or 0.65 s with `slow: 1`, if that is longer. The shown time runs at most a fifth faster or slower to get there, and jumps ahead only when it is more than 4 s behind that (a page that slept). It goes back at once only when a message comes that is later than the shown time allows, and no further than the message before: nobody has moved since.
+
+After a gap of more than 0.6 s (1.2 s with `slow: 1`) between two rows the person stood still until just before the new row: the step is not stretched over the gap. More than 45 m/s is a jump: fade out and in. If one of the two rows says `fly`, more than 90 m/s is. When the last row says `jump` and nothing newer is known for 2 s, the person comes down and stands; a bull in flight stays in the air. Everyone up to 64 m away is always in the list, farther ones only sometimes, so nobody is drawn beyond 64 m.
 
 ### Late lines
 
@@ -282,7 +284,7 @@ Samples both sides test: `[25600,1350,5800,64,2]`, `[419200,0,9600,0,0]` (cell 6
 
 With 60 people in one spot a `MOVES` is about 1.9 KB of JSON at most. Neither 12 nor 13 may be larger than 2,600 bytes (asserted in the unit test). 60 people who all walk in one spot get about 12 KB/s each, base64 and envelope included; spread over 1.5 km about 1 KB/s. A tick then took 2 to 5 ms of processor time in goja (mean, on a busy Apple M5 Pro); the server has not been measured. `scripts/load/open-world-bots.ts` fills rooms on a test server and checks the budget: 95% of the players get at most 16 KB/s and send at most 1 KB/s.
 
-Tests: `server/test/games/open_world_room.test.ts` (every rule of the room, in `npm test`) and, on a live stack, `npx tsx server/test/rt/open_world.test.ts`.
+Tests: `server/test/games/open_world_room.test.ts` (every rule of the room, in `npm test`) and, on a live stack, `server/test/rt/open_world.test.ts` (in `npm run test:rt`).
 
 ## Chat
 

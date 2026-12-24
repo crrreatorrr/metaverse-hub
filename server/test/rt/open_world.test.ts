@@ -1,7 +1,7 @@
 // The Open World rooms on the live stack: real accounts, friends, blocks and sessions, and real sockets
 // through the SDK (docs/realtime.md "Open World room"). The rules themselves are in
 // server/test/games/open_world_room.test.ts. Run it like realtime.test.ts:
-//   docker compose -f server/docker-compose.yml up --build -d && npx tsx server/test/rt/open_world.test.ts
+//   docker compose -f server/docker-compose.yml up --build -d && npm run test:rt
 // The two flags are on only while it runs. It waits twice for the check that every player gets each 30 s.
 import assert from 'node:assert/strict';
 import { createRealtime, HubSdkError, type HubRealtime, type MatchHandle } from '../../../packages/hub-sdk/src/index.ts';
