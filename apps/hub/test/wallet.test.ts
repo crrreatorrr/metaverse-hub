@@ -9,11 +9,13 @@ import {
   WALLET_RATE_LINE,
   applyExchange,
   createExchangeKeys,
+  createOpenSends,
   exchangeErrorText,
   exchangeOffer,
   offerLabel,
   serverAnswered,
   settleWhenAnswered,
+  unconfirmedText,
   walletFromAnswer,
 } from '../src/wallet';
 import { HubSdkError } from '@metaverse/hub-sdk';
@@ -82,6 +84,7 @@ assert.ok(WALLET_RATE_LINE.includes('10 Tickets = 1 Verse') && WALLET_RATE_LINE.
   const menu = readFileSync(new URL('../src/menu.ts', import.meta.url), 'utf8');
   assert.match(menu, /const closed = !walletState\.exchangeEnabled;/);
   assert.match(menu, /button\.disabled = closed \|\|/, 'a closed exchange disables every Exchange button');
+  assert.match(menu, /if \(!state\) \{\s+if \(!keepStatus\) walletStatus\.textContent = WALLET_OFFLINE_TEXT;\s+\}/, 'why an exchange failed stays up when the balances fail as well');
 }
 
 // A retry reuses its key until the server answers; a new request after that gets a new key.
@@ -134,6 +137,35 @@ for (const code of ['exchange_off', 'verse_cap', 'insufficient_tickets', 'below_
   await settleWhenAnswered(refused, 'nobu', 100, Promise.reject(new HubSdkError('verse_cap', 'cap'))).catch(() => undefined);
   await Promise.resolve();
   assert.notEqual(refused.keyFor('nobu', 100), rkey, 'a refusal is an answer');
+}
+
+// A send that may have gone through. A refused login leaves the key for the retry, but nothing was done with it.
+{
+  const http401 = new HubSdkError('rpc_failed', 'Auth token invalid', 401);
+  const lost = [new TypeError('offline'), new HubSdkError('timeout', 'slow'), new HubSdkError('rpc_failed', 'bad gateway', 502), new SyntaxError('html')];
+  const refused = [http401, new HubSdkError('unauthorized', 'unauthorized'), new HubSdkError('verse_cap', 'cap')];
+  const sends = createOpenSends();
+  const send = (key: string, error: Error) => sends.watch(key, Promise.reject(error)).catch(() => undefined);
+  for (const [at, error] of refused.entries()) {
+    await send(`refused-${at}`, error);
+    assert.equal(sends.has(`refused-${at}`), false, String(error));
+  }
+  for (const [at, error] of lost.entries()) {
+    await send(`lost-${at}`, error);
+    await send(`lost-${at}`, http401);
+    assert.equal(sends.has(`lost-${at}`), true, `${error}, then a refused login`);
+  }
+  assert.equal(sends.has('another key'), false);
+  // Still out, and then turned down after all.
+  let fail!: (error: Error) => void;
+  const slow = sends.watch('slow', new Promise<never>((_, reject) => { fail = reject; }));
+  await send('slow', http401);
+  assert.equal(sends.has('slow'), true, 'still with the hub');
+  fail(new HubSdkError('insufficient_tickets', 'no'));
+  await slow.catch(() => undefined);
+  assert.equal(sends.has('slow'), false, 'nothing was taken');
+  assert.equal(unconfirmedText('exchange', false), 'The hub has not confirmed the exchange yet. Sign in again, then try again. You will not pay twice.');
+  assert.equal(unconfirmedText('purchase', true), 'The hub has not confirmed the purchase yet. Try again. You will not pay twice.');
 }
 
 console.log('wallet ok');

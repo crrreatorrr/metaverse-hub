@@ -32,7 +32,7 @@ const showTripCard = nothing, setGuest = nothing, setAccountOpen = nothing, star
 let plaza = null, chatChannel = null, chatRoom = '', ownedPets = [], asked = 0;
 // Everybody says yes to the 18+ question.
 const keys = new Set(), guide = { confirmOpen: false, confirm: async () => { asked += 1; return true; } };
-const exchangeKeys = createExchangeKeys(() => crypto.randomUUID()), petBuyKeys = new Map();
+const exchangeKeys = createExchangeKeys(() => crypto.randomUUID()), petBuyKeys = new Map(), openSends = createOpenSends();
 const wipe = document.createElement('div'), hint = document.createElement('div');
 const ENTER_FADE_MS = 0, REFRESH_MARGIN_MS = 300_000;
 let traveling = false, matureOk = false, portalError = '', portalErrorAt = 0;

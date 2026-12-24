@@ -36,7 +36,7 @@ import { DEFAULT_PET_ID, EQUIPPABLE_PET_IDS, isFreePet } from '../v2/pets';
 import { GAME_URLS, gameUrl, playDomain, type GameUrlContext } from '../games';
 import { gameUrlEnv } from '../game-url-env.gen';
 import { buyErrorText, storeFromAnswer, type Bought, type BuyAnswer, type BuyResult, type StoreAnswer, type StoreState } from '../v2/sprotel-store';
-import { createExchangeKeys, exchangeErrorText, serverAnswered, settleWhenAnswered, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletGameId, type WalletState } from '../wallet';
+import { createExchangeKeys, createOpenSends, exchangeErrorText, serverAnswered, settleWhenAnswered, unconfirmedText, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletGameId, type WalletState } from '../wallet';
 import { portalPosition } from '../layout';
 import { STAND_Y, createPlayerController, type MoveInput } from '../physics';
 import { gate } from '../login';
@@ -531,6 +531,8 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
 
   // Wallet tab (plan B1). Both calls use the hub session; the server decides every amount.
   const exchangeKeys = createExchangeKeys(() => crypto.randomUUID());
+  /** Exchanges and pet purchases. */
+  const openSends = createOpenSends();
 
   async function loadWallet(again = true): Promise<WalletState | null> {
     if (!sessionPromise) return null;
@@ -562,7 +564,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         exchangeKeys,
         game,
         tickets,
-        session.client.rpc<ExchangeAnswer>('verse.exchange', { game, tickets, key }, { token: await plazaToken(session) }),
+        openSends.watch(key, session.client.rpc<ExchangeAnswer>('verse.exchange', { game, tickets, key }, { token: await plazaToken(session) })),
       );
       const answer = await withTimeout(request, LAUNCH_TIMEOUT_MS);
       showVerse(answer.verse);
@@ -571,6 +573,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       // The hub turned down the login, not the exchange, as at a portal.
       if (loginRefused(error)) {
         const renewed = await afterRefusal(error, gate.entry, used, loadAgain);
+        if (openSends.has(key)) return { ok: false, text: unconfirmedText('exchange', renewed) };
         return { ok: false, text: `${exchangeErrorText('unauthorized')}${renewed ? ' Try again.' : ''}` };
       }
       // An error body from the RPC is the server's answer: the request is finished. A request
@@ -626,7 +629,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     try {
       const session = await sessionPromise;
       used = session;
-      const request = session.client.rpc<BuyAnswer>('pets.buy', { pet: id, price, key }, { token: await plazaToken(session) });
+      const request = openSends.watch(key, session.client.rpc<BuyAnswer>('pets.buy', { pet: id, price, key }, { token: await plazaToken(session) }));
       // The key settles when the request finishes, even after this wait has timed out.
       request.then(
         () => petBuyKeys.delete(slot),
@@ -641,6 +644,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     } catch (error) {
       if (loginRefused(error)) {
         const renewed = await afterRefusal(error, gate.entry, used, loadAgain);
+        if (openSends.has(key)) return { ok: false, text: unconfirmedText('purchase', renewed) };
         return { ok: false, text: renewed ? `${buyErrorText('')} Try again.` : buyErrorText('unauthorized') };
       }
       if (error instanceof HubSdkError && serverAnswered(error)) return { ok: false, text: buyErrorText(error.code) };

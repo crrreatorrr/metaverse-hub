@@ -1,4 +1,5 @@
 import { TICKETS_PER_VERSE, VERSE_DAILY_CAP } from '@metaverse/hub-sdk';
+import { loginRefused } from './auth';
 import { WALLETS } from './registry.gen';
 
 /**
@@ -177,4 +178,32 @@ export function settleWhenAnswered<T>(
     },
   );
   return request;
+}
+
+/**
+ * Which keys have been sent with a request that may have gone through: every one, until the hub turns it
+ * down. A refused login turns it down too, although the key then stays for the retry.
+ */
+export function createOpenSends(): {
+  /** Counts a request that goes out with `key`. */
+  watch<T>(key: string, request: Promise<T>): Promise<T>;
+  has(key: string): boolean;
+} {
+  const open = new Map<string, number>();
+  const add = (key: string, by: number) => open.set(key, (open.get(key) ?? 0) + by);
+  return {
+    watch(key, request) {
+      add(key, 1);
+      request.catch((error: unknown) => {
+        if (loginRefused(error) || serverAnswered(error)) add(key, -1);
+      });
+      return request;
+    },
+    has: (key) => (open.get(key) ?? 0) > 0,
+  };
+}
+
+/** The login was refused, but an earlier send of the same key may have gone through. The key makes a retry safe. */
+export function unconfirmedText(what: 'exchange' | 'purchase', renewed: boolean): string {
+  return `The hub has not confirmed the ${what} yet. ${renewed ? 'Try' : 'Sign in again, then try'} again. You will not pay twice.`;
 }

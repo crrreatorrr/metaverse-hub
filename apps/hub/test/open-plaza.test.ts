@@ -446,6 +446,7 @@ for (const ended of [false, true]) {
 
 const NOT_EXCHANGED = 'The exchange did not go through. Nothing was taken.';
 const NOT_BOUGHT = 'The purchase did not go through. Nothing was taken.';
+const NO_ANSWER = 'The hub server is not answering. Try again in a moment.';
 const SHELF: HubAnswer = { status: 200, body: { items: [], tickets: 70, buyingEnabled: true } };
 for (const [call, use, again, good] of [
   ['verse.exchange', (tab: PlazaTab) => tab.plaza.exchange(), { ok: false, text: `${NOT_EXCHANGED} Try again.` }, { verse: 1, ticketsLeft: 0, verseCapLeft: 9 }],
@@ -485,8 +486,44 @@ for (const [call, use, again, good] of [
     const tab = await kenji();
     const refreshes = tab.backend.count(REFRESH);
     tab.backend.next(call, 'offline');
-    assert.deepEqual(await use(tab), { ok: false, text: 'The hub server is not answering. Try again in a moment.' });
+    assert.deepEqual(await use(tab), { ok: false, text: NO_ANSWER });
     assert.equal(tab.backend.count(REFRESH), refreshes);
+  }
+  // The first send gets no answer, so it may have gone through. The next one, with the same key, is refused for its login.
+  const what = call === 'pets.buy' ? 'purchase' : 'exchange';
+  const keysOf = (tab: PlazaTab) => new Set(tab.backend.log.filter((entry) => entry.call === call).map((entry) => entry.body.key));
+  for (const how of ['offline', 'still out'] as const) {
+    const tab = await kenji();
+    const answer = how === 'still out' ? tab.backend.hold(call) : () => undefined;
+    if (how === 'offline') tab.backend.next(call, how);
+    assert.deepEqual((await use(tab)).text, NO_ANSWER);
+    tab.backend.next(call, REFUSED, { status: 200, body: good });
+    assert.deepEqual(await use(tab), { ok: false, text: `The hub has not confirmed the ${what} yet. Try again. You will not pay twice.` }, `${call}, ${how}`);
+    assert.equal((await use(tab)).ok, true, call);
+    assert.deepEqual([tab.backend.count(call), keysOf(tab).size, tab.pages], [3, 1, 1], `${call}: one key for all of them`);
+    // Answered: the next one is a new request, and when that is refused nothing was taken.
+    tab.backend.next(call, REFUSED);
+    assert.deepEqual(await use(tab), again, `${call}, ${how}: a new request`);
+    assert.equal(keysOf(tab).size, 2);
+    answer();
+    await tab.settle();
+  }
+  {
+    // The hub is silent about the login as well, so nobody knows whether it can be renewed.
+    const tab = await kenji();
+    tab.backend.next(call, 'offline', REFUSED);
+    await use(tab);
+    tab.backend.next(REFRESH, 'offline');
+    assert.deepEqual(await use(tab), { ok: false, text: `The hub has not confirmed the ${what} yet. Sign in again, then try again. You will not pay twice.` }, call);
+    assert.equal(tab.pages, 1);
+  }
+  {
+    // Refused twice. The key is the same, but the hub has answered both: nothing was taken.
+    const tab = await kenji();
+    tab.backend.next(call, REFUSED, REFUSED);
+    await use(tab);
+    assert.deepEqual(await use(tab), again, call);
+    assert.equal(keysOf(tab).size, 1);
   }
 }
 // The shelf and the balances are only read, so the plaza asks again by itself, once.
