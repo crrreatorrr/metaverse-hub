@@ -459,6 +459,11 @@ function InitModule(
   initializer.registerRpc("save.get", rpcSaveGet);
   initializer.registerRpc("save.put", rpcSavePut);
   initializer.registerRpc("score.submit", rpcScoreSubmit);
+  // >>> area: ghosts (games/hub_ghosts.ts)
+  initializer.registerRpc("ghosts.put", rpcGhostsPut);
+  initializer.registerRpc("ghosts.list", rpcGhostsList);
+  initializer.registerRpc("ghosts.get", rpcGhostsGet);
+  // <<< area: ghosts
   initializer.registerRpc("leaderboard.top", rpcLeaderboardTop);
   initializer.registerRpc("tickets.earn", rpcTicketsEarn);
   initializer.registerRpc("tickets.exchange", rpcTicketsExchange);
@@ -631,6 +636,11 @@ function InitModule(
   initializer.registerRpc("pb.worlds", rpcPbWorlds);
   initializer.registerRpc("pb.bench", rpcPbBench);
   // <<< game: peoples-bitcoin
+  // ----
+  // >>> game: sproto-open-world registrations
+  initializer.registerMatch("open_world", { matchInit: openWorldInit, matchJoinAttempt: openWorldJoinAttempt, matchJoin: openWorldJoin, matchLeave: openWorldLeave, matchLoop: openWorldLoop, matchTerminate: openWorldTerminate, matchSignal: openWorldSignal });
+  initializer.registerRpc("openworld.join", rpcOpenworldJoin);
+  // <<< game: sproto-open-world
 
   initializer.registerBeforeAuthenticateCustom(beforeCustom);
   initializer.registerBeforeAuthenticateDevice(beforeHub);
