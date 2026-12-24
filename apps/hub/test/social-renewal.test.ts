@@ -1,6 +1,8 @@
 // The login ends elsewhere while friends and parties are open in the plaza: openSocial() of core/shell.ts as it
 // stands there, with the calls it gives the screens.
 import assert from 'node:assert/strict';
+import { loginRefused } from '../src/auth';
+import { codeOf } from '../src/social/texts';
 import type { HubAnswer } from './support/hub-backend';
 import { PlazaTab } from './support/open-plaza';
 
@@ -71,11 +73,14 @@ for (const refused of REFUSED) {
   assert.deepEqual(tab.alerts, ['Your session ended. Log in again.']);
 }
 {
-  // Nobody knows whether it is over: the page stays, and the call fails as it did.
+  // Nobody knows whether it is over: the page stays. The heartbeat must not take it for the end, so the call fails as
+  // without an answer, and the next one asks for a login again.
   const tab = await kenji();
   tab.backend.next('social.beat', REFUSED[0]!);
   tab.backend.next(REFRESH, 'offline');
-  await assert.rejects(beat(tab), (error) => (error as { status?: number }).status === 401);
+  await assert.rejects(beat(tab), (error) => codeOf(error) === 'network' && !loginRefused(error));
   assert.equal(tab.pages, 1);
+  tab.backend.next('social.beat', REFUSED[0]!, BEAT);
+  assert.deepEqual(await beat(tab), { rev: 1 });
 }
 console.log('social renewal OK');

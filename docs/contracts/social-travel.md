@@ -160,7 +160,7 @@ A call that exists keeps its code. A new one takes the code of the file it is bu
 - Accepting counts toward neither request limit. A player with 40 waiting requests can accept them all.
 - `not_found` means no such account, or a guest. `username` is an exact match, and there is no search.
 - Only the caller's own numbers can refuse. `requests_full` is 50 requests the caller has sent and that wait. `friends_full` is 200 friends and sent requests together, so nobody passes 200 and nobody learns how full the other person's list is. How many requests someone has received never refuses a new one: otherwise 50 throwaway accounts could shut them off from real friends.
-- `friends.remove` removes a friend, cancels a request or declines one. It never unblocks: a blocked person answers `not_found`. From a game session an accepted friend answers `wrong_scope`, so a broken game page cannot empty a friends list.
+- `friends.remove` removes a friend, cancels a request or declines one. It never unblocks: a person the caller has blocked answers `not_found`. When there is nothing to remove it answers `{ ok: true }`: with two calls at the same moment, any other answer would show whether the request was hidden (§5.1). From a game session an accepted friend answers `wrong_scope`, so a broken game page cannot empty a friends list.
 - `friends.list` returns up to 200 friends, the caller's own waiting requests, the 100 newest received requests and up to 500 blocks. `username` is the cleaned shown name. `online` equals `place.where !== 'offline'`. Only friends (state 0) have a `place`.
 
 ### 4.3 Reports
@@ -1174,4 +1174,7 @@ Each `HubFeatures.add` line is at the top level of `friends.ts` and `party.ts`, 
 - When a phone freezes a hidden game page for more than 150 s, its session no longer counts as in use, and a trip can close it.
 - A name filter cleans characters, not meaning. Reports are the way to flag a name.
 - `friends_full` can be passed by one or two when several accepts run at the same moment.
-- A request sent while blocked never arrives, even if the other person unblocks later. The sender can cancel it and ask again after the 24 hours. If the other person unblocks and then asks them, a page that listens to every push can tell that the old request was never answered: without a block, asking each other makes two people friends at once.
+- A request sent while blocked never arrives, even if the other person unblocks later. The sender can cancel it and ask again after the 24 hours.
+- `friends.add` does more work on the server when the other person does not block the sender. Someone who measures the time of an answer very exactly could guess from that. There is one try per person in 24 hours.
+- Three calls about the same person that cross within a few milliseconds can still show a difference between blocked and ignored. The third has to arrive inside the first.
+- If someone unblocks a person whose request was hidden, and then asks them, a page that listens to every push can tell that the old request was never answered: without a block, asking each other makes two people friends at once.

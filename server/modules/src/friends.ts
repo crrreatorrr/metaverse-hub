@@ -199,15 +199,14 @@ namespace HubFriends {
     var other = SocialCall.idIn(call.body, "userId");
     var state = other ? edge(nk, me, other) : null;
     // Nakama's delete would also lift a block.
-    if (state === BLOCKED) throw SocialCall.refuse("not_found");
+    if (!other || state === BLOCKED) throw SocialCall.refuse("not_found");
     if (state === null) {
-      var waited = other
-        ? nk.sqlQuery("UPDATE game.friend_ask a SET hidden = false, ended = true WHERE a.from_user = $1::uuid AND a.to_user = $2::uuid AND " + WAITS + " RETURNING 1 AS found", [me, other])
-        : [];
-      if (!waited || !waited.length) throw SocialCall.refuse("not_found");
+      nk.sqlExec("UPDATE game.friend_ask a SET hidden = false, ended = true WHERE a.from_user = $1::uuid AND a.to_user = $2::uuid AND " + WAITS, [me, other]);
       // Nakama may have got it since. If it gets it from here on, the call that hands it over sees that it has ended.
       state = edge(nk, me, other);
-      if (state === null) {
+      if (state === null || state === BLOCKED) {
+        // Also when there was nothing: of two calls at the same moment, both take back a request that Nakama has,
+        // and only one could take back a hidden one. The answer must not show which it was.
         changed(nk, call.logger, [me]);
         return { ok: true };
       }
@@ -272,6 +271,9 @@ namespace HubFriends {
     // A request of their own from the moment of the block must not come up again, also when it was hidden.
     call.nk.sqlExec("UPDATE game.friend_ask SET hidden = false, ended = true WHERE from_user = $1::uuid AND to_user = $2::uuid", [call.who.userId, other]);
     call.nk.friendsDelete(call.who.userId, nameOf(call.nk, call.who.userId), [other]);
+    // Again: another tab may have blocked them just now, and the delete has lifted that too. Its note would make a
+    // later removal block them.
+    call.nk.localcacheDelete("soc:bk:" + call.who.userId + ":" + other);
     call.nk.localcacheDelete("soc:x:" + other);
     changed(call.nk, call.logger, [call.who.userId]);
     return { ok: true };

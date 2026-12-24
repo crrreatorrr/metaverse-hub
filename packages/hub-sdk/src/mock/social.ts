@@ -217,8 +217,10 @@ function createServer(hub: MockHubCore) {
     } else if (mine.hidden.delete(other)) {
       friendsChanged(me);
       return;
-    } else if (!mine.sent.delete(other) && !theirs.sent.delete(me)) {
+    } else if (mine.blocks.has(other)) {
       throw refuse('not_found');
+    } else if (!mine.sent.delete(other) && !theirs.sent.delete(me)) {
+      return;
     }
     friendsChanged(me, other);
   }

@@ -58,7 +58,7 @@ import { createHudGuide } from '../guide/hud';
 import { covered } from '../social/cover';
 import { withRenewal } from '../social/renewed';
 import { createSocialScreens } from '../social/social';
-import { tripFields, type PartyLaunch } from '../social/types';
+import { tripFields, type HubRpc, type PartyLaunch } from '../social/types';
 import { escAction } from './escape';
 import { isMetaKey, isShortcut } from './plaza-keys';
 import { ONBOARDING_SEEN_KEY, onboardingFinished, onboardingStep, type OnboardingState } from '../guide/onboarding';
@@ -564,14 +564,13 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   const accountButton = document.querySelector<HTMLButtonElement>('#account-signout');
   accountButton?.addEventListener('click', () => social.close());
   function openSocial(session: HubSession, profile: ProfileResult): void {
+    const ask: HubRpc = async (id, body) => session.client.rpc(id, body, { token: await plazaToken(session) });
     partyKnown = social.open({
       userId: session.userId,
       username: session.username,
       profile,
-      rpc: withRenewal(
-        async (id, body) => session.client.rpc(id, body, { token: await plazaToken(session) }),
-        (refusal) => afterRefusal(refusal, gate.entry, session, loadAgain),
-      ),
+      // A guest has no friends, no party and no login that could end elsewhere.
+      rpc: session.username ? withRenewal(ask, (refusal) => afterRefusal(refusal, gate.entry, session, loadAgain)) : ask,
       signIn: () => accountButton?.click(),
     });
   }

@@ -264,11 +264,11 @@
     "answer": {"error": "not_found"}
   },
   {
-    "name": "nothing to remove",
+    "name": "nothing to remove is fine too",
     "rpc": "friends.remove", "as": "hub",
     "given": {"others": {"ann": {"name": "Ann"}}},
     "request": {"userId": "ann"},
-    "answer": {"error": "not_found"}
+    "answer": {"ok": true}
   },
   {
     "name": "a block ends the friendship",

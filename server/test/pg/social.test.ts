@@ -139,7 +139,9 @@ const add = (me: string, userId: string) => plaza(pg, me, 'friends.add', { userI
       };
       const seen: unknown[] = [];
       inTheGap(() => seen.push(...during(call)));
-      seen.push(call('add'), call('list'), call('add'));
+      const first = call('add');
+      assert.ok(seen.length, 'nothing ran in the gap');
+      seen.push(first, call('list'), call('add'));
       // A block of their own is lifted: nothing of the old request comes up.
       if (edges(me, other).includes('a3')) seen.push(call('unblock'), call('list'), call('add'));
       seen.push(call('remove'), call('list'), call('add'));
@@ -174,20 +176,67 @@ const add = (me: string, userId: string) => plaza(pg, me, 'friends.add', { userI
 // Taken back while Nakama gets it: the edge that came after the first look goes too.
 {
   const [ann, ben] = [person(pg, 'look_ann'), person(pg, 'look_ben')];
-  const nk = pg.mod.nk as unknown as { sqlQuery(sql: string, args?: unknown[]): unknown; friendsAdd(...args: unknown[]): void };
+  const nk = pg.mod.nk as unknown as { sqlExec(sql: string, args?: unknown[]): unknown; friendsAdd(...args: unknown[]): void };
   pg.run('SELECT game.friend_ask_claim($1::uuid, $2::uuid, false)', [ann, ben]);
-  const real = nk.sqlQuery;
-  nk.sqlQuery = (sql, args) => {
+  const real = nk.sqlExec;
+  let came = false;
+  nk.sqlExec = (sql, args) => {
     if (sql.startsWith('UPDATE game.friend_ask')) {
-      nk.sqlQuery = real;
+      nk.sqlExec = real;
+      came = true;
       nk.friendsAdd(ann, 'look_ann', [ben], null, {});
       assert.deepEqual(edges(ann, ben), ['a1', 'b2']);
     }
     return real(sql, args);
   };
   ok(plaza(pg, ann, 'friends.remove', { userId: ben }));
+  assert.ok(came);
   assert.deepEqual(edges(ann, ben), []);
   assert.equal(row(ann, ben), undefined);
+}
+
+// Taken back twice at the same moment: the second call runs between the first one's look and what it writes.
+{
+  const views = ['blocks', 'ignores'].map((how) => {
+    const [me, other] = [person(pg, `twice back ${how} me`), person(pg, `twice back ${how} other`)];
+    if (how === 'blocks') ok(plaza(pg, other, 'friends.block', { userId: me }));
+    assert.deepEqual(add(me, other), { state: 1 });
+    sentTo(pg, me);
+    const nk = pg.mod.nk as unknown as { sqlQuery(sql: string, args?: unknown[]): unknown };
+    const real = nk.sqlQuery;
+    const back = () => plaza(pg, me, 'friends.remove', { userId: other });
+    const seen: unknown[] = [];
+    nk.sqlQuery = (sql, args) => {
+      const rows = real(sql, args);
+      if (!sql.startsWith('SELECT state FROM user_edge')) return rows;
+      nk.sqlQuery = real;
+      seen.push(back());
+      return rows;
+    };
+    seen.push(back(), back(), row(me, other), sentTo(pg, me));
+    return seen;
+  });
+  assert.deepEqual(views[0], views[1]);
+  assert.deepEqual(views[0]!.slice(0, 4), [{ ok: true }, { ok: true }, { ok: true }, undefined]);
+}
+
+// Blocked in one tab while another tab lifts a block of the same person. Whichever wins, a request that is taken back
+// in the next minute is only that.
+{
+  const [ann, ben] = [person(pg, 'both_ann'), person(pg, 'both_ben')];
+  const nk = friendCalls(pg);
+  const real = nk.friendsDelete;
+  ok(plaza(pg, ann, 'friends.block', { userId: ben }));
+  nk.friendsDelete = (...args) => {
+    nk.friendsDelete = real;
+    ok(plaza(pg, ann, 'friends.block', { userId: ben }));
+    real(...args);
+  };
+  ok(plaza(pg, ann, 'friends.unblock', { userId: ben }));
+  assert.deepEqual(edges(ann, ben), []);
+  assert.deepEqual(add(ann, ben), { state: 1 });
+  ok(plaza(pg, ann, 'friends.remove', { userId: ben }));
+  assert.deepEqual(edges(ann, ben), []);
 }
 
 // Someone who is blocked hears what someone who was removed or declined hears.
