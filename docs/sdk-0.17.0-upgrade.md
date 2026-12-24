@@ -86,7 +86,7 @@ No game had an unhandled rejection in the trial. NOBU and The People's Bitcoin c
 
 ### The code is already there
 
-Eight games have code that was written for 0.17.0 while 0.16.1 was still in `vendor/`. On 2026-12-24 that of Sproto Duel and Sproto Arcade was still on a branch, and the rest on `main`. The new screens stay hidden until the copy is there, and appear with it: nothing has to be switched on. What §2 asks of NOBU, Sproto Coop Battle, Sproto Duel, The People's Bitcoin and Sproto Arcade after the end of a session is done in this code. HPOS10I's `canPay()` is as it was, and stays so (§2).
+Eight games have code that was written for 0.17.0 while 0.16.1 was still in `vendor/`. On 2026-12-24 that of Sproto Arcade was still on a branch, and the rest on `main`. The new screens stay hidden until the copy is there, and appear with it: nothing has to be switched on. What §2 asks of NOBU, Sproto Coop Battle, Sproto Duel, The People's Bitcoin and Sproto Arcade after the end of a session is done in this code. HPOS10I's `canPay()` is as it was, and stays so (§2).
 
 The code is on the game's `main` when the file in the first column is there. Tried on 2026-12-24 at the commits in the table, with the copy alone. Besides the pins above, this is what the small pull request needs. With both, every test that had failed passed, except HPOS10I's word scan:
 
