@@ -294,12 +294,16 @@ Then start Nakama:
 docker compose --env-file .env -f compose.yml start nakama
 ```
 
+To go back to an older image at the same time, run the command under "Rollback" in [Upgrading Nakama](#upgrading-nakama-without-killing-live-matches) instead. It works while Nakama is stopped.
+
 For each id in the file, write the note first, then delete the account in the Nakama console (`127.0.0.1:7351`, Accounts) within a day. The console shows the name: compare it with your own notes. It deletes only Nakama's own rows; the note makes the hourly run remove the rest, at the first portal entry after it is due.
 
 ```bash
 docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres -d nakama -c \
   "INSERT INTO game.account_erase (user_id) VALUES ('<id>') ON CONFLICT (user_id) DO UPDATE SET asked_at = now(), erased_at = NULL"
 ```
+
+A dump from before migration 0091 has no table for the note until a newer image has started on it. If you start an older image on such a dump, delete the accounts in the console all the same, and write the notes as below when a newer image runs.
 
 Accounts deleted in the console without a note, or under an image from before migration 0091, leave their rows in `game.*`. This writes the missing notes:
 
@@ -409,6 +413,8 @@ docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres 
 IMAGE_TAG=<previous sha> deploy/scripts/deploy-server.sh --no-drain
 ```
 
+Leave the checkout on the newer commit. The command does not build, and the newer scripts and this page also work with the older image. An older checkout may lack them: `list-deleted-accounts.sh` came after `4326994`.
+
 **If anyone has reset a password, change both login keys in the same rollback.** Ask first:
 
 ```bash
@@ -425,7 +431,8 @@ done
 ```
 
 - **Why:** after a reset the server refuses every login from before it, and only this release and later ones do that check. An older image takes an old refresh token again, so whoever the player locked out would be back in.
-- **What it costs:** it signs everyone out. Passwords and remembered guest devices still work, so players log in again. Nothing else is lost.
+- **What it costs:** it signs everyone out. Passwords, remembered guest devices and recovery codes still work, so players log in again. New keys delete nothing.
+- **Take the plaza page back about two hours after the server.** A plaza page from before 0091 does not ask at once: someone who logged in less than two hours before sees "Offline: playing solo" until that login has run out. The newer page asks straight away, and it works with the older server.
 - If Postgres is down and you cannot ask, change the keys.
 - Copy the new `deploy/.env` to where you keep it off the server.
 
@@ -442,6 +449,22 @@ Two limits:
 - A migration that moves the Coop fingerprint is additive for the database, but the older image still sends the old fingerprint. Until you roll forward, Coop clears are recorded as `bad_version` and pay no Tickets.
 
 To go back further, restore a dump (see Backups).
+
+**Going back past migration 0091** (accounts, items, friends). Rehearsed on a local copy with made-up players on 2026-12-24: from `3ef8171` (0095) to `4326994` (0090) and forward again.
+
+| | On the older image |
+| --- | --- |
+| The same for everyone | Accounts, guests, passwords, recovery codes, Relics, Tickets, Verse, items, saves and rankings |
+| Hidden until you go forward, nothing lost | Friends, parties, the item page, newer pets, worn trails and titles, the Fighter record |
+| Does not work | "Forgot password", and reset links that were already mailed (they last 30 minutes) |
+| Blocks | Do not count in the plaza. In The People's Bitcoin they stay on the ignore list. A name that a player takes off that list meanwhile is on it again when you are forward, and one that is added becomes a block |
+| `game.chat_mute` | Counts in the plaza, not in The People's Bitcoin's worlds |
+| Items won | Are stored, also those that only the newer release shows |
+| Online Fighter duels won | Give no title and are missing in the Fighter record, also after you go forward |
+| Accounts deleted | Leave their rows in `game.*`, and an account deleted before is on the Verse board with a short id for a name |
+
+- The mail worker and the check worker only log a 404. Stop them, or let them run.
+- When you are forward again, write the missing notes for accounts that were deleted meanwhile, with the last command under [After a restore](#after-a-restore-repeat-the-account-deletions).
 
 `bootstrap.sh` still rebuilds and recreates Nakama immediately (`up -d --build`), with no drain. Use it for the first boot and for host changes, not for a routine server upgrade.
 
