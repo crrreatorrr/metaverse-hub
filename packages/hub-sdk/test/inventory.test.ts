@@ -478,7 +478,7 @@ async function changesOfOneAccount(): Promise<void> {
   client.forget();
   const row = { target: 'nobu', slots: {}, seq: 9_000, updatedAt: 0 };
   answers[4]!({ ok: true, v: 1, catalogVersion: 'a', catalog: [], items: [], worn: { hub: { ...row, target: 'hub' }, game: row }, serverTime: 5_000 });
-  await read;
+  await assert.rejects(read, isCode('no_session'));
   void wear('third');
   await settle();
   assert.equal(calls[5]!.seq, 5_000);
@@ -618,6 +618,31 @@ async function changeThatWaits(): Promise<void> {
   });
   await assert.rejects(client.get(), isCode('no_session'));
   assert.deepEqual(asked, ['ann']);
+
+  // A read that is already on its way does not show one player's items to the next.
+  const hub = newHub();
+  hub.player('ann').give('arc_the_remote');
+  const { env } = hub.page('sproto', { hash: await hub.enter('sproto', { player: 'ann' }) });
+  let arrive = (): void => assert.fail('the read is on its way');
+  const sdk = createHubSdk({
+    ...env,
+    client: {
+      ...env.client!,
+      async rpc<T>(...call: Parameters<NakamaClient['rpc']>): Promise<T> {
+        const answer = await env.client!.rpc<T>(...call);
+        if (call[0] === 'inventory.get') await new Promise<void>((go) => { arrive = go; });
+        return answer;
+      },
+    },
+  });
+  await sdk.init('sproto');
+  const read = assert.rejects(sdk.getInventory!(), isCode('no_session'));
+  await settle();
+  env.writeHash!(await hub.enter('sproto', { player: 'bob' }));
+  await sdk.redeemTicket!({ game: 'sproto' });
+  assert.equal(sdk.getSession!()?.playerId, 'bob');
+  arrive();
+  await read;
 }
 
 /** The player signed out elsewhere. An empty inventory would say "you own nothing", so every call rejects, not only the first. */

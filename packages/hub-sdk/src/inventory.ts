@@ -349,7 +349,9 @@ export function createInventoryClient(options: InventoryClientOptions): Inventor
       if (!same()) throw overForThem();
       answer = await ask('');
     }
-    if (same()) for (const row of [answer.worn.hub, answer.worn.game, ...(answer.worn.games ?? [])]) note(row);
+    // Another session answers its own reads: these items are not that player's.
+    if (!same()) throw overForThem();
+    for (const row of [answer.worn.hub, answer.worn.game, ...(answer.worn.games ?? [])]) note(row);
     return { catalogVersion: version, defs, targetNames, matureOk: answer.matureOk === true, items: answer.items, worn: answer.worn, shown: readLook(answer.shown) };
   }
 
