@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { createRealtime, HubSdkError, type HubRealtime, type MatchData, type MatchHandle } from '../../../packages/hub-sdk/src/index.ts';
 import { createSocial, runPartyArrival, type HubSocial, type PartyArrivalResult, type PartyView } from '../../../packages/hub-sdk/src/social.ts';
 import { BASE, call, compose, guest, openGame, psql, redeemPortalTicket, sleep, sqlId, waitReady } from '../dup/harness.ts';
-import { OP as ARENA, input, result, round } from '../games/sproto_arena_script.ts';
+import { FIRST_TICK, OP as ARENA, inputAt, result, round } from '../games/sproto_arena_script.ts';
 
 const COOP = 'sproto-coop-battle';
 const PIN = JSON.parse(readFileSync(new URL('../../modules/vendor/coop-sim.pin.json', import.meta.url), 'utf8')) as { contentSha256: string };
@@ -18,7 +18,8 @@ const OP = { hello: 1, welcome: 2, ready: 3, start: 4 };
 const FIGHTER = 'sproto-fighter';
 const SIM = /SPROTO_SIM_VERSION\s*=\s*['"]([0-9a-f]+)['"]/.exec(readFileSync(new URL('../../modules/vendor/sproto-sim.js', import.meta.url), 'utf8'))![1]!;
 const DUEL = { hello: 1, start: 2, inputs: 8, outcome: 6, cancel: 7, ack: 9 };
-const FLAGS = ['social_friends', 'social_party', 'party_coop_battle'];
+/** With `check_duel` the hub looks at every frame that it passes on, as in any duel that is recorded for the check. */
+const FLAGS = ['social_friends', 'social_party', 'party_coop_battle', 'check_duel'];
 const SPROTO = 'sproto';
 /** These have no row until an owner adds it, and that is off. */
 const OWNERS_FLAGS = ['party_fighter', 'party_duel'];
@@ -180,8 +181,8 @@ psql(`INSERT INTO game.server_flags (key, state) VALUES ${OWNERS_FLAGS.map((key)
 await sleep(5_500);
 
 try {
-  await test("the three flags came switched off, and Sproto Fighter's and Sproto Duel's have no row", async () => {
-    assert.equal(before, 'party_coop_battle=off social_friends=off social_party=off');
+  await test("the flags came switched off, and those of Sproto Fighter's and Sproto Duel's rooms have no row", async () => {
+    assert.equal(before, 'check_duel=off party_coop_battle=off social_friends=off social_party=off');
   });
 
   // Test 1. A unit test cannot show this: Nakama accepts hooks that it never calls.
@@ -468,10 +469,10 @@ try {
     bens = await load(ben, bens.token, bens.sid);
     assert.deepEqual([await arriveInDuel(bens), bens.matchId, pages[0].mail.length], [{ result: 'joined' }, room, 0]);
     readyToDuel(bens);
-    type Start = { seat: number; hostSeat: number; seed: number; names: string[] };
+    type Start = { seat: number; hostSeat: number; seed: number; names: string[]; record?: boolean };
     const starts = (await Promise.all([pages[0], bens].map((page) => heard(page, ARENA.START)))).map((message) => message.json<Start>());
     const { hostSeat, seed } = starts[0]!;
-    assert.deepEqual(starts.map((one) => [one.seat, one.hostSeat, one.seed, one.names]), [0, 1].map((seat) => [seat, hostSeat, seed, [ann.name, ben.name]]));
+    assert.deepEqual(starts.map((one) => [one.seat, one.hostSeat, one.seed, one.names, one.record]), [0, 1].map((seat) => [seat, hostSeat, seed, [ann.name, ben.name], true]));
 
     old.match!.send(ARENA.PING, { c: 1 });
     await sleep(500);
@@ -482,9 +483,32 @@ try {
     // After seven, the page of the guest loses its connection and loads again.
     const seat = (n: number): Page => (n === 0 ? pages[0] : bens);
     const began = Date.now();
+    // What the host's page does with the guest's frames: it plays each one once, and none older than the last.
+    let read = 0;
+    const played: number[] = [];
+    const ack = (): number => {
+      const { mail } = seat(hostSeat);
+      for (; read < mail.length; read += 1) {
+        if (mail[read]!.opCode !== ARENA.INPUT) continue;
+        const { f } = mail[read]!.json<{ f: number[] }>();
+        for (let k = 0; k < f.length; k += 8) if (f[k]! > (played.at(-1) ?? -1)) played.push(f[k]!);
+      }
+      return played.at(-1) ?? -1;
+    };
+    const wins = [0, 0];
+    const roundEnds = (): void => {
+      wins[0]! += 1;
+      seat(hostSeat).match!.send(ARENA.ROUND, round(wins[0]!, 0, [...wins]));
+    };
+    // The guest's page numbers its frames from its own start. One that was loaded again does not know how far the one
+    // before it was, nor how many rounds are over: it goes on from the snapshots (contract §7.4).
+    type Snapshot = { a: number; m: number[] };
+    let guest: { first: number; next: number } | null = { first: FIRST_TICK, next: FIRST_TICK };
+    let playedBefore = 0;
     let again: Promise<Page> | null = null;
     const back = async (): Promise<Page> => {
       const was = seat(1 - hostSeat);
+      guest = null;
       was.rt.disconnect();
       const page = await load(was.who, was.token, was.sid);
       // Ben is no longer in the party, so his page goes back by the match id it has kept.
@@ -494,23 +518,34 @@ try {
       } else assert.deepEqual(await arriveInDuel(page), { result: 'joined' });
       assert.equal(page.match!.matchId, room);
       assert.deepEqual((await heard(page, ARENA.START)).json<Start>(), starts[1 - hostSeat], 'the same start, once more');
+      const first = (await heard(page, ARENA.SNAPSHOT)).json<Snapshot>().a + 1;
+      guest = { first, next: first };
+      playedBefore = played.length;
       return page;
     };
+    const rounds = (n: number): number => (n === hostSeat ? wins[0]! : seat(n).mail.filter((message) => message.opCode === ARENA.SNAPSHOT).at(-1)!.json<Snapshot>().m[1]!);
     const todo: [number, () => unknown][] = [
       [3_000, () => ben.social.party.leave()],
-      [6_000, () => seat(hostSeat).match!.send(ARENA.ROUND, round(1, 0, [1, 0]))],
+      [6_000, roundEnds],
       [7_000, () => { again = back(); again.then((page) => { if (hostSeat) pages[0] = page; else bens = page; }, () => undefined); }],
-      [12_000, () => seat(hostSeat).match!.send(ARENA.ROUND, round(2, 0, [2, 0]))],
-      [17_000, () => { for (const n of [0, 1]) seat(n).match!.send(ARENA.RESULT, result(0, [2, 0], 2)); }],
+      [12_000, roundEnds],
+      [17_000, () => { for (const n of [0, 1]) seat(n).match!.send(ARENA.RESULT, result(0, [2, 0], rounds(n))); }],
     ];
     for (let t = 1; todo.length; t += 1) {
-      seat(1 - hostSeat).match!.send(ARENA.INPUT, input(t));
-      seat(hostSeat).match!.send(ARENA.SNAPSHOT, { t });
+      if (guest) {
+        seat(1 - hostSeat).match!.send(ARENA.INPUT, inputAt(guest.next, guest.first));
+        guest.next += 2;
+      }
+      seat(hostSeat).match!.send(ARENA.SNAPSHOT, { a: ack(), m: [2, Math.min(wins[0]! + 1, 2), ...wins] });
       while (todo.length && Date.now() - began > todo[0]![0]) await todo.shift()![1]();
       await sleep(Math.max(0, began + (t * 1000) / 30 - Date.now()));
     }
     await again;
     const outcomes = await Promise.all([pages[0], bens].map((page) => heard(page, ARENA.OUTCOME)));
+    ack();
+    // Not every one: of a page that has to catch up, the hub takes four messages per tick.
+    const since = [played.length - playedBefore, guest!.next - guest!.first] as const;
+    assert.ok(since[1] > 200 && since[0] > 0.8 * since[1], `the host played ${since[0]} of the ${since[1]} frames since the reload`);
     for (const outcome of outcomes) {
       const { status, winnerSeat, paid } = outcome.json<Record<string, unknown>>();
       assert.deepEqual([status, winnerSeat, paid], ['verified', 0, {}]);

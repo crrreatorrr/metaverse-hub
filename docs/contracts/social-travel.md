@@ -918,7 +918,7 @@ Rules for every private room:
 | **Coop Battle** (Phase 2) | 1–4 | §7.1 | §7.1 | joins a running match if a place is free | expose the existing `join(matchId)` on the controller |
 | **Racer** | 2–6 | `RacerRooms.claimSlot`; `matchCreate("sproto_racer", { private, host: "", code: "", maxSeats, courseId, slot, roster, waitS: "60" })`; `bindSlot(nk, slot, matchId)`; signal `admit:<uid>` for each seat. If anything throws after the claim: `releaseSlot`. `host` stays empty, because the match lets that account in without a seat | In `clocks()`, a party room calls `room.host.start()` when everyone in the lobby is ready and either all live roster accounts are there or `waitS` has passed. Without the roster the first to press ready would start alone. With only the roster, one missing friend would block the start until the lobby closes. `drop` also deletes the entry in `room.admitted` | `race_started`; an account with a kart may come back | the online screens (`racer-online`, Phase 4). `member` answers `not_open` when `racer_online` is off for that account |
 | **Fighter** | 2 | `matchCreate("sproto_duel", { players, names, wager: "0", sim, joinS: "120" })` | built, §7.2 | cancelled after `joinS` | `joinRoom(matchId)`, and HELLO only when the player presses Ready. A reload before the start works. **A reload during the match loses it**: START is sent once. When the page gets OP_ACK before any START, it leaves and reports `match_over` |
-| **Duel** | 2 | `matchCreate("sproto_arena", { players, names, v, private: "1", code: "", joinS: "120" })` | built, §7.4 | cancelled after `joinS` | `lobby.joinMatch(matchId)` exists, and HELLO only when the player is ready, again after every join. A reload before the start works. **A reload in the duel** works for the guest and not for the host (§7.4). A rematch is a new match and cannot be resumed through the party |
+| **Duel** | 2 | `matchCreate("sproto_arena", { players, names, v, private: "1", code: "", joinS: "120" })` | built, §7.4 | cancelled after `joinS` | `lobby.joinMatch(matchId)` exists, and HELLO only when the player is ready, again after every join. A reload before the start works. **A reload in the duel** loses it for the host. The guest can go on, but only when its page does what §7.4 says. A rematch is a new match and cannot be resumed through the party |
 | **Arcade** | 2 | `matchCreate("sproto_arcade_coop", { code: "", level, quick: "0", roster })` | the join check refuses accounts outside the roster; `drop` before the start cancels | `started` once loading begins | join by match id beside the code path |
 | **People's Bitcoin** | 1–6 | `room: "world"`. Picks one world with players + party ≤ 90 and calls `PbRpcs.ensureWorld` | none. The world is public, so it checks no roster, and `drop` does nothing | always, while the world has room | skip the world list and call `join(matchId)` |
 
@@ -987,7 +987,16 @@ The adapter is `SprotoArena.partyRoom`. A match with `joinS` is the room of a pa
 
 **`drop:<userId>`** as in Fighter. For a player who is **not** in the room, it ends at once with `CANCEL` `opponent_left`. For one who is in it: they keep their seat, and the duel starts when both are ready. When they leave before that, the room ends with `opponent_left`. In the duel a drop changes nothing. Every other signal answers `{"ok":false,"error":"unknown_signal"}`.
 
-**In the duel** a lost connection has its 10 seconds as always. Whoever joins again hears `START` again, also when the old socket was still open. The guest's page can go on from there. The host's page had the fight in its memory: after a reload it cannot.
+**In the duel** a lost connection has its 10 seconds as always. Whoever joins again hears `START` again, also when the old socket was still open. A connection that comes back without a reload needs nothing more. After a reload:
+
+- **The host's page** had the fight in its memory and cannot go on.
+- **The guest's page** can, when it goes on from where the page before it stopped. A page that does nothing about it begins anew, and that does not work. So it has to do three things:
+
+| After a reload the guest's page | Otherwise |
+|---|---|
+| numbers its input frames on from above the `ack` of the first snapshot that it gets | a new page's own count is low again. The host's page takes no frame older than the last one it played, so the guest stands still. In a duel that is recorded for the check, the hub does not pass on frames that are far behind, and the duel ends as `guest_stalled` |
+| puts into its RESULT the rounds of the whole duel: the `round` of the last snapshot, not the rounds that it has seen itself | the two RESULTs differ, and the duel is `disputed` |
+| sends its first INPUT less than 10 s after the last one from before the reload | the duel ends as `guest_stalled` |
 
 **The page.** Besides the table above:
 
@@ -995,7 +1004,7 @@ The adapter is `SprotoArena.partyRoom`. A match with `joinS` is the room of a pa
 - A join that is refused with `match_over` goes on to `runPartyArrival` as `match_ended`, for the reason given in §7.2.
 - Before the start HELLO is due again after every join, also after the one that the SDK makes by itself when a lost connection is back (`onRejoin`).
 - A page whose place a newer one has taken is not told: a kicked socket hears nothing. Its own time limit ends the wait.
-- A `START` before the page's own HELLO is a duel that already runs. The guest plays on. The host leaves and reports `match_over`.
+- A `START` before the page's own HELLO is a duel that already runs. The host leaves and reports `match_over`. So does a guest whose page does not do the three things above.
 - From the arrival to the start up to 240 s can pass, more than the page waits for a match with a code.
 
 ## 8. Limits
@@ -1229,7 +1238,7 @@ Each later adapter brings its own version of 20 to 24. Fighter is exempt from "r
 
 20d. Nobody but the two gets in: before the start, in the duel, after it and in the rematch, with one of them away or dropped. No code, list or search leads into the room.
 21d. The switch without a row is off. Three members: the leader picks one friend. One alone: `party_too_small`.
-22d. A friend who never comes, comes late, meets a room that has just ended, stays in the plaza, is kicked or leaves the party on the way: as in 22f. A reload before the start: the new page has the seat, and says again that its player is ready. In the duel it hears `START` again.
+22d. A friend who never comes, comes late, meets a room that has just ended, stays in the plaza, is kicked or leaves the party on the way: as in 22f. A reload before the start: the new page has the seat, and says again that its player is ready. In the duel it hears `START` again. The guest's page goes on from the snapshots and wins. One that counts from its own start loses the duel or leaves it `disputed`.
 23d. As 23f.
 24d. A duel of two friends sends, writes and stores what one from a room with a code does, inside the same limits of a day. No wager and no Tickets. Quick matches, rooms with a code and rematches pass `sproto_arena_pin.test.ts` and `sproto_arena_records.test.ts`, both recorded before the change, message by message.
 
@@ -1237,7 +1246,7 @@ Each later adapter brings its own version of 20 to 24. Fighter is exempt from "r
 
 25. Two accounts: request, accept, invite, travel to Coop Battle, same match id. One reloads and is back in the match.
 25f. The same with Sproto Fighter, up to the result: a reload before the start, a stranger with the match id, two others in the queue, and `drop` for a friend who is in the room and for one who never comes.
-25d. The same with Sproto Duel, up to the result and its row: a reload before the start and one in the duel, a stranger with the match id, two others in the queue, and both kinds of `drop`.
+25d. The same with Sproto Duel, up to the result and its row: a reload before the start and one of the guest in the duel, who goes on from the snapshots, a stranger with the match id, two others in the queue, and both kinds of `drop`. `check_duel` is on meanwhile.
 26. Stop and start the server: the party is still there with the same leader.
 
 **SDK and browser**

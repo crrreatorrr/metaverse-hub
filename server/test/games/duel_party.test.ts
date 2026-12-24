@@ -3,7 +3,7 @@
 // What every other online duel does is pinned in sproto_arena_pin.test.ts and sproto_arena_records.test.ts.
 import assert from 'node:assert/strict';
 import { loadModule, plain, type LoadedModule, type MatchDriver, type Presence } from '../unit/harness';
-import { GAME as as, OP, P, begin, input, open, result, round, sameDice, say, uid, type Room as Duel } from './sproto_arena_script';
+import { FIRST_TICK, GAME as as, OP, P, begin, input, inputAt, open, result, round, sameDice, say, uid, type Room as Duel } from './sproto_arena_script';
 
 /** Ann started the trip. Her id sorts after her friend's, as a roster lists them. */
 const [BEN, ANN, CAT, DAN] = [1, 2, 3, 4];
@@ -251,6 +251,74 @@ test('22. a reload in the duel', () => {
     m.leave([P(n, 'c')]);
     m.ticks(10 * SECOND + 1);
     assert.deepEqual(m.dispatcher.sent<{ status: string; winnerSeat: number }>(OP.OUTCOME).map(({ body, to }) => [body.status, body.winnerSeat, ...who(to)]), [['forfeit', n === ANN ? 1 : 0, other.sessionId]]);
+  }
+});
+
+// A page that was loaded again counts its frames and its rounds from its own start. The page of the guest can go on when
+// it takes both from the snapshots instead (contract §7.4). `how`: which of the two it does.
+test("22. after a reload in the duel, the guest's page goes on from the snapshots", () => {
+  const reload = (hostSeat: number, how: { frames: boolean; rounds: boolean }) => {
+    mod = server();
+    const { m, come, ann, ben } = both();
+    Object.assign(state(m), { hostSeat });
+    m.loop([hello(ann), hello(ben)]);
+    assert.equal(m.dispatcher.sent<{ record?: boolean }>(OP.START)[0]!.body.record, true, 'with the check on');
+    const host = hostSeat ? ben : ann;
+    let guest = hostSeat ? ann : ben;
+    const wins = (n: number) => (hostSeat ? [n, 0] : [0, n]);
+    /** The host's page: the last frame it has played. As the real one, it takes none that is older. */
+    let ack = -1;
+    let rounds = 0;
+    /** The guest's page: its first frame, the next one, and how many INPUTs of it the hub has passed on. */
+    let [first, next, sent, passed] = [FIRST_TICK, FIRST_TICK, 0, 0];
+    const play = (seconds: number, guestSends = true) => {
+      for (let i = 0; i < seconds * SECOND && state(m).phase === 'playing'; i += 1) {
+        m.dispatcher.clear();
+        const says = [say(host, OP.SNAPSHOT, { a: ack, m: [2, rounds + 1, ...wins(rounds)] })];
+        if (guestSends) {
+          says.push(say(guest, OP.INPUT, inputAt(next, first)));
+          next += 2;
+          sent += 1;
+        }
+        m.loop(says);
+        const inputs = m.dispatcher.sent<{ f: number[] }>(OP.INPUT);
+        passed += inputs.length;
+        for (const { body } of inputs) for (let k = 0; k < body.f.length; k += 8) ack = Math.max(ack, body.f[k]!);
+      }
+    };
+    const roundEnds = () => { rounds += 1; m.loop([say(host, OP.ROUND, round(rounds, 1 - hostSeat, wins(rounds)))]); };
+
+    play(8);
+    roundEnds();
+    play(1);
+    assert.deepEqual([sent, passed, ack], [9 * SECOND, 9 * SECOND, next - 1]);
+    // The page is gone for four seconds, and needs two more until it sends its first INPUT.
+    m.leave([guest]);
+    play(4, false);
+    guest = come(hostSeat ? ANN : BEN, 'b');
+    m.dispatcher.clear();
+    m.loop([say(host, OP.SNAPSHOT, { a: ack, m: [2, rounds + 1, ...wins(rounds)] })]);
+    const seen = m.dispatcher.sent<{ a: number; m: number[] }>(OP.SNAPSHOT)[0]!.body;
+    play(2, false);
+    [first, sent, passed] = [how.frames ? seen.a + 1 : 300, 0, 0];
+    next = first;
+    const before = ack;
+    play(8);
+    const counted = { sent, passed, played: ack - before };
+    if (state(m).phase === 'playing') {
+      roundEnds();
+      m.dispatcher.clear();
+      m.loop([say(host, OP.RESULT, result(1 - hostSeat, wins(2), 2)), say(guest, OP.RESULT, result(1 - hostSeat, wins(2), how.rounds ? seen.m[1]! : 1))]);
+    }
+    const { status, reason, winnerSeat } = m.dispatcher.sent<{ status: string; reason: string; winnerSeat: number | null }>(OP.OUTCOME)[0]!.body;
+    return { ...counted, end: [status, reason, winnerSeat], row: mod.nk.sqlCalls.some(({ sql }) => sql.includes('INSERT INTO game.sproto_pvp_result')) };
+  };
+  for (const hostSeat of [0, 1]) {
+    const all = { sent: 8 * SECOND, passed: 8 * SECOND, played: 16 * SECOND };
+    assert.deepEqual(reload(hostSeat, { frames: true, rounds: true }), { ...all, end: ['verified', 'agreed', 1 - hostSeat], row: true }, 'it plays on and wins');
+    assert.deepEqual(reload(hostSeat, { frames: true, rounds: false }), { ...all, end: ['disputed', 'results_differ', null], row: false }, 'the rounds are those of the whole duel');
+    // Ten seconds after the last INPUT that was passed on: six of them were over before the first one of this page.
+    assert.deepEqual(reload(hostSeat, { frames: false, rounds: true }), { sent: 4 * SECOND, passed: 0, played: 0, end: ['forfeit', 'guest_stalled', hostSeat], row: true }, 'frames from a count of its own do not reach the host');
   }
 });
 

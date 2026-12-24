@@ -114,8 +114,9 @@ these two and nobody else. Until the duel starts it differs from a room with a c
 - Both have 120 s to be there. When the second one has arrived, both have 120 s to say HELLO. Then CANCEL `join_timeout`.
 - The hub ends it with CANCEL `opponent_left` when a friend is not coming (the signal `drop:<userId>`).
 
-In the duel, a new socket that replaces an open one gets START again too. Everything else is as in a room with a code:
-the referee, the limits below and the record.
+In the duel, a new socket that replaces an open one gets START again too. A trip also leads a page that was loaded again
+back into the running duel. The guest's page can then play on, if it takes the number of its next frame and the round
+from the snapshots. Everything else is as in a room with a code: the referee, the limits below and the record.
 
 It is off until `party_duel` is on ([social.md](../social.md#running-it)). The rules, and what the page has to do, are in
 [social-travel.md §7.4](../contracts/social-travel.md#74-sproto-duel). Tests: `server/test/games/duel_party.test.ts`,
