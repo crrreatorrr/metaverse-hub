@@ -48,7 +48,7 @@
     "src/registry.gen.ts": "65917c34817cea428a05ad8efa113b29106ee479eaee933d0eed373b50f0e8f5",
     "src/save.ts": "a42acd5274896cc6e4eb4a6324e61f8f1b82befd2fa6f0ba93345dc7d7c5db20",
     "src/sessionState.ts": "011dfba0e313361ccabf8115ebdfe3ab9d966f48940232862c2615936a9ac8c3",
-    "src/social.ts": "0bbb0c2d84c04a5eec2573cf224e2f810064c949ca46189f40042f8484ffb7ac",
+    "src/social.ts": "5901657d075e703dfee8ecd950642b1628d382b4a6a323d84a844c234e78f5ab",
     "src/storage.ts": "8fdabe80ed5857386073b653e15644825f7729a1dae9b4a26a8a2dfcdcff86aa",
     "src/third_party/modern-screenshot.d.ts": "22372ef230b98655ee2597c8c741d75e397405f22dbb5c2f45521e6fe9950056",
     "src/third_party/modern-screenshot.js": "c1d44ba7cf8a296754c7013a12c79266235550b0564d17487a76e006f8472721",
@@ -65,5 +65,5 @@
     "src/types.ts": "e9ed987514e37564c714e107fa9f45a4f9e9d543c3978fac30754be58e339281",
     "src/visit.ts": "796425b986dfe52ff2d2aa353e5428ac5d44bbd79f7c97eede01a87d0aae67d3"
   },
-  "iifeSha256": "2381f3b24420fa896f7ace96a801b5f3e6c2f6b20e726cd7abd5a69c442581c8"
+  "iifeSha256": "07eba001c121e352c3910bc39bcdd904deb4000ff9acf1df7c6c0d85400ce8e2"
 }

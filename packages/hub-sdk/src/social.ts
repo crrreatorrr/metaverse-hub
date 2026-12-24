@@ -196,10 +196,10 @@ const BEAT_MS = 45_000;
 /** How long, and how often, a page asks for its party's room. */
 const ARRIVAL_GIVE_UP_MS = 30_000;
 const ARRIVAL_RETRY_MS = 2_000;
-/** A page without parties in its list asks this long: three tries. */
+/** A page without parties in its list asks for this long: three tries when each fails at once. */
 const ARRIVAL_UNLISTED_MS = 6_000;
 /** The hub only answers these after it has found the player's seat. */
-const SEATED: readonly unknown[] = ['version_mismatch', 'room_failed'];
+const SEATED: readonly unknown[] = ['version_mismatch', 'room_failed', 'game_unavailable'];
 /** A game keeps a player's last match for a few seconds after they leave it. */
 const LAST_MATCH_MS = 20_000;
 const JOIN_RETRY_MS = 2_000;
@@ -621,8 +621,8 @@ function within<T, L>(work: Promise<T>, ms: number, late: L, timers: SocialTimer
  * Brings a player who came with a party into its room. Call it after `init()`, at every page load.
  * Never throws, and always ends: `none` as soon as the hub says that there is no trip, or does not have parties.
  * It asks for a room for up to 30 s and tries to get into it for up to 60 s, also after a lost connection or while
- * the hub cannot answer. Without parties in the page's list it gives up after three tries, with `none`, unless an
- * answer has shown that there is a trip. Unless the result is `joined`, show the game's normal menu: the session is
+ * the hub cannot answer. Without parties in the page's list it gives up within 6 s, with `none`, unless an answer
+ * has shown that there is a trip. Unless the result is `joined`, show the game's normal menu: the session is
  * still open.
  */
 export async function runPartyArrival(social: HubSocial, adapter: PartyGameAdapter, timers: SocialTimers = realTimers): Promise<PartyArrivalResult> {
@@ -639,12 +639,12 @@ export async function runPartyArrival(social: HubSocial, adapter: PartyGameAdapt
   let seated = false;
   /**
    * Nothing speaks for a trip: no refusal has shown one, and the page's list has no parties. An answer that names a
-   * trip puts them in the list. False while nobody can tell.
+   * trip puts them in the list. False while nobody can tell: nothing waits for the list.
    */
   const noTrip = async (): Promise<boolean> => {
     const lists = listsParties.get(social);
     if (seated || !lists) return false;
-    return !(await within(lists().catch(() => true), Math.min(ARRIVAL_RETRY_MS, left()), true, timers));
+    return !(await within(lists().catch(() => true), 0, true, timers));
   };
   for (;;) {
     let again = ARRIVAL_RETRY_MS;

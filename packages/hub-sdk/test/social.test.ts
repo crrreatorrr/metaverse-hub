@@ -827,9 +827,11 @@ async function arrivalRules(): Promise<void> {
   assert.deepEqual([run.result, run.asked, run.reports, run.seconds], [{ result: 'none' }, 2, [], 6]);
   run = await play([5], [null], undefined, false, false);
   assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'joined' }, [ok], 5], 'a slow answer still counts');
-  // Two refusals only go to a player with a seat. They wait like any other, or read that the page is out of date.
-  run = await play([refused('version_mismatch')], [null], undefined, false, false);
-  assert.deepEqual([run.result, run.asked], [{ result: 'failed', code: 'version_mismatch' }, 1]);
+  // Three refusals only go to a player with a seat, who waits like any other or reads what is wrong.
+  for (const code of ['version_mismatch', 'game_unavailable']) {
+    run = await play([refused(code)], [null], undefined, false, false);
+    assert.deepEqual([run.result, run.asked], [{ result: 'failed', code }, 1]);
+  }
   run = await play([refused('room_failed'), ...Array.from({ length: 4 }, () => new TypeError('Failed to fetch')), base], [null], undefined, false, false);
   assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'joined' }, [ok], 10]);
   run = await play([wait, new TypeError('Failed to fetch')], [null], undefined, false, false);
@@ -838,10 +840,13 @@ async function arrivalRules(): Promise<void> {
   for (const list of [true, refused('rpc_failed', 503), 'silence'] as const) {
     run = await play([new TypeError('Failed to fetch')], [null], undefined, false, list);
     assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'failed', code: 'room_failed' }, [], 30], String(list));
-    run = await play([12], [null], undefined, false, list);
-    assert.deepEqual([run.result, run.asked, run.reports, run.seconds], [{ result: 'joined' }, 1, [ok], 12], String(list));
+    // Not a moment is lost over the list, also when it hangs.
+    run = await play([6.5], [null], undefined, false, list);
+    assert.deepEqual([run.result, run.asked, run.reports, run.seconds], [{ result: 'joined' }, 1, [ok], 6.5], String(list));
+    run = await play([...Array.from({ length: 5 }, () => new TypeError('Failed to fetch')), base], [null], undefined, false, list);
+    assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'joined' }, [ok], 10], String(list));
     run = await play([refused('session_closed')], [null], undefined, false, list);
-    assert.deepEqual([run.result, run.asked], [{ result: 'failed', code: 'session_closed' }, 1], String(list));
+    assert.deepEqual([run.result, run.asked, run.seconds], [{ result: 'failed', code: 'session_closed' }, 1, 0], String(list));
   }
   run = await play([wait]);
   assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'failed', code: 'room_failed' }, [no('room_failed')], 30]);
