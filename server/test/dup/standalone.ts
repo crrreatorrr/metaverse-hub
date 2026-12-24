@@ -126,15 +126,7 @@ function assertNoEconomy(userId: string): void {
   assert.equal(num(`SELECT count(*) FROM game.sproto_wager WHERE player_a = '${sqlId(userId)}' OR player_b = '${sqlId(userId)}'`), 0, purse(userId));
 }
 
-async function devicesOf(token: string): Promise<string[]> {
-  const response = await fetch(`${BASE}/v2/account`, {
-    headers: { Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(20_000),
-  });
-  const json = await response.json() as { devices?: { id?: string }[]; account?: { devices?: { id?: string }[] } };
-  const list = json.devices ?? json.account?.devices ?? [];
-  return list.map((device) => device.id ?? '').filter((id) => id.length > 0);
-}
+const devicesOf = (userId: string): number => num(`SELECT count(*) FROM user_device WHERE user_id = '${sqlId(userId)}'`);
 
 async function emailHub(): Promise<Guest> {
   const tag = crypto.randomUUID().replace(/-/g, '').slice(0, 10);
@@ -448,7 +440,7 @@ export async function runStandalone(test: TestFn): Promise<void> {
   await test('standalone', 'rate limit is 10 per user, 10 per device and 40 per ip', async () => {
     await clearRateLimits();
     const email = await emailHub();
-    assert.deepEqual(await devicesOf(email.token), [], JSON.stringify(await devicesOf(email.token)));
+    assert.equal(devicesOf(email.userId), 0);
     await fill(email.token, 10);
     const emailBlocked = await issue(email.token);
     assert.equal(errorCode(emailBlocked), 'rate_limited', JSON.stringify(emailBlocked.body));
@@ -456,7 +448,7 @@ export async function runStandalone(test: TestFn): Promise<void> {
     assertUntouched(email.userId, 'the 11th user call minted nothing');
 
     const device = await guest();
-    assert.equal((await devicesOf(device.token)).length, 1);
+    assert.equal(devicesOf(device.userId), 1);
     await fill(device.token, 10);
     const deviceBlocked = await issue(device.token);
     assert.equal(errorCode(deviceBlocked), 'rate_limited', JSON.stringify(deviceBlocked.body));
@@ -479,7 +471,7 @@ export async function runStandalone(test: TestFn): Promise<void> {
     const ipBlocked = await issue(pastIp.token);
     assert.equal(errorCode(ipBlocked), 'rate_limited', JSON.stringify(ipBlocked.body));
     assert.equal(bodyOf(ipBlocked).token, undefined);
-    assert.equal((await devicesOf(pastIp.token)).length, 1, 'the blocked caller still has a free device and user bucket');
+    assert.equal(devicesOf(pastIp.userId), 1, 'the blocked caller still has a free device and user bucket');
     assertUntouched(pastIp.userId, 'the IP limit minted nothing');
   });
 

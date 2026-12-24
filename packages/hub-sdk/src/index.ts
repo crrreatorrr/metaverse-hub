@@ -87,7 +87,7 @@ export type {
   Worn,
   WornRow,
 } from './inventory';
-export { createSocial, runPartyArrival, socialFromSdk } from './social';
+export { createSocial, isMissing, runPartyArrival, socialFromSdk } from './social';
 export type {
   HubParty,
   HubSocial,

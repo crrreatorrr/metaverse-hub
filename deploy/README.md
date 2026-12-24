@@ -72,6 +72,8 @@ deploy/scripts/check-env.sh
 deploy/scripts/godmode.sh          owner godmode for The People's Bitcoin Tickets
 deploy/systemd/metaverse-mail.service  password reset mail; no script installs it (see Password reset mail)
 deploy/mail.env.example            its settings
+deploy/systemd/metaverse-check.service  checks finished matches; no script installs it (see Checking results)
+deploy/check.env.example           its settings
 ```
 
 On the server:
@@ -90,6 +92,8 @@ On the server:
 /etc/caddy/certs/origin.pem
 /etc/caddy/certs/origin.key         mode 600
 /etc/metaverse/mail.env             settings of the mail worker, mode 600; only once a provider exists
+/etc/metaverse/check.env            settings of the check worker, mode 600; only once the owner starts it
+/var/lib/metaverse-check/<slug>/    the check worker's copies of the games' check files
 ```
 
 `current` is a relative symlink. A deploy writes a new release directory, precompresses it, then `mv -Tf` the symlink into place. Readers see the old tree or the new tree. The previous three releases stay on disk.
@@ -563,6 +567,55 @@ With the local Nakama and `npm run dev` running, the `log` provider prints the m
 ```bash
 NAKAMA_HTTP_KEY="$(sed -n 's/^NAKAMA_HTTP_KEY=//p' server/.env)" PUBLIC_HUB_URL=http://127.0.0.1:5173/hub MAIL_PROVIDER=log node scripts/mail-worker.mjs
 ```
+
+## Checking results
+
+`scripts/check-worker.mjs` plays finished online matches again from the records the hub keeps, and tells the hub what came out. **It does not run by itself: no script here installs or starts it, and starting it is the owner's decision.** It also needs **Node 22 (22.13 or newer) on the server, which bootstrap does not install.** Without it every game works as before. The hub keeps records only while its flags for that are on, and they start off.
+
+It runs on the VPS, outside Docker, and talks only to `http://127.0.0.1:7350`. Every 3 s it asks for up to 5 records (`check.claim`), checks each and reports the result (`check.done`). Caddy answers 404 for both calls (`/v2/rpc/check.*`) on both hosts, as it does for the mail worker's.
+
+Each game brings its own check file, `check/<sim version>.js` in its web build. `deploy-game.sh` publishes it with the rest of the game. The worker looks once a minute, and at once when a record names a version it does not have, so a new version needs no restart. It keeps a copy in `/var/lib/metaverse-check` until 60 days after the last release with that version is gone. It copies only files that lie in the release themselves, no links. A record whose version has no file waits in the hub, up to 14 days.
+
+The check files run in a second process, without the key. Node lets it read no file but the check files and start no program, and it cannot send the worker a signal. A check that runs longer than 20 s is stopped, one that needs too much memory ends, and the worker reads no more of an answer than one short line; the hub offers that record 3 times at most.
+
+### Settings
+
+`/etc/metaverse/check.env`, owner root, mode `600`, copied from [`check.env.example`](check.env.example). `NAKAMA_HTTP_KEY` is the only one, the same value as in `deploy/.env`. When you change it there, change it here and restart the worker.
+
+The worker refuses to start (exit code 2, and systemd does not retry) without the key, with another Nakama address, without a folder for its copies, and with an older Node. Its log never has the key or a record.
+
+### Starting it
+
+Only after the owner has said yes, and with a hub release that has `check.claim`. If `/usr/bin/node --version` says less than v22.13 or nothing, install Node first, with the commands under [Password reset mail, "Starting it"](#starting-it). Then, as root:
+
+```bash
+cd /opt/metaverse
+/usr/bin/node --version                       # v22.13 or newer
+
+deploy/scripts/install-caddy.sh               # the 404 below comes with the Caddyfile
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<domain>/v2/rpc/check.claim        # 404. A 401 is Nakama: stop here
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://play.<domain>/v2/rpc/check.claim   # 404
+
+install -d -m 755 /etc/metaverse
+install -m 600 deploy/check.env.example /etc/metaverse/check.env   # then fill it in
+chmod -R o+rX scripts registry                # the unit runs under an account of its own
+sed "s|@DEPLOY_ROOT@|/opt/metaverse/deploy|g" deploy/systemd/metaverse-check.service > /etc/systemd/system/metaverse-check.service
+systemctl daemon-reload
+systemctl enable --now metaverse-check
+journalctl -u metaverse-check -n 20 --no-pager   # "started as check-…", and no line after it
+```
+
+`no rows from Nakama: HTTP 404` in the log means that the running hub does not have `check.claim` yet.
+
+`deploy-server.sh` does not touch the worker. After a `git pull` that changes `scripts/check-worker*`, `scripts/registry.mjs` or `registry/`, run `systemctl restart metaverse-check`. A restart first finishes the records in hand, which takes a second or two as a rule and two minutes at most.
+
+### Stopping it
+
+`systemctl disable --now metaverse-check`. No game notices. Records wait in the hub, up to 14 days.
+
+### What it may use
+
+The unit gives it one core at most, behind everything else on the server, and 768 MB of memory. `systemctl status metaverse-check` shows both, and each line in its log has the time that check took.
 
 ## Realm pages (prepared; deploy only when the owner asks)
 

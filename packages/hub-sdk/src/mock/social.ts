@@ -2,13 +2,14 @@
 //
 // The sizes, times and per-person rules are the server's (§8). Left out: calls per minute, the gates and
 // 18+ answers of games other than SERVER_ONLY_GAME, maintenance, the `drop` message to a room, Nakama's
-// own notifications, and a place known only from a socket. For a refusal that needs one of those, use `hub.fail`.
+// own notifications, a place known only from a socket, and that a login is refused here after its
+// `account.sign_out`. For a refusal that needs one of those, use `hub.fail`.
 import { SERVER_ONLY_GAME } from '../earnRules';
 import type { FriendState } from '../realtime/types';
 import type { PartyArrival, PartyInvite, PartyView, Place, ReportReason, RoomKind, SeatState, SocialFriend, SocialPrefs, TravelView } from '../social';
 import { canonicalGameId, type GameId } from '../types';
 import { createMockHub } from './hub';
-import { refuse, text } from './refuse';
+import { refuse, sized, text } from './refuse';
 import type { MockArea, MockCtx, MockHub, MockHubCore, MockPage, MockPortalRequest, MockRpc, MockSession } from './types';
 
 const SECOND = 1000;
@@ -19,6 +20,7 @@ const FRIENDS_MAX = 200;
 const REQUESTS_MAX = 50;
 const BLOCKS_MAX = 500;
 const RECEIVED_SHOWN = 100;
+const BODY_MAX = 4096;
 const ASK_AGAIN = 24 * HOUR;
 const ASKS_PER_HOUR = 10;
 const PARTY_MAX = 6;
@@ -158,7 +160,12 @@ function createServer(hub: MockHubCore) {
 
   const nameOf = (id: string): string => hub.find(id)?.name ?? '';
   const blocked = (a: string, b: string): boolean => person(a).blocks.has(b) || person(b).blocks.has(a);
-  const requestsTo = (id: string): string[] => [...people].filter(([, other]) => other.sent.has(id)).map(([other]) => other);
+  /** Somebody in the party has blocked this person, or the other way round. */
+  const blockedIn = (party: Party, id: string): boolean => party.members.some((member) => blocked(member.id, id));
+  const askedAt = (from: string, to: string): number => person(from).asked.get(to) ?? 0;
+  /** The newest first. */
+  const requestsTo = (id: string): string[] =>
+    [...people.keys()].filter((other) => person(other).sent.has(id)).reverse().sort((a, b) => askedAt(b, id) - askedAt(a, id));
   const friendsChanged = (...ids: string[]): void => ids.forEach((id) => hub.notify(id, { code: 1104, subject: 'friends_changed', content: {} }));
   const isAlive = (matchId: string | null): boolean => matchId !== null && hub.realtime.matchesByLabel().some((match) => match.matchId === matchId);
 
@@ -175,13 +182,15 @@ function createServer(hub: MockHubCore) {
   function addFriend(me: string, other: string): FriendState {
     const mine = person(me);
     if (mine.friends.has(other)) return 0;
-    if (mine.sent.has(other) || mine.hidden.has(other)) return 1;
-    if (person(other).sent.has(me)) {
+    // Their request comes before one of the caller's that a block swallowed earlier. So does one that a block of the
+    // caller's swallowed, once that is lifted: both want this, and anything else would show that there was a block.
+    if (person(other).sent.has(me) || (person(other).hidden.has(me) && !blocked(me, other))) {
       if (mine.friends.size + mine.sent.size + mine.hidden.size >= FRIENDS_MAX) throw refuse('friends_full');
       befriend(me, other);
       friendsChanged(me, other);
       return 0;
     }
+    if (mine.sent.has(other) || mine.hidden.has(other)) return 1;
     if (mine.blocks.has(other)) throw refuse('blocked_by_you');
 
     const now = hub.now();
@@ -210,11 +219,11 @@ function createServer(hub: MockHubCore) {
       if (ctx.scope !== 'hub') throw refuse('wrong_scope');
       mine.friends.delete(other);
       theirs.friends.delete(me);
-    } else if (mine.hidden.delete(other)) {
-      friendsChanged(me);
-      return;
-    } else if (!mine.sent.delete(other) && !theirs.sent.delete(me)) {
+    } else if (mine.blocks.has(other)) {
       throw refuse('not_found');
+    } else if (mine.hidden.delete(other) || (!mine.sent.delete(other) && !theirs.sent.delete(me))) {
+      // A hidden request, or nothing at all: only the caller hears of it.
+      return friendsChanged(me);
     }
     friendsChanged(me, other);
   }
@@ -224,14 +233,15 @@ function createServer(hub: MockHubCore) {
     const theirs = person(other);
     if (!mine.blocks.has(other) && mine.blocks.size >= BLOCKS_MAX) throw refuse('blocks_full');
     mine.blocks.add(other);
-    // For the other person this looks like a removal, and nothing more.
-    const noticed = [theirs.friends.delete(me), theirs.sent.delete(me)].includes(true);
+    // For the other person this looks like a removal, and nothing more. They know of a request that reached them, and not of a hidden one.
+    const noticed = [theirs.friends.delete(me), theirs.sent.delete(me), mine.sent.has(other)].includes(true);
     for (const list of [mine.friends, mine.sent, mine.hidden]) list.delete(other);
     friendsChanged(me, ...(noticed ? [other] : []));
 
     for (const party of parties.values()) {
       for (const [id, invite] of party.invites) {
-        if ([invite.from, invite.to].every((who) => who === me || who === other)) party.invites.delete(id);
+        // Also an invite from somebody else, into a party that the other one is in: it could not be accepted.
+        if (blocked(invite.from, invite.to) || blockedIn(party, invite.to)) party.invites.delete(id);
       }
     }
     const party = partyOf(me);
@@ -240,9 +250,16 @@ function createServer(hub: MockHubCore) {
 
   // --- Where someone is (§5.3) ---
 
+  const fresh = (beat: { at: number } | null): boolean => beat !== null && hub.now() - beat.at < AWAY;
+
+  /** Where in the plaza the last beats came from. One without a place does not change it. */
+  function shardOf(id: string): string | undefined {
+    const { play, plaza } = person(id);
+    return fresh(plaza) && !fresh(play) ? plaza!.shard : undefined;
+  }
+
   function placeOf(id: string, viewer: string): Pick<Place, 'where' | 'game'> {
     const { play, plaza } = person(id);
-    const fresh = (beat: { at: number } | null): boolean => beat !== null && hub.now() - beat.at < AWAY;
     if (fresh(play)) {
       const { game } = play!;
       return isMature(game) && !hub.find(viewer)?.matureOk ? { where: 'game' } : { where: 'game', game };
@@ -255,24 +272,26 @@ function createServer(hub: MockHubCore) {
     const party = partyOf(friend);
     if (!party || party.open !== 'friends' || person(friend).prefs.presence === 'nobody') return null;
     if (!person(viewer).friends.has(friend) || !person(viewer).friends.has(party.leader)) return null;
-    if (party.kicked.has(viewer) || party.members.some((member) => blocked(member.id, viewer))) return null;
+    if (party.kicked.has(viewer) || blockedIn(party, viewer)) return null;
     return party;
   }
 
   function friendsOf(viewer: string, state?: FriendState): SocialFriend[] {
     const mine = person(viewer);
     const row = (userId: string, as: FriendState): SocialFriend => ({ userId, username: nameOf(userId), online: false, state: as });
-    const friends = [...mine.friends].map((id): SocialFriend => {
+    const friends = [...mine.friends].reverse().map((id): SocialFriend => {
       const shown = person(id).prefs.presence === 'nobody' ? ({ where: 'offline' } as const) : placeOf(id, viewer);
       const party = openPartyOf(id, viewer);
       const joinable = party !== null && party.members.length < PARTY_MAX && partyOf(viewer) !== party && !hub.find(viewer)?.guest;
       return { ...row(id, 0), online: shown.where !== 'offline', place: { ...shown, joinable } };
     });
+    const waiting = [...mine.sent, ...mine.hidden].reverse().sort((a, b) => askedAt(viewer, b) - askedAt(viewer, a));
+    // The newest first, in each part.
     const all = [
       ...friends,
-      ...[...mine.sent, ...mine.hidden].map((id) => row(id, 1)),
-      ...requestsTo(viewer).slice(-RECEIVED_SHOWN).map((id) => row(id, 2)),
-      ...[...mine.blocks].map((id) => row(id, 3)),
+      ...waiting.map((id) => row(id, 1)),
+      ...requestsTo(viewer).slice(0, RECEIVED_SHOWN).map((id) => row(id, 2)),
+      ...[...mine.blocks].reverse().map((id) => row(id, 3)),
     ];
     return state === undefined ? all : all.filter((friend) => friend.state === state);
   }
@@ -318,7 +337,9 @@ function createServer(hub: MockHubCore) {
     party.members = party.members.filter((member) => member.id !== id);
     for (const trip of trips) {
       const seat = trip.party === party.id ? trip.seats.get(id) : undefined;
-      if (seat && (seat.state === 'held' || seat.state === 'entered')) Object.assign(seat, { state: 'failed', code: 'removed' });
+      if (!seat || seat.state === 'failed' || seat.state === 'declined') continue;
+      // Whoever is in the room stays `joined` for their page, and plays on. The seat leads nowhere any more.
+      Object.assign(seat, { state: seat.state === 'joined' ? 'joined' : 'failed', code: 'removed' });
     }
     handOver(party);
     checkTrip(party.id);
@@ -373,7 +394,10 @@ function createServer(hub: MockHubCore) {
 
   function viewOf(party: Party, ctx: MockCtx): PartyView {
     const me = ctx.player.id;
-    const mayRejoin = (one: Trip): boolean => one.party === party.id && ['entered', 'joined'].includes(one.seats.get(me)?.state ?? '') && isAlive(one.matchId);
+    const mayRejoin = (one: Trip): boolean => {
+      const seat = one.seats.get(me);
+      return one.party === party.id && !!seat && ['entered', 'joined'].includes(seat.state) && seat.code !== 'removed' && isAlive(one.matchId);
+    };
     const trip = openTrip(party.id) ?? trips.filter(mayRejoin).pop();
     const plaza = person(party.leader).plaza;
     const leaderShard = ctx.scope === 'hub' && placeOf(party.leader, me).where === 'plaza' ? plaza?.shard : undefined;
@@ -403,7 +427,7 @@ function createServer(hub: MockHubCore) {
       game: trip.game,
       room: trip.room,
       enterBy: trip.enterBy,
-      seats: [...trip.seats].map(([userId, { state, code }]) => ({ userId, state, ...(code ? { code } : {}) })),
+      seats: [...trip.seats].map(([userId, { state, code }]) => ({ userId, state: code === 'removed' ? 'failed' : state, ...(code ? { code } : {}) })),
     };
   }
 
@@ -431,24 +455,24 @@ function createServer(hub: MockHubCore) {
     person(me).invited.set(other, { at: now, refusedAt: -INVITE_AFTER_NO });
     party.kicked.delete(other);
     if (!mine) changed(party);
-    // The answer is the same either way, so nobody learns that a friend takes no invites.
-    if (memberOf(party, other) || person(other).prefs.invites === 'nobody') return;
+    // The answer is the same either way, so nobody learns that a friend takes no invites, or of a block.
+    if (memberOf(party, other) || person(other).prefs.invites === 'nobody' || blockedIn(party, other)) return;
     for (const [id, old] of party.invites) if (old.to === other) party.invites.delete(id);
     const inviteId = hub.nextId('invite');
     party.invites.set(inviteId, { from: me, to: other, expiresAt: now + INVITE_TTL });
-    const content = invitesOf(other).find((one) => one.inviteId === inviteId)!;
-    hub.notify(other, { code: 1102, subject: 'party_invite', content: { ...content } });
+    const { from, ...rest } = invitesOf(other).find((one) => one.inviteId === inviteId)!;
+    hub.notify(other, { code: 1102, subject: 'party_invite', content: { ...rest, from: from.userId, name: from.name } });
   }
 
   /** Every refusal comes before the old party is left. */
   function join(me: string, party: Party): Party {
     if (memberOf(party, me)) return party;
-    if (party.members.some((member) => blocked(member.id, me))) throw refuse('invite_invalid');
+    if (blockedIn(party, me)) throw refuse('invite_invalid');
     if (party.members.length >= PARTY_MAX) throw refuse('party_full');
     const old = partyOf(me);
     if (old) leave(old, me);
     party.members.push({ id: me, seenAt: hub.now() });
-    for (const [id, open] of party.invites) if (open.to === me) party.invites.delete(id);
+    for (const [id, open] of party.invites) if (open.to === me || blocked(open.to, me)) party.invites.delete(id);
     changed(party);
     return party;
   }
@@ -469,7 +493,7 @@ function createServer(hub: MockHubCore) {
   // --- Trips (§5.5, §5.6) ---
 
   const isLive = (seat: Seat, trip: Trip): boolean =>
-    seat.state === 'joined' || (seat.state === 'entered' && (seat.code === '' || hub.now() < trip.enterBy)) || (seat.state === 'held' && hub.now() < trip.enterBy);
+    seat.state === 'joined' || (seat.state === 'entered' && (seat.code === '' || hub.now() < trip.enterBy)) || (seat.state === 'held' && trip.closedAt === null && hub.now() < trip.enterBy);
   const roster = (trip: Trip): string[] => [...trip.seats].filter(([, seat]) => isLive(seat, trip)).map(([id]) => id);
 
   function close(trip: Trip, code = ''): void {
@@ -525,7 +549,13 @@ function createServer(hub: MockHubCore) {
     const asked = named ? new Set<string>([me, ...named]) : new Set(party.members.map((member) => member.id));
     const can = party.members.filter((member) => asked.has(member.id) && (member.id === me || here(member))).map((member) => member.id);
     const cannot = [...asked].filter((id) => !can.includes(id));
-    if (named && cannot.length) throw refuse('members_unavailable', undefined, { userIds: cannot });
+    if (named && cannot.length) {
+      // The leader learns who, never why. The reason is in that member's own view.
+      const away = party.members.filter((member) => cannot.includes(member.id) && member.blocked?.game !== game);
+      for (const member of away) member.blocked = { game, code: 'away' };
+      if (away.length) changed(party);
+      throw refuse('members_unavailable', undefined, { userIds: cannot });
+    }
     if (can.length > room.seats) throw refuse('party_too_large', undefined, { seats: room.seats, size: can.length });
     if (can.length < room.min) throw refuse('party_too_small', undefined, { min: room.min });
 
@@ -577,22 +607,25 @@ function createServer(hub: MockHubCore) {
     if (isMature(game) && !ctx.player.matureOk) throw refuse('mature_required');
     const trip = trips.find((one) => one.id === travelId);
     const seat = trip?.seats.get(me);
-    if (!trip || !seat || (seat.state === 'failed' && seat.code === 'removed')) throw refuse('not_on_travel');
+    if (!trip || !seat || seat.code === 'removed') throw refuse('not_on_travel');
     if (trip.game !== game) throw refuse('travel_wrong_game');
     if (seat.state === 'failed' || seat.state === 'declined') throw refuse('travel_closed');
     const open = trip.closedAt === null && hub.now() < trip.enterBy;
-    if (seat.state === 'held') {
-      if (!open) throw refuse('travel_closed');
-    } else {
-      if (!confirm) throw refuse('already_travelling');
-      if (!open && !isAlive(trip.matchId)) throw refuse('travel_closed');
-    }
-    const session = hub.openSession(me);
-    if (confirm || !session || session.redeemedAt === null) return;
-    const { play, beatSid } = person(me);
+    if (!open && (seat.state === 'held' || !isAlive(trip.matchId))) throw refuse('travel_closed');
+    if (confirm) return;
+    const used = sessionInUse(ctx);
+    if (used !== null && used !== seat.sid) throw refuse('in_game');
+    if (seat.state !== 'held') throw refuse('already_travelling', undefined, { inUse: used !== null });
+  }
+
+  /** The player's open game, unless its page has stopped sending beats. */
+  function sessionInUse(ctx: MockCtx): string | null {
+    const session = hub.openSession(ctx.player.id);
+    if (!session || session.redeemedAt === null) return null;
+    const { play, beatSid } = person(ctx.player.id);
     const beats = play !== null && play.sid === session.sid && ctx.now - play.at < AWAY;
     const mayPlay = beatSid !== session.sid && ctx.now - session.redeemedAt < IN_USE;
-    if (beats || mayPlay) throw refuse('in_game');
+    return beats || mayPlay ? session.sid : null;
   }
 
   function enter(ctx: MockCtx, request: MockPortalRequest, session: MockSession): void {
@@ -636,6 +669,8 @@ function createServer(hub: MockHubCore) {
   }
 
   function setCode(trip: Trip, seat: Seat, code: string): void {
+    // Joined is final: only leaving the party still marks it.
+    if (seat.state !== 'entered') return;
     if (seat.code === code) return;
     seat.code = code;
     tripChanged(trip);
@@ -705,7 +740,7 @@ function createServer(hub: MockHubCore) {
   }
 
   return {
-    person, reports, trips, partyOf, current, makeParty, befriend, addFriend, removeFriend, block, friendsOf, openPartyOf, requestsTo,
+    person, shardOf, reports, trips, partyOf, current, makeParty, befriend, addFriend, removeFriend, block, friendsOf, openPartyOf, requestsTo,
     viewOf, invitesOf, invite, join, respond, lead, leave, handOver, changed, memberOf, travel, stay, mayEnter, enter, arrival, arrived,
     sweepAll: () => [...parties.values()].forEach(sweep),
   };
@@ -720,11 +755,15 @@ const serverOf = (hub: MockHubCore): Server => hub.state('social', () => createS
 /** Plaza and game pages. A game page's session must still be open. */
 const any = (run: MockRpc): MockRpc => (ctx, body) => {
   if (ctx.session && ctx.session.closedAt !== null) throw refuse('session_closed');
+  sized(body, BODY_MAX);
   return run(ctx, body);
 };
-const plazaOnly = (run: MockRpc): MockRpc => (ctx, body) => {
-  if (ctx.scope !== 'hub') throw refuse('wrong_scope');
-  return run(ctx, body);
+const plazaOnly = (run: MockRpc): MockRpc => {
+  const checked = any(run);
+  return (ctx, body) => {
+    if (ctx.scope !== 'hub') throw refuse('wrong_scope');
+    return checked(ctx, body);
+  };
 };
 const gameOnly = (run: MockRpc): MockRpc => {
   const checked = any(run);
@@ -738,7 +777,7 @@ function signedIn(ctx: MockCtx): void {
   if (ctx.player.guest) throw refuse('sign_in_required');
 }
 
-/** The account a body names. */
+/** The account, invite or trip a body names. */
 function otherIn(body: Record<string, unknown>, key = 'userId'): string {
   const id = body[key];
   if (typeof id !== 'string' || !id) throw refuse('bad_json', `${key} is required`);
@@ -784,6 +823,7 @@ const friendRpcs: Record<string, MockRpc> = {
 
   'friends.unblock': plazaOnly((ctx, body) => {
     if (!serverOf(ctx.hub).person(ctx.player.id).blocks.delete(otherIn(body))) throw refuse('not_found');
+    ctx.hub.notify(ctx.player.id, { code: 1104, subject: 'friends_changed', content: {} });
     return { ok: true };
   }),
 
@@ -795,7 +835,10 @@ const friendRpcs: Record<string, MockRpc> = {
     if (ctx.session) {
       mine.play = { at: ctx.now, game: ctx.session.game, sid: ctx.session.sid };
       mine.beatSid = ctx.session.sid;
-    } else mine.plaza = { at: ctx.now, ...(body.shard ? { shard: body.shard as string } : {}) };
+    } else {
+      const shard = body.shard === undefined ? server.shardOf(me) : (body.shard as string);
+      mine.plaza = { at: ctx.now, ...(shard ? { shard } : {}) };
+    }
     const joined = server.partyOf(me);
     if (joined) server.memberOf(joined, me)!.seenAt = ctx.now;
     const parties = ctx.hub.has('party.v1');
@@ -845,7 +888,7 @@ const partyRpcs: Record<string, MockRpc> = {
     signedIn(ctx);
     if (typeof body.accept !== 'boolean') throw refuse('bad_json');
     const server = serverOf(ctx.hub);
-    server.respond(ctx.player.id, text(body, 'inviteId'), body.accept);
+    server.respond(ctx.player.id, otherIn(body, 'inviteId'), body.accept);
     const party = server.current(ctx.player.id);
     return { party: party ? server.viewOf(party, ctx) : null };
   }),
@@ -854,7 +897,9 @@ const partyRpcs: Record<string, MockRpc> = {
     signedIn(ctx);
     const server = serverOf(ctx.hub);
     server.sweepAll();
-    const party = server.openPartyOf(otherIn(body, 'friendId'), ctx.player.id);
+    const friend = otherIn(body, 'friendId');
+    const theirs = server.partyOf(friend);
+    const party = theirs && server.memberOf(theirs, ctx.player.id) ? theirs : server.openPartyOf(friend, ctx.player.id);
     if (!party) throw refuse('invite_invalid');
     return { party: server.viewOf(server.join(ctx.player.id, party), ctx) };
   }),
@@ -894,7 +939,7 @@ const partyRpcs: Record<string, MockRpc> = {
   }),
 
   'party.stay': any((ctx, body) => {
-    serverOf(ctx.hub).stay(ctx.player.id, text(body, 'travelId'));
+    serverOf(ctx.hub).stay(ctx.player.id, otherIn(body, 'travelId'));
     return { ok: true };
   }),
 
@@ -906,6 +951,7 @@ const partyRpcs: Record<string, MockRpc> = {
 
   'party.arrived': gameOnly((ctx, body) => {
     if (typeof body.ok !== 'boolean') throw refuse('bad_json');
+    otherIn(body, 'travelId');
     serverOf(ctx.hub).arrived(ctx, body);
     return { ok: true };
   }),

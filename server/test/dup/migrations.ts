@@ -147,6 +147,8 @@ const GAME_ID_TABLES = [
  * coop_eligibility and coop_receipt: 0041_coop_boss_receipt. Their game_id is only sproto-coop-battle.
  * progress_import: 0091_hub_identity. Its foreign key to game_ref stays through a replay: nothing there drops
  * either table, and game_ref never had pb.
+ * party_travel: 0093_hub_social. Its game_id has the same foreign key, for the same reason.
+ * result_check: 0094_result_check. The same.
  *
  * One name per line: every area adds its own.
  */
@@ -159,6 +161,8 @@ const POST_PB_TABLES = [
   'coop_eligibility',
   'coop_receipt',
   'progress_import',
+  'party_travel',
+  'result_check',
 ] as const;
 
 export type DupTest = (category: string, name: string, fn: () => Promise<void>) => Promise<void>;
@@ -664,8 +668,9 @@ function pbLeftovers(): string[] {
   return hits;
 }
 
+/** All of it: the container is new, and Nakama writes a line for every RPC and hook after the one that is looked for. */
 function dockerLogs(name: string): string {
-  const result = spawnSync('docker', ['logs', '--tail', '160', name], { encoding: 'utf8' });
+  const result = spawnSync('docker', ['logs', name], { encoding: 'utf8' });
   return `${result.stdout ?? ''}\n${result.stderr ?? ''}`.trim();
 }
 
@@ -915,15 +920,19 @@ export async function runMigrations(test: DupTest): Promise<void> {
     assert.match(stored, /^[0-9a-f]{64}$/);
   });
 
-  await test('migration', '0042/0049/0091 server_flags seeds every launch flag off, 0062 opens hub_exchange, 0084 opens pet_buying, and the checks hold', async () => {
+  await test('migration', '0042/0049/0091/0093/0094 server_flags seeds every launch flag off, 0062 opens hub_exchange, 0084 opens pet_buying, and the checks hold', async () => {
     const duelFlag = '0049_sproto_duel_wager_flag';
     assert.equal(migrationIds().filter((id) => id === duelFlag).length, 1, 'root Duel migration is discovered once');
     assert.equal(psql(`SELECT checksum FROM game.schema_migrations WHERE id = '${duelFlag}'`), fileChecksum(duelFlag), 'root Duel migration checksum');
     const rows = psql(`SELECT key || '=' || state || ':' || percent || ':' || cardinality(allowlist) FROM game.server_flags ORDER BY key`);
     assert.deepEqual(rows.split('\n'), [
+      'check_arcade=off:0:0',
+      'check_duel=off:0:0',
+      'check_pays=off:0:0',
       'diagnostics_prompt=off:0:0',
       'hub_exchange=on:0:0',
       'maint=off:0:0',
+      'party_coop_battle=off:0:0',
       'password_reset_email=off:0:0',
       'pet_buying=on:0:0',
       'portal_mature_gate=off:0:0',
@@ -931,6 +940,8 @@ export async function runMigrations(test: DupTest): Promise<void> {
       'shooter_pvp=off:0:0',
       'shooter_pvp_ranked=off:0:0',
       'shooter_pvp_wager=off:0:0',
+      'social_friends=off:0:0',
+      'social_party=off:0:0',
       'sproto_duel_wager=off:0:0',
       'verse_store=off:0:0',
     ]);

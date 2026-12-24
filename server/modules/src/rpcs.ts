@@ -515,6 +515,9 @@ namespace HubRpc {
     HubIdentity.requireLogin(ctx, nk);
     sweepExpiredTickets(nk);
     HubIdentity.sweepErasures(nk, logger);
+    // >>> area: checks
+    HubChecks.sweep(nk, logger);
+    // <<< area: checks
     var body = parse(payload);
     var game = text(body, "game");
     if (!GameRegistry.canOpenSession(game)) return fail("bad_game", "Unknown game");
@@ -530,6 +533,9 @@ namespace HubRpc {
     if (registered && registered.mature && Flags.on(nk, HubIdentity.MATURE_FLAG, userId, logger) && !HubIdentity.matureOk(nk, userId)) {
       return fail("mature_required", "This game is for players 18 and over");
     }
+    // With `travel` the player takes their seat in a party's trip (party_travel.ts).
+    var trip = body.travel === undefined ? null : PartyTravel.ask(nk, logger, userId, game, body);
+    if (trip && trip.error) return fail(trip.error, trip.error);
     var rate = queryJson(nk, "SELECT game.claim_portal_rate($1::uuid)::text AS result", [userId]);
     if (rate.error) return fail("rate_limited", "Too many portal entries. Try again in a minute.");
     var ranked = flag(body, "ranked");
@@ -537,12 +543,36 @@ namespace HubRpc {
     var effects = HubEffects.resolve(game, relics, ranked);
     var sessionId = nk.uuidv4();
     var ticketJti = nk.uuidv4();
+    if (trip) {
+      // Everything that can fail comes before the one transaction of the entry.
+      ensureHubCustomId(nk, userId);
+      var tripTicket = randomTicket(nk);
+      var serverTime = serverNowMs(nk);
+      var entered = PartyTravel.enter({ nk: nk, logger: logger }, trip, {
+        userId: userId,
+        game: game,
+        sessionId: sessionId,
+        effects: effects,
+        jti: ticketJti,
+        ticketHash: nk.sha256Hash(tripTicket),
+        loginAt: HubIdentity.loginAt(ctx),
+      });
+      if (entered.error) {
+        var refusal: { [key: string]: unknown } = { error: entered.error, message: entered.error };
+        // Only for `already_travelling`: is the page that has the seat still running?
+        if (entered.inUse !== undefined) refusal.inUse = entered.inUse;
+        return ok(refusal);
+      }
+      logger.info("portal enter " + game + " user " + userId + " with a party");
+      return ok({ ticket: tripTicket, sessionId: sessionId, expiresAt: Number(entered.exp), serverTime: serverTime });
+    }
     var opened = queryJson(
       nk,
       "SELECT game.open_portal($1::uuid, $2::uuid, $3::text, $4::boolean, $5::jsonb, $6::uuid)::text AS result",
       [userId, sessionId, game, ranked, JSON.stringify(effects), ticketJti],
     );
     if (opened.error) return fail(String(opened.error), String(opened.error));
+    SocialPresence.sessionOpened(nk, userId);
     var exp = Number(opened.exp);
     ensureHubCustomId(nk, userId);
     var ticket = randomTicket(nk);
@@ -804,10 +834,12 @@ namespace HubRpc {
   export function sessionClose(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama): string {
     rejectAnonymousWrite(ctx, "session.close");
     var session = requireGame(ctx);
-    nk.sqlExec(
-      "UPDATE game.game_session SET state = 'closed' WHERE session_id = $1::uuid AND user_id = $2::uuid AND state = 'open'",
+    var closed = nk.sqlQuery(
+      "UPDATE game.game_session SET state = 'closed' WHERE session_id = $1::uuid AND user_id = $2::uuid AND state = 'open' RETURNING state",
       [session.sid, session.userId],
     );
+    // A late call from an old page changes nothing for the game that is open now.
+    if (closed && closed.length) SocialPresence.sessionClosed(nk, session.userId, session.sid);
     return ok({ ok: true });
   }
 
