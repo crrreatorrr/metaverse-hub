@@ -4,7 +4,7 @@
 // it stops. Also the unit file. No fixed ports: the worker only ever asks for 127.0.0.1:7350, and the
 // tests hand it a fetch that goes to the pretend hub's port. The check files here are small made-up ones.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -233,6 +233,65 @@ const tests = {
     assert.equal(hub.outcome(good).outcome, 'passed');
   },
 
+  async 'the worker takes no long answer, and only the one it asked for'() {
+    const files = disk();
+    files.release('sproto-arcade', '1', { [SIM]: `import { writeSync } from 'node:fs';
+const send = (text) => process.send ? process.send(text) : writeSync(3, text);
+export async function check({ did }) {
+  if (did === 'long') return { passed: true, winnerSeat: 'x'.repeat(100_000_000), ticks: 1 };
+  if (did === 'flood') for (;;) send('x'.repeat(100_000));
+  if (did === 'words') return { passed: true, winnerSeat: null, ticks: 1, reason: 'long '.repeat(10_000) };
+  if (did === 'leaves') setTimeout(() => send('{"n":0,"result":{"passed":true,"ticks":666}}\\n'), 100);
+  if (did === 'waits') await new Promise((done) => setTimeout(done, 1000));
+  return { passed: true, winnerSeat: null, ticks: 1, reason: '' };
+}` });
+    const cases = [['long', plain('retry', 'bad_answer')], ['flood', plain('retry', 'bad_answer')], ['words', { ...plain('passed', 'long_long_long_long_long_long_long_long'), ticks: 1 }], ['leaves', { ...plain('passed', 'ok'), ticks: 1 }], ['waits', plain('retry', 'bad_answer')]];
+    const hub = await pretendHub(...cases.map(([did]) => ['sproto-arcade', SIM, { did }]));
+    const ids = [...hub.rows.keys()];
+    // With little memory of its own. The child does not inherit this.
+    const proc = start({ ...envOf(hub, files), NODE_OPTIONS: '--max-old-space-size=48' });
+    await until('all answers', () => ids.every((id) => hub.outcome(id)) || proc.child.exitCode !== null || proc.child.signalCode !== null);
+    assert.deepEqual(ids.map((id) => hub.outcome(id)), cases.map(([, outcome]) => outcome), proc.out);
+    proc.child.kill('SIGTERM');
+    assert.equal((await proc.ended).code, 0, proc.out);
+  },
+
+  async 'no signal from a check reaches the worker'() {
+    const files = disk();
+    files.release('sproto-arcade', '1', { [SIM]: `import { ChildProcess } from 'node:child_process';
+import { constants } from 'node:os';
+import { kill } from 'node:process';
+export function check({ signal }) {
+  const got = [];
+  const number = constants.signals[signal];
+  const ways = {
+    kill: () => process.kill(process.ppid, signal), named: () => kill(process.ppid, signal), raw: () => { if (process._kill(process.ppid, number)) throw new Error(); },
+    debug: () => { if (signal === 'SIGUSR1') process._debugProcess(process.ppid); else throw new Error(); },
+    // The handle of a process that never started has no number of its own: 0, the whole group, or any other.
+    handle: () => { if (signal === 'SIGTERM') new ChildProcess()._handle.kill(number); else throw new Error(); },
+  };
+  for (const [name, run] of Object.entries(ways)) try { run(); got.push(name); } catch { /* as it should be */ }
+  return { passed: got.length === 0, winnerSeat: null, ticks: 0, reason: got.join('_') };
+}` });
+    const hub = await pretendHub();
+    const proc = start(envOf(hub, files), { detached: true });
+    for (const signal of ['SIGUSR1', 'SIGTERM', 'SIGSTOP']) {
+      const id = hub.add('sproto-arcade', SIM, { signal });
+      await until(`the answer after ${signal}`, () => hub.outcome(id));
+      assert.deepEqual(hub.outcome(id), plain('passed', 'ok'), signal);
+      const claims = hub.claims.length;
+      await until(`the next claims after ${signal}`, () => hub.claims.length >= claims + 2);
+    }
+    // Nor does the one that opens node's debugger, wherever it comes from.
+    process.kill(proc.child.pid, 'SIGUSR1');
+    const claims = hub.claims.length;
+    await until('the claims after it', () => hub.claims.length >= claims + 2);
+    process.kill(proc.child.pid, 'SIGTERM');
+    const { code, out } = await proc.ended;
+    assert.equal(code, 0, out);
+    assert.doesNotMatch(out, /debugger|inspector/i);
+  },
+
   async 'a check that eats memory ends by itself'() {
     const files = disk();
     files.release('sproto-arcade', '1', { [SIM]: ODD });
@@ -313,6 +372,36 @@ const tests = {
     assert.deepEqual(readdirSync(join(files.stateDir, 'sproto-arcade')), ['same.js']);
     assert.ok(Date.now() - statSync(files.copy('sproto-arcade', 'same')).mtimeMs < DAY);
     assert.ok(KEEP_MS > 30 * DAY);
+  },
+
+  async 'copies: only files that lie in the releases'() {
+    const files = disk();
+    const outside = join(files.dir, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'settings.js'), `NAKAMA_HTTP_KEY=${KEY}`);
+    files.release('sproto-arcade', '1', { [SIM]: GOOD });
+    const check = join(files.playDir, 'sproto-arcade/releases/1/check');
+    symlinkSync(join(outside, 'settings.js'), join(check, 'linked.js'));
+    symlinkSync('../../../../../outside/settings.js', join(check, 'relative.js'));
+    mkdirSync(join(check, 'folder.js'));
+    // Something writes into the pipe, so that a worker that reads it does not wait for ever.
+    execFileSync('mkfifo', [join(check, 'pipe.js')]);
+    const writer = spawn('/bin/sh', ['-c', 'echo text > "$0"', join(check, 'pipe.js')], { stdio: 'ignore' });
+    closers.push(() => writer.kill('SIGKILL'));
+    // The whole folder, in another release and in another game.
+    mkdirSync(join(files.playDir, 'sproto-arcade/releases/2'));
+    symlinkSync(outside, join(files.playDir, 'sproto-arcade/releases/2/check'));
+    mkdirSync(join(files.playDir, 'sproto-duel/releases/1'), { recursive: true });
+    symlinkSync(outside, join(files.playDir, 'sproto-duel/releases/1/check'));
+    // The games' folder itself may be a link: that one is the owner's.
+    symlinkSync(files.playDir, join(files.dir, 'play-link'));
+    const hub = await pretendHub();
+    const [good, linked] = [hub.add('sproto-arcade', SIM), hub.add('sproto-arcade', 'linked')];
+    const worker = workerOn(hub, { ...files, playDir: join(files.dir, 'play-link') });
+    await worker.tick();
+    assert.deepEqual([hub.outcome(good).outcome, hub.outcome(linked).outcome], ['passed', 'no_file']);
+    assert.deepEqual(readdirSync(files.stateDir, { recursive: true }).filter((name) => name.endsWith('.js') || name.endsWith('.part')), [`sproto-arcade/${SIM}.js`]);
+    assert.match(worker.lines[0], /^a check file was not copied: \S+\.js: no_file_of_a_release$/);
   },
 
   async 'a copy that did not fit on the disk is no copy'() {
@@ -408,6 +497,7 @@ export function check({ secret, settings, own }) {
     settings: () => readFileSync(settings), folder: () => readdirSync('/'), passwd: () => readFileSync('/etc/passwd'),
     parent: () => readFileSync('/proc/' + process.ppid + '/environ'), write: () => writeFileSync(own, 'x'),
     program: () => { const { error } = spawnSync(process.execPath, ['-v']); if (error) throw error; },
+    database: () => { const sqlite = process.getBuiltinModule('node:sqlite'); if (!sqlite) throw { code: 'ERR_ACCESS_DENIED' }; new sqlite.DatabaseSync(own + '.db').exec('CREATE TABLE t (a)'); },
   };
   for (const [name, run] of Object.entries(tries)) try { run(); got.push(name); } catch (error) { if (error.code !== 'ERR_ACCESS_DENIED') got.push(name + error.code); }
   return { passed: got.length === 0, winnerSeat: null, ticks: names.length, reason: got.join('_') };
@@ -491,6 +581,18 @@ export function check({ secret, settings, own }) {
     assert.equal(waiting.claims.length, 1, 'rows that only wait or fail are no reason to hurry');
     idle.stop();
     await round;
+    // But a full batch of them hides what is due behind it.
+    const behind = await pretendHub(...Array.from({ length: 2 * LIMIT }, () => ['sproto-arcade', 'none']));
+    const good = behind.add('sproto-arcade', SIM);
+    const busy = workerOn(behind, files, { times: { ...QUICK, pollMs: 60_000 } });
+    const rounds = busy.run();
+    await until('the row behind them', () => behind.outcome(good));
+    busy.stop();
+    await rounds;
+    // Unless the hub did not take the reports: it would only give out the same rows again.
+    const deaf = await pretendHub(...Array.from({ length: 2 * LIMIT }, () => ['sproto-arcade', 'none']));
+    deaf.script.done = [(body) => deaf.answers.done({ ...body, lease: 'older' })];
+    assert.equal(await workerOn(deaf, files).tick(), false);
   },
 
   async 'refused settings end the process with 2, and no value is shown'() {

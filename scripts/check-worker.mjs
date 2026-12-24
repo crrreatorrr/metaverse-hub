@@ -21,12 +21,12 @@
 //   NAKAMA_URL       leave it out. Anything but http://127.0.0.1:7350 is refused
 //
 // A setting it does not accept ends it with exit code 2, which the unit does not restart.
-import { fork } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
   accessSync, closeSync, constants, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { liveGames } from './registry.mjs';
 
@@ -47,6 +47,12 @@ export const TIMES = { pollMs: 3000, sweepMs: 60_000, callMs: 5000, startMs: 10_
 
 /** The child's heap. Under MemoryMax in the unit, so that a check that wants more ends by itself. */
 export const HEAP_MB = 512;
+
+/**
+ * The longest line the child may send. What a check returns is made short there, so more than this is
+ * no answer, and its process ends before the worker has read the rest.
+ */
+export const MAX_ANSWER = 4096;
 
 /** A copy stays this long after its version was last in a release. A row waits 14 days at most. */
 export const KEEP_MS = 60 * 24 * 60 * 60_000;
@@ -81,6 +87,9 @@ export function readSettings(env, canConfine = process.allowedNodeEnvironmentFla
   return { problems, httpKey, playDir, stateDir };
 }
 
+/** What the child sent, as a short code. @param {unknown} text */
+const code = (text) => String(text ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40).replace(/^_|_$/g, '');
+
 /** What another side sent, fit for a log line. @param {unknown} text */
 const tidy = (text) => String(text).replace(/[^\w.-]+/g, '?').slice(0, 80);
 
@@ -102,12 +111,18 @@ export function createCopies({ playDir, stateDir, slugs, say }) {
   const madeFrom = new Map();
   let trouble = '';
 
-  /** Whole or not at all: under its name a copy only ever appears finished. @param {string} source @param {string} target */
-  function copy(source, target) {
-    const { size, mtimeMs } = statSync(source);
-    const from = `${source} ${size} ${mtimeMs}`;
+  /**
+   * Whole or not at all: under its name a copy only ever appears finished. Only a file that lies in the
+   * game's own releases: what a link there points to is not the game's to publish.
+   * @param {string} source @param {string} target @param {string} releases its real path
+   */
+  function copy(source, target, releases) {
+    const real = realpathSync(source);
+    const found = statSync(real);
+    if (!real.startsWith(releases + sep) || !found.isFile()) throw Object.assign(new Error(), { code: 'no_file_of_a_release' });
+    const from = `${real} ${found.size} ${found.mtimeMs}`;
     if (madeFrom.get(target) !== from || !existsSync(target)) {
-      const text = readFileSync(source);
+      const text = readFileSync(real);
       if (!existsSync(target) || !readFileSync(target).equals(text)) {
         mkdirSync(dirname(target), { recursive: true });
         const part = `${target}.part`;
@@ -143,7 +158,7 @@ export function createCopies({ playDir, stateDir, slugs, say }) {
         const own = join(stateDir, slug);
         for (const [name, source] of newest) {
           try {
-            copy(source, join(own, name));
+            copy(source, join(own, name), realpathSync(releases));
           } catch (error) {
             problem ||= `${slug}/${name}: ${tidy(/** @type {any} */ (error)?.code)}`;
           }
@@ -178,6 +193,10 @@ class CallError extends Error {
 
 /** Registry id to the folder under /srv/play: `sproto` is in `sproto-duel`. */
 export const slugsById = () => new Map(liveGames().map((/** @type {any} */ game) => [game.id, game.slug]));
+
+/** @typedef {{ n: number, file: string, record: unknown }} Question the child answers with the same n */
+/** @typedef {{ n?: number, result?: any, fault?: string }} Answer */
+/** `ask` gives a fault when no answer comes; without a question it waits for the start. @typedef {{ ask: (question: Question | null, ms: number) => Promise<Answer>, end: (fault: string) => void }} Child */
 
 /** An outcome that says nothing about the match. @param {'not_confirmed' | 'no_file' | 'retry'} outcome @param {string} reason @returns {Outcome} */
 const without = (outcome, reason) => ({ outcome, winnerSeat: null, ticks: 0, reason });
@@ -261,70 +280,77 @@ export function createWorker({
     return rows;
   }
 
-  /** The process for the next rows. It waits idle until there are some. @type {import('node:child_process').ChildProcess | null} */
+  /** The process for the next rows. It waits idle until there are some. @type {Child | null} */
   let child = null;
 
   function endChild() {
-    child?.kill('SIGKILL');
-    child = null;
+    child?.end('ended');
   }
 
   /** @returns {Promise<boolean>} */
-  function startChild() {
-    return new Promise((resolve) => {
-      // `env` and `execArgv` are given in full, or the child would inherit the worker's. Without
-      // --permission it could read the worker's environment, and the key in it, from /proc.
-      const proc = fork(childFile, [], {
-        env: {},
-        execArgv: ['--permission', `--allow-fs-read=${childFile}`, `--allow-fs-read=${copiesDir}/`, `--max-old-space-size=${heapMb}`],
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      });
-      const timer = setTimeout(() => proc.kill('SIGKILL'), times.startMs);
-      proc.once('message', () => {
-        clearTimeout(timer);
-        child = proc;
-        resolve(true);
-      });
-      const ended = () => {
-        clearTimeout(timer);
-        if (child === proc) child = null;
-        resolve(false);
-      };
-      proc.once('exit', ended);
-      proc.on('error', ended);
+  async function startChild() {
+    // `env` is given in full, or the child would inherit the worker's. Without --permission it could read
+    // the worker's environment, and the key in it, from /proc. node:sqlite does not keep to that switch and
+    // is off.
+    const proc = spawn(process.execPath, [
+      '--permission', `--allow-fs-read=${childFile}`, `--allow-fs-read=${copiesDir}/`, '--no-experimental-sqlite', `--max-old-space-size=${heapMb}`, childFile,
+    ], { env: {}, stdio: ['pipe', 'ignore', 'ignore', 'pipe'] });
+    // A plain pipe and not node's own channel for processes: there the worker would take in a message of any size.
+    let text = '';
+    let asked = 0;
+    /** @type {((answer: Answer) => void) | null} */
+    let waiting = null;
+    /** @param {Answer} answer */
+    const tell = (answer) => {
+      const to = waiting;
+      waiting = null;
+      to?.(answer);
+    };
+    /** @type {Child} */
+    const own = {
+      ask: (question, ms) => new Promise((resolve) => {
+        const timer = setTimeout(() => own.end('time'), ms);
+        waiting = (answer) => {
+          clearTimeout(timer);
+          resolve(answer);
+        };
+        asked = question?.n ?? 0;
+        if (question) proc.stdin?.write(`${JSON.stringify(question)}\n`);
+      }),
+      end(fault) {
+        if (child === own) child = null;
+        proc.kill('SIGKILL');
+        tell({ fault });
+      },
+    };
+    proc.on('error', () => own.end('crash'));
+    // Not 'exit': an answer from just before the end has arrived by now. V8 aborts when the heap is full, and
+    // the kernel kills when the unit's memory is.
+    proc.on('close', (_code, signal) => own.end(signal === 'SIGABRT' || signal === 'SIGKILL' ? 'memory' : 'crash'));
+    // A row that cannot be sent has lost its process, and 'close' tells of that.
+    proc.stdin?.on('error', () => {});
+    const lines = /** @type {import('node:stream').Readable | undefined} */ (proc.stdio?.[3]);
+    lines?.setEncoding('utf8').on('data', (/** @type {string} */ chunk) => {
+      text += chunk;
+      // Too long, or nobody asked.
+      if (text.length > MAX_ANSWER || !waiting) return own.end('bad_answer');
+      if (!text.endsWith('\n')) return undefined;
+      let answer;
+      try {
+        answer = JSON.parse(text);
+      } catch {
+        // Falls through: no answer.
+      }
+      text = '';
+      // Also when something an earlier check left behind has answered in place of this one.
+      return answer?.n === asked ? tell(answer) : own.end('bad_answer');
     });
+    if ((await own.ask(null, times.startMs)).fault) return false;
+    child = own;
+    return true;
   }
 
   let count = 0;
-  /** What the child answered, or what became of it. @param {string} file @param {unknown} record @returns {Promise<any>} */
-  function runCheck(file, record) {
-    const proc = /** @type {import('node:child_process').ChildProcess} */ (child);
-    const n = (count += 1);
-    return new Promise((resolve) => {
-      /** @param {any} answer */
-      const finish = (answer) => {
-        clearTimeout(timer);
-        proc.off('message', onMessage);
-        proc.off('exit', onExit);
-        resolve(answer);
-      };
-      /** @param {any} answer */
-      const onMessage = (answer) => {
-        if (answer?.n === n) finish(answer);
-      };
-      // V8 aborts when the heap is full, and the kernel kills when the unit's memory is.
-      /** @param {number | null} _code @param {string | null} signal */
-      const onExit = (_code, signal) => finish({ fault: signal === 'SIGABRT' || signal === 'SIGKILL' ? 'memory' : 'crash' });
-      const timer = setTimeout(() => {
-        finish({ fault: 'time' });
-        endChild();
-      }, times.checkMs);
-      proc.on('message', onMessage);
-      proc.on('exit', onExit);
-      // A row that cannot be sent has lost its process, and onExit hears of that.
-      proc.send({ n, file: pathToFileURL(file).href, record }, () => {});
-    });
-  }
 
   /** What to report for a row. Null: no process starts, which is not the row's fault. @param {Row} row @returns {Promise<Outcome | null>} */
   async function judge({ game, sim, record }) {
@@ -333,14 +359,13 @@ export function createWorker({
     const file = copies.find(game, sim);
     if (!file) return without('no_file', 'no_file');
     if (!child && !(await startChild())) return null;
-    const { result, fault } = await runCheck(file, record);
+    const { result, fault } = await /** @type {Child} */ (/** @type {unknown} */ (child)).ask({ n: (count += 1), file: pathToFileURL(file).href, record }, times.checkMs);
     // A file that does not load is the same as none: a later release can bring one that does.
     if (fault === 'bad_file') return without('no_file', fault);
-    if (fault) return without('retry', fault);
-    const { passed, winnerSeat = null, ticks } = result;
+    if (fault) return without('retry', code(fault));
+    const { passed, winnerSeat = null, ticks, reason } = result ?? {};
     if (typeof passed !== 'boolean' || ![0, 1, null].includes(winnerSeat) || !Number.isSafeInteger(ticks) || ticks < 0) return without('retry', 'bad_answer');
-    const reason = String(result.reason ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40).replace(/^_|_$/g, '');
-    return { outcome: passed ? 'passed' : 'not_confirmed', winnerSeat, ticks, reason: reason || (passed ? 'ok' : 'unknown') };
+    return { outcome: passed ? 'passed' : 'not_confirmed', winnerSeat, ticks, reason: code(reason) || (passed ? 'ok' : 'unknown') };
   }
 
   /**
@@ -382,7 +407,7 @@ export function createWorker({
     say(line);
   }
 
-  /** One round: at most 5 rows. True: some are settled, and there may be more. */
+  /** One round: at most 5 rows. True: there may be more, so the next round follows at once. */
   async function tick() {
     if (Date.now() - sweptAt >= times.sweepMs) sweep();
     // Before the claim: a row that nothing can check would only lose one of its tries.
@@ -400,6 +425,7 @@ export function createWorker({
     if (rows.some(({ game, sim }) => !copies.find(game, sim))) sweep();
 
     let settled = false;
+    /** @type {Promise<boolean>[]} */
     const reports = [];
     for (const row of rows) {
       const at = Date.now();
@@ -413,12 +439,15 @@ export function createWorker({
       // Not waited for: the next row's lease runs meanwhile.
       reports.push(done(row, outcome).then((taken) => {
         if (taken && (outcome.outcome === 'passed' || outcome.outcome === 'not_confirmed')) settled = true;
+        return taken;
       }));
     }
-    await Promise.all(reports);
+    const all = (await Promise.all(reports)).every(Boolean) && reports.length === rows.length;
     // One process per batch, so that nothing a check leaves behind lasts longer.
     endChild();
-    return settled;
+    // A full batch of rows that only wait or fail hides what is due behind them. The hub does not give them out
+    // again before a minute.
+    return settled || (all && rows.length === LIMIT);
   }
 
   return {
@@ -458,6 +487,8 @@ async function main() {
     console.error(`[check-worker] stopped by an error: ${error?.name}`);
     process.exit(1);
   });
+  // Node opens its debugger on this signal, and through that anybody on this machine could read the key.
+  process.on('SIGUSR1', () => {});
   const worker = createWorker(settings);
   process.on('exit', () => worker.endChild());
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => worker.stop());

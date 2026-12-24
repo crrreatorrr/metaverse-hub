@@ -574,9 +574,9 @@ NAKAMA_HTTP_KEY="$(sed -n 's/^NAKAMA_HTTP_KEY=//p' server/.env)" PUBLIC_HUB_URL=
 
 It runs on the VPS, outside Docker, and talks only to `http://127.0.0.1:7350`. Every 3 s it asks for up to 5 records (`check.claim`), checks each and reports the result (`check.done`). Caddy answers 404 for both calls (`/v2/rpc/check.*`) on both hosts, as it does for the mail worker's.
 
-Each game brings its own check file, `check/<sim version>.js` in its web build. `deploy-game.sh` publishes it with the rest of the game. The worker looks once a minute, and at once when a record names a version it does not have, so a new version needs no restart. It keeps a copy in `/var/lib/metaverse-check` until 60 days after the last release with that version is gone. A record whose version has no file waits in the hub, up to 14 days.
+Each game brings its own check file, `check/<sim version>.js` in its web build. `deploy-game.sh` publishes it with the rest of the game. The worker looks once a minute, and at once when a record names a version it does not have, so a new version needs no restart. It keeps a copy in `/var/lib/metaverse-check` until 60 days after the last release with that version is gone. It copies only files that lie in the release themselves, no links. A record whose version has no file waits in the hub, up to 14 days.
 
-The check files run in a second process, without the key. Node lets it read no file but the check files and start no program. A check that runs longer than 20 s is stopped, and one that needs too much memory ends; the hub offers that record 3 times at most.
+The check files run in a second process, without the key. Node lets it read no file but the check files and start no program, and it cannot send the worker a signal. A check that runs longer than 20 s is stopped, one that needs too much memory ends, and the worker reads no more of an answer than one short line; the hub offers that record 3 times at most.
 
 ### Settings
 
