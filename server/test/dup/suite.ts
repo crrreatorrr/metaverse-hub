@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -33,6 +33,7 @@ import { runSameTab } from './same-tab.ts';
 import { runShop } from './shop.ts';
 import { runPbClient } from './pb_client.ts';
 import { runPbWorlds } from './pb_worlds.ts';
+import { inPart, type PartResult } from './parts.ts';
 import {
   arm,
   assertConflict,
@@ -1526,7 +1527,7 @@ async function heldGrantFaults(flow: RelicFlow): Promise<void> {
 async function faults(): Promise<void> {
   installFaultHooks();
   const relic = relicFlows()[0];
-  if (relic) {
+  if (relic && inPart(`fault:${relic.id}`)) {
     await test('fault', `${relic.id} unarmed hook still grants once`, async () => {
       const session = await login(relic.game);
       const result = await call('session.event', relicBody(relic, 'unarmed'), session.gameToken);
@@ -1535,6 +1536,7 @@ async function faults(): Promise<void> {
     });
   }
   for (const flow of relicFlows()) {
+    if (!inPart(`fault:${flow.id}`)) continue;
     if (isHeldRelic(flow)) {
       await heldGrantFaults(flow);
       continue;
@@ -1554,6 +1556,7 @@ async function faults(): Promise<void> {
     }
   }
   for (const flow of exchangeFlows()) {
+    if (!inPart(`fault:${flow.id}`)) continue;
     for (const spec of exchangeSpecs()) {
       await test('fault', `${flow.id} ${spec.id} x${spec.repeats}`, async () => {
         await repeatFault(spec, async (index) => {
@@ -1600,6 +1603,7 @@ async function faults(): Promise<void> {
     }
   }
   for (const flow of purchaseFlows()) {
+    if (!inPart(`fault:${flow.id}`)) continue;
     await test('fault', `${flow.id} fault points`, () => purchaseFaults(flow));
   }
 }
@@ -1738,7 +1742,7 @@ export function report(items: readonly Outcome[] = outcomes): number {
     const expected = rows.filter((item) => item.status === 'expected-fail').length;
     console.log(`${category}: ${pass} pass, ${fail} fail, ${waiting} pending, ${expected} expected-fail`);
   }
-  if (process.env.DUP_ONLY && !items.some((item) => item.status === 'pass')) {
+  if ((process.env.DUP_ONLY || process.env.DUP_PART) && !items.some((item) => item.status === 'pass')) {
     failed += 1;
     console.log('selected filter produced no pass, failing the suite');
   }
@@ -1951,14 +1955,25 @@ async function runUnknownReasonEarn(): Promise<void> {
 /**
  * Local filters, unset for the full suite. DUP_ONLY picks groups, comma separated
  * (DUP_ONLY=migration,shop). DUP_NAME runs only tests whose name contains it
- * (DUP_NAME='relic trigger').
+ * (DUP_NAME='relic trigger'). DUP_PART runs one CI job's share (parts.ts).
  */
 function selected(group: string): boolean {
   const only = process.env.DUP_ONLY;
-  return !only || only.split(',').includes(group);
+  return inPart(group) && (!only || only.split(',').includes(group));
+}
+
+/** Names and outcomes only: the file is a public download, and the part's own log has the details. */
+function writeResult(file: string, startedAt: number): void {
+  const result: PartResult = {
+    part: process.env.DUP_PART ?? 'all',
+    seconds: (Date.now() - startedAt) / 1000,
+    outcomes: outcomes.map(({ category, name, status }) => ({ category, name, status })),
+  };
+  writeFileSync(file, `${JSON.stringify(result)}\n`);
 }
 
 export async function main(): Promise<void> {
+  const startedAt = Date.now();
   await waitReady();
   let failed = 0;
   try {
@@ -2004,6 +2019,7 @@ export async function main(): Promise<void> {
     if (selected('standalone')) await runStandalone(test);
   } finally {
     failed = report();
+    if (process.env.DUP_RESULT) writeResult(process.env.DUP_RESULT, startedAt);
   }
   if (failed) process.exitCode = 1;
 }
