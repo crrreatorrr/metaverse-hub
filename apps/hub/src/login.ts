@@ -516,7 +516,7 @@ function createGate(): Gate {
       else enterAccount(account, mode === 'signup' ? `Welcome, ${account.username}` : `Welcome back, ${account.username}`);
     } catch (failure) {
       if (left.aborted) return;
-      let message = failure instanceof Error ? failure.message : 'Something went wrong. Try again.';
+      const message = failure instanceof Error ? failure.message : 'Something went wrong. Try again.';
       nameGuestButton();
       audio.play('ui_error');
       if (failure instanceof AuthError && failure.field !== 'form') {
@@ -526,10 +526,9 @@ function createGate(): Gate {
         const made = unopenedAccount();
         const wrong = failure instanceof AuthError && (failure.status === 401 || failure.status === 404);
         // The sign-up went through, and only the log-in after it is missing.
-        if (made === normalizeUsername(inputs.username.value) && !wrong) message = ACCOUNT_MADE;
+        if (made === normalizeUsername(inputs.username.value) && !wrong) say(error, ACCOUNT_MADE.long, ACCOUNT_MADE.short);
         // Nobody can go on as a guest from here, or should.
-        else if ((visitor || made) && message === OFFLINE) message = SERVER_SILENT_TEXT;
-        error.textContent = message;
+        else error.textContent = (visitor || made) && message === OFFLINE ? SERVER_SILENT_TEXT : message;
       }
     } finally {
       attempt = null;

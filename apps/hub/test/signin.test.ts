@@ -501,6 +501,8 @@ for (const way of ['button', 'browser'] as const) {
     tab.backend.next(LOG_IN, 'offline');
     await tab.press('Create account');
     assert.deepEqual(tab.alerts, [MADE]);
+    const short = tab.root.all().find((node) => node.id === 'login-error')!.all().find((node) => node.className === 'login-short');
+    assert.equal(short?.textContent, 'Account created. Log in with this name and password.', 'two lines on a small phone');
     assert.deepEqual(tab.buttons, ['Create account', 'Back to NOBU without signing in']);
     await goBack(tab, 'Back to NOBU without signing in');
     assertTold(tab, name);

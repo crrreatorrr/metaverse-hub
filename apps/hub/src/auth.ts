@@ -84,7 +84,11 @@ export const RETRY_LATER = 'The hub server is busy. Try again in a moment.';
 export const OFFLINE = "Can't reach the hub server. Try again, or continue as a guest.";
 
 /** Instead of `OFFLINE` once the account is there: a guest would be a new, empty one. */
-export const ACCOUNT_MADE = 'Your account was created, but the log-in did not go through. Try again. It opens with this username and password.';
+export const ACCOUNT_MADE = {
+  long: 'Your account was created, but the log-in did not go through. Try again. It opens with this username and password.',
+  /** For short screens. */
+  short: 'Account created. Log in with this name and password.',
+};
 
 /** The account a token belongs to; '' when it cannot be read. */
 function ownerOf(token: string): string {
