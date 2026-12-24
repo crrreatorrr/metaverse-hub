@@ -5,11 +5,15 @@
 // Exit code: 0 passed, 1 not passed or ended early, 2 refused to start.
 import { NAKAMA_URL } from './require-target';
 import { botClient, guestDeviceId, pct } from './bots';
-import { errorShare, Meter, PASS, STOP, verdict, type Ran, type Row } from './meter';
+import { Offered } from './features';
+import { FriendWatch, FRIENDS_WITHIN_MS } from './friend-watch';
+import { errorShare, Meter, PASS, PASSWORDS, STOP, verdict, type Ran, type Row } from './meter';
 import { inPlace } from './places';
 import { buildPlan, OptionError, parseOptions, PART_NAME, PARTS, phaseAt, total, USAGE, type LoadOptions, type Part } from './plan';
-import { coopTeam, pbPlayer, plazaPlayer, Player, reasonOf, soloPlayer, Stop, type Field } from './players';
+import { Player, reasonOf, Seen, Stop, type Field } from './player';
+import { coopTeam, pbPlayer, plazaPlayer, soloPlayer } from './players';
 import { compare, rehearse, RewardBook } from './rewards';
+import { LOOK } from './social';
 import { isThisComputer } from './target';
 import { readWallets, WALLETS } from './wallets';
 
@@ -52,6 +56,9 @@ async function tryOnce(): Promise<void> {
   try {
     const { token } = await client.authenticateDevice(guestDeviceId());
     await client.rpc('tickets.balances', {}, { token });
+    const offered = new Offered(opts.social);
+    offered.read(await client.rpc('profile.get', {}, { token }));
+    console.log(offered.line());
   } catch (error) {
     refuse(`${NAKAMA_URL} does not answer as a hub: ${reasonOf(error)}. Check the address and NAKAMA_SERVER_KEY.`);
   }
@@ -82,8 +89,13 @@ const field: Field = {
   players: [],
   playing: new Set(),
   bossesFallen: new Set(),
+  offered: new Offered(opts.social),
+  friends: new FriendWatch(),
+  groups: new Map(),
+  pages: new Set(),
+  seen: new Seen(),
 };
-const { meter, stop } = field;
+const { meter, stop, offered, seen } = field;
 
 const numbers: Record<Part, number> = { plaza: 0, pb: 0, coop: 0, solo: 0 };
 function newPlayer(part: Part): Player {
@@ -131,6 +143,7 @@ const PLAN_DONE = 'the plan is finished';
 const progressMs = Math.min(30_000, Math.max(5000, plan.endMs / 12));
 let nextProgress = progressMs;
 let shown = '';
+let looked = '';
 while (stop.reason === null) {
   const ms = performance.now() - from;
   const phase = phaseAt(plan, ms);
@@ -142,6 +155,10 @@ while (stop.reason === null) {
   }
   if (phase.name !== shown) say(`${phase.name}: ${phase.joining ? 'going to' : 'at'} ${phase.players} players for ${clock(phase.endMs - phase.startMs)}`);
   shown = phase.name;
+  if (!phase.joining && looked !== phase.name && ms >= phase.endMs - LOOK.beforeEndMs) {
+    looked = phase.name;
+    for (const page of field.pages) void page.look();
+  }
   if (ms >= nextProgress) {
     nextProgress += progressMs;
     const now = meter.phaseRow(phase.name);
@@ -200,14 +217,21 @@ for (const { phase, row, there } of phases) {
   groups.set(phase.players, [...(groups.get(phase.players) ?? []), one]);
 }
 
+/** Kinds of request that are too slow by themselves. Many quick ones, like the beats, can hide them in the limit for all. */
+const own = (r: Row): string => `${r.kind} (${r.answers} answers, 95% within ${Math.round(r.p95)} ms)`;
+const slow = meter.kinds().filter((r) => r.p95 >= PASS.p95Ms && !PASSWORDS.has(r.kind)).map(own);
+const passwords = meter.kinds().filter((r) => PASSWORDS.has(r.kind) && r.answers).map(own);
+
 /** The result for each number of players. `rewards`: what is wrong with them, or null. */
 function conclude(rewards: string | null): boolean {
-  console.log(`\nResult from outside, limits: 95% of answers under ${PASS.p95Ms} ms, errors under ${PASS.errorShare * 100}%, all players in place, no silent matches, no missing or double rewards`);
+  console.log(`\nResult from outside, limits: 95% of answers under ${PASS.p95Ms} ms, errors under ${PASS.errorShare * 100}%, all players in place, no silent matches, no missing or double rewards or items, no friend missing or shown offline, every party in one room`);
+  console.log(`  ${offered.line()}`);
   let passed = false;
   for (const [players, ran] of groups) {
     const why = verdict(ran);
-    // The wallets are read for the whole run, so a wrong reward counts against the target.
+    // The wallets are read for the whole run, so a wrong reward counts against the target. A wrong item does too.
     if (players === targetSize && rewards) why.push(`rewards: ${rewards}`);
+    if (players === targetSize && seen.itemsWrong.length) why.push(`items: ${seen.itemsWrong.length} were missing or there twice, see above`);
     if (players === targetSize) passed = !why.length;
     console.log(`  ${players} players: ${why.length ? 'NOT PASSED' : 'passed'}`);
     for (const line of why) console.log(`    ${line}`);
@@ -215,6 +239,8 @@ function conclude(rewards: string | null): boolean {
       if (!joining && !row.answers && !row.errors) console.log(`    ${name}: nobody sent a request in this time, only the connections and the matches were watched`);
     }
   }
+  if (passwords.length) console.log(`  With a limit of their own, ${PASS.passwordMs} ms, because hashing a password takes about half a second on purpose: ${passwords.join(', ')}`);
+  if (slow.length) console.log(`  Over ${PASS.p95Ms} ms by themselves, which the limit for all requests together can hide: ${slow.join(', ')}`);
   console.log(`  Ended after ${clock(lastedMs)}: ${stop.reason}.`);
   if (ownLateMs > 50) {
     console.log(`  WARNING: this computer was too busy (its own timers ran ${Math.round(ownLateMs)} ms late). The answer times are not the server's. Use a faster computer, or split the players over two.`);
@@ -262,6 +288,25 @@ if (rehearsal) {
   console.log(earning ? '  No reward was paid and read back, so this run says nothing about rewards.' : '  Nobody in this run earns rewards: that takes solo games or Coop Battle.');
 }
 
+// --- items, friends and parties ------------------------------------------------------------------
+
+if (offered.used('items')) {
+  const { itemsWon, itemsWorn, itemsWrong } = seen;
+  console.log(`\nItems: ${itemsWon} won, and put on ${itemsWorn} times.${itemsWon ? '' : ' This run says nothing about items: only solo games win some, about one a minute each.'}`);
+  if (itemsWon && !itemsWrong.length) console.log('  Every inventory held each item exactly once.');
+  list('Wrong inventories', itemsWrong);
+}
+if (offered.used('friends')) {
+  const { planned, made, shown, open } = field.friends.counts;
+  console.log(`\nFriends: ${planned ? `${made} of ${planned} planned friendships made, ${shown} of them seen online` : 'nobody in this run has any: that takes two plaza players or a Coop Battle party'}.`);
+  if (open) console.log(`  For ${open} of them no list was read after ${FRIENDS_WITHIN_MS / 1000} s with both players there, so this run says nothing about ${open === planned ? 'friends' : 'those'}.`);
+  list('Wrong friends lists', seen.friendsWrong);
+}
+if (offered.used('parties')) {
+  const trips = seen.together + seen.apart;
+  console.log(`\nParties: ${trips ? `${seen.together} of ${trips} trips brought the whole team to one Coop Battle room` : 'no team travelled as one, so this run says nothing about parties'}.`);
+}
+
 const rewardsOk = (rehearsed || !earning) && !findings.length && !unread.length;
 const passed = conclude(rewardsOk ? null : 'see above');
 
@@ -277,7 +322,11 @@ for (const [what, command] of SERVER) console.log(`  ${what}\n    ${command}`);
 
 console.log(`\nMIXED_REPORT ${JSON.stringify({
   target: NAKAMA_URL, startedAt: since, lastedS: Math.round(lastedMs / 1000), ended: stop.reason, players: opts.players, passed,
-  phases: phases.map(({ phase, row, there }) => ({ name: phase.name, players: phase.players, inPlace: there.count, complete: whole(phase), inside: row.inside, answers: row.answers, errors: row.errors, lost: row.lost, p50: Math.round(row.p50), p95: Math.round(row.p95), p99: Math.round(row.p99) })),
+  phases: phases.map(({ phase, row, there }) => ({ name: phase.name, players: phase.players, inPlace: there.count, complete: whole(phase), inside: row.inside, answers: row.answers, errors: row.errors, lost: row.lost, p50: Math.round(row.p50), p95: Math.round(row.p95), p99: Math.round(row.p99), passwordsP95: Math.round(row.passwords.p95), apart: row.apart, friendless: row.friendless })),
+  // What each player was offered and took part in, and each kind of request for itself.
+  features: { line: offered.line(), without: opts.social ? [] : ['social'], players: offered.players, offeredTo: offered.to, partyRooms: offered.partyRooms },
+  kinds: Object.fromEntries(meter.kinds().map((r) => [r.kind, { answers: r.answers, errors: r.errors, p50: Math.round(r.p50), p95: Math.round(r.p95), p99: Math.round(r.p99) }])),
+  items: { won: seen.itemsWon, worn: seen.itemsWorn, wrong: seen.itemsWrong }, friends: { ...field.friends.counts, wrong: seen.friendsWrong }, parties: { together: seen.together, apart: seen.apart },
   rewards: { earned: rewards.length, wallets: ledgers.length, unread: unread.length, findings }, ownLateMs: Math.round(ownLateMs), stopRule: STOP,
   megabytes: { down: Math.round(field.bytes.down / 1e6), up: Math.round(field.bytes.up / 1e6) },
 })}`);
