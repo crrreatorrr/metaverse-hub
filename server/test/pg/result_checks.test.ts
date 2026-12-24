@@ -1,12 +1,12 @@
 // Checked results (docs/contracts/result-checks.md): HubChecks.add, the worker's two calls, what a confirmed
-// match gives, the limits, the clean-up and the deletion of an account, on a real Postgres. No game stores a
-// match yet, so the matches and the title here are made up.
+// match gives, the limits, the clean-up and the deletion of an account, on a real Postgres. The matches and the
+// titles here are made up; the module runs without the titles that the games' own files name.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { addAccount, nakama, one } from './identity_kit';
 import { addUser, count, freshPg, hubCtx, keepOpen, setFlag, type Row } from './rig';
 
-const fresh = freshPg('result_checks');
+const fresh = freshPg('result_checks', undefined, (source) => source.replace(/^HubChecks\.setTitle\(.*\);$/gm, ''));
 const kept = keepOpen(fresh);
 const pg = { ...fresh, run: kept.run };
 const { mod } = pg;

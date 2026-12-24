@@ -49,7 +49,7 @@ The other contracts are [registry-sdk-touch.md](registry-sdk-touch.md), [sign-in
 | status | `live`; `unreleased` (nobody is told how to get it); `retired` (rules no longer grant it; owners keep it). The panel lists only `live` items under "Still to earn" |
 | art | `{icon?, model?}`, paths that start with `/` and are served by the plaza. A missing icon means the panel draws one for the type. A missing model means each game draws its own version |
 
-The catalog has 66 rows: the nine in §5, and the rest in [Appendix A](#appendix-a-the-rest-of-the-catalog).
+The catalog has 67 rows: the nine in §5, and the rest in [Appendix A](#appendix-a-the-rest-of-the-catalog).
 
 ### 2.2 One source file
 
@@ -233,7 +233,7 @@ After that no rule grants the item to that account again, whether the revoke cam
 - Anyone with a browser console can forge a reported goal. No check here prevents that. The protection is that it only wins a look for the forger's own account.
 - Relics and Tickets that browsers claim today keep their rules and caps.
 - `trust` on a rule is the least trust it needs. Server code matches both kinds.
-- The registry's `trust` is the ceiling: `verified` for The People's Bitcoin, Fighter, Racer and Coop Battle; `reported` for HPOS10I, NOBU, Duel, Arcade and Open World.
+- The registry's `trust` is the ceiling: `verified` for The People's Bitcoin, Fighter, Racer, Arcade and Coop Battle; `reported` for HPOS10I, NOBU, Duel and Open World.
 - **The three existing People's Bitcoin rules stay `reported` in this release.** Its browser events are refused anyway (`server_reason`), and its server matches both kinds. If they were `verified`, a hub rolled back to the old code would grant nothing for a finished quest, and the game would never report that quest again. Only the new Gavel rule is `verified`.
 
 ### 4.2 Rule columns
@@ -1003,7 +1003,7 @@ The old Crown name is also written in the games (NOBU's wardrobe, Racer, Arcade,
 
 ## Appendix A: the rest of the catalog
 
-All rows: `max_qty` 1, account-bound. **S** = seeded by the migration (§2.3). With §5.1 this makes 66 rows.
+All rows: `max_qty` 1, account-bound. **S** = seeded by the migration (§2.3). With §5.1 this makes 67 rows.
 
 **Relics.** `uses` is `{}`. `marina_anchor` is in §5.1.
 
@@ -1073,6 +1073,12 @@ All rows: `max_qty` 1, account-bound. **S** = seeded by the migration (§2.3). W
 | `pb_summon_champion_sproto` | Champion Sproto Summon |
 
 In The People's Bitcoin only the Champion summon is built. The other three are owned already and do nothing there yet.
+
+**Titles for a match that the hub played again** ([result-checks.md §4](result-checks.md#4-what-a-confirmed-match-gives)). Type `title`, for `hub` in the slot `title`, status `unreleased` and an empty how-to until the owner decides.
+
+| Id | Name | Source | Sort | Rule: event | Match | Trust | For |
+|---|---|---|---|---|---|---|---|
+| `arcade_player_two_title` | Player Two | `sproto-arcade` | 275 | `srv.arcade.coop_cleared` | `{"checked":true}` | verified | Clearing a co-op level online |
 
 **Keys that cannot be earned yet.** Type `trophy`, `uses: {}`, status `unreleased`, empty how-to.
 

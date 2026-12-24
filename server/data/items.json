@@ -64,6 +64,10 @@
         "hub": { "slot": "held", "kind": "look", "text": "Hold it in the plaza." },
         "sproto": { "slot": "bolt", "kind": "look", "text": "Your bolts look like TV static." }
       } },
+    { "id": "arcade_player_two_title", "name": "Player Two", "type": "title", "sourceGame": "sproto-arcade", "sort": 275, "status": "unreleased",
+      "uses": {
+        "hub": { "slot": "title", "kind": "look", "text": "Shown with your name in the plaza, and in games that draw titles." }
+      } },
     { "id": "pet_starter", "name": "Spark", "type": "pet", "sourceGame": null, "sort": 300, "starter": true, "howTo": "Everyone has it.", "art": { "model": "/world/v2/pets/pet_starter.glb" },
       "uses": {
         "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
@@ -213,6 +217,7 @@
     { "item": "arc_the_remote", "game": "sproto-arcade", "event": "arcade.campaign_complete", "match": { "complete": true }, "trust": "reported" },
     { "item": "pb_gavel", "game": "peoples-bitcoin", "event": "pb.quest_complete", "match": { "questId": "quest_way_out" }, "trust": "verified" },
     { "item": "racer_racing_stripes", "game": "sproto-racer", "event": "srv.racer.race_won", "match": { "online": true }, "trust": "verified" },
-    { "item": "fighter_duelist_title", "game": "sproto-fighter", "event": "srv.fighter.duel_won", "match": { "online": true }, "trust": "verified" }
+    { "item": "fighter_duelist_title", "game": "sproto-fighter", "event": "srv.fighter.duel_won", "match": { "online": true }, "trust": "verified" },
+    { "item": "arcade_player_two_title", "game": "sproto-arcade", "event": "srv.arcade.coop_cleared", "match": { "checked": true }, "trust": "verified" }
   ]
 }
