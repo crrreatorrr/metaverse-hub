@@ -206,7 +206,7 @@ A page that **loads** after the login is gone (`signed_out`, `atLoad`) plays sta
 
 **A game asks `rewardWaits(error)`** in the `catch` of `reportEvent` and `earnTickets`. It is true exactly when the SDK keeps the reward and sends it later, by the rule the outbox itself uses. Codes are not enough: a lost connection rejects with a plain `TypeError`, without `code` or `details`, and the reward still waits. `waitingText(name, error)` has the line for the player: sign in to receive it, or it will be sent again. Where the browser refuses IndexedDB, the SDK can keep the reward only until the page closes, as in 0.16.1.
 
-**A purchase that finds the session over must not happen by itself days later,** so its row is deleted. One that got no answer stays, as in 0.16.1: it may have worked, and the next `init` sends it with the same key. `rewardWaits(error)` tells the two apart. False: nothing was taken, and nothing will be. True: not decided. The game says "not confirmed", and tries again only with the same key. Duel's `stillQueued` does not do this yet: it takes every `session_closed` for undecided.
+**A purchase that finds the session over must not happen by itself days later,** so its row is deleted. One that got no answer stays, as in 0.16.1: it may have worked, and the next `init` sends it with the same key. `rewardWaits(error)` tells the two apart. False: nothing was taken, and nothing will be. True: not decided. The game says "not confirmed", and tries again only with the same key and amount: while the first try waits, the SDK sends that one again under its key, whatever amount is asked for. Two limits of "false": after a try that was not confirmed it proves nothing, because another tab may have sent the row meanwhile, so the game shows the balance; and a browser that cannot delete the row keeps it, and it is sent after all. Duel's `stillQueued` does not do this yet: it takes every `session_closed` for undecided.
 
 **Sending what waits.** `init` sends the rows only when the session is open. A refused row does not drop the session any more, because that would also stop the saves. The exception is an older hub (§3.1).
 
@@ -221,7 +221,7 @@ A page that **loads** after the login is gone (`signed_out`, `atLoad`) plays sta
 
 `init` answers `waiting` (absent when 0), so the game can say "2 rewards are waiting".
 
-**No reward is sent again by itself during a visit,** except a waiting row that `init` sent and that was `too_soon`. A game that wants a reward to go out without a reload makes the same call again, with the same key, at the next save and at the browser's `online` event, or after `retryAt`. For a goal it calls `reportGoal` again, which keeps its key.
+**No reward is sent again by itself during a visit,** except when a waiting row that `init` sent was `too_soon`: then all waiting rows go out once more (table above). A game that wants a reward to go out without a reload makes the same call again, with the same key, at the next save and at the browser's `online` event, or after `retryAt`. For a goal it calls `reportGoal` again, which keeps its key.
 
 If such an `earnTickets` meets a full cap, it is a direct call: the SDK drops its row too. So the game keeps the key and the amount until a call has succeeded, and sends them again in the next session.
 

@@ -51,14 +51,14 @@ This is the one change in behaviour that a game's code can notice. A session can
 |---|---|---|
 | `earnTickets`, `reportEvent` | Each call rejected with `session_closed` and was kept. But once the login was refused, **every later one resolved** with `{ ok: false, reason: 'no_session' }` or `{}`, and the reward was lost | Every one is kept for the player's next session and **rejects** with `session_closed`, `details.queued: true` |
 | `exchange`, `spendTickets`, `sellItem` | Each call rejected, and the SDK sent it again by itself in the next session. Once the login was refused, every later one resolved with zeros | Every one **rejects** with `session_closed`. `details.queued: false`: nothing was taken, and nothing will be |
-| The same three, when an earlier try with that key got no answer | the same | rejects with `details.queued: true`: the first try may have worked. Try again only with the **same key** |
+| The same three, when an earlier try with that key got no answer | the same | Resolves with the first answer if that try worked and the session is still there. Otherwise rejects with `details.queued: true`: not decided |
 
 - Every one of these calls needs a `catch`. They could always reject, for example when the network is down, so most games have one.
 - **For a reward, ask `rewardWaits(error)`** in the `catch`. When it is true, the SDK keeps the reward and sends it later: say so, with `waitingText('Marina Anchor', error)`, and not that it failed. It is also true for a lost connection, which rejects with a plain `TypeError` without a `code`.
-- **For an exchange or a purchase, `rewardWaits(error)` tells the same.** False: nothing was taken, and nothing will be. True: it is not decided. The first try may have worked, and if not, the next `init` sends it by itself. That is also so for a lost connection, on both versions. Say "not confirmed", and try again only with the **same key**.
+- **For an exchange or a purchase, `rewardWaits(error)` tells the same.** False: nothing was taken, and nothing will be. True: it is not decided. The first try may have worked, and if not, the SDK sends it by itself: at the next `init`, or earlier when it sends waiting rewards again. That is also so for a lost connection, on both versions. Say "not confirmed", and try again only with the **same key and amount**. Once a try was not confirmed, a later false for that key proves nothing, because another tab may have sent it: show the balance.
 - `SESSION_ENDED_TEXT` has the sentence for the end of the session; §3 says which key.
 - `getTicketBalance` rejects with `session_closed` after a sign-out. 0.16.1 answered 0 Tickets once the login was refused. While saves go on, it still gives the real balance.
-- A page that **loads** after the login is gone plays without a hub, as before: `earnTickets` resolves with `no_session`, `reportEvent` with `{}`. Such an empty answer does not say why, so ask `sessionState()`, not `getSession()`, whether the player can earn ([sign-in-import.md §3.4](contracts/sign-in-import.md#34-rewards-and-spending-after-the-end)).
+- A page that **loads** after the login is gone plays without a hub, as before: `earnTickets` resolves with `no_session`, `reportEvent` with `{}`. An exchange or a purchase resolves too, with nothing taken and nothing bought, although `spendTickets` gives back the `units` that were asked for. Such an answer does not say why, so ask `sessionState()`, not `getSession()`, whether the player can earn or buy ([sign-in-import.md §3.4](contracts/sign-in-import.md#34-rewards-and-spending-after-the-end)).
 - **Do not call the progress store's `release()` when `signed_out` comes while the page is open.** The progress stays with the account and goes up after the next sign-in. After `release()` it goes to the device, and an account that has already imported once never gets it. A page that loads after the sign-out (`atLoad`, §3) does call `release()`, as for every visit without a session: held progress is lost without it.
 - A direct `earnTickets` over the session's cap is still refused and not kept, also when the SDK had a waiting row with that key. A game with its own record keeps the key and the amount until a call has succeeded, and sends them again in the next session. That never pays twice.
 
@@ -67,7 +67,7 @@ No game had an unhandled rejection in the trial. NOBU must change one thing firs
 | Game | Now |
 |---|---|
 | Sproto Duel | `stillQueued` (`src/hub/link.ts`) takes every `session_closed` for a call that is still waiting. For an exchange it must ask `rewardWaits(error)`, or the player is told "nothing was sent" and "it may still go through" in one message |
-| The People's Bitcoin | A failed exchange shows the code: "The exchange failed (session_closed)." 0.16.1 said that it had worked |
+| The People's Bitcoin | `src/game/onlineExchange.ts` keeps the key of a lost exchange only after `offline`, `rpc_failed` and `timeout`. It must keep it while `rewardWaits(error)` is true. Otherwise one exchange can be made twice: a lost connection, then `session_closed`, then a new key while the SDK still sends the old one. This can happen on 0.16.1 too. The player also reads "The exchange failed (session_closed)." |
 | HPOS10I | `canPay()` (`src/hub/hub_client.ts`) stops before it asks the SDK, so Tickets of later clears are lost after a sign-out, as before. The SDK would keep them |
 | Sproto Coop Battle | `reportStageClear` (`public/js/hub-link.js`) stops in the same way |
 | Sproto Arcade | Its own queue takes `session_ticket_cap` for final (`hub-link.js`), so what is over the cap is lost, as before |
@@ -93,20 +93,20 @@ Most need a feature of the hub. After `init`, ask `sdk.supports?.('<feature>')`,
 **Sign-in:**
 
 - Show SIGN IN only when the SDK exports `beginHubVisit`: `HubSDK.beginHubVisit` in the classic script. It is not a method of `sdk`. Older copies do not have it, and `supports` says nothing before a visit.
-- Only when `state.status === 'ended'`, the text is `SESSION_ENDED_TEXT[state.savesContinue ? 'saved' : state.atLoad ? 'loaded' : 'device']`. The listener also hears `none` and `live`. `atLoad` means that the session was already gone when the page loaded: this page shows the device's own progress, not the account's.
+- Only when `state.status === 'ended'`, the text is `SESSION_ENDED_TEXT[state.savesContinue ? 'saved' : state.atLoad ? 'loaded' : 'device']`. The listener also hears `none` and `live`. Add it before `init`: it hears only changes, and would miss `loaded`. `atLoad` means that the session was already gone when the page loaded: this page shows the device's own progress, not the account's.
 - Test it on the mock: end the session, play on, sign in again, and everything is there. `examples/sample-game/game.test.ts`, `signedOutWhilePlaying`, does this.
 
 **The import question:**
 
 - The game draws it, as text and never as HTML: a player chose the account name in it. **Let it ignore input for its first half second.** It opens without being asked for, and its answer cannot be undone.
-- The order at the start: `beginHubVisit`, `progress.hold()`, `init`, then `attach`, or `release` without a session. Give `attach` the SDK itself. With a wrapper around it there is no question.
+- The order at the start: `beginHubVisit`, `progress.hold()`, `init`, then `attach`, or `release` without a session. Give `attach` the SDK itself. A wrapper must pass on `importStatus` and `recordImport`, or there is no question.
 - "Ask me later" only closes it. After "Add it", show `IMPORT_TEXT[await offer.accept()]`.
 - A saved field that also means "already paid" is not imported.
 
 **Goals and items:**
 
 - An empty answer of `reportGoal` proves nothing. To find out whether the goal has just given the item, call `announceEarned(sdk, init, show, ['pet_scrapjaw'])` with the item's own id, but only when `init().items` is not empty. An item from before is in `init().items`.
-- No reward or goal goes out again by itself during a visit, except what `init` sent too soon. Make the same call again, with the same key, at the next save and at the browser's `online` event.
+- No reward or goal goes out again by itself during a visit, with one exception: when `init` sent one too soon, everything that waits goes out once more. Make the same call again, with the same key, at the next save and at the browser's `online` event.
 - `equipItem` can reject with `session_closed` a moment before `onSessionState` says so: go by the error code. `equipText(result)` has the line for each refusal.
 - What `getInventory()` says is worn (`worn`, `shown`) is never older than the last `equipItem` that the hub has confirmed. So a panel may read at any time and draw what it gets. While the hub does not answer a change, the read waits up to five seconds longer.
 - An empty catalog is a failed read: keep the last good copy.

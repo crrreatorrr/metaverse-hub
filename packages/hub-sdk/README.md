@@ -18,7 +18,7 @@ What a game can use:
 - **Sign-in:** `signIn(gameId)`, `beginHubVisit(gameId)`, `init().account`, `sessionState()`, `onSessionState(listener)`, `SESSION_ENDED_TEXT`, `setMatureOk(ok)`.
 - **Progress made before sign-in:** the option `import` of `createProgressStore`, and `store.importOffer()`. `IMPORT_TEXT` has the question, its three buttons and the line for each result.
 - **Items:** `getInventory()`, `equipItem(input)`, `init().worn`, `usableHere`, `reportGoal`, `announceEarned`, `readLook`, and the words `equipText(result)` and `ITEM_TEXT` (also in `/inventory`). See [Items](#items).
-- **A reward that was refused:** `rewardWaits(error)` says whether the SDK keeps it and sends it later, and `waitingText(name, error)` has the words for the player. For an exchange or a purchase, false means that nothing was taken and nothing will be.
+- **A reward that was refused:** `rewardWaits(error)` says whether the SDK keeps it and sends it later, and `waitingText(name, error)` has the words for the player. For an exchange or a purchase, false on the first try means that nothing was taken and nothing will be; true means that it is not decided, so try again only with the same key and amount.
 - **Event data that is not JSON** (a loop, a `BigInt`) is refused with `bad_event`. It was a plain `TypeError`.
 - **Friends, parties and travel,** once the hub has `friends.v1` and `party.v1`: `socialFromSdk(sdk)`, `createSocial`, `runPartyArrival` (also in `/social`).
 - **`rpc(id, body)`** calls the hub on this session. Never use it for rewards: it does not queue.
