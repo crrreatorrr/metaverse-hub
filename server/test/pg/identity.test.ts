@@ -73,6 +73,20 @@ const INVALID = { error: 'reset_invalid' };
   noMail();
 }
 
+// A link that was used does not count: three resets in a row, and the owner can still ask for a fourth.
+{
+  const user = addAccount(pg, 'forgetful');
+  for (let i = 0; i < 3; i += 1) {
+    const id = request(pg, 'forgetful');
+    const { mail, hash } = claim(pg);
+    assert.equal(mail?.id, id);
+    pg.run("UPDATE game.account_mail SET state = 'sent' WHERE id = $1::uuid", [id]);
+    assert.equal(consume(pg, hash).userId, user);
+  }
+  assert.equal(stateOf(pg, request(pg, 'forgetful')), 'queued', 'no link that works is left, so the fourth is sent');
+  noMail();
+}
+
 // An outage of the mail service: three rows that used up their tries do not count.
 {
   addAccount(pg, 'outage');

@@ -1,7 +1,8 @@
 // Live Nakama check for the authoritative Coop match.
 //   docker compose -f server/docker-compose.yml up --build -d
 //   NAKAMA_URL=http://127.0.0.1:7350 npx tsx scripts/load/coop-bots.ts
-// NAKAMA_URL (or --url) is required: name the stack you just started (see target.ts).
+// NAKAMA_URL (or --url) is required: name the stack you just started (see target.ts). A host that is
+// not this computer also needs --test-server <host>: bots leave accounts behind, never use the live server.
 // Confirms coop.version is enabled with zero rewards, the fault-inject seed-3
 // four-seat fight reaches the offline gameover (tick 11232, same stateHash),
 // and ten concurrent matches stay under a 25 ms p95. Tickets stay at zero.
@@ -11,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { cpus, totalmem } from 'node:os';
 import { createRealtime, HubSdkError } from '../../packages/hub-sdk/src/index.ts';
 import { call, login, waitReady, type GameLogin } from '../../server/test/dup/harness.ts';
+import { COOP_OP, coopHello, coopReady, mailHas, sleep } from './bots.ts';
 
 const BASE = NAKAMA_URL;
 const GAME = 'sproto-coop-battle';
@@ -58,10 +60,6 @@ function check(name: string, ok: boolean, detail = ''): void {
 
 function socket(token: string) {
   return createRealtime({ serverUrl: BASE, getToken: () => token, reconnect: false });
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function balance(token: string): Promise<number> {
@@ -144,13 +142,11 @@ for (const session of sessions) {
   const match = await player.joinMatch({ matchId: created.matchId });
   const mail: number[] = [];
   match.onMessage((msg) => mail.push(msg.opCode));
-  match.send(1, { t: 'hello', protocol: info.protocol, fingerprint: info.fingerprint, devices: ['k1'] });
-  const helloAt = Date.now();
-  while (!mail.includes(2) && Date.now() - helloAt < 4000) await sleep(30);
-  match.send(3, { t: 'ready' });
-  const readyAt = Date.now();
-  while (!mail.includes(4) && Date.now() - readyAt < 4000) await sleep(30);
-  check('bench match started', mail.includes(2) && mail.includes(4), created.matchId);
+  coopHello(match, info);
+  await mailHas(mail, COOP_OP.WELCOME);
+  coopReady(match);
+  await mailHas(mail, COOP_OP.START);
+  check('bench match started', mail.includes(COOP_OP.WELCOME) && mail.includes(COOP_OP.START), created.matchId);
   await player.rpc('coop.metrics', { matchId: created.matchId, reset: true });
   rts.push(player);
   ids.push(created.matchId);
