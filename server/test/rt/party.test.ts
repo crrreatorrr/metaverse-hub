@@ -462,6 +462,11 @@ try {
     readyToDuel(pages[0]);
     await sleep(1_000);
     assert.deepEqual([pages[0].mail.length, bens.mail.length], [0, 0], 'no start without him');
+    // Now the page is gone for a moment before it is back.
+    bens.rt.disconnect();
+    await until('Ben to be away', () => pages[0].match!.presences.length === 0);
+    bens = await load(ben, bens.token, bens.sid);
+    assert.deepEqual([await arriveInDuel(bens), bens.matchId, pages[0].mail.length], [{ result: 'joined' }, room, 0]);
     readyToDuel(bens);
     type Start = { seat: number; hostSeat: number; seed: number; names: string[] };
     const starts = (await Promise.all([pages[0], bens].map((page) => heard(page, ARENA.START)))).map((message) => message.json<Start>());
