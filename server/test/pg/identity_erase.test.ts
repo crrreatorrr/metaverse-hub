@@ -58,6 +58,7 @@ const LIST: Record<string, Entry> = {
   relic_claim: ['kept', 'user_id', 'session_id event_id'],
   game_beaten: ['kept', 'user_id'],
   win_record: ['kept', 'user_id'],
+  fighter_duel: ['kept', 'player_a player_b winner'],
   sproto_pvp_result: ['kept', 'winner loser'],
   coop_eligibility: ['kept', 'user_id', 'session_id'],
   coop_receipt: ['kept', 'user_id', 'session_id'],

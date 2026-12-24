@@ -10,6 +10,7 @@ the winner takes the 20-Ticket pot. Tickets have no real-money value.
 | --- | --- |
 | `server/modules/src/sproto_duel.ts` | `sproto_duel` match handler and the matchmaker hook |
 | `server/modules/src/schema.ts` (`0010_sproto_fighter_wagers`) | Escrow table `game.sproto_wager` and its SQL functions |
+| `server/modules/src/games/fighter_records.ts` (`0095_fighter_duel`) | Record table `game.fighter_duel`, its one writer, and `fighter.record` |
 | `server/modules/vendor/sproto-sim.js` | The game's simulation, generated in the game repo |
 | `server/modules/append-vendor.mjs` | Appends vendor files to `build/index.js` after `tsc` |
 | `server/modules/src/sproto_sim.d.ts`, `sproto_nakama.d.ts` | Declarations for the above and for Nakama match APIs |
@@ -100,6 +101,35 @@ Wagers are open to any signed-in non-guest. A guest on either seat is refused wi
 | --- | --- |
 | Wagered matches per pair of players per UTC day | 5 |
 | Net Tickets won from wagers per player per UTC day | 200 |
+
+## Records
+
+`game.fighter_duel` has one row for every duel that ended with a winner or a draw: the match id, both
+players, the winner (null for a draw), the reason, the mode, both fighters, the frames played and the
+time. The reasons are `verified`, `draw`, `time_up` and `forfeit`. A cancelled duel, `both_left` and
+`timeout` have no result and no row. Rematches count like any other duel.
+
+The match writes the row with `game.fighter_duel_record` when it closes a duel, after the wager and
+before `OUTCOME`. That function is the only writer of the table, and the first call for a match id is the
+one that counts. If the write fails, one line `record not written` is logged as an error, and the result,
+the wager and the `OUTCOME` stay as they are.
+
+`fighter.record` answers with the caller's own record. It takes no account id, so nobody can read
+somebody else's. It works on the hub login and on a Sproto Fighter game session, for guests too.
+
+```json
+{ "wins": 12, "losses": 9, "draws": 1, "last": [
+  { "result": "win", "reason": "verified", "mode": "quick", "opponent": "bea", "fighter": "rivet",
+    "opponentFighter": "vela", "seconds": 42, "at": 1700000000000 } ] }
+```
+
+- `last` holds at most 10 duels, newest first. `result` is `win`, `loss` or `draw`. `mode` is `quick`,
+  `room` or `wager`. `at` is in milliseconds. `seconds` is fight time at 60 frames a second.
+- `opponent` is their account name now, or an empty string when that account was deleted.
+- Refusals: `unauthorized`, `wrong_scope`, and `rate_limited` after 30 reads in a minute.
+
+Rows stay when an account is deleted, like `win_record`
+([sign-in-import.md §4.10](contracts/sign-in-import.md)). They hold account ids and no names.
 
 ## Relic fighters
 
