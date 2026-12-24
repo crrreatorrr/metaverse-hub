@@ -1,7 +1,8 @@
 // Ghosts of the best runs on the live stack (docs/contracts/ghosts.md). Run it like realtime.test.ts:
 //   docker compose -f server/docker-compose.yml up --build -d && npm run test:rt
 // The largest ghost of each game over HTTP, in Nakama's own storage: listed and fetched by another player, gone
-// behind a block, and gone with its account. The two flags are on only while it runs.
+// behind a block, and gone with its account. The two flags are on only while it runs, and its players go at the
+// end: their ghosts would take the five places among the best from the next run on the same database.
 import assert from 'node:assert/strict';
 import { BASE, call, guest, openGame, psql, psqlAsync, sleep, sqlId, waitReady } from '../dup/harness.ts';
 import { HPOS_COURSE, hposLargest, NOBU_COURSE, nobuLargest, nobuText } from '../unit/ghost_texts.ts';
@@ -10,11 +11,15 @@ interface Player { id: string; name: string; token: string }
 interface Row { userId: string; name: string; time: number }
 interface Answer { status: number; text: string }
 
+/** The tokens of the players who still have an account. */
+const here = new Map<string, string>();
+
 async function player(name: string): Promise<Player> {
   const who = await guest();
   const username = `${name}${crypto.randomUUID().replace(/-/g, '').slice(0, 10)}`;
   const claimed = await call('account.claim', { username, email: `${username}@example.test`, password: 'correct-horse-1' }, who.token);
   assert.equal(claimed.body.error, undefined, JSON.stringify(claimed.body));
+  here.set(who.userId, who.token);
   return { id: who.userId, name: username, token: who.token };
 }
 
@@ -28,6 +33,11 @@ async function rpc<T>(name: string, token: string, body: object): Promise<T> {
   const answer = await raw(name, token, body);
   assert.equal(answer.status, 200, answer.text);
   return JSON.parse(answer.text) as T;
+}
+
+async function leave(id: string): Promise<void> {
+  assert.equal((await send('DELETE', '/v2/account', here.get(id)!)).status, 200);
+  here.delete(id);
 }
 
 const HPOS = hposLargest();
@@ -58,7 +68,9 @@ try {
     const anns = await openGame(ann.token, game);
     const bobs = await openGame(bob.token, game);
     const get = (userId: string, token = bobs.gameToken) => raw('ghosts.get', token, { ...track, userId });
-    const best = async (token = bobs.gameToken) => (await rpc<{ best: Row[] }>('ghosts.list', token, track)).best.filter((row) => [ann.id, bob.id].includes(row.userId));
+    const five = async () => (await rpc<{ best: Row[] }>('ghosts.list', bobs.gameToken, track)).best;
+    const best = async () => (await five()).filter((row) => [ann.id, bob.id].includes(row.userId));
+    assert.ok(!((await five())[4]?.time <= time), `${game}: this database has five faster ghosts already, so nobody would find Ann's. The test needs another one`);
 
     // Ann finishes: the score, then the ghost.
     assert.equal((await rpc<{ accepted?: boolean }>('score.submit', anns.gameToken, score)).accepted, true);
@@ -89,7 +101,7 @@ try {
     }
 
     // Ann deletes her account: her ghost goes with it.
-    assert.equal((await send('DELETE', '/v2/account', ann.token)).status, 200);
+    await leave(ann.id);
     assert.equal(stored(ann.id), '');
     assert.deepEqual(await get(ann.id), NONE);
     assert.deepEqual(await best(), []);
@@ -124,6 +136,7 @@ try {
 } finally {
   psql("DELETE FROM game.server_flags WHERE key = 'ghost_races'");
   psql(`UPDATE game.server_flags SET state = '${FRIENDS_WAS === 'on' ? 'on' : 'off'}' WHERE key = 'social_friends'`);
+  for (const id of here.keys()) await leave(id);
 }
 console.log('ghosts on the live stack ok');
 process.exit(0);
