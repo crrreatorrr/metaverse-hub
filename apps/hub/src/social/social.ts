@@ -180,8 +180,6 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
   /** A question, the panel or a window has just closed. What lay under it is under the finger now. */
   const closed = createFresh(() => timers.now());
   const uncovered = (): boolean => closed.on || (tripCard?.gone ?? false);
-  /** For the party bar, which lies under all of them. */
-  const meant = (run: () => void) => (): void => { if (!uncovered()) run(); };
 
   async function ask(question: string, detail: string, yes: string, no: string): Promise<boolean> {
     const from = document.activeElement as HTMLElement | null;
@@ -299,10 +297,11 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       me,
       gameName: (id) => gameInfo(id as GameId)?.label,
       step,
-      open: meant(() => panel.show('party')),
-      chooseGame: meant(() => panel.show('party', { at: 'travel' })),
-      go: meant(() => { screens.go(); }),
-      rejoin: meant(() => { screens.rejoin(); }),
+      uncovered,
+      open: () => panel.show('party'),
+      chooseGame: () => panel.show('party', { at: 'travel' }),
+      go: screens.go,
+      rejoin: screens.rejoin,
       old: () => link.old('party'),
       signIn,
     })
