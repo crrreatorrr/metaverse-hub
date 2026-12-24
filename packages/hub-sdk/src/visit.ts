@@ -191,7 +191,11 @@ function judge(game: GameId, env: HubVisitEnv, location: NonNullable<HubVisitEnv
     const rest = hash.replace(/^#/, '');
     // The ticket stays first: Arcade's page looks for it at the start or after `&`.
     const parts = [withTicket === null ? '' : `t=${encodeURIComponent(withTicket)}`, rest].filter(Boolean);
-    replaceUrl(`${location.pathname}${search}${parts.length ? `#${parts.join('&')}` : ''}`);
+    try {
+      replaceUrl(`${location.pathname}${search}${parts.length ? `#${parts.join('&')}` : ''}`);
+    } catch {
+      // The browser refuses to change the address. The answer is the same: `init` never uses a refused ticket.
+    }
   }
 
   function restore(record: SignInRecord, withTicket: string | null): void {
@@ -252,26 +256,26 @@ const pages = new WeakMap<HubSdkEnv, NonNullable<HubVisitEnv['location']>>();
 
 /** The page `init` and `signIn` act on: the browser's own, or what the caller's `HubSdkEnv` stands in for. */
 export function visitEnvOf(env: HubSdkEnv, resolved: ResolvedEnv): HubVisitEnv {
-  const base: HubVisitEnv = { hubUrl: resolved.hubUrl, session: resolved.session, now: resolved.now };
-  if (env.visit) {
-    const visit = { ...base, ...env.visit };
-    // The ticket comes through `readHash`. One that is not in the first address came later, and is judged on its own.
-    const hash = env.readHash && visit.location ? resolved.readHash() : '';
+  const visit: HubVisitEnv = { hubUrl: resolved.hubUrl, session: resolved.session, now: resolved.now, ...env.visit };
+  if (visit.location) {
+    // The ticket that will be used is the one from `readHash`. If it is not in the first address, it came later, and is
+    // judged on its own.
+    const hash = resolved.readHash();
     const ticket = readHashParam(hash, 't');
-    if (!visit.location || ticket === null || ticket === readHashParam(visit.location.hash, 't')) return visit;
+    if (ticket === null || ticket === readHashParam(visit.location.hash, 't')) return visit;
     // By name: a `URL` or `window.location` has nothing of its own to copy. The page was not opened with this ticket.
     const { host, pathname, search } = visit.location;
     return { ...visit, location: { host, pathname, search, hash }, navigation: { type: 'reload', name: '' } };
   }
-  if (!env.readHash && typeof window !== 'undefined') return base;
+  if (!env.readHash && typeof window !== 'undefined') return visit;
   const page = typeof window === 'undefined' ? null : window.location;
   const now = { host: page?.host ?? '', pathname: page?.pathname ?? '/', search: page?.search ?? '', hash: resolved.readHash() };
   const location = Object.assign(pages.get(env) ?? now, now);
   pages.set(env, location);
   return {
-    ...base,
+    ...visit,
     location,
-    replaceUrl: (url) => {
+    replaceUrl: visit.replaceUrl ?? ((url) => {
       // This caller handles only the fragment. The query that a player left before a sign-in is put back here.
       const end = url.includes('#') ? url.indexOf('#') : url.length;
       const address = url.slice(0, end);
@@ -281,7 +285,7 @@ export function visitEnvOf(env: HubSdkEnv, resolved: ResolvedEnv): HubVisitEnv {
         // The browser refuses it (a sandboxed page). The ticket is worth more than the query.
       }
       resolved.writeHash(url.slice(end));
-    },
+    }),
   };
 }
 

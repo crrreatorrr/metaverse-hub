@@ -209,6 +209,32 @@ for (const refused of ['the session is over', 'too few Tickets'] as const) {
   await enter(hub);
   assert.deepEqual([tickets(hub), hub.player().verse, await rows()], [90, 1, []], `${refused}: as the answer said`);
 }
+// The browser stops a transaction while the rows are read. `init` goes on without them, and the game's own handler for
+// unhandled errors hears nothing.
+{
+  const hub = newHub();
+  const unhandled: unknown[] = [];
+  const hear = (error: unknown): void => void unhandled.push(error);
+  process.on('unhandledRejection', hear);
+  const { getAll } = IDBObjectStore.prototype;
+  let stopped = 0;
+  IDBObjectStore.prototype.getAll = function stop(...args) {
+    const request = getAll.apply(this, args);
+    this.transaction.abort();
+    stopped += 1;
+    return request;
+  };
+  try {
+    const { sdk } = await enter(hub);
+    await sdk.earnTickets(5, 'level_end', 'r1');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  } finally {
+    IDBObjectStore.prototype.getAll = getAll;
+    process.off('unhandledRejection', hear);
+  }
+  assert.ok(stopped > 0);
+  assert.deepEqual([tickets(hub), unhandled], [5, []]);
+}
 // Or it cannot even try, because its storage has stopped answering: after the purchase was stored, or while it was being
 // stored. Where the browser refuses the storage, the row was only in memory, and it is gone.
 for (const [storage, refused] of [
@@ -871,6 +897,37 @@ for (const by of ['init', 'redeemTicket'] as const) {
   assert.equal(sdk.getSession!()?.playerId, 'player-2', by);
   await sdk.earnTickets(5, 'level_end', 'theirs');
   assert.deepEqual([tickets(hub), hub.player('player-2').tickets[GAME]], [0, 5], by);
+}
+
+// The same, but the older ticket gets no answer. It goes back into the address only when nothing newer has happened:
+// a reload would sign its player in, and that one would get the rewards.
+for (const by of ['init', 'redeemTicket'] as const) {
+  for (const newer of ['has opened the page', 'waits for its answer', 'waits for its profile', 'was refused'] as const) {
+    const what = `${by}, the newer one ${newer}`;
+    const hub = newHub();
+    const old = await hub.enter(GAME);
+    const page = hub.page(GAME, { hash: old });
+    const env = envOf(page);
+    const { authenticateCustom } = env.client!;
+    let fail = (): void => undefined;
+    const silence = new Promise<never>((_, reject) => { fail = () => reject(new TypeError('Failed to fetch')); });
+    env.client!.authenticateCustom = (...args) => (old.endsWith(args[0].slice('t:'.length)) ? silence : authenticateCustom!(...args));
+    const held = newer.startsWith('waits') ? holdBack(env, newer === 'waits for its answer' ? 'authenticateCustom' : 'profile.get', newer === 'waits for its answer' ? 2 : 1) : null;
+    const sdk = createHubSdk(env);
+    const first = assert.rejects(by === 'init' ? sdk.init(GAME) : sdk.redeemTicket!({ game: GAME }), TypeError, what);
+    env.writeHash!(newer === 'was refused' ? '#t=not-a-ticket' : await hub.enter(GAME, { player: 'player-2' }));
+    const second = sdk.init(GAME).catch((error: unknown) => error);
+    if (held) await held.there;
+    else await second;
+    fail();
+    await first;
+    assert.equal(env.readHash!(), newer === 'was refused' ? old : '', what);
+    held?.go();
+    await second;
+    if (newer === 'was refused') continue;
+    assert.equal(sdk.getSession!()?.playerId, 'player-2', what);
+    assert.equal((await createHubSdk(envOf(page.reload())).init(GAME)).playerId, 'player-2', what);
+  }
 }
 
 // The login is renewed while the page loads, and the browser takes no more data for this tab. The session stays all the same.

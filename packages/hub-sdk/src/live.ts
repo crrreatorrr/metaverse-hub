@@ -286,6 +286,8 @@ async function storeOperation<T>(name: string, mode: IDBTransactionMode, run: (s
     tx = db.transaction(OUTBOX_STORE, mode);
   }
   const done = transactionDone(tx);
+  // When a request in `run` fails, `run` has the error, and nobody waits for this one.
+  done.catch(() => undefined);
   const result = await run(tx.objectStore(OUTBOX_STORE));
   await done;
   return result;
@@ -1087,9 +1089,10 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     return news;
   }
 
-  /** Counts the tickets that were sent, and the newest one that has opened a session. */
+  /** Counts the tickets that were sent, and the newest one that has opened a session. `underWay`: without an answer yet. */
   let redeems = 0;
   let opened = 0;
+  const underWay = new Set<number>();
 
   async function rememberAuth(game: GameId, auth: CustomAuthResult, ticket: string, nth: number): Promise<number> {
     const vars = sessionVarsFromToken(auth.token);
@@ -1150,19 +1153,25 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     const authenticateCustom = client.authenticateCustom;
     if (!authenticateCustom) throw new HubSdkError('auth_failed', 'Custom authentication is unavailable');
     const nth = (redeems += 1);
-    let auth: CustomAuthResult;
+    underWay.add(nth);
     try {
-      auth = await authenticateCustom(`t:${ticket}`, false, { game });
-    } catch (error) {
-      // The fragment was emptied before the request. Put an unanswered ticket back, so a retry or a
-      // reload can redeem it, unless a newer one has arrived meanwhile.
-      if (redeemUnanswered(error) && !readTicketParam(resolved.readHash())) {
-        resolved.writeHash(withTicketParam(resolved.readHash(), ticket));
+      let auth: CustomAuthResult;
+      try {
+        auth = await authenticateCustom(`t:${ticket}`, false, { game });
+      } catch (error) {
+        // The fragment was emptied before the request. Put an unanswered ticket back, so a retry or a
+        // reload can redeem it, unless a newer one has arrived meanwhile: the page is that player's.
+        const newer = opened > nth || [...underWay].some((other) => other > nth);
+        if (redeemUnanswered(error) && !newer && !readTicketParam(resolved.readHash())) {
+          resolved.writeHash(withTicketParam(resolved.readHash(), ticket));
+        }
+        throw error;
       }
-      throw error;
+      const serverTime = await rememberAuth(game, auth, ticket, nth);
+      return { token: auth.token, refreshToken: auth.refreshToken, serverTime };
+    } finally {
+      underWay.delete(nth);
     }
-    const serverTime = await rememberAuth(game, auth, ticket, nth);
-    return { token: auth.token, refreshToken: auth.refreshToken, serverTime };
   }
 
   /**

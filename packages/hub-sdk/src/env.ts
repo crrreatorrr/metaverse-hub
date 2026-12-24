@@ -85,13 +85,20 @@ function defaultEnv(): Required<
 
 export function resolveHubEnv(env: HubSdkEnv): ResolvedEnv {
   const browser = typeof window !== 'undefined' ? defaultEnv() : null;
+  const writeHash = env.writeHash ?? browser?.writeHash ?? (() => undefined);
   return {
     hubUrl: env.hubUrl ?? browser?.hubUrl ?? '/hub/',
     local: env.local ?? browser?.local ?? memoryKeyValue(),
     session: env.session ?? browser?.session ?? memoryKeyValue(),
     now: env.now ?? browser?.now ?? (() => Date.now()),
     readHash: env.readHash ?? browser?.readHash ?? (() => ''),
-    writeHash: env.writeHash ?? browser?.writeHash ?? (() => undefined),
+    writeHash: (hash) => {
+      try {
+        writeHash(hash);
+      } catch {
+        // The browser refuses to change the address (a sandboxed page, or too many changes). The session is worth more.
+      }
+    },
     assign: env.assign ?? browser?.assign ?? (() => undefined),
     releasePointer: env.releasePointer ?? browser?.releasePointer ?? (() => undefined),
     clearBeforeUnload: env.clearBeforeUnload ?? browser?.clearBeforeUnload ?? (() => undefined),

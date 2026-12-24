@@ -500,7 +500,7 @@ for (const referrer of ['https://evil.example/', '']) {
 }
 
 /** A browser page for the parts of the SDK that use `window` by themselves. */
-async function onPage<T>(address: string, referrer: string, fixed: boolean, test: (page: { address(): string }) => Promise<T>): Promise<T> {
+async function onPage<T>(address: string, referrer: string, fixed: boolean | 'all', test: (page: { address(): string }) => Promise<T>): Promise<T> {
   const scope = globalThis as unknown as { window?: unknown; document?: unknown };
   const at = { ...new URL(address, 'https://play.hub.test'), state: { game: 'own' } as unknown };
   const go = (url: string): void => {
@@ -514,7 +514,7 @@ async function onPage<T>(address: string, referrer: string, fixed: boolean, test
     history: {
       get state() { return at.state; },
       replaceState(state: unknown, _title: string, url: string) {
-        if (fixed && !url.startsWith('#')) throw new Error('SecurityError');
+        if (fixed === 'all' || (fixed && !url.startsWith('#'))) throw new Error('SecurityError');
         at.state = state;
         go(url);
       },
@@ -548,6 +548,52 @@ for (const fixed of [false, true]) {
     await sdk.init(GAME);
     assert.equal(sdk.getSession!()?.playerId, 'mika');
     assert.equal(page.address(), fixed ? '/nobu/#level=3' : '/nobu/?room=ABCD#level=3');
+  });
+}
+
+// The browser refuses every change of the address: a sandboxed page, or Safari after a hundred in half a minute. The
+// visit and the ticket count all the same, and a ticket from another site stays unused although it is still there.
+for (const more of ['', '&signin=cancelled', '&state=unknown']) for (const own of [false, true]) {
+  for (const [referrer, player] of [['https://hub.test/', 'player-1'], ['https://evil.example/', undefined]] as const) {
+    const what = `${referrer}${more}${own ? ', own writeHash' : ''}`;
+    const hub = createMockHub();
+    const { visit: _visit, readHash: _read, writeHash: _write, ...env } = hub.page(GAME).env;
+    await onPage(`/nobu/${await hub.enter(GAME)}${more}`, referrer, 'all', async () => {
+      const kind = player ? 'portal' : 'refused';
+      assert.equal(beginHubVisit(GAME, { hubUrl: 'https://hub.test/', session: env.session }).kind, kind, what);
+      const sdk = createHubSdk({ ...env, ...(own && { writeHash: (hash: string) => window.history.replaceState(null, '', hash || '#') }) });
+      for (let i = 0; i < 2; i += 1) {
+        await sdk.init(GAME);
+        assert.equal(sdk.getSession!()?.playerId, player, `${what}, ${i}`);
+      }
+    });
+  }
+}
+
+// A page gives its first address as `visit` and leaves reading the address to the SDK, or the other way round. A ticket
+// that arrives later is judged all the same: the page came from another site.
+for (const own of ['visit.location', 'readHash'] as const) {
+  const hub = createMockHub();
+  const theirs = await hub.enter(GAME, { player: 'mallory' });
+  const { visit: _visit, readHash: _read, writeHash: _write, ...env } = hub.page(GAME).env;
+  await onPage('/nobu/#level=3', 'https://evil.example/', false, async (page) => {
+    let kept = '';
+    const sdk = createHubSdk({
+      ...env,
+      hubUrl: 'https://hub.test/',
+      ...(own === 'readHash'
+        ? { visit: { referrer: 'https://evil.example/' }, readHash: () => kept, writeHash: (hash: string) => { kept = hash; } }
+        : {
+            visit: { location: { host: 'play.hub.test', pathname: '/nobu/', search: '', hash: '#level=3' } },
+            writeHash: (hash: string) => window.history.replaceState(window.history.state, '', hash || '#'),
+          }),
+    });
+    await sdk.init(GAME);
+    if (own === 'readHash') kept = theirs;
+    else window.location.hash = theirs;
+    await sdk.init(GAME);
+    assert.equal(sdk.getSession!(), null, own);
+    assert.deepEqual([hub.calls('authenticateCustom').length, readTicketParam(kept), readTicketParam(page.address())], [0, null, null], own);
   });
 }
 
