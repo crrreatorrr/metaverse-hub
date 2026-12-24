@@ -1972,6 +1972,17 @@ function writeResult(file: string, startedAt: number): void {
   writeFileSync(file, `${JSON.stringify(result)}\n`);
 }
 
+/** TEMPORARY: what the database holds when the migration replay starts, to compare part 1 with a full run. */
+function logShapes(): void {
+  const cols = psql(`SELECT c.table_name || '|' || c.column_name || '|' || c.data_type FROM information_schema.columns c
+    JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+    WHERE c.table_schema = 'game' AND t.table_type = 'BASE TABLE' ORDER BY 1`).split('\n').map((row) => row.split('|') as [string, string, string]);
+  const tables = [...new Set(cols.map(([table]) => table))];
+  console.log(psql(tables.map((table) => `SELECT 'SHAPE rows ${table} ' || count(*) FROM game."${table}"`).join(' UNION ALL ')));
+  console.log(psql(cols.filter(([, , type]) => type === 'text' || type === 'boolean').map(([table, column]) =>
+    `SELECT 'SHAPE values ${table}.${column} ' || CASE WHEN count(DISTINCT "${column}") > 60 THEN 'many' ELSE COALESCE(string_agg(DISTINCT left("${column}"::text, 40), ','), '-') END FROM game."${table}"`).join(' UNION ALL ')));
+}
+
 export async function main(): Promise<void> {
   const startedAt = Date.now();
   await waitReady();
@@ -2007,6 +2018,7 @@ export async function main(): Promise<void> {
     if (selected('hub-exchange')) await runHubExchange(test);
     if (selected('hold')) await runHold(test);
     if (selected('migration')) {
+      logShapes();
       await runMigrations(test);
       await runShooterWagerRefund(test);
     }
