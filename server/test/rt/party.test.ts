@@ -443,22 +443,22 @@ try {
     assert.equal(await codeOf(cat.rt.joinMatch({ matchId: room })), 'match_rejected:wrong_scope');
     // Two who look for a quick duel meanwhile get a match of their own. They do not go into it.
     const quick = await Promise.all(others.map(async ({ rt }) => {
-      const found = new Promise<string>((done) => { rt.onMatchmakerMatched(({ matchId }) => done(matchId ?? '')); });
+      let found: string | null = null;
+      rt.onMatchmakerMatched(({ matchId }) => { found = matchId; });
       await rt.addMatchmaker({ query: `+properties.game:${SPROTO} +properties.v:2`, minCount: 2, maxCount: 2, stringProperties: { game: SPROTO, v: '2' } });
-      return found;
+      return until('a quick duel', () => found, 30_000);
     }));
-    assert.ok(quick[0] && quick[0] === quick[1] && quick[0] !== room);
+    assert.ok(quick[0] === quick[1] && quick[0] !== room);
 
-    // Ben is ready, and his page loads again while the old connection is still there. The room sends the old one away,
-    // and the new one has to say anew that he is ready.
+    // Ben is ready, and opens the game once more while the old page is still there. The new one takes the place, and has
+    // to say anew that he is ready. The old one stays connected and hears nothing any more.
     readyToDuel(pages[1]);
     await sleep(500); // the room has to have heard it
-    const gone = new Promise<string>((done) => { pages[1].match!.onClose(done); });
+    const old = pages[1];
     let bens = await load(ben, pages[1].token, pages[1].sid);
     assert.deepEqual(await arriveInDuel(bens), { result: 'joined' });
     assert.equal(bens.matchId, room);
-    assert.match(await gone, /^(kicked|ended|left)$/);
-    pages[1].rt.disconnect();
+    readyToDuel(old);
     readyToDuel(pages[0]);
     await sleep(1_000);
     assert.deepEqual([pages[0].mail.length, bens.mail.length], [0, 0], 'no start without him');
@@ -468,17 +468,22 @@ try {
     const { hostSeat, seed } = starts[0]!;
     assert.deepEqual(starts.map((one) => [one.seat, one.hostSeat, one.seed, one.names]), [0, 1].map((seat) => [seat, hostSeat, seed, [ann.name, ben.name]]));
 
+    old.match!.send(ARENA.PING, { c: 1 });
+    await sleep(500);
+    assert.equal(old.mail.length, 0);
+    old.rt.disconnect();
+
     // Ann wins two rounds in 17 seconds. After three, Ben leaves the party: the hub tells the room, and the duel goes on.
     // After seven, the page of the guest loses its connection and loads again.
     const seat = (n: number): Page => (n === 0 ? pages[0] : bens);
     const began = Date.now();
     let again: Promise<Page> | null = null;
     const back = async (): Promise<Page> => {
-      const old = seat(1 - hostSeat);
-      old.rt.disconnect();
-      const page = await load(old.who, old.token, old.sid);
+      const was = seat(1 - hostSeat);
+      was.rt.disconnect();
+      const page = await load(was.who, was.token, was.sid);
       // Ben is no longer in the party, so his page goes back by the match id it has kept.
-      if (old.who === ben) {
+      if (was.who === ben) {
         page.match = await page.rt.joinMatch({ matchId: room });
         page.match.onMessage((message) => page.mail.push(message));
       } else assert.deepEqual(await arriveInDuel(page), { result: 'joined' });

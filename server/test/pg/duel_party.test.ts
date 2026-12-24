@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { createSocial, HubSdkError, runPartyArrival } from '../../../packages/hub-sdk/src/index';
 import { plain, presence, type MatchDriver, type Presence } from '../unit/harness';
 import { OP, input, piece, result, round, say } from '../games/sproto_arena_script';
-import { nakama } from './identity_kit';
 import { freshPg, keepOpen, setFlag } from './rig';
 import { makeParty, newMinute, ok, page, person, plaza, socialOn, type PartyView } from './social_kit';
 
@@ -15,7 +14,6 @@ const SIM = '74916ea3f019da06';
 const SECOND = 30;
 const fresh = freshPg('duel_party');
 const pg = { ...fresh, run: keepOpen(fresh).run };
-nakama(pg);
 socialOn(pg);
 const nk = pg.mod.nk;
 // Nakama gives a boolean column as a boolean, psql as t or f.
@@ -185,7 +183,7 @@ function inRoom(who: ('ann' | 'ben')[], t = trip()) {
 
   // A disputed one waits for the check, and counts when a replay confirms it.
   const differ = byParty(true);
-  assert.deepEqual([differ.outcome.status, differ.outcome.checking, row(differ.id), wins(ann)], ['disputed', true, { status: null, paid: null, state: 'waiting', said: 'disputed' }, 2]);
+  assert.deepEqual([differ.outcome.status, differ.outcome.checking, row(differ.id), wins(ann)], ['disputed', true, { status: '', paid: '', state: 'waiting', said: 'disputed' }, 2]);
   assert.equal(confirm(), 1);
   assert.deepEqual([row(differ.id)!.status, wins(ann)], ['checked', 3]);
 
@@ -196,7 +194,7 @@ function inRoom(who: ('ann' | 'ben')[], t = trip()) {
   for (const more of [byParty(), byCode(ann, ben)]) assert.deepEqual([row(more.id)!.status, row(more.id)!.paid], ['verified', 'f']);
   assert.deepEqual([wins(ann), wins(ben)], [5, 0]);
   // Nothing about Tickets. A party's room has no wager, and this game has none at all.
-  assert.deepEqual(pg.run('SELECT 1 AS x FROM game.ticket_ledger WHERE user_id = ANY (string_to_array($1, \',\')::uuid[])', [two.join()]), []);
+  assert.deepEqual(pg.run('SELECT 1 AS x FROM game.tickets_ledger WHERE user_id = ANY (string_to_array($1, \',\')::uuid[])', [two.join()]), []);
   assert.deepEqual(pg.run('SELECT 1 AS x FROM game.sproto_wager'), []);
 }
 
