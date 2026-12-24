@@ -41,7 +41,7 @@
     "src/progress.ts": "78f96759bb996be589cec4ca7872816d5395c208de5f915237efc36ea24735b7",
     "src/progressImport.ts": "244474d5a63e8f141869fae2e677fe7e02f2dfce17acef96aeed090f0dc0a5f6",
     "src/realtime/chatRules.ts": "26913facb5c4c28c0a3529a4ecb6a3a50fadfe067736c74fb571184a9aa81b0e",
-    "src/realtime/client.ts": "6029af375a7e7cbac9d796d05a6c9f02ee7248c7610c6c2f1556263629659159",
+    "src/realtime/client.ts": "e21ac24d1ca70eccc1152ea82286d39f0e03497080e4be88a798c3cd658a45d2",
     "src/realtime/friends.ts": "28968cdd659bc582397ffad0cee785db3563d6c11c5f1910bf516d518cf66b64",
     "src/realtime/mock.ts": "135401c1dc596707da5907f4ff9b2cf3520658001f6335353a674b6aa98627ef",
     "src/realtime/protocol.ts": "9f25c52103c82110eb518043395fed92a71f5c713f70c6e7369072ce988ea14e",
@@ -66,5 +66,5 @@
     "src/types.ts": "da810d279dd9d714cb0eaae5257cff48f240727c8ef7e7bec59f5404514043fe",
     "src/visit.ts": "0a0f847a7fd14723ba12b6e7404dbada245ebaaabaf9e5407c78d3c7fe340f21"
   },
-  "iifeSha256": "2956a3a5c7bcf286f73b77ffc7ab802c90ee598a85d0694fdf8a11b6ef9ee4b7"
+  "iifeSha256": "fca2a1eca55ef7c572c44aa0abf3f5f97f3f1bc2925e121ed7a769e6165201cd"
 }
