@@ -1,5 +1,5 @@
 // Checked results with the shared inventory itself: a confirmed match puts the title into the item ledger, once
-// and as `verified` (docs/contracts/result-checks.md §4). No game names a title yet, so the two here are made up.
+// and as `verified` (docs/contracts/result-checks.md §4). Sproto Duel's title is its own; the pair's is made up.
 // Everything else about the queue is in result_checks.test.ts, with a stand-in for the inventory.
 import assert from 'node:assert/strict';
 import { addAccount, nakama, one } from './identity_kit';
@@ -16,10 +16,9 @@ const checks = mod.global.HubChecks as {
 };
 const inventory = mod.global.HubInventory;
 checks.setTitle('sproto-arcade', { itemId: 'made_up_pair', eventId: 'srv.test.pair', to: 'both', inventory });
-checks.setTitle('sproto', { itemId: 'made_up_winner', eventId: 'srv.test.win', to: 'winner', inventory });
-pg.run(`INSERT INTO game.item_def (item_id, display_name, item_type, status) VALUES ('made_up_pair', 'A', 'title', 'unreleased'), ('made_up_winner', 'B', 'title', 'unreleased');
+pg.run(`INSERT INTO game.item_def (item_id, display_name, item_type, status) VALUES ('made_up_pair', 'A', 'title', 'unreleased');
   INSERT INTO game.item_rule (game_id, event_type, item_id, match, trust) VALUES
-    ('sproto-arcade', 'srv.test.pair', 'made_up_pair', '{"checked":true}', 'verified'), ('sproto', 'srv.test.win', 'made_up_winner', '{"checked":true}', 'verified')`);
+    ('sproto-arcade', 'srv.test.pair', 'made_up_pair', '{"checked":true}', 'verified')`);
 for (const key of ['check_arcade', 'check_duel', 'check_pays']) setFlag(pg, key, 'on');
 
 const [ann, ben] = [addAccount(pg, 'ann'), addAccount(pg, 'ben')];
@@ -64,6 +63,6 @@ mod.nk.accountGetId = read;
 later();
 confirm(row, 1);
 assert.equal(states(), 'passed passed passed passed');
-assert.equal(items(), `${PAIR}, ben made_up_winner verified 1`);
+assert.equal(items(), 'ann made_up_pair verified 1, ben duel_spellbreaker_title verified 1, ben made_up_pair verified 1');
 pg.audit();
 console.log('pg result checks with the inventory ok');
