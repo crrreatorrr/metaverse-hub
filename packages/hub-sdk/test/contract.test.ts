@@ -315,11 +315,31 @@ for (const [rpc, code, reason] of closed) {
 // --- A board keeps the player's best. The hub takes one score per list every 5 s, so no sample can post two. ---
 
 {
+  // A clock that stands still, so the 5 s are exact.
+  const start = Date.now();
+  const hub = createMockHub({ now: () => start });
+  const ask = await gameSession(hub, 'nobu');
+  const post = (value: number, level: string, more: Json = {}): Promise<Json> => ask('score.submit', { boardId: 'nobu_trial_time', value, meta: { level }, ...more });
+  assert.equal((await post(20000, '1')).posted, true);
+  assert.equal((await post(19000, '1')).error, 'rate_limited');
+  assert.equal((await post(1, '1')).error, 'implausible_score', 'a score the list cannot take is refused first');
+  assert.equal((await post(20000, '2')).posted, true, 'another list');
+  hub.advance(4999);
+  assert.equal((await post(19000, '1')).error, 'rate_limited', 'a refused score does not start the 5 s again');
+  hub.advance(1);
+  assert.deepEqual(await post(19000, '1', { godMode: true }), { accepted: false, reason: 'god_mode' });
+  assert.equal((await post(19000, '1')).error, 'rate_limited', 'one that did not count does');
+  hub.advance(5000);
+  assert.equal((await post(19000, '1')).value, 19000);
+}
+
+{
   const hub = createMockHub();
   const post = async (game: GameId, boardId: string, values: number[], meta: Json = {}): Promise<unknown[]> => {
     const ask = await gameSession(hub, game);
     const answers: unknown[] = [];
     for (const value of values) {
+      hub.advance(5000);
       const { posted, value: best } = await ask('score.submit', { boardId, value, meta });
       answers.push([posted, best]);
     }

@@ -472,19 +472,23 @@ function fitsNextSession(row: OutboxRecord, error: unknown): boolean {
   return typeof row.body.amount === 'number' && row.body.amount <= SESSION_TICKET_CAP;
 }
 
-async function forget(box: Outbox, row: OutboxRecord): Promise<void> {
+/** False when the browser could not delete the row: it is sent again at the next `init`. */
+async function forget(box: Outbox, row: OutboxRecord): Promise<boolean> {
   const id = row.id ?? rowId(row);
   box.memory.delete(id);
-  if (!useIndexedDb(box)) return;
+  if (!useIndexedDb(box)) return true;
   try {
     await withStore(HUB_OUTBOX_DB_SCOPED, 'readwrite', (store) => {
       store.delete(id);
     });
+    return true;
   } catch (error) {
     // The server has answered. A copy left behind is sent again on the next init with the same key. A write
     // that was done gets its stored answer. A refused `tickets.earn` may be paid then, which is why a game
-    // never moves Tickets it has sent to a new key (docs/contracts/sign-in-import.md §3.4).
+    // never moves Tickets it has sent to a new key (docs/contracts/sign-in-import.md §3.4). A refused purchase
+    // may go through then, so its refusal says `details.queued: true`.
     warnStorage(error);
+    return false;
   }
 }
 
@@ -641,6 +645,12 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     writeCached(session);
   }
 
+  /** The refusal of a purchase that is still in the outbox (see `forget`). */
+  function stillQueued(error: unknown): unknown {
+    if (!(error instanceof HubSdkError)) return error;
+    return new HubSdkError(error.code, error.message, error.status, error.capLeft, error.sessionCapLeft, error.dailyCapLeft, { ...error.details, queued: true });
+  }
+
   /**
    * One attempt. A lost response rejects and leaves the queued record in place. A final
    * refusal from the server drops the record and still rejects, so the caller sees it.
@@ -651,7 +661,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     try {
       response = await client.rpc(row.rpc, { ...row.body, key: row.key }, { token: row.token, needsAnswer: true });
     } catch (error) {
-      if (finalRefusal(error) && !(waited && fitsNextSession(row, error))) await forget(box, row);
+      if (finalRefusal(error) && !(waited && fitsNextSession(row, error)) && !(await forget(box, row)) && !REWARD_RPCS.has(row.rpc)) throw stillQueued(error);
       throw error;
     }
     await forget(box, row);
@@ -705,8 +715,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     } catch (error) {
       if (active === session && saysOver(error)) void live.closed();
       if (!saysOver(error) && !(over && !finalRefusal(error))) throw error;
-      const queued = reward || known;
-      if (!queued) await forget(box, row);
+      const queued = reward || known || !(await forget(box, row));
       throw await overError(session, reward, queued);
     }
   }
@@ -815,7 +824,9 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
    *
    * - Someone already refreshed it (this or another SDK in the tab): use that token.
    * - The refresh failed for a network reason (offline, 5xx, 408, 429): false, keep the token.
-   * - The refresh was refused: when `expired`, the session has ended. It is dropped, and this
+   * - The refresh was refused, and this player has a newer session in the tab: use its token. Another player's
+   *   token is never used: the call would act for them.
+   * - The refresh was refused otherwise: when `expired`, the session has ended. It is dropped, and this
    *   rejects with `session_closed` (later saves reject the same way). Otherwise false: the
    *   token still works for now.
    */
@@ -829,7 +840,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       if (session.token !== staleToken) return true;
       if (!refreshRefused(error)) return false;
       const newer = newerSession(session.game, staleToken);
-      if (newer && newer !== session) {
+      if (newer && newer !== session && newer.playerId === session.playerId) {
         session.token = newer.token;
         session.refreshToken = newer.refreshToken ?? session.refreshToken;
         if (active === session) writeCached(session);

@@ -39,7 +39,8 @@ export type ProgressOwner = { kind: 'device' } | { kind: 'pending' } | { kind: '
 /** Cloud state for an account: `local` (device or pending), `syncing`, `synced`, `offline` (will retry), `error` (will not). */
 export type ProgressSync = 'local' | 'syncing' | 'synced' | 'offline' | 'error';
 
-export type ProgressCloud = Pick<HubSdk, 'loadSave' | 'writeSave' | 'onBeforeExit' | 'importStatus' | 'recordImport'>;
+/** `getSession` tells the store when another player has signed in on the page (0.17.0): pass the SDK itself. */
+export type ProgressCloud = Pick<HubSdk, 'loadSave' | 'writeSave' | 'onBeforeExit' | 'importStatus' | 'recordImport' | 'getSession'>;
 
 export interface ProgressStoreOptions<T> {
   /** Storage key of the device copy. An account's copy is `${key}@${playerId}`. */
@@ -152,6 +153,8 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
   let status: ProgressSync = 'local';
   let persistent = !!storage;
   let cloud: ProgressCloud | null = null;
+  /** The player of `cloud`'s session when the store was attached. */
+  let attachedTo: string | undefined;
   let pushTimer: ReturnType<typeof setTimeout> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryMs = retryBase;
@@ -256,6 +259,19 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
     retryTimer = null;
   }
 
+  /**
+   * `cloud` acts for whoever is signed in. After an `init` with another player's ticket that is not this store's
+   * player any more, and until the game moves the store on, nothing of it may go to the new player's account.
+   */
+  function otherPlayer(): boolean {
+    const now = cloud?.getSession?.()?.playerId;
+    return attachedTo !== undefined && now !== undefined && now !== attachedTo;
+  }
+
+  function checkPlayer(): void {
+    if (otherPlayer()) throw new HubSdkError('session_closed', 'Another player has signed in on this page; this progress waits on the device for its own player');
+  }
+
   function schedulePush(delay: number): void {
     if (owner.kind !== 'account' || !cloud) return;
     if (pushTimer) clearTimeout(pushTimer);
@@ -283,6 +299,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
     const startRevision = revision;
     pushing = (async () => {
       try {
+        checkPlayer();
         let remote: SaveResult = await api.loadSave!();
         if (at !== epoch) return;
         let fromRemote = false;
@@ -300,6 +317,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
           // No cloud save and nothing earned, or the cloud already has it all: nothing to write.
           if (stable(body) === stable(toCloud(theirs ?? model.empty()))) break;
           try {
+            checkPlayer();
             const saved = await api.writeSave!(body, base === undefined ? undefined : { ifVersion: base });
             if (at !== epoch) return;
             cloudVersion = saved?.data ? saved.version : undefined;
@@ -361,7 +379,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
   }
 
   function flushKeepalive(): boolean {
-    if (owner.kind !== 'account' || !cloud?.writeSave || !isDirty(owner)) return false;
+    if (owner.kind !== 'account' || !cloud?.writeSave || !isDirty(owner) || otherPlayer()) return false;
     if (pushTimer) {
       clearTimeout(pushTimer);
       pushTimer = null;
@@ -417,10 +435,16 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
 
   function writeMark(k: string, mark: unknown): void {
     try {
-      storage?.setItem(k, JSON.stringify(mark));
+      if (mark === null) storage?.removeItem(k);
+      else storage?.setItem(k, JSON.stringify(mark));
     } catch {
       // Storage is full: the question comes back next visit.
     }
+  }
+
+  function importedBy(): string | null {
+    const mark = readRaw(importedByKey);
+    return typeof mark === 'string' ? mark : null;
   }
 
   /** `account` with `added` merged in, or null when the result is too big for a cloud save. */
@@ -435,6 +459,73 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
     }
   }
 
+  /**
+   * "Add it": the account with this device's progress goes to the cloud first, and into the copy kept here only
+   * when the hub took it or may have taken it. After a refusal nothing is left that later saves would carry along.
+   */
+  async function addDevice(rules: ProgressImport<T>, o: ProgressOwner & { kind: 'account' }, api: ProgressCloud, at: number): Promise<'added' | 'pending' | 'failed'> {
+    let remote: SaveResult = await api.loadSave!();
+    const takenBefore = importedBy();
+    for (let attempt = 0; ; attempt += 1) {
+      if (at !== epoch) return 'failed';
+      // Everything as it is now, not as it was when the question opened. Another account may have been quicker.
+      const takenBy = importedBy();
+      if (takenBy !== null && takenBy !== o.playerId) return 'failed';
+      const theirs = remote.data ? fromCloud(remote.data) : null;
+      const ours = model.merge(value, readSlot(o));
+      const account = theirs ? model.merge(ours, theirs) : ours;
+      const added = rules.from(readSlot({ kind: 'device' }), account);
+      const next = added ? mergeToFit(account, added) : account;
+      if (!next) {
+        writeMark(importedByKey, takenBefore);
+        return 'failed';
+      }
+      const body = toCloud(next);
+      const base = remote.data ? remote.version : '';
+      const sent = revision;
+      // Before the write: when the page closes now, no other account is offered what may already be in this one.
+      writeMark(importedByKey, o.playerId);
+      let version = base;
+      let lost: unknown = null;
+      try {
+        checkPlayer();
+        if (stable(body) !== stable(toCloud(theirs ?? model.empty()))) {
+          const saved = await api.writeSave!(body, base === undefined ? undefined : { ifVersion: base });
+          version = saved?.data ? saved.version : undefined;
+        }
+      } catch (error) {
+        const current = conflictSave(error);
+        if (current && attempt + 1 < CONFLICT_RETRIES) {
+          remote = current;
+          continue;
+        }
+        if (current || isFinal(error)) {
+          writeMark(importedByKey, takenBefore);
+          throw error;
+        }
+        lost = error;
+      }
+      if (at !== epoch) return 'pending';
+      value = model.merge(model.merge(value, readSlot(o)), next);
+      writeSlot(o, value);
+      if (lost !== null) {
+        setDirty(o, true);
+        failed(lost);
+      } else {
+        cloudVersion = version;
+        if (revision === sent) {
+          setDirty(o, false);
+          status = 'synced';
+        } else {
+          status = 'syncing';
+        }
+      }
+      if (theirs && stable(account) !== stable(ours)) options.onRemote?.(value);
+      emit();
+      return status === 'synced' && !rules.from(readSlot({ kind: 'device' }), value) ? 'added' : 'pending';
+    }
+  }
+
   async function findImport(): Promise<ImportOffer | null> {
     const rules = options.import;
     if (!rules || !cloud?.importStatus || !cloud.recordImport) return null;
@@ -444,11 +535,11 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
     const at = epoch;
     // Only on top of what the cloud holds: otherwise the player would be asked about progress the account already has.
     if (o.kind !== 'account' || status !== 'synced') return null;
-    const importedBy = readRaw(importedByKey);
-    if ((typeof importedBy === 'string' && importedBy !== o.playerId) || readNotMine().includes(o.playerId)) return null;
+    const takenBy = importedBy();
+    if ((takenBy !== null && takenBy !== o.playerId) || readNotMine().includes(o.playerId)) return null;
     const device = readSlot({ kind: 'device' });
     const next = rules.from(device, value);
-    if (next ? !mergeToFit(value, next) : importedBy !== o.playerId) return null;
+    if (next ? !mergeToFit(value, next) : takenBy !== o.playerId) return null;
     const hub = await api.importStatus!();
     if (at !== epoch || !hub || hub.decision !== null) return null;
     if (!next) {
@@ -461,22 +552,23 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
       accountName: hub.accountName,
       summary: rules.summary?.(device, value) ?? [],
       async accept() {
+        // Between two saves, never during one.
+        while (pushing) await pushing;
         if (at !== epoch) return 'failed';
+        const adding = addDevice(rules, o, api, at)
+          .catch((error: unknown) => {
+            options.onError?.(error);
+            return 'failed' as const;
+          })
+          .finally(() => {
+            pushing = null;
+          });
+        pushing = adding.then(() => undefined);
+        const result = await adding;
+        if (result !== 'added') return result;
         try {
-          const added = rules.from(device, model.merge(value, readSlot(o)));
-          if (added) {
-            if (!mergeToFit(value, added)) return 'failed';
-            store.update(() => added);
-          }
-        } catch (error) {
-          options.onError?.(error);
-          return 'failed';
-        }
-        writeMark(importedByKey, o.playerId);
-        try {
-          await store.flush();
           // Told to the hub only once the cloud holds all of it. Until then the next visit finishes the job.
-          if (at !== epoch || status !== 'synced' || rules.from(device, value)) return 'pending';
+          if (at !== epoch || otherPlayer()) return 'pending';
           await api.recordImport!('imported');
           return 'imported';
         } catch (error) {
@@ -531,6 +623,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
       if (owner.kind === 'pending') return;
       moveTo({ kind: 'pending' });
       cloud = null;
+      attachedTo = undefined;
       value = model.empty();
       status = 'local';
       emit();
@@ -542,6 +635,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
       const next: ProgressOwner = { kind: 'account', playerId };
       moveTo(next);
       cloud = api;
+      attachedTo = api.getSession?.()?.playerId;
       if (options.import && !warned && (!api.importStatus || !api.recordImport)) {
         warned = true;
         console.warn('hub-sdk: the import question never appears: attach() got an object without importStatus and recordImport. Pass the SDK itself, or add both to the wrapper.');
