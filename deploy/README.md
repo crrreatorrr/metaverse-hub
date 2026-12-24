@@ -169,7 +169,7 @@ Each game is served at `https://play.<domain>/<slug>/` and returns to `https://<
 | `sproto-duel` | `VITE_BASE` unset (`./`) | `VITE_HUB_URL=https://<domain>/hub/` | `VITE_NAKAMA_URL` unset | `VITE_NAKAMA_SERVER_KEY` |
 | `sproto-fighter` | fixed `./` | `VITE_HUB_URL=https://<domain>/hub/` | `VITE_NAKAMA_URL` unset | `VITE_NAKAMA_SERVER_KEY`; also `VITE_ICE_SERVERS` with a TURN server |
 | `sproto-arcade` | static, relative | derived from the page host; `SPROTO_ARCADE_HUB_URL` overrides | none; always same origin | `NAKAMA_SERVER_KEY` for `tools/build-web.mjs` |
-| `sproto-coop-battle` | static, relative | derived from the page host; `window.SPROTO_COOP_HUB.hubUrl` overrides | none; same origin | `window.SPROTO_COOP_HUB.serverKey`, set before `hub-config.js` (its `docs/coop-hub.md`) |
+| `sproto-coop-battle` | static, relative | derived from the page host; `window.SPROTO_COOP_HUB.hubUrl` overrides | none; same origin | `NAKAMA_SERVER_KEY` for `scripts/build.mjs`, which refuses to build without it |
 | `sproto-open-world` | fixed `./` | `VITE_HUB_URL=https://<domain>/hub/` | `VITE_NAKAMA_URL` unset | `VITE_NAKAMA_SERVER_KEY` |
 | `sproto-racer` | `VITE_BASE` unset (`/sproto-racer/`) | `VITE_HUB_URL=https://<domain>/hub/` | `VITE_NAKAMA_URL` unset | `VITE_NAKAMA_SERVER_KEY` |
 
@@ -378,7 +378,7 @@ What it does, in order:
 
 `:prod` always names the live image, so `bootstrap.sh`, the backup timer and plain `docker compose` commands keep working. The sha tags are the rollback history (`docker image ls metaverse-nakama`). Before switching, the script prints the tag of the image it replaces; when that image has no sha tag yet (it was built by `bootstrap.sh`), it tags it `rollback-<stamp>` first.
 
-The `maint.*` RPCs come with the server drain ticket. Until the running server has them, `maint.begin` returns 404: the script prints a warning, waits 60 s (`NO_MAINT_WAIT_SEC`, Ctrl-C to stop) and restarts without a drain or a notice. Any other `maint.begin` error stops the script before anything restarts. The contract the script expects, all called with `?http_key=...&unwrap=true`:
+The `maint.*` RPCs come with the server drain ticket. Until the running server has them, `maint.begin` returns 404: the script prints a warning and waits 60 s (`NO_MAINT_WAIT_SEC`) without a drain or a notice. Then `check-nakama-drain.sh` cannot read `maint.live` either, so it refuses, and **nothing is restarted**. For such a server add `--allow-open`, at a time when nobody plays: nothing counts the matches that this ends. Any other `maint.begin` error stops the script before anything restarts. The contract the script expects, all called with `?http_key=...&unwrap=true`:
 
 | RPC | Body | Answer |
 | --- | --- | --- |
