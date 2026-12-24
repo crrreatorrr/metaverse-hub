@@ -122,6 +122,30 @@ pg.run('DROP TABLE IF EXISTS game.account_identity CASCADE');
   assert.equal(count(pg, 'SELECT 1 FROM game.loadout WHERE user_id = $1::uuid', [stays]), 2);
 }
 {
+  // A change and a deletion at the same moment, on two connections, in both orders: no row is left either way.
+  const [a, b] = [pg.session(), pg.session()];
+  const change = (user: string, seq: number) => `SELECT game.equip_item('${user}', NULL, 'hub', 'trail', 'hpos_speed_trail', ${seq})::text`;
+  const removal = (user: string) => `DELETE FROM users WHERE id = '${user}'`;
+  const rows = (user: string) => count(pg, 'SELECT 1 FROM game.loadout WHERE user_id = $1::uuid', [user]);
+  const [first, second] = [addUser(pg, 'change_first'), addUser(pg, 'deletion_first')];
+  for (const user of [first, second]) give(pg, user, ['hpos_speed_trail']);
+  await a.run('BEGIN');
+  assert.equal((JSON.parse((await a.run(change(first, 1000)))[0]!) as { ok: boolean }).ok, true);
+  await b.waits(removal(first));
+  await a.run('COMMIT');
+  await b.done();
+  assert.equal(rows(first), 1, 'control: the change is saved before the account goes');
+  Inventory.erase(mod.nk, first);
+  assert.equal(rows(first), 0);
+  await a.run('BEGIN');
+  await a.run(removal(second));
+  await b.waits(change(second, 1000));
+  await a.run('COMMIT');
+  assert.deepEqual((await b.done()).map((line) => JSON.parse(line)), [{ error: 'session_closed' }]);
+  assert.equal(rows(second), 0);
+  await Promise.all([a.close(), b.close()]);
+}
+{
   // The table with the yes is there and cannot be read: the answer is no, and the rest works.
   const user = addUser(pg, 'unreadable');
   give(pg, user, ['pb_gavel', 'arc_the_remote']);

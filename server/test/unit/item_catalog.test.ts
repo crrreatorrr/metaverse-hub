@@ -22,7 +22,7 @@ assert.ok(Object.keys(render()).length > 0);
 
 // ---------------------------------------------------------------- each rule of section 2.2, broken once
 const { games } = JSON.parse(read('registry/games.json')) as { games: { id: string; status: string; trust?: string }[] };
-const env = { games, sold: new Set(['pet_pepe_bull', 'pet_hopium_sproto', 'pet_coom_sproto']), hasArt: (path: string) => existsSync(`${root}apps/hub/public${path}`) };
+const env = { games, onSale: new Set(['pet_pepe_bull']), sold: new Set(['pet_pepe_bull', 'pet_hopium_sproto', 'pet_coom_sproto']), hasArt: (path: string) => existsSync(`${root}apps/hub/public${path}`) };
 assert.deepEqual(problems(data, env), []);
 
 function broken(change: (copy: Data) => void): string[] {
@@ -59,6 +59,8 @@ const cases: [what: string, change: (copy: Data) => void, says: RegExp][] = [
   ['a stack without a day limit', (c) => { item(c, 'hpos_speed_trail').maxQty = 5; }, /needs a dayLimit/],
   ['an item on offer that nothing gives', (c) => { delete item(c, 'pet_baby_sproto').status; item(c, 'pet_baby_sproto').howTo = 'Make your first Ticket exchange.'; }, /pet_baby_sproto: nothing gives this item/],
   ['the same, when its only rule is held', (c) => { rule(c, 'pet_scrapjaw').held = true; }, /pet_scrapjaw: nothing gives this item/],
+  ['the same, when its only rule needs an item that nobody can get', (c) => { delete item(c, 'hub_v_coin').status; item(c, 'hub_v_coin').howTo = 'x'; }, /hub_v_coin: nothing gives this item/],
+  ['the same, for a pet of the store without a price', (c) => { delete item(c, 'pet_coom_sproto').status; item(c, 'pet_coom_sproto').howTo = 'x'; }, /pet_coom_sproto: nothing gives this item/],
   ['the same, when its only rule goes', (c) => { c.rules = c.rules.filter((one) => one.item !== 'pet_scrapjaw'); }, /pet_scrapjaw: nothing gives this item/],
   ['a rule for a game that is not live', (c) => { rule(c, 'hpos_speed_trail').game = 'sproto-shooter'; }, /not a live game/],
 ];

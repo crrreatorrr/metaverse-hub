@@ -570,6 +570,11 @@ DECLARE
   v_written boolean := false;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('loadout:' || p_user_id::text, 0));
+  -- Nakama's deletion of the account waits for this row, so the clean-up after it finds what is written here.
+  PERFORM 1 FROM users WHERE id = p_user_id FOR KEY SHARE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('error', 'session_closed');
+  END IF;
   IF p_session_id IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM game.game_session
     WHERE session_id = p_session_id AND user_id = p_user_id AND game_id = p_target

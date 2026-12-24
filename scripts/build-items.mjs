@@ -45,13 +45,13 @@ const RULE_KEYS = ['item', 'game', 'event', 'match', 'trust', 'requires', 'qty',
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isCount = (value) => Number.isInteger(value) && value >= 1;
 
-/** Items a player can buy. An item is either sold or granted by a rule, never both (section 4.3). */
-function soldIds() {
+/** `sold`: items of the store. One is either sold or granted by a rule, never both (section 4.3). `onSale`: those with a price. */
+function storeIds() {
   const pets = readFileSync(join(root, 'server/modules/src/pets.ts'), 'utf8');
   const store = [...pets.matchAll(/\{ id: "([a-z0-9_]+)",[^}]*\bstore: true\b/g)].map((m) => m[1]);
   const priced = JSON.parse(readFileSync(join(root, 'server/data/follower-pets.json'), 'utf8')).filter((pet) => pet.ticketsPrice > 0).map((pet) => pet.id);
   if (!store.length || !priced.length) throw new Error('items: no sold pet found in pets.ts or follower-pets.json');
-  return new Set([...store, ...priced]);
+  return { sold: new Set([...store, ...priced]), onSale: new Set(priced.filter((id) => store.includes(id))) };
 }
 
 /** Fills in the defaults: every field of a row, in one order. */
@@ -74,7 +74,7 @@ function fullItem(row) {
 }
 
 /** Every broken rule of the catalog, as readable lines. */
-export function problems(data, { games, sold, hasArt }) {
+export function problems(data, { games, sold, onSale, hasArt }) {
   const out = [];
   const game = (id) => games.find((entry) => entry.id === id);
   if (!isObject(data) || !Array.isArray(data.items) || !isObject(data.fromRelic) || !Array.isArray(data.rules)) return ['items.json needs items, fromRelic and rules'];
@@ -157,10 +157,12 @@ export function problems(data, { games, sold, hasArt }) {
     if (sold.has(item.id)) say('this item is sold');
   }
 
-  // "Still to earn" shows every live item with its howTo, so something has to give it. A held rule does not.
-  const given = new Set(data.rules.filter((rule) => !rule.held).map((rule) => rule.item));
+  // "Still to earn" shows every live item with its howTo, so something has to give it. A held rule does not,
+  // and neither does one that needs an item nobody can get.
+  const live = new Set(items.filter((item) => item.status === 'live').map((item) => item.id));
+  const given = new Set(data.rules.filter((rule) => !rule.held && (rule.requires ?? []).every((id) => live.has(id))).map((rule) => rule.item));
   for (const { id, type, starter, status } of items) {
-    if (status === 'live' && type !== 'relic' && !starter && !sold.has(id) && !derived.has(id) && !given.has(id)) out.push(`item ${id}: nothing gives this item, so it must be unreleased`);
+    if (status === 'live' && type !== 'relic' && !starter && !onSale.has(id) && !derived.has(id) && !given.has(id)) out.push(`item ${id}: nothing gives this item, so it must be unreleased`);
   }
   return out;
 }
@@ -324,7 +326,7 @@ ${own(lines(data.rules.map(fullRule).map(rule), '  '))}
 /** Checks the catalog and returns the generated files by path. */
 export function render(data = JSON.parse(readFileSync(join(root, 'server/data/items.json'), 'utf8'))) {
   const { games } = loadRegistry();
-  const found = problems(data, { games, sold: soldIds(), hasArt: (path) => existsSync(join(root, 'apps/hub/public', path)) });
+  const found = problems(data, { games, ...storeIds(), hasArt: (path) => existsSync(join(root, 'apps/hub/public', path)) });
   if (found.length) throw new Error(`server/data/items.json:\n  ${found.join('\n  ')}`);
   /** Won in a match on the hub's server, where `HubInventory.mayWin` keeps guests out. */
   const signedInOnly = (id) => {
