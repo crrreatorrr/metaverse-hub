@@ -900,6 +900,55 @@ async function readDuringChanges(): Promise<void> {
     }
   }
 
+  // The same, and Bob never asks for anything before his session ends.
+  for (const leave of ['exit', 'the login ends'] as const) {
+    const hub = newHub();
+    hub.player('ann').give(STRIPES);
+    hub.player('bob');
+    const { env } = hub.page('nobu', { hash: await hub.enter('nobu', { player: 'ann' }) });
+    const { client, hold } = slowClient(env.client!);
+    const sdk = createHubSdk({ ...env, client });
+    await sdk.init('nobu');
+    const letAnn = hold('inventory.get');
+    const ann = assert.rejects(sdk.getInventory!(), isCode('no_session'), leave);
+    await settle();
+    env.writeHash!(await hub.enter('nobu', { player: 'bob' }));
+    await sdk.redeemTicket!({ game: 'nobu' });
+    assert.equal(sdk.getSession!()?.playerId, 'bob');
+    if (leave === 'exit') sdk.exit('return');
+    else {
+      await hub.plaza('bob').rpc('account.sign_out');
+      await assert.rejects(sdk.earnTickets(5, 'level_end', 'k'), isCode('session_closed'));
+    }
+    assert.equal(sdk.getSession!(), null, leave);
+    letAnn();
+    await ann;
+  }
+
+  // Ann's read waits for her change, and Bob signs in meanwhile: her read is never sent, least of all for him.
+  {
+    const hub = newHub();
+    hub.player('ann').give(STRIPES);
+    hub.player('bob').give(ANCHOR);
+    const { env } = hub.page('nobu', { hash: await hub.enter('nobu', { player: 'ann' }) });
+    const { client, hold } = slowClient(env.client!);
+    const sdk = createHubSdk({ ...env, client });
+    await sdk.init('nobu');
+    await sdk.getInventory!();
+    const letGo = hold('loadout.equip');
+    const change = sdk.equipItem!({ target: 'nobu', slot: 'raft', itemId: STRIPES });
+    const ann = assert.rejects(sdk.getInventory!(), isCode('no_session'));
+    await settle();
+    env.writeHash!(await hub.enter('nobu', { player: 'bob' }));
+    await sdk.redeemTicket!({ game: 'nobu' });
+    const before = hub.calls('inventory.get').length;
+    letGo();
+    await ann;
+    await change;
+    await settle();
+    assert.equal(hub.calls('inventory.get').length, before);
+  }
+
   // What one player wears is never put into the next one's answer, also without a new `init`.
   {
     const hub = newHub();
@@ -1280,6 +1329,39 @@ async function earnedNews(): Promise<void> {
       await pass(2_000);
       await news.done;
       assert.deepEqual([news.shown, reads(shared), listening], [[], during === 'the wait' ? 0 : 1, 0], during);
+    }
+
+    // The next player signs in without a new `init`, so the page is never without a session. What they own from
+    // before is not news, and for the player who was here nothing is said any more.
+    for (const during of ['the wait', 'the answer', 'the moment after it'] as const) {
+      const shared = newHub();
+      const [ann, bob] = [shared.player('ann'), shared.player('bob')];
+      for (const player of [ann, bob]) player.guest = false;
+      bob.give('racer_racing_stripes');
+      const { env } = shared.page('sproto-racer', { hash: await shared.enter('sproto-racer', { player: 'ann' }) });
+      const { client, hold } = slowClient(env.client!);
+      const sdk = createHubSdk({ ...env, client });
+      const ticket = await shared.enter('sproto-racer', { player: 'bob' });
+      const bobComes = async (): Promise<void> => {
+        env.writeHash!(ticket);
+        await sdk.redeemTicket!({ game: 'sproto-racer' });
+      };
+      const getInventory = async () => {
+        const answer = await sdk.getInventory!();
+        if (during === 'the moment after it') await bobComes();
+        return answer;
+      };
+      const news = watch({ sdk: { ...sdk, getInventory } as HubSdk, init: await sdk.init('sproto-racer') });
+      if (during === 'the moment after it') ann.give('racer_racing_stripes');
+      const letGo = hold('inventory.get');
+      if (during !== 'the wait') await pass(2_000);
+      if (during !== 'the moment after it') await bobComes();
+      letGo();
+      await pass(2_000);
+      await pass(4_000);
+      await news.done;
+      assert.equal(sdk.getSession!()?.playerId, 'bob');
+      assert.deepEqual([news.shown, reads(shared)], [[], during === 'the wait' ? 0 : 1], during);
     }
   } finally {
     mock.timers.reset();

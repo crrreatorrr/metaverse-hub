@@ -24,9 +24,9 @@
     "src/features.ts": "1329258653a6e8320a70ad9319433ab027835fd99dd50f5d7f27f2f953164ca2",
     "src/feedback.ts": "e83f14f60f549f281e62364a077fee654f90c84f67d5217adffe27f2d4b589a5",
     "src/index.ts": "e884e2a84f78adcf6bcb098b17c5943a7d9dda9c5848b4225c140750078a1f16",
-    "src/inventory.ts": "5c0b24854f19e01f54540ad2121ec97a76e7e4927864d23bffa80feaa467a4e7",
+    "src/inventory.ts": "d514cea5daefc1d38af3a8955d0863fa8774cb02250667a40a334786407d1a1d",
     "src/live.ts": "37c77eb79c9b60ce013641e315f395a35d4fa0a3d7802ac714bccdf054d5f43f",
-    "src/liveFeatures.ts": "25f571dea7348879d9e0bbe720fd6e7fb6ead1e5da48b760f79d4615c1692b71",
+    "src/liveFeatures.ts": "9215f9cbaa06a84fb5fbe7b6e07ac3e88b8432fb466df8d1911ac0a2b17ea92b",
     "src/mock/core.ts": "980f6e70b154a5df1284ed52ad0c2fc28216e5a64dddcd13a408f0c646aced8a",
     "src/mock/hub.ts": "ae06a6aded0277c08d309fa11d8957dc76a3f610d94436bdbd572def3e591ecf",
     "src/mock/identity.ts": "02ddb6098520683d092d89fa3dc274699e4618bd7045b42e50895fcf13251554",
@@ -66,5 +66,5 @@
     "src/types.ts": "98bb11b2b076896cdcdbbb735b83c8ebfeeb92e4abc6e5cd24bee53bb920f76e",
     "src/visit.ts": "380783ef1ade2f69156ac91a5ba69157e6faacb189dc7fee775d76d910e4edfd"
   },
-  "iifeSha256": "33698226a17ff41e5675870fe0b0eba40f06454d9ed194f25c5ba006b5d99a46"
+  "iifeSha256": "5fb858893abab1620fd970839a1233f3f37648fb49196cdbf21f385622ad36c1"
 }

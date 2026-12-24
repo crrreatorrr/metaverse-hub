@@ -32,7 +32,7 @@ export interface LiveFeatures {
   readonly members: LiveMembers;
   /** A new `init` starts: forget what the last one learned. Call the answer when that `init` is through, in every case. */
   begin(): () => void;
-  /** Another session begins, perhaps another player's: nothing that is known about the one before counts. */
+  /** Another session begins, perhaps another player's, with or without a new `init`: nothing that is known about the one before counts, and its inventory calls end with `no_session`. */
   forget(): void;
   /** Takes one `profile.get` answer. */
   read(profile: object): void;

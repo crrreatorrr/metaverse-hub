@@ -671,7 +671,7 @@ Example: Speed Trail and Scrapjaw are worn in the plaza, and the title is Duelis
    - `worn` and `shown` are never older than the last `equipItem` that the hub has confirmed. A change whose answer got lost may be missing until the next read. So may two rare ones: an 18+ item put on without the 18+ yes, over a plaza item that the slot shows (`shown` keeps the plaza item), and a change of the last player while `init` signs in the next one.
    - `items` and `matureOk` are from the moment the hub was asked. An item won and put on after that is in `worn` and `shown`, and in `items` from the next read on.
    - It waits at most five seconds for all changes together. With a hub that does not answer, a read takes that much longer than its request.
-   - It rejects with `no_session` when the player changes meanwhile, or when `init` is called again.
+   - It rejects with `no_session` when the player changes meanwhile, or when `init` is called again. That includes a next player who comes through `redeemTicket` alone and leaves again without a call of their own.
 8. Looks and pets are drawn behind the player, enemies, shots and dangers.
 9. A game's Items page lists the items that this game gives, also those without a use there. A title is shown as text.
 
@@ -759,6 +759,7 @@ Checks, in this order:
 
 - `null` empties the slot on purpose, so nothing from the plaza shows there.
 - From `session_closed` on, the checks and the write are one plpgsql function, `game.equip_item(p_user_id, p_session_id, p_target, p_slot, p_item_id, p_seq)`, under the advisory lock `loadout:<user>`. `p_session_id` is null for a plaza session. It also locks the account's row in `users`, so a deletion waits for it, and answers `session_closed` when the account is gone.
+- The player's 18+ answer is read after the write. So a "no" that was stored before the change leaves 18+ items out of `slots`, and a read cannot bring one back.
 - Clients send the larger of the stored `seq` + 1 and the server's time, taken from `serverTime`. They do not use the device clock: one that runs a day ahead would be refused.
 - `loadout.set_hub` keeps its own `seq` rule.
 - After a write to the target `hub`, the plaza shards are told (§6.4). A refused or repeated call sends no signal. A signal that fails does not change the answer.
@@ -835,7 +836,7 @@ Every ending during the visit arrives as `session_closed`; `sessionState()` has 
 | The player leaves within the 6 seconds after a match | No line |
 
 - **Once:** what `init` listed (items and Relics), or what was shown before in this page, is not shown again. So it is once per account, with nothing stored on the device. Only two pages that are open at the same time both show it.
-- It does nothing offline, without a session, on a hub without `items.v1`, and when the session ends or another player comes while it waits. An error of the hub never reaches the game.
+- It does nothing offline, without a session, on a hub without `items.v1`, and when the session ends or another player comes while it waits. It compares the player with `init.playerId` before and after each read, because `redeemTicket` changes the player without an end of the session. An error of the hub never reaches the game.
 - A Relic is an item too. A game with its own Relic message skips `def.type === 'relic'`. The items that come with a Relic are never announced on their own.
 - The pets from before this release are items too: Honk and Spiral Sproto in HPOS10I, Mecha and Conehead Sproto in NOBU, Presidential Sproto in Duel. A game that already has a message for one of them skips it by `def.id`, or drops its own message. Else the player reads it twice.
 - It is in `@metaverse/hub-sdk/inventory`, in the root import, and on `HubSDK` for the games that load the classic script.
