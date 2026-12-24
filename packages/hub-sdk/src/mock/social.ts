@@ -214,13 +214,11 @@ function createServer(hub: MockHubCore) {
       if (ctx.scope !== 'hub') throw refuse('wrong_scope');
       mine.friends.delete(other);
       theirs.friends.delete(me);
-    } else if (mine.hidden.delete(other)) {
-      friendsChanged(me);
-      return;
     } else if (mine.blocks.has(other)) {
       throw refuse('not_found');
-    } else if (!mine.sent.delete(other) && !theirs.sent.delete(me)) {
-      return;
+    } else if (mine.hidden.delete(other) || (!mine.sent.delete(other) && !theirs.sent.delete(me))) {
+      // A hidden request, or nothing at all: only the caller hears of it.
+      return friendsChanged(me);
     }
     friendsChanged(me, other);
   }
