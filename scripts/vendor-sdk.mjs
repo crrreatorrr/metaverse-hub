@@ -34,7 +34,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const isMockHub = (path) => /^(mock\/|entry\/mock\.)/.test(path);
 
 function gitIn(dir) {
-  return (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  // In English, because one of its answers is read below.
+  return (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C' } }).trim();
 }
 
 /** Is the commit of this hub checkout on origin/main? */
@@ -45,6 +46,13 @@ export function isMerged(hub = root) {
   } catch {
     return false;
   }
+}
+
+/** The branch for VENDOR.md. A commit on origin/main came from main, whatever is checked out: a release is copied from its commit. */
+export function branchName(hub = root, named = undefined) {
+  // A game's own tool may pass on what git says about a checkout without a branch.
+  if (named && named !== 'HEAD') return named;
+  return isMerged(hub) ? 'main' : gitIn(hub)('rev-parse', '--abbrev-ref', 'HEAD');
 }
 
 /** Why nobody could find the source of a copy made from this hub checkout later, or null. */
@@ -83,17 +91,28 @@ export function clearLeftovers(repo) {
   return gone;
 }
 
+/** Throws when git says anything else than yes or "not a git repository". One whose folder is gone gives another text. */
 function isRepository(dir) {
   try {
     gitIn(dir)('rev-parse', '--git-dir');
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (/^fatal: not a git repository \(or any /m.test(error.stderr ?? '')) return false;
+    throw error;
   }
 }
 
 /** Why the copy in `repo` may not be replaced now, or null. */
 export function gameProblem(repo) {
+  try {
+    return repositoryProblem(repo);
+  } catch (error) {
+    // Nobody knows then what a new copy would destroy.
+    return `git cannot read ${repo}: ${String(error.stderr || error.message).trim()}`;
+  }
+}
+
+function repositoryProblem(repo) {
   const git = gitIn(repo);
   const left = leftovers(repo);
   const only = left.find((folder) => folder.only);
@@ -110,13 +129,15 @@ export function gameProblem(repo) {
   return `The game has uncommitted changes in vendor/hub-sdk.${left.some(({ half }) => half) ? ` A run of this command was stopped halfway. These lines bring the last commit's copy back. They throw away every other change in that folder, your notes in VENDOR.md too:\n  ${back.join('\n  ')}` : ''}`;
 }
 
-/** Files of the copy that `git add` skips, because the game ignores a folder of that name and nobody has added them yet. */
-export function ignoredFiles(repo) {
-  try {
-    return gitIn(repo)('ls-files', '--others', '--ignored', '--exclude-standard', '--', 'vendor/hub-sdk').split('\n').filter(Boolean);
-  } catch {
-    return [];
-  }
+/** What to say when `git add` skips some of the copied `files`, because the game ignores a folder of that name and nobody has added them yet. Or null. */
+export function hiddenNote(repo, files) {
+  if (!isRepository(repo)) return null;
+  const ignored = new Set(gitIn(repo)('ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', 'vendor/hub-sdk').split('\0'));
+  const hidden = [...files, 'VENDOR.md'].map((file) => `vendor/hub-sdk/${file}`).filter((path) => ignored.has(path));
+  if (!hidden.length) return null;
+  // `dist` and `src` are replaced whole, so nothing else is in them.
+  const add = new Set(hidden.map((path) => path.replace(/^(vendor\/hub-sdk\/(dist|src))\/.*/, '$1')));
+  return `The game's .gitignore hides ${hidden.length} of these files, ${hidden[0]} for one. A normal \`git add\` leaves them out, and the game would break. Add them with:\n  git -C "${repo}" add -f ${[...add].join(' ')}`;
 }
 
 /** Every file below `dir`, as sorted relative paths. */
@@ -246,18 +267,14 @@ function main(args) {
   rmSync(trial, { recursive: true, force: true });
   if (!same) stop('The classic script does not match SOURCE.pin.json. Run `npm ci` in the hub.\nNothing was copied.');
 
-  const git = gitIn(root);
-  const branch = namedBranch ?? git('rev-parse', '--abbrev-ref', 'HEAD');
-  const sha = git('rev-parse', '--short', 'HEAD');
+  const branch = branchName(root, namedBranch);
+  const sha = gitIn(root)('rev-parse', '--short', 'HEAD');
   const manifest = copySdk(repo, { branch, sha, withMock: mockScript || mockModule, mockScript, unmerged: !isMerged() });
   const { version } = JSON.parse(readFileSync(join(sdkRoot, 'package.json'), 'utf8'));
   console.log(`vendored @metaverse/hub-sdk ${version} (${branch} ${sha}) into ${join(repo, 'vendor/hub-sdk')}`);
   for (const file of manifest) console.log(file);
-  const hidden = ignoredFiles(repo);
-  if (hidden.length) {
-    console.log(`\nThe game's .gitignore hides ${hidden.length} of these files, ${hidden[0]} for one. A normal \`git add\` leaves them out, and the game would break. Add them with:`);
-    console.log(`  git -C "${repo}" add -f vendor/hub-sdk`);
-  }
+  const hidden = hiddenNote(repo, manifest);
+  if (hidden) console.log(`\n${hidden}`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) main(process.argv.slice(2));

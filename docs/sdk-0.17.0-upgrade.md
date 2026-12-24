@@ -4,22 +4,28 @@ For the session that upgrades one game. Each game changes over on its own, in it
 
 **In short:** copy the SDK in, update what the game pins, look at one kind of call. Two places in game code change **before** the upgrade: NOBU's Ticket carry and the exchange in The People's Bitcoin (§2). One test of The People's Bitcoin changes with the upgrade. Everything new is optional and can come in later pull requests.
 
+**Is the game's code for 0.17.0 already on its `main`,** and only the SDK missing? Then the upgrade is one small pull request, with no change in game code: §1, the pins in §2, [the table for these games](#the-code-is-already-there) and §6.
+
 The upgrade was tried on a copy of each game's `main` on 2026-12-23, with the checks that need no browser, server or Docker. With the edits in §2 all of them passed, except HPOS10I's word scan (two lines for the owner) and that one test.
 
 ## 1. Copy it in
 
-The hub's 0.17.0 must be merged first. In a hub checkout on `main`, and with the game on a branch of its own:
+The hub's 0.17.0 must be merged first. **Copy from the release commit, not from the newest `main`:** after the first change to the SDK that follows the release, the command refuses there. The release commit is the one that brought [pull request 275](https://github.com/crrreatorrr/metaverse-hub/pull/275) into `main`. The second line finds it, as the last commit that changed the release record. In a hub checkout, and with the game on a branch of its own:
 
 ```bash
+git fetch origin main
+git worktree add --detach /absolute/path/to/a-new-folder "$(git log -1 --first-parent --format=%H origin/main -- packages/hub-sdk/RELEASED.json)"
+cd /absolute/path/to/a-new-folder
 npm ci
 npm run vendor:sdk -- /absolute/path/to/the-game
 ```
 
+- It says `vendored @metaverse/hub-sdk 0.17.0 (main <commit>)`, and `VENDOR.md` gets `branch: main`: the commit is on `main`, although this checkout is on no branch.
 - It stops and changes nothing when something is not clean, and says what. The rules are in [registry-sdk-touch.md §7.1](contracts/registry-sdk-touch.md#71-the-command).
 - **The mock hub is not in the copy.** Add `--with-mock` only when the game's tests or local play use `createMockHub()`. A game that imports the SDK, such as HPOS10I, takes `--with-mock-module`: the same without the classic script. Build output never contains the mock: `node scripts/check-prod-bundle.mjs <the folder that is published>`.
 - **Read its last lines.** When the game's `.gitignore` would keep some of the files out of a commit, it says so and gives the `git add -f` command. That happens in Sproto Coop Battle, which ignores every folder called `dist`.
 - Then, in the game, `npm install` where the SDK is a package, so that the lock file gets the new version. No check needs it.
-- The command keeps the game's own notes below the header of `VENDOR.md`. Correct those that name the old version or commit: NOBU, The People's Bitcoin, Sproto Fighter, Sproto Open World and Sproto Racer have some.
+- The command keeps the game's own notes below the header of `VENDOR.md`. Correct those that name the old version or commit, or add a line for 0.17.0: NOBU, The People's Bitcoin, Sproto Duel, Sproto Fighter, Sproto Open World and Sproto Racer have some. Do it before you set a hash: NOBU's covers this file too.
 
 ## 2. What the game must change
 
@@ -28,13 +34,13 @@ npm run vendor:sdk -- /absolute/path/to/the-game
 | Game | Update |
 |---|---|
 | HPOS10I | `tools/qa/originality_allow.txt`: of the 14 allowed lines with the id of The People's Bitcoin, six have moved and eight are gone. The allowed line of the SDK's `README.md` about version 0.7.2 has moved too. Two are new: the constant `SERVER_ONLY_GAME` in `dist/earnRules.js` and in `dist/hub-sdk.iife.js`. **Allow them only with the owner's yes** ([registry-sdk-touch.md §7.3](contracts/registry-sdk-touch.md#73-hpos10is-word-scan)) |
-| NOBU | `tests/sdk-vendor.test.js`: version and source line of `VENDOR.md`, and the two hashes `IIFE_SHA256` (the classic script) and `CONTENT_MANIFEST_SHA256` (the whole copy) |
+| NOBU | First its notes in `VENDOR.md`. Then `tests/sdk-vendor.test.js`: version and source line of `VENDOR.md`, and `IIFE_SHA256` (the classic script). **Last `CONTENT_MANIFEST_SHA256`:** it is over the whole copy, with `VENDOR.md` |
 | The People's Bitcoin | `tests/sdk-hash.test.ts`: version and three hashes. `tests/shop-prices.test.ts`, "returns unknown_item when spending an item with no price row": rewrite it. The built-in mock refuses this game's Tickets and shop now, as the hub does |
 | Sproto Fighter | the version in `README.md` |
 | Sproto Arcade | copy the SDK in with its own `node tools/vendor-hub-sdk.mjs <hub checkout>`: it runs the command of §1 and refreshes the `?v=` keys in `index.html` and `legacy.html`. The tool does not pass `--with-mock` on, and says nothing about it: for the mock, run the command of §1 and then `node tools/refresh-script-keys.mjs` |
 | Sproto Coop Battle | version and hash in `scripts/build.mjs` and `tests/hub.test.js`; `docs/coop-hub.md`, `docs/coop-online.md` |
 | Sproto Racer | the version in `README.md` and in comments in `src/hub/config.js` and `src/hub/link.js` |
-| Sproto Duel, Sproto Open World | nothing |
+| Sproto Duel, Sproto Open World | only the notes in `VENDOR.md` (§1). No test reads them |
 
 Fighter also builds the SDK from its copy of the source. `npm run build:hub-sdk` still gives the same files. Do not empty `dist/` before it: it does not make the two classic scripts.
 

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { buildSync } from 'esbuild';
 import { checkNoMockHub } from './check-prod-bundle.mjs';
-import { clearLeftovers, copySdk, gameProblem, hubProblem, ignoredFiles, isMerged } from './vendor-sdk.mjs';
+import { branchName, clearLeftovers, copySdk, gameProblem, hiddenNote, hubProblem, isMerged } from './vendor-sdk.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const tmp = mkdtempSync(join(tmpdir(), 'vendor-sdk-test-'));
@@ -40,6 +40,11 @@ function game(name, files = {}) {
     writeFileSync(join(repo, path), text);
   }
   return repo;
+}
+
+function leave(repo, path) {
+  mkdirSync(join(repo, path, '..'), { recursive: true });
+  writeFileSync(join(repo, path), 'left');
 }
 
 /** What a game's page gets from one path of the package. Fails when a file that path needs was left out. */
@@ -159,11 +164,20 @@ try {
   const hub = join(tmp, 'hub');
   execFileSync('git', ['clone', '-q', origin, hub]);
   assert.equal(hubProblem(hub), null);
+  // The branch in VENDOR.md. A commit that is on main came from main, also when it is checked out without a branch.
+  git(hub, 'checkout', '-q', '--detach');
+  assert.deepEqual([branchName(hub), branchName(hub, 'HEAD'), branchName(hub, 'named')], ['main', 'main', 'named']);
+  git(hub, 'switch', '-qc', 'merged');
+  assert.equal(branchName(hub), 'main');
+  git(hub, 'switch', '-q', 'main');
   writeFileSync(join(hub, 'packages/hub-sdk/src/index.ts'), 'two');
   assert.match(hubProblem(hub), /uncommitted changes/);
   git(hub, 'commit', '-qam', 'two');
   assert.match(hubProblem(hub), /not on origin\/main/);
   assert.equal(isMerged(hub), false);
+  git(hub, 'switch', '-qc', 'trial');
+  assert.deepEqual([branchName(hub), branchName(hub, 'HEAD')], ['trial', 'trial']);
+  git(hub, 'switch', '-q', 'main');
   assert.equal(hubProblem(hub, { allowUnmerged: true }), null);
   writeFileSync(join(hub, 'packages/hub-sdk/src/index.ts'), 'three');
   assert.match(hubProblem(hub, { allowUnmerged: true }), /uncommitted changes/, 'a trial is of a commit too');
@@ -180,6 +194,14 @@ try {
   assert.match(gameProblem(join(hub, 'vendor')), /a folder inside the game's repository/);
   git(hub, 'checkout', '-q', '--detach');
   assert.match(gameProblem(hub), /on no branch/);
+  // Only one answer of git says that there is no repository. After any other, nobody knows what a copy would destroy.
+  for (const [name, broken] of [['config', '.git/config'], ['worktree', '.git']]) {
+    const repo = join(tmp, `broken-${name}`);
+    if (name === 'config') execFileSync('git', ['init', '-q', repo]);
+    mkdirSync(join(repo, 'vendor/hub-sdk'), { recursive: true });
+    writeFileSync(join(repo, broken), name === 'config' ? 'not a config' : `gitdir: ${join(tmp, 'removed')}`);
+    assert.match(gameProblem(repo), /^git cannot read .*fatal: /s, name);
+  }
 
   for (const args of [[], ['--branch'], ['--branch', '--with-mock', plain], ['--mock', plain], [plain, plain]]) {
     const { status, stderr } = spawnSync(process.execPath, [join(root, 'scripts/vendor-sdk.mjs'), ...args], { encoding: 'utf8' });
@@ -189,16 +211,27 @@ try {
 
   // --- Sproto Coop Battle ignores every folder called dist, and added the files of 0.16.1 by force. ---
   git(hub, 'switch', '-q', 'sdk');
-  commit(hub, '.gitignore', 'dist/\n');
+  commit(hub, '.gitignore', 'dist/\n.DS_Store\n');
   mkdirSync(join(hub, 'vendor/hub-sdk/dist'));
   writeFileSync(join(hub, 'vendor/hub-sdk/dist/live.js'), 'old');
   git(hub, 'add', '-f', 'vendor/hub-sdk/dist/live.js');
   git(hub, 'commit', '-qm', 'the copy of 0.16.1');
-  copySdk(hub, from);
-  const hidden = ignoredFiles(hub);
-  assert.ok(hidden.includes('vendor/hub-sdk/dist/visit.js') && !hidden.includes('vendor/hub-sdk/dist/live.js'));
-  git(hub, 'add', '-f', 'vendor/hub-sdk');
-  assert.deepEqual(ignoredFiles(hub), []);
+  writeFileSync(join(hub, 'vendor/hub-sdk/.DS_Store'), 'not a file of the copy');
+  const wrote = copySdk(hub, from);
+  const hidden = hiddenNote(hub, wrote);
+  const missed = wrote.filter((path) => path.startsWith('dist/') && path !== 'dist/live.js');
+  assert.match(hidden, new RegExp(`hides ${missed.length} of these files, vendor/hub-sdk/dist/\\S+ for one`));
+  execFileSync('sh', ['-c', hidden.match(/^ {2}(git .*)$/m)[1]], { stdio: 'pipe' });
+  assert.equal(hiddenNote(hub, wrote), null, 'the line it prints adds them');
+  git(hub, 'add', 'vendor/hub-sdk');
+  assert.equal(git(hub, 'ls-files', '--', 'vendor/hub-sdk/.DS_Store'), '', 'and nothing else');
+  rmSync(join(hub, 'vendor/hub-sdk/.DS_Store'));
+  assert.equal(hiddenNote(plain, wrote), null, 'a folder without git');
+  // Outside dist and src the folder may have files of the game, so only the copied one is named.
+  const scripts = game('hidden-scripts', { '.gitignore': 'scripts/\n', 'vendor/hub-sdk/scripts/own.log': 'the game\'s' });
+  execFileSync('git', ['init', '-q', scripts]);
+  leave(scripts, 'vendor/hub-sdk/scripts/copy-third-party.mjs');
+  assert.match(hiddenNote(scripts, ['scripts/copy-third-party.mjs']), /hides 1 of these.* add -f vendor\/hub-sdk\/scripts\/copy-third-party\.mjs$/s);
 
   // --- A copy that cannot be finished puts the old one back, and leaves nothing beside it. ---
   if (process.getuid?.() !== 0) {
@@ -216,10 +249,6 @@ try {
   }
 
   // --- A run that was stopped from outside leaves its folder. The next one removes it. ---
-  const leave = (repo, path) => {
-    mkdirSync(join(repo, path, '..'), { recursive: true });
-    writeFileSync(join(repo, path), 'left');
-  };
   assert.deepEqual(clearLeftovers(game('fresh')), []);
   assert.deepEqual(clearLeftovers(join(tmp, 'no-vendor-folder')), []);
   leave(hub, 'vendor/.hub-sdk-Ab12Cd/dist/index.js');

@@ -631,7 +631,7 @@ Import calls no reward method: no `reportEvent`, `earnTickets` or `submitScore`.
 | Game | Import |
 |---|---|
 | NOBU | Story, levels, dogs, bones, medals, personal best times. `playthrough` and `gauntlets[*].firstPaid` come from the account. Every trial's `pid` becomes null, so no old time is posted. Left out: wallet, lives, gear, score queue |
-| The People's Bitcoin | **Nothing.** The offline save is a whole world with bank and Tickets, and the online character is written by the server. It says: "Your offline game stays on this device. Your online character starts fresh." |
+| The People's Bitcoin | **Nothing.** The offline save is a whole world with bank and Tickets, and the online character is written by the server. It says: "Your offline game stays on this device. Your online character has its own progress." |
 | Each other game | Sorts its own fields by §5.5 in Phase 3, and supplies `import` or states that there is none |
 
 NOBU's function, to start from:
