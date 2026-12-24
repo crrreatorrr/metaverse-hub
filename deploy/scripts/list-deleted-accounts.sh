@@ -21,11 +21,12 @@ limit=20
 shown=50
 tmp=""
 listed=0
+ending="Do not delete anybody, and do not start Nakama before this is solved."
 finish() {
   local status=$?
   if [ -n "$tmp" ]; then rm -rf "$tmp"; fi
   if [ "$listed" = 0 ]; then
-    echo "STOP. No list was made. Do not delete anybody, and do not start Nakama before this is solved." >&2
+    echo "STOP. No list was made. ${ending}" >&2
   fi
   exit "$status"
 }
@@ -88,63 +89,60 @@ umask 077
 # Beside the list, so that the last step is a rename: the whole list, or none.
 tmp="$(mktemp -d "${folder}/.deleted.XXXXXX")"
 
-# The dump and a replaced database have the same history up to some moment.
-# - An account that joined before the newest row they share was in both. Where it is missing, it was deleted.
-# - One that joined after a game session that only the replaced database has was never there: the two had already
-#   parted. Game sessions are never deleted. This happens after two restores in a row, and to new guests.
-# - In between it is not clear. It is all right when another database still has it and was played in on its own.
-when="AT TIME ZONE 'utc', 'YYYY-MM-DD HH24:MI:SS.US'"
+# The dump and a replaced database have the same history up to some moment. An account of the dump that a replaced
+# database lacks
+# - was deleted there, when it joined before the newest row that both have: then both had it once. Game sessions
+#   count as rows too, because none is ever deleted.
+# - was never there, when it joined after that database was replaced. The name says when that was.
+# - may be either in between. An older replaced database that still has it says that it probably joined between two
+#   dumps. If there is none, it is not clear.
+when="AT TIME ZONE 'utc', 'YYYYMMDD\"t\"HH24MISS.US'"
 history="SELECT id, to_char(create_time ${when}), 'account' FROM users
   UNION ALL SELECT session_id, to_char(opened_at ${when}), 'game' FROM game.game_session"
 rows nakama "$history" > "$tmp/dump"
-: > "$tmp/found"
+: > "$tmp/all"
 for name in $replaced; do
   rows "$name" "$history" > "$tmp/other"
-  awk -F '|' '
-    FILENAME == ARGV[1] { other[$1]; if ($3 == "game") own[$1] = $2; next }
-    $1 in other { if ($2 > newest) newest = $2; if ($3 == "account") here[$1]; delete own[$1]; next }
+  awk -F '|' -v replaced="${name#nakama_before_}" '
+    FILENAME == ARGV[1] { if ($1 == "there") older[$2]; next }
+    FILENAME == ARGV[2] { other[$1]; next }
+    $1 in other { if ($2 > newest) newest = $2; if ($3 == "account") print "there|" $1; next }
     $3 == "account" { missing[$1] = $2 }
     END {
-      for (id in own) if (parted == "" || own[id] < parted) parted = own[id]
       for (id in missing) {
         if (missing[id] < newest) print "deleted|" id
-        else if (parted == "" || missing[id] < parted) print "unclear|" id
+        else if (missing[id] < replaced) print ((id in older) ? "kept|" : "unclear|") id
       }
-      if (parted != "") for (id in here) print "lives|" id
-    }' "$tmp/other" "$tmp/dump" > "$tmp/one"
+    }' "$tmp/all" "$tmp/other" "$tmp/dump" > "$tmp/one"
   echo "${name}: $(grep -c '^deleted' "$tmp/one" || true) deleted there"
-  cat "$tmp/one" >> "$tmp/found"
+  cat "$tmp/one" >> "$tmp/all"
 done
-awk -F '|' -v folder="$tmp" '
-  $1 == "deleted" { deleted[$2] }
-  $1 == "lives" { lives[$2] }
-  $1 == "unclear" { unclear[$2] }
-  END {
-    for (id in deleted) print id > (folder "/deleted.unsorted")
-    for (id in unclear) if (!(id in deleted)) print id > (folder ((id in lives) ? "/kept" : "/unclear") ".unsorted")
-  }' "$tmp/found"
-for kind in deleted kept unclear; do
-  touch "$tmp/$kind.unsorted"
-  LC_ALL=C sort "$tmp/$kind.unsorted" > "$tmp/$kind"
-done
+# One database that knows is enough, and one that does not know outweighs a guess.
+awk -F '|' '
+  $1 == "deleted" { answer[$2] = $1 }
+  $1 == "unclear" && answer[$2] != "deleted" { answer[$2] = $1 }
+  $1 == "kept" && answer[$2] == "" { answer[$2] = $1 }
+  END { for (id in answer) print answer[id] "|" id }' "$tmp/all" | LC_ALL=C sort > "$tmp/answers"
+for kind in deleted kept unclear; do sed -n "s/^${kind}|//p" "$tmp/answers" > "$tmp/$kind"; done
 found="$(grep -c . "$tmp/deleted" || true)"
 unclear="$(grep -c . "$tmp/unclear" || true)"
 
 echo "deleted since the dump: ${found} of $(grep -c 'account$' "$tmp/dump" || true)"
 show "$tmp/deleted"
 if [ -s "$tmp/kept" ]; then
-  echo "not deleted, they joined between two dumps: $(grep -c . "$tmp/kept")"
+  echo "probably not deleted, joined between two dumps: $(grep -c . "$tmp/kept"). Check any that you know of"
   show "$tmp/kept"
 fi
 if [ "$unclear" -gt 0 ]; then
   echo "not clear: ${unclear}"
   show "$tmp/unclear"
   cat >&2 <<END
-No replaced database can say whether the ${unclear} accounts under "not clear" were deleted. There are three reasons:
-- Nakama has run since the restore, and they are new players. Restore the same dump again, then run this first.
-- This is a new server, and what it replaced was empty. Start Nakama, and repeat the deletions you know of.
-- They were the last to join before the dump. Look them up, and delete again only those you know were deleted.
+No replaced database can say whether the accounts under "not clear" were deleted. Either this is a new server, and
+what it replaced was empty, or they were the last to join before the dump. Write down the ids under "deleted since
+the dump", and those under "not clear" that you know were deleted. Then start Nakama, and delete these by hand:
+deploy/README.md, "After a restore".
 END
+  ending="Delete only accounts that you know were deleted."
   exit 1
 fi
 if [ "$found" -gt "$expected" ]; then
@@ -156,8 +154,9 @@ END
 fi
 if [ "$found" -lt "$expected" ]; then
   cat >&2 <<END
-You expected ${expected}, so at least one account that you know of is not here. Look for its name in the restored
-database. If it is there, delete it again by hand. If it is not, it joined after the dump: do not count it.
+You expected ${expected}. Look for the others by name in the restored database: deploy/README.md, "After a restore".
+One that is there has to be deleted too, so write down its id. One that is not there joined after the dump.
+Then run this again with ${found}.
 END
   exit 1
 fi
@@ -167,4 +166,5 @@ if [ "$found" = 0 ]; then
   echo "No account of the dump was deleted after it. You can start Nakama."
 else
   echo "The list is ${list}. Start Nakama, then delete these accounts again: deploy/README.md, \"After a restore\"."
+  echo "Not one that you made this restore for: an account that was deleted by mistake is on the list too."
 fi

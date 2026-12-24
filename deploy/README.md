@@ -263,15 +263,11 @@ scripts/restore-postgres.sh /var/backups/metaverse/nakama-<stamp>.dump
 
 The script loads the dump into a new database and renames it into place. The old one is kept as `nakama_before_<another stamp>`. Drop it only after the two sections below: both lists come from it. Do not run `pg_restore --clean` on the live database: over a newer schema it stops part way and mixes new accounts with old wallets.
 
-**Leave Nakama stopped** until the list in the next section is made. Then:
-
-```bash
-docker compose --env-file .env -f compose.yml start nakama
-```
+**Leave Nakama stopped** until the list in the next section is made.
 
 ### After a restore: repeat the account deletions
 
-The dump brings back every account that was deleted since it was made, with its email and password. `list-deleted-accounts.sh` finds them. The restore prints the whole command when it ends. Run it **before `start nakama`**: later it cannot always tell a new guest from a deleted account, and then refuses.
+The dump brings back every account that was deleted since it was made, with its email and password. `list-deleted-accounts.sh` finds them. The restore prints the whole command when it ends. Run it **before `start nakama`**: from then on, anybody with the old password can use those accounts again. If Nakama has run already, stop it and make the list now.
 
 ```bash
 sudo scripts/list-deleted-accounts.sh <the name that the restore printed> <number>
@@ -286,8 +282,15 @@ sudo scripts/list-deleted-accounts.sh <the name that the restore printed> <numbe
   ```
 - After two or more restores in a row it asks every replaced database. Run it once, with the name from the last restore, and drop none of them before.
 - On a new server after a lost one there is nothing to compare. The script says `STOP`. Start Nakama all the same, and repeat the deletions you know of.
+- An account that was deleted by mistake, and that you made the restore for, is on the list too. Count it, and do not delete it.
 
-Then start Nakama. For each id in the file, write the note first, then delete the account in the Nakama console (`127.0.0.1:7351`, Accounts) within a day. The console shows the name: compare it with your own notes. It deletes only Nakama's own rows; the note makes the hourly run remove the rest, at the first portal entry after it is due.
+Then start Nakama:
+
+```bash
+docker compose --env-file .env -f compose.yml start nakama
+```
+
+For each id in the file, write the note first, then delete the account in the Nakama console (`127.0.0.1:7351`, Accounts) within a day. The console shows the name: compare it with your own notes. It deletes only Nakama's own rows; the note makes the hourly run remove the rest, at the first portal entry after it is due.
 
 ```bash
 docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres -d nakama -c \
