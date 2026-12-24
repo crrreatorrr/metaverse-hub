@@ -130,7 +130,8 @@ if (hubVisitStarting('my-game')) progress.hold();
 // When init resolves with a live session (sdk.getSession() is not null):
 await progress.attach(sdk, profile.playerId);
 // When the visit turns out to be standalone or init fails. Not when `signed_out` comes while the page is open:
-// then the progress stays with the account until the next sign-in.
+// then the progress stays with the account until the next sign-in. If a second `init` on an open page finds that
+// sign-out (`ended` without `atLoad`), call `attach` again with the player before instead.
 progress.release();
 
 // Advance progress only through the store:

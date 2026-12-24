@@ -261,9 +261,10 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
 
     async setMatureOk(ok) {
       if (!link.active()) throw new HubSdkError('no_session', 'There is no hub session');
+      const asked = here();
       const answer = await need('identity.v1', () => link.call<{ matureOk?: unknown }>('account.mature_set', { ok }));
       const matureOk = answer.matureOk === true;
-      if (account) account = { ...account, matureOk };
+      if (account && asked === here()) account = { ...account, matureOk };
       return { matureOk };
     },
 

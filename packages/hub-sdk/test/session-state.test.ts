@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { createMockHub, type MockHub, type MockHubOptions, type MockPage } from '../src/entry/mock';
-import { HubEvent, HubSdkError, SESSION_ENDED_TEXT, createHubSdk, type GameId, type HubSdk, type HubSdkEnv, type HubSessionState, type InitResult } from '../src/index';
+import { HubEvent, HubSdkError, SESSION_ENDED_TEXT, createHubSdk, createProgressStore, type GameId, type HubSdk, type HubSdkEnv, type HubSessionState, type InitResult, type ProgressStore } from '../src/index';
 import { HUB_OUTBOX_DB_SCOPED, resetOutboxHandle } from '../src/live';
 
 const MINUTE = 60_000;
@@ -50,6 +50,13 @@ async function open(page: MockPage, game: GameId = GAME): Promise<Tab> {
 
 const enter = async (hub: MockHub, game: GameId = GAME, player?: string): Promise<Tab> => open(hub.page(game, { hash: await hub.enter(game, { player }) }), game);
 const reload = (tab: Tab, fragment?: string): Promise<Tab> => open(tab.page.reload(fragment));
+
+const storeOf = (page: MockPage): ProgressStore<{ level: number }> => createProgressStore({
+  key: 'progress',
+  storage: page.env.local!,
+  pushDelayMs: MINUTE,
+  model: { empty: () => ({ level: 0 }), normalize: (raw) => ({ level: Number((raw as { level?: number } | null)?.level) || 0 }), merge: (a, b) => (a.level > b.level ? a : b) },
+});
 
 /** The error a call rejects with. */
 async function refusal(work: Promise<unknown>): Promise<HubSdkError> {
@@ -799,7 +806,7 @@ for (const how of ['the hub says so', 'the login is refused'] as const) {
 }
 
 /** Keeps the answer of the n-th call of `method` back until `go()`. `there` resolves when the hub has given it. */
-function holdBack(env: HubSdkEnv, method: 'profile.get' | 'tickets.earn' | 'sessionRefresh' | 'authenticateCustom', n = 1): { there: Promise<void>; go(): void } {
+function holdBack(env: HubSdkEnv, method: 'profile.get' | 'tickets.earn' | 'account.mature_set' | 'sessionRefresh' | 'authenticateCustom', n = 1): { there: Promise<void>; go(): void } {
   const client = env.client as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
   const name = method.includes('.') ? 'rpc' : method;
   const real = client[name]!;
@@ -887,6 +894,57 @@ for (const how of ['refused with an error', 'lost without a word'] as const) {
   assert.equal(init.account !== undefined, how.startsWith('lost'), how);
   await sdk.earnTickets(5, 'level_end', 'r1');
   assert.equal(tickets(hub), 5, how);
+}
+
+// A yes to the 18+ question is answered while the next player's `init` sends what waited. It is not that player's yes.
+{
+  const PB: GameId = 'peoples-bitcoin';
+  const hub = newHub();
+  const env = envOf(hub.page(PB, { hash: await hub.enter(PB, { player: 'player-1' }) }));
+  const yes = holdBack(env, 'account.mature_set');
+  const waiting = holdBack(env, 'tickets.earn');
+  const sdk = createHubSdk(env);
+  await sdk.init(PB);
+  const theirs = await enter(hub, PB, 'player-2');
+  hub.fail('tickets.earn', 'offline');
+  await assert.rejects(theirs.sdk.earnTickets(5, 'level_end', 'waits'));
+  const answer = sdk.setMatureOk!(true);
+  await yes.there;
+  env.writeHash!(await hub.enter(PB, { player: 'player-2' }));
+  const next = sdk.init(PB);
+  await waiting.there;
+  yes.go();
+  assert.deepEqual(await answer, { matureOk: true });
+  waiting.go();
+  const { playerId, account } = await next;
+  assert.deepEqual([playerId, account?.matureOk], ['player-2', false]);
+}
+
+// An `init` on an open page finds the sign-out. The game had called `hold()` for it, and gives the store back to its player.
+{
+  const hub = newHub();
+  const page = hub.page(GAME, { hash: await hub.enter(GAME) });
+  const sdk = createHubSdk(envOf(page));
+  const store = storeOf(page);
+  store.hold();
+  const { playerId } = await sdk.init(GAME);
+  await store.attach(sdk, playerId);
+  await hub.plaza().rpc('account.sign_out');
+  store.hold();
+  await sdk.init(GAME);
+  const state = sdk.sessionState!();
+  assert.deepEqual([state.status, 'atLoad' in state, sdk.getSession!()], ['ended', false, null]);
+  await store.attach(sdk, playerId);
+  store.update(() => ({ level: 7 }));
+  assert.deepEqual(store.owner(), { kind: 'account', playerId });
+  const back = hub.page(GAME, { hash: await hub.enter(GAME) });
+  back.env.local = page.env.local;
+  const later = createHubSdk(envOf(back));
+  const laterStore = storeOf(back);
+  await laterStore.attach(later, (await later.init(GAME)).playerId);
+  await laterStore.flush();
+  assert.deepEqual(hub.player().save(GAME).data, { level: 7 });
+  for (const each of [store, laterStore]) each.release();
 }
 
 // The page loaded after a sign-out and asks twice. The second answer comes first, and what it says stays.
