@@ -233,6 +233,10 @@ const REFUSED = { kind: 'refused', reason: 'origin' };
   try {
     says(() => [{ type: 'reload', name: 'https://play.hub.test/nobu/' }]);
     assert.deepEqual(load({ hash: '#t=one', referrer }).begin(), UNVERIFIED);
+    says(() => [{ type: 'reload', name: 'document' }]);
+    assert.deepEqual(load({ hash: '#t=one', referrer }).begin(), UNVERIFIED, 'an entry without an address');
+    says(() => [{ type: 'navigate', name: 'document' }]);
+    assert.deepEqual(load({ hash: '#t=one', referrer }).begin(), VERIFIED);
     says(() => []);
     assert.deepEqual(load({ hash: '#t=one', referrer }).begin(), VERIFIED);
     says(() => { throw new TypeError('not a function'); });
