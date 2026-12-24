@@ -182,8 +182,10 @@ check does with it, is `docs/DUEL-CHECK.md` in sproto-duel. The flag is off, and
 - **A confirmed win** gives the title Spellbreaker (`duel_spellbreaker_title`, event `srv.sproto.duel_won`), with `check_pays`
   on. For a `disputed` match it first does what a verified win does: a `sproto_pvp_result` row with the status `checked`, and
   `sproto_wins` when the row is inside the caps of the day. That is repeated until both are done, and counts once.
-- **For whom** is decided when the match is stored: a seat whose win the RESULT of the other page does not contradict
-  (`canEarn`). Without such a seat the match is only counted, and the OUTCOME does not say `checking`.
+- **For whom.** An agreed match counts for the winner that both pages named, and the check compares the replay with that. In
+  a disputed one only the replay decides: its record goes to the check without the RESULTs (`null`), and the row's `said`
+  keeps them. Either seat can win it, with one exception: when the guest's RESULT names itself or a draw, a win of the host
+  is only counted (`canEarn`).
 
 It costs 19 µs per INPUT, or 8% of one core for 150 matches at once, and 2 to 4 ms once at the end for a record of 270 KB
 (the best runs in Nakama 3.41 on a busy development Mac, with the messages of two bots that aim anew in every frame).
@@ -194,10 +196,11 @@ sockets on a real Nakama).
 
 ## Tickets and the board
 
-On a verified win, or a forfeit after at least one finished round and 15 seconds, one SQL statement inserts
-`game.sproto_pvp_result (match_id PK, winner, loser, day, status, paid)` for every ranked marker. The `paid`
-column is the pair/daily cap decision (fewer than 5 paid rows for the pair today and fewer than 10 for the
-winner, UTC) and now means "counted": `HubBoards.recordWin(winner, "sproto_wins", matchId)` runs only when
+On a verified win, or a forfeit after at least one finished round and 15 seconds, one SQL block inserts
+`game.sproto_pvp_result (match_id PK, winner, loser, day, status, paid)` for every ranked marker. It first takes a
+lock for each of the two players, so that a duel that ends while the check settles another one of theirs counts
+after it. The `paid` column is the pair/daily cap decision (fewer than 5 paid rows for the pair today and fewer than
+10 for the winner, UTC) and now means "counted": `HubBoards.recordWin(winner, "sproto_wins", matchId)` runs only when
 it is true. It causes no Ticket mint; `payout` does not call `HubEconomy.earn`. An earlier forfeit, a capped
 win, or a failed row write posts nothing. Guest wins use the same path. Accept-window endings and rematch
 creation grant nothing.

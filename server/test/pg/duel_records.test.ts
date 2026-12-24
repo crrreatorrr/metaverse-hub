@@ -27,8 +27,8 @@ const pair = (): [number, number] => [player(), player()];
 
 type Says = [ReturnType<typeof result> | null, ReturnType<typeof result> | null];
 const says = (winner: number) => result(winner, winner ? [0, 2] : [2, 0], 2);
-/** A duel that `winner` wins, with what each page says at its end. Returns the match and its OUTCOME. */
-function play([a, b]: [number, number], winner: number, results: Says = [says(winner), says(winner)]): { id: string; outcome: Record<string, unknown> } {
+/** A duel that `winner` wins, with what each page says at its end. Returns the match, its OUTCOME and the host's seat. */
+function play([a, b]: [number, number], winner: number, results: Says = [says(winner), says(winner)]): { id: string; outcome: Record<string, unknown>; host: number } {
   const r: Room = open(mod, a, b, [SIM, SIM]);
   r.play(300);
   r.loop(say(r.host(), OP.ROUND, round(1, winner, winner ? [0, 1] : [1, 0])));
@@ -38,7 +38,7 @@ function play([a, b]: [number, number], winner: number, results: Says = [says(wi
   for (let i = 0; i < 460 && !r.m.dispatcher.sent(OP.OUTCOME).length; i += 1) r.loop();
   const outcome = r.m.dispatcher.sent<Record<string, unknown>>(OP.OUTCOME)[0]!.body;
   for (let i = 0; i < 460 && !r.m.match.ended; i += 1) r.loop();
-  return { id: r.m.match.matchId, outcome };
+  return { id: r.m.match.matchId, outcome, host: r.hostSeat };
 }
 /** Only the winner's page speaks. */
 const silent = (winner: number): Says => (winner ? [null, says(1)] : [says(0), null]);
@@ -109,20 +109,23 @@ setFlag(pg, 'check_duel', 'on');
   later();
   assert.deepEqual(all(id, two), ['passed', 'checked', 1, 0, 'verified 1', null], 'the same answer again changes nothing');
 }
-for (const [what, outcome, seat] of [['another winner', 'not_confirmed', 1], ['a draw', 'passed', null], ['the seat that could not have won', 'passed', 1]] as const) {
+for (const [what, outcome, seat] of [['not confirmed', 'not_confirmed', 1], ['a draw', 'passed', null]] as const) {
   const two = pair();
   const { id } = play(two, 0, silent(0));
   answer(claim()[0]!, outcome, seat);
   later();
   assert.deepEqual(all(id, two), [outcome, null, 0, 0, null, null], what);
 }
-{
-  // Each page names itself: such a match is only counted.
+for (const winner of ['guest', 'host']) {
+  // Each page names itself, and the replay decides. A win of the host against the guest's RESULT is only counted.
   const two = pair();
-  const { id, outcome } = play(two, 0, [says(0), says(1)]);
-  assert.equal(outcome.checking, undefined);
-  confirm(0);
-  assert.deepEqual(all(id, two), ['passed', null, 0, 0, null, null]);
+  const { id, outcome, host } = play(two, 0, [says(0), says(1)]);
+  assert.equal(outcome.checking, true);
+  const seat = winner === 'host' ? host : 1 - host;
+  assert.deepEqual(confirm(seat).record.results, [null, null]);
+  assert.equal(one(pg, "SELECT said->>'results' AS v FROM game.result_check WHERE match_id = $1", [id]), JSON.stringify([says(0), says(1)]));
+  const paid = [0, 1].map((n) => (winner === 'guest' && n === seat ? 1 : 0));
+  assert.deepEqual(all(id, two), ['passed', winner === 'guest' ? 'checked' : null, ...paid, ...paid.map((n) => (n ? 'verified 1' : null))], `the ${winner} won`);
 }
 {
   // The caps of today hold: 5 wins between two players, agreed or checked.
@@ -194,6 +197,39 @@ const without = (name: string, run: () => void) => {
   later();
   assert.deepEqual([all(first.id, two), all(second.id, two)], [['passed', 'checked', 1, 1, 'verified 1', 'verified 1'], ['passed', 'checked', 1, 1, 'verified 1', 'verified 1']]);
   assert.deepEqual([rowOf(first.id)!.winner, rowOf(second.id)!.winner], [uid(two[0]), uid(two[1])]);
+}
+
+// ---------------------------------------------------------------- the caps, when two payouts run at once
+{
+  // A duel ends while the check settles another one. The first is still open when the second one starts.
+  type Sql = [string, unknown[]];
+  const payout = (mod.global.SprotoArena as { payout(nk: unknown, logger: unknown, id: string, players: string[], winnerSeat: number, status: string): void }).payout;
+  /** What the module sends to write the row of a match. */
+  const rowSql = (id: string, winner: number, loser: number): Sql => {
+    const sent: Sql[] = [];
+    const send = (sql: string, args: unknown[]) => { sent.push([sql, args]); return []; };
+    payout({ sqlQuery: send, sqlExec: send }, mod.logger, id, [uid(winner), uid(loser)], 0, 'verified');
+    return sent[0]!;
+  };
+  const paid = (id: string, winner: number, loser: number) => pg.run(...rowSql(id, winner, loser));
+  const [a, b, c, d] = [player(), player(), player(), player()];
+  for (const [what, before, first, second] of [
+    ['five of a pair', [[a, b], [a, b], [b, a], [b, a]], [a, b], [a, b]],
+    ['five of a pair, one win each', [[a, c], [a, c], [c, a], [c, a]], [a, c], [c, a]],
+    ['ten of a winner', Array.from({ length: 9 }, () => [d, player()] as [number, number]), [d, a], [d, b]],
+  ] as [string, [number, number][], [number, number], [number, number]][]) {
+    const name = what.replace(/\W/g, '-');
+    before.forEach((two, i) => paid(`${name}-${i}`, ...two));
+    const [one, other] = [pg.session(), pg.session()];
+    await one.run('BEGIN');
+    await one.run(...rowSql(`${name}-first`, ...first));
+    await other.waits(...rowSql(`${name}-second`, ...second));
+    await one.run('COMMIT');
+    await other.done();
+    await Promise.all([one.close(), other.close()]);
+    assert.deepEqual([rowOf(`${name}-first`)!.paid, rowOf(`${name}-second`)!.paid], ['t', 'f'], what);
+    assert.equal(count(pg, 'SELECT 1 FROM game.sproto_pvp_result WHERE paid AND match_id LIKE $1', [`${name}-%`]), before.length + 1, what);
+  }
 }
 
 assert.equal(count(pg, "SELECT 1 FROM game.result_check WHERE state = 'settling'"), 0);

@@ -42,20 +42,26 @@ function test(name: string, run: () => void): void {
 
 // ---------------------------------------------------------------- the messages, before and now
 const before = JSON.parse(readFileSync(new URL('./sproto_arena_before.json', import.meta.url), 'utf8')) as Script;
+// One query is not as before: the row of a finished match is written under locks of its own, and then read.
+before.sql = before.sql.flatMap((text) => (text.startsWith('WITH lock AS (SELECT pg_advisory_xact_lock(') ? ['the row', 'SELECT paid FROM game.sproto_pvp_result WHERE match_id = $1'] : [text]));
+const play = (mod: LoadedModule, sims?: Sims, clean?: (data: string) => string): Script => {
+  const now = playScript(mod, sims, clean);
+  return { ...now, sql: now.sql.map((text) => (text.startsWith('DO $pay$ BEGIN PERFORM pg_advisory_xact_lock(') ? 'the row' : text)) };
+};
 
 test('pages of before the change', () => {
-  assert.deepEqual(playScript(world({}).mod), before, 'every message and every query as it was');
+  assert.deepEqual(play(world({}).mod), before, 'every message and every query as it was');
 });
 test('pages that name their simulation, with the flag off', () => {
   const w = world({ check_pays: 'on', check_arcade: 'on' });
-  const off = playScript(w.mod, BOTH);
+  const off = play(w.mod, BOTH);
   assert.deepEqual(off.matches, before.matches, 'every message as it was');
   assert.deepEqual(off.sql.filter((text) => !text.startsWith("SELECT jsonb_build_object('state', state")), before.sql, 'and every query, but for the flag itself');
   assert.deepEqual([w.stored.length, w.kept()], [0, []]);
 });
 test('recorded matches', () => {
   const w = world(ON);
-  const now = playScript(w.mod, BOTH, (data) => data.replace(',"record":true}', '}').replace(',"checking":true}', '}'));
+  const now = play(w.mod, BOTH, (data) => data.replace(',"record":true}', '}').replace(',"checking":true}', '}'));
   const { 'message 26': _asBefore, ...rest } = before.matches;
   const { 'message 26': pieces, ...played } = now.matches;
   assert.deepEqual(played, rest, 'every message as it was, without the two new fields');
@@ -119,25 +125,41 @@ test('an agreed duel', () => {
 
 test('disputed duels', () => {
   const win = (seat: number) => result(seat, seat ? [0, 2] : [2, 0], 2);
-  // Which seat won, what each says, and which seat can earn something: not one that the other page did not see win.
-  const cases: [string, number, (object | null)[], boolean[]][] = [
-    ['a silent loser', 0, [win(0), null], [true, false]],
-    ['a silent loser in the other seat', 1, [null, win(1)], [false, true]],
-    ['a silent winner', 0, [null, win(0)], [true, true]],
-    ['two winners', 0, [win(0), win(1)], [false, false]],
-    ['another score', 1, [win(1), result(1, [1, 2], 3)], [false, true]],
-    ['a win and a draw', 1, [result(null, [0, 0], 2), win(1)], [false, false]],
+  type Says = 'host' | 'guest' | 'draw' | 'other score' | null;
+  // What the page of the host and of the guest says, and whether a win of the host is paid: not when the guest's page
+  // names itself or a draw. A win of the guest always is.
+  const cases: [string, Says, Says, boolean][] = [
+    ['a silent guest', 'host', null, true],
+    ['a silent guest that won', 'guest', null, true],
+    ['a silent host', null, 'guest', false],
+    ['a silent host that won', null, 'host', true],
+    ['each names itself', 'host', 'guest', false],
+    ['each names the other', 'guest', 'host', true],
+    ['another score', 'host', 'other score', true],
+    ['a win and a draw', 'host', 'draw', false],
+    ['a draw and a win', 'draw', 'host', true],
   ];
-  for (const [what, winner, says, title] of cases) {
-    const r = duel();
-    const { status, checking, winnerSeat } = finish(r, winner, says);
-    assert.deepEqual([status, winnerSeat, checking], ['disputed', null, title.includes(true) ? true : undefined], what);
-    assert.deepEqual([stored(r)?.title, stored(r)?.said.results, stored(r)?.record.results], [title, says, says], what);
+  for (const hostSeat of [0, 1]) {
+    for (const [name, host, guest, hostEarns] of cases) {
+      const what = `${name}, host in seat ${hostSeat}`;
+      let r = duel();
+      while (r.hostSeat !== hostSeat) { r.m.terminate(); r = duel(); }
+      const said = (says: Says) => (says === null ? null : says === 'draw' ? result(null, [0, 0], 2) : says === 'other score' ? result(hostSeat, hostSeat ? [1, 2] : [2, 1], 3) : win(says === 'host' ? hostSeat : 1 - hostSeat));
+      const says = hostSeat ? [said(guest), said(host)] : [said(host), said(guest)];
+      const { status, checking, winnerSeat } = finish(r, 0, says);
+      assert.deepEqual([status, winnerSeat, checking], ['disputed', null, true], what);
+      const row = stored(r)!;
+      assert.deepEqual([row.title[hostSeat], row.title[1 - hostSeat]], [hostEarns, true], what);
+      // The check compares with a RESULT when there is one. Here only the replay decides.
+      assert.deepEqual([row.said.results, row.record.results], [says, [null, null]], what);
+    }
   }
   const r = duel();
   r.play(60);
   for (const p of r.seats) r.loop(say(p, OP.RESULT, win(1)));
-  assert.deepEqual([sent(r, OP.OUTCOME)[0]!.reason, sent(r, OP.OUTCOME)[0]!.checking, stored(r)?.title], ['implausible', true, [false, true]], 'an end that the ROUNDs do not show');
+  const row = stored(r)!;
+  assert.deepEqual([sent(r, OP.OUTCOME)[0]!.reason, sent(r, OP.OUTCOME)[0]!.checking, row.said.results, row.record.results], ['implausible', true, [win(1), win(1)], [null, null]], 'an end that the ROUNDs do not show');
+  assert.deepEqual(row.title, r.hostSeat ? [true, true] : [false, true]);
 });
 
 test('"checking" is only said when a confirmed win will count', () => {
