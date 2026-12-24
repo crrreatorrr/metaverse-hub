@@ -121,6 +121,11 @@
   color: var(--red-dark);
 }
 
+/* On a blue button. */
+.login-actions .login-name {
+  color: var(--yellow);
+}
+
 @media (pointer: coarse) {
   .login-link {
     min-height: 44px;

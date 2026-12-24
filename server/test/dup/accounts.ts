@@ -11,6 +11,8 @@ type TestFn = (category: string, name: string, fn: () => Promise<void>) => Promi
 const BASE = process.env.NAKAMA_URL ?? 'http://127.0.0.1:7350';
 const BASIC = `Basic ${Buffer.from(`${SERVER_KEY}:`).toString('base64')}`;
 const PASSWORD = 'correct-horse-1';
+/** The outside accounts Nakama knows, as in /v2/account/link/<name>. */
+export const OUTSIDE = ['apple', 'facebook', 'facebookinstantgame', 'gamecenter', 'google', 'steam'];
 
 export interface Session {
   status: number;
@@ -245,6 +247,20 @@ export async function runAccounts(test: TestFn): Promise<void> {
     const game = await openGame(owner.token, 'nobu');
     assertHubOnly(await account(game.gameToken, 'DELETE', '/v2/account'), 'delete account');
     assert.equal(exists(owner.userId), true);
+  });
+
+  // The body is empty on purpose: without the hook Nakama answers 400 to it, and asks no other service.
+  await test('accounts', 'no session links or unlinks an outside account', async () => {
+    const owner = await guest();
+    const game = await openGame(owner.token, 'nobu');
+    for (const provider of OUTSIDE) {
+      for (const way of ['link', 'unlink']) {
+        for (const token of [owner.token, game.gameToken]) {
+          const answer = await account(token, 'POST', `/v2/account/${way}/${provider}`, {});
+          assert.deepEqual([answer.status, answer.message], [401, 'unauthenticated'], `${way} ${provider}`);
+        }
+      }
+    }
   });
 
   await test('accounts', 'a hub session still links and unlinks devices, links an email once, and deletes itself', async () => {

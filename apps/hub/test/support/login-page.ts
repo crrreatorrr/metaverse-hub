@@ -153,6 +153,13 @@ export class PageElement extends Listeners {
   all(): PageElement[] {
     return [this, ...this.nodes.flatMap((node) => (typeof node === 'string' ? [] : node.all()))];
   }
+  /** Attributes only, as in `[data-guest-only]`. The rest finds nothing. */
+  querySelectorAll(selector: string): PageElement[] {
+    return this.all().filter((node) => node !== this && node.hasAttribute(selector.slice(1, -1)));
+  }
+  querySelector(selector: string): PageElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
   get shown(): boolean {
     return !this.hidden && (this.parent?.shown ?? true);
   }

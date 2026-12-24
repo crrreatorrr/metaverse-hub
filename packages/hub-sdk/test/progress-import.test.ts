@@ -89,6 +89,16 @@ async function offerOf(visit: Visit): Promise<ImportOffer> {
   return offer;
 }
 
+/** Runs `then` once, when this visit's next save is on its way to the hub. */
+function whilePutting(visit: Visit, then: () => Promise<void> | void): void {
+  const put = visit.sdk.writeSave!;
+  visit.sdk.writeSave = async (data, opts) => {
+    visit.sdk.writeSave = put;
+    await then();
+    return put(data, opts);
+  };
+}
+
 /** The player is not asked, and nothing is stored about it: not here, not on the hub. */
 async function notAsked(hub: MockHub, visit: Visit, why: string): Promise<void> {
   const before = [stored(visit, `${KEY}:imported-by`), stored(visit, `${KEY}:not-mine`), decided(hub)];
@@ -121,6 +131,14 @@ async function notAsked(hub: MockHub, visit: Visit, why: string): Promise<void> 
   // Another device of the same account: the hub remembers.
   await playAlone(hub, ['9'], {}, 'tablet');
   await notAsked(hub, await signIn(hub, { device: 'tablet' }), 'once for each game and account');
+}
+
+// A game without types may return nothing at all for "nothing to add".
+{
+  const hub = newHub();
+  await playAlone(hub, ['1']);
+  const offer = await offerOf(await signIn(hub, { rules: { from: (device, account) => rules.from(device, account) ?? (undefined as never) } }));
+  assert.equal(await offer.accept(), 'imported');
 }
 
 // Closing the question stores nothing: it comes back.
@@ -179,6 +197,20 @@ for (const referrer of ['https://hub.test/', '']) {
   assert.equal((await (await open(first.page.reload())).store.importOffer!()) !== null, referrer !== '', `referrer "${referrer}"`);
 }
 
+// A page opened from the hub keeps the hub as its referrer. Another ticket put into its address, then a reload: that
+// ticket did not come from the hub, so its player is never asked to take what is on this device.
+{
+  const hub = newHub();
+  await playAlone(hub, ['1']);
+  const reloaded = (page: MockPage): MockPage => ({ ...page, env: { ...page.env, visit: { ...page.visit, navigation: { type: 'reload', name: 'https://play.hub.test/nobu/' } } } });
+  const opened = await signIn(hub);
+  const other = await open(reloaded(opened.page.reload(await hub.enter(GAME, { player: 'mallory' }))));
+  assert.deepEqual([other.store.owner(), other.page.visit.referrer], [{ kind: 'account', playerId: 'mallory' }, 'https://hub.test/']);
+  await notAsked(hub, other, 'another ticket, then a reload');
+  assert.equal(cloud(hub, 'mallory'), null);
+  await offerOf(await open(reloaded((await signIn(hub)).page.reload())));
+}
+
 // Signing in from the game counts as verified, whatever the browser hides.
 {
   const hub = newHub();
@@ -201,10 +233,33 @@ for (const referrer of ['https://hub.test/', '']) {
   assert.deepEqual(cloud(hub), { run: 1, levels: ['1', '2', 'played-on'], coins: 7 });
 }
 
-// 2. Too large by now: nothing has changed.
+// The device as it is now, too: a tab without a login finished a level while the question was open.
 {
   const hub = newHub();
-  const many = (name: string): string[] => Array.from({ length: 700 }, (_, i) => `${name}-${String(i).padStart(4, '0')}`);
+  await playAlone(hub, ['1']);
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  await playAlone(hub, ['1', '2']);
+  assert.equal(await offer.accept(), 'imported');
+  assert.deepEqual(cloud(hub), { run: 1, levels: ['1', '2'], coins: 0 }, 'the hub allows one import, so all of it goes now');
+}
+// Or while the answer was on its way: that level is asked about next time, and nothing is recorded yet.
+{
+  const hub = newHub();
+  await playAlone(hub, ['1']);
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  whilePutting(visit, () => playAlone(hub, ['1', '2']));
+  assert.equal(await offer.accept(), 'pending');
+  assert.deepEqual([cloud(hub), decided(hub)], [{ run: 1, levels: ['1'], coins: 0 }, 0]);
+  assert.equal(await (await offerOf(await signIn(hub))).accept(), 'imported');
+  assert.deepEqual([cloud(hub), decided(hub)], [{ run: 1, levels: ['1', '2'], coins: 0 }, 1]);
+}
+
+// 2. Too large by now: nothing has changed.
+const many = (name: string): string[] => Array.from({ length: 700 }, (_, i) => `${name}-${String(i).padStart(4, '0')}`);
+{
+  const hub = newHub();
   await playAlone(hub, many('device'));
   const visit = await signIn(hub);
   const offer = await offerOf(visit);
@@ -212,6 +267,138 @@ for (const referrer of ['https://hub.test/', '']) {
   assert.equal(await offer.accept(), 'failed');
   assert.deepEqual([visit.store.get().levels, stored(visit, `${KEY}:imported-by`), decided(hub)], [many('account'), null, 0]);
   assert.equal(visit.errors.length, 1, 'the game hears about it');
+}
+// Too large for what another device has saved meanwhile, before the answer or while it was on its way. The account's
+// copy on this device stays without it, or every later save would be too large as well.
+for (const when of ['before', 'on its way'] as const) {
+  const hub = newHub();
+  await playAlone(hub, many('device'));
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  const tablet = () => void hub.player().save(GAME, { run: 1, levels: many('tablet'), coins: 0 });
+  if (when === 'before') tablet();
+  else whilePutting(visit, tablet);
+  assert.equal(await offer.accept(), 'failed', when);
+  assert.deepEqual([visit.store.get().levels, stored(visit, `${KEY}:imported-by`), decided(hub)], [[], null, 0], when);
+  visit.store.update((save) => ({ ...save, coins: 9 }));
+  await visit.store.flush();
+  assert.deepEqual([visit.store.sync(), visit.store.get().levels], ['synced', many('tablet')], `${when}: saves go on`);
+  const next = await signIn(hub);
+  assert.deepEqual([next.store.sync(), cloud(hub)], ['synced', { run: 1, levels: many('tablet'), coins: 9 }], when);
+}
+// The hub refuses the save for good: the same.
+{
+  const hub = newHub();
+  await playAlone(hub, ['1']);
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  hub.fail('save.put', { error: 'save_too_large' });
+  assert.equal(await offer.accept(), 'failed');
+  assert.deepEqual([visit.store.get().levels, stored(visit, `${KEY}:imported-by`), decided(hub)], [[], null, 0]);
+}
+
+// The same refusal in one tab, while the player's other tab adds it: it is in the account, so nobody else is offered it.
+{
+  const hub = newHub();
+  await playAlone(hub, ['1']);
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  const other = await offerOf(await signIn(hub));
+  whilePutting(visit, async () => {
+    assert.equal(await other.accept(), 'imported');
+    hub.fail('save.put', { error: 'save_too_large' });
+  });
+  assert.equal(await offer.accept(), 'failed');
+  await notAsked(hub, await signIn(hub, { player: 'mika' }), 'the other tab added it');
+}
+// Or that other tab's save has reached the hub, and only its answer is still on the way.
+{
+  const hub = newHub();
+  await playAlone(hub, ['1']);
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  const second = await signIn(hub);
+  const other = await offerOf(second);
+  let answer = (): void => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  const put = second.sdk.writeSave!;
+  let otherDone: Promise<string> | null = null;
+  const arrived = new Promise<void>((resolve) => {
+    second.sdk.writeSave = async (data, opts) => {
+      const save = await put(data, opts);
+      resolve();
+      await answered;
+      return save;
+    };
+  });
+  whilePutting(visit, async () => {
+    otherDone = other.accept();
+    await arrived;
+    hub.fail('save.put', { error: 'save_too_large' });
+  });
+  assert.equal(await offer.accept(), 'failed');
+  answer();
+  assert.equal(await otherDone, 'imported');
+  await notAsked(hub, await signIn(hub, { player: 'mika' }), 'the other tab was adding it');
+}
+// Mika adds the same progress before that answer comes: the mark stays theirs, so their next visit records it.
+{
+  const hub = newHub();
+  hub.player('mika');
+  await playAlone(hub, ['1']);
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  whilePutting(visit, async () => {
+    visit.page.env.local!.removeItem(`${KEY}:imported-by`);
+    hub.fail('account.import_decide', 'offline');
+    assert.equal(await (await offerOf(await signIn(hub, { player: 'mika' }))).accept(), 'pending');
+  });
+  await offer.accept();
+  assert.equal(stored(visit, `${KEY}:imported-by`), 'mika');
+}
+// The browser cannot store whose it is: nothing is sent, or the next account here would be offered the same.
+{
+  const hub = newHub();
+  await playAlone(hub, ['1']);
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  const local = visit.page.env.local!;
+  const set = local.setItem.bind(local);
+  local.setItem = (key, text) => {
+    if (key === `${KEY}:imported-by`) throw new Error('quota');
+    set(key, text);
+  };
+  assert.equal(await offer.accept(), 'failed');
+  assert.deepEqual([visit.store.get().levels, cloud(hub), decided(hub), visit.errors.length], [[], null, 0, 1]);
+  local.setItem = set;
+  assert.equal(await offer.accept(), 'imported');
+}
+
+// 3. The cloud copy cannot be read, so nobody knows whether it fits: nothing has changed, and the question comes back.
+{
+  const hub = newHub();
+  await playAlone(hub, ['1']);
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  hub.fail('save.get', 'offline');
+  assert.equal(await offer.accept(), 'failed');
+  assert.deepEqual([visit.store.get().levels, stored(visit, `${KEY}:imported-by`), cloud(hub), decided(hub)], [[], null, null, 0]);
+  assert.equal(await offer.accept(), 'imported', 'the player can press again');
+  assert.deepEqual(cloud(hub), { run: 1, levels: ['1'], coins: 0 });
+}
+
+// The game is played on while the answer is on its way: both are kept.
+{
+  const hub = newHub();
+  await playAlone(hub, ['1']);
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  whilePutting(visit, () => void visit.store.update((save) => ({ ...save, levels: [...save.levels, 'now'] })));
+  assert.equal(await offer.accept(), 'pending', 'what was just played is not in the cloud yet');
+  assert.deepEqual(visit.store.get().levels, ['1', 'now']);
+  const next = await signIn(hub);
+  assert.equal(await next.store.importOffer!(), null);
+  assert.deepEqual([cloud(hub), decided(hub)], [{ run: 1, levels: ['1', 'now'], coins: 0 }, 1]);
 }
 
 // 4. The push fails: added here, not in the cloud. The next visit sends it and tells the hub, without asking.
@@ -223,38 +410,87 @@ for (const referrer of ['https://hub.test/', '']) {
   hub.fail('save.put', 'offline');
   assert.equal(await offer.accept(), 'pending');
   assert.deepEqual([visit.store.get().levels, cloud(hub), decided(hub)], [['1', '2'], null, 0]);
+  assert.equal(stored(visit, `${KEY}@player-1:unsynced`), 1, 'the last save on exit sends it too');
   const next = await signIn(hub);
   assert.equal(await next.store.importOffer!(), null);
   assert.deepEqual([cloud(hub), decided(hub)], [{ run: 1, levels: ['1', '2'], coins: 0 }, 1]);
 }
 
-// 5. Another device wrote meanwhile, and the game's `merge` dropped what was added: asked again, nothing recorded.
+// Another device wrote a newer story meanwhile, which the game's `merge` would keep alone: it is read first, or the
+// hub refuses the older write, and the levels are added on top of it.
+for (const when of ['before', 'on its way'] as const) {
+  const hub = newHub();
+  await playAlone(hub, ['1', '2']);
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  const tablet = () => void hub.player().save(GAME, { run: 2, levels: ['z'], coins: 0 });
+  if (when === 'before') tablet();
+  else whilePutting(visit, tablet);
+  assert.equal(await offer.accept(), 'imported', when);
+  assert.deepEqual([cloud(hub), visit.store.get(), decided(hub)], [{ run: 2, levels: ['1', '2', 'z'], coins: 0 }, { run: 2, levels: ['1', '2', 'z'], coins: 0 }, 1], when);
+}
+
+// The hub has it, and then the game's own code throws: added, and the next visit records it.
+for (const which of ['listener', 'import'] as const) {
+  const hub = newHub();
+  await playAlone(hub, ['1']);
+  let bug = false;
+  const visit = await signIn(hub, {
+    rules: {
+      from: (device, account) => {
+        if (bug && which === 'import') throw new Error('a bug in the game');
+        return rules.from(device, account);
+      },
+    },
+  });
+  const offer = await offerOf(visit);
+  visit.store.subscribe(() => {
+    if (bug && which === 'listener') throw new Error('a bug in the game');
+  });
+  whilePutting(visit, () => void (bug = true));
+  assert.equal(await offer.accept(), 'pending', which);
+  bug = false;
+  assert.deepEqual([cloud(hub), stored(visit, `${KEY}:imported-by`), visit.errors.length], [{ run: 1, levels: ['1'], coins: 0 }, 'player-1', 1], which);
+  assert.equal(await (await signIn(hub)).store.importOffer!(), null);
+  assert.equal(decided(hub), 1, which);
+}
+
+// 5. The player starts a new story while the answer is on its way, and the game's `merge` drops what was added: asked
+// again, nothing recorded.
 {
   const hub = newHub();
   await playAlone(hub, ['1', '2']);
   const visit = await signIn(hub);
   const offer = await offerOf(visit);
-  hub.player().save(GAME, { run: 2, levels: ['z'], coins: 0 });
+  whilePutting(visit, () => void visit.store.update((save) => ({ ...save, run: 2, levels: ['z'] })));
   assert.equal(await offer.accept(), 'pending');
+  await visit.store.flush();
   assert.deepEqual([cloud(hub), decided(hub)], [{ run: 2, levels: ['z'], coins: 0 }, 0]);
   assert.equal(await (await offerOf(await signIn(hub))).accept(), 'imported');
   assert.deepEqual(cloud(hub), { run: 2, levels: ['1', '2', 'z'], coins: 0 });
 }
 
-// The same while the push is on its way: the hub refuses the older write, and both are kept.
-{
+// The page closes while the answer is on its way. Nobody else is offered these levels, and the player is asked again
+// only when the hub did not get them.
+for (const arrived of [true, false]) {
   const hub = newHub();
   await playAlone(hub, ['1']);
   const visit = await signIn(hub);
   const offer = await offerOf(visit);
   const put = visit.sdk.writeSave!;
-  visit.sdk.writeSave = (data, opts) => {
-    visit.sdk.writeSave = put;
-    hub.player().save(GAME, { run: 1, levels: ['tablet'], coins: 0 });
-    return put(data, opts);
+  let closed = false;
+  visit.sdk.writeSave = async (data) => {
+    if (arrived) await put(data);
+    closed = true;
+    return new Promise(() => {});
   };
-  assert.equal(await offer.accept(), 'imported');
-  assert.deepEqual(cloud(hub), { run: 1, levels: ['1', 'tablet'], coins: 0 });
+  void offer.accept();
+  while (!closed) await new Promise((done) => setTimeout(done));
+  await notAsked(hub, await signIn(hub, { player: 'mika' }), 'it may be in the first account');
+  const next = await signIn(hub);
+  if (arrived) assert.equal(await next.store.importOffer!(), null);
+  else assert.equal(await (await offerOf(next)).accept(), 'imported');
+  assert.deepEqual([cloud(hub), decided(hub)], [{ run: 1, levels: ['1'], coins: 0 }, 1], arrived ? 'arrived' : 'lost');
 }
 
 // 6. The hub did not hear of it, or its answer was lost: the next visit records it, without asking.
@@ -271,7 +507,7 @@ for (const how of ['offline', 'lost_answer'] as const) {
   assert.equal((await next.sdk.importStatus!())?.decision, 'imported');
 }
 
-// The player signs out while the question is open. What was added stays on the device for the next sign-in.
+// The player signs out while the question is open: nothing changes, and the next sign-in asks again.
 {
   const hub = newHub();
   await playAlone(hub, ['1']);
@@ -279,9 +515,9 @@ for (const how of ['offline', 'lost_answer'] as const) {
   const offer = await offerOf(visit);
   await hub.plaza().rpc('account.sign_out');
   await visit.sdk.rpc!('profile.get');
-  assert.equal(await offer.accept(), 'pending');
-  assert.equal(cloud(hub), null);
-  assert.equal(await (await signIn(hub)).store.importOffer!(), null);
+  assert.equal(await offer.accept(), 'failed');
+  assert.deepEqual([visit.store.get().levels, cloud(hub), stored(visit, `${KEY}:imported-by`)], [[], null, null]);
+  assert.equal(await (await offerOf(await signIn(hub))).accept(), 'imported');
   assert.deepEqual([cloud(hub), decided(hub)], [{ run: 1, levels: ['1'], coins: 0 }, 1]);
 }
 
@@ -294,6 +530,186 @@ for (const how of ['offline', 'lost_answer'] as const) {
   visit.store.release();
   assert.equal(await offer.accept(), 'failed');
   assert.deepEqual([cloud(hub), stored(visit, `${KEY}:imported-by`), decided(hub)], [null, null, 0]);
+}
+// Or while the cloud save is being read.
+{
+  const hub = newHub();
+  await playAlone(hub, ['1']);
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  const get = visit.sdk.loadSave!;
+  visit.sdk.loadSave = async () => {
+    const save = await get();
+    visit.store.release();
+    return save;
+  };
+  assert.equal(await offer.accept(), 'failed');
+  assert.deepEqual([visit.store.get().levels, cloud(hub), stored(visit, `${KEY}:imported-by`), decided(hub)], [['1'], null, null, 0]);
+}
+
+// Or while the hub refuses the save because another device was quicker, or the game's import fails on that newer save:
+// the levels are still nobody's.
+for (const what of ['the store moves on', 'the import fails', 'the import fails from now on'] as const) {
+  const hub = newHub();
+  await playAlone(hub, ['1']);
+  let bug = false;
+  const visit = await signIn(hub, {
+    rules: {
+      from: (device, account) => {
+        const tablet = account.levels.includes('tablet');
+        bug ||= tablet;
+        if (what === 'the import fails' ? tablet : what === 'the import fails from now on' && bug) throw new Error('a bug in the game');
+        return rules.from(device, account);
+      },
+    },
+  });
+  const offer = await offerOf(visit);
+  whilePutting(visit, () => {
+    hub.player().save(GAME, { run: 1, levels: ['tablet'], coins: 0 });
+    if (what === 'the store moves on') visit.store.release();
+  });
+  assert.equal(await offer.accept(), 'failed', what);
+  assert.deepEqual([cloud(hub), stored(visit, `${KEY}:imported-by`), decided(hub)], [{ run: 1, levels: ['tablet'], coins: 0 }, null, 0], what);
+}
+
+// The game moves the store on as soon as it hears of the refusal, inside `onError`: Bob's first read is on its way when he
+// plays, and all of it ends as synced.
+{
+  const hub = createMockHub();
+  hub.player('ann');
+  hub.player('bob');
+  const ann = await signIn(hub, { player: 'ann' });
+  ann.page.env.writeHash!(await hub.enter(GAME, { player: 'bob' }));
+  await ann.sdk.init(GAME);
+  let moved: Promise<void> | null = null;
+  const { push } = ann.errors;
+  ann.errors.push = (...error) => {
+    moved ??= ann.store.attach(ann.sdk, 'bob');
+    return push.apply(ann.errors, error);
+  };
+  const get = ann.sdk.loadSave!;
+  ann.sdk.loadSave = async () => {
+    ann.sdk.loadSave = get;
+    await new Promise((done) => setTimeout(done, 20));
+    return get();
+  };
+  ann.store.update((save) => ({ ...save, coins: 1 }));
+  await ann.store.flush();
+  ann.store.update((save) => ({ ...save, coins: 7 }));
+  await ann.store.flush();
+  await moved;
+  await new Promise((done) => setTimeout(done, 30));
+  assert.deepEqual([ann.store.owner(), ann.store.sync(), cloud(hub, 'bob')], [{ kind: 'account', playerId: 'bob' }, 'synced', { run: 1, levels: [], coins: 7 }]);
+}
+
+// Ann's levels reached her account on an earlier visit that the hub never heard of. Bob signs in on her page while it is
+// asked: his one import is not used up.
+{
+  const hub = createMockHub();
+  hub.player('bob');
+  await playAlone(hub, ['1']);
+  hub.fail('account.import_decide', 'offline');
+  assert.equal(await (await offerOf(await signIn(hub, { player: 'ann' }))).accept(), 'pending');
+  const ann = await signIn(hub, { player: 'ann' });
+  const status = ann.sdk.importStatus!;
+  ann.sdk.importStatus = async () => {
+    const answer = await status();
+    ann.page.env.writeHash!(await hub.enter(GAME, { player: 'bob' }));
+    await ann.sdk.init(GAME);
+    return answer;
+  };
+  assert.equal(await ann.store.importOffer!(), null);
+  await playAlone(hub, ['9'], {}, 'tablet');
+  await offerOf(await signIn(hub, { player: 'bob', device: 'tablet' }));
+}
+
+// Bob signs in between Ann's `init` and her `attach`: nothing of hers goes to his account.
+{
+  const hub = createMockHub();
+  const bobs = { run: 1, levels: ["bob's"], coins: 0 };
+  hub.player('ann');
+  hub.player('bob').save(GAME, bobs);
+  const { store, sdk, page, errors } = await open(hub.page(GAME));
+  store.hold();
+  page.env.writeHash!(await hub.enter(GAME, { player: 'ann' }));
+  const { playerId } = await sdk.init(GAME);
+  store.update((save) => ({ ...save, levels: ["ann's"] }));
+  page.env.writeHash!(await hub.enter(GAME, { player: 'bob' }));
+  await sdk.init(GAME);
+  await store.attach(sdk, playerId);
+  assert.deepEqual([store.owner(), store.sync(), store.get().levels], [{ kind: 'account', playerId: 'ann' }, 'error', ["ann's"]]);
+  assert.deepEqual([cloud(hub, 'bob'), cloud(hub, 'ann'), (errors[0] as { code?: string }).code], [bobs, null, 'session_closed']);
+  await signIn(hub, { player: 'ann' });
+  assert.deepEqual(cloud(hub, 'ann'), { run: 1, levels: ["ann's"], coins: 0 }, 'it waited on the device for her');
+}
+
+// Another player's ticket comes to the same page, and the game calls `init` before it moves the store on. From then on
+// the SDK acts for Bob, so nothing of Ann's store may be saved: not by a save, not by the last one on exit, not by
+// "Add it". It stays on the device and goes to Ann's account at her next visit.
+for (const how of ['a save', 'a save that is on its way', 'the last save', '"Add it"', '"Add it" that is on its way', '"Add it" that the hub has taken'] as const) {
+  const hub = createMockHub();
+  hub.player('ann');
+  const bobs = { run: 1, levels: ["bob's"], coins: 0 };
+  hub.player('bob').save(GAME, bobs);
+  await playAlone(hub, ['1']);
+  const ann = await signIn(hub, { player: 'ann' });
+  const offer = how.startsWith('"Add it"') ? await offerOf(ann) : null;
+  const bobArrives = async (): Promise<void> => {
+    ann.page.env.writeHash!(await hub.enter(GAME, { player: 'bob' }));
+    assert.equal((await ann.sdk.init(GAME)).playerId, 'bob');
+  };
+  if (!offer) ann.store.update((save) => ({ ...save, levels: ["ann's"] }));
+  if (how.endsWith('on its way')) {
+    const get = ann.sdk.loadSave!;
+    ann.sdk.loadSave = async () => {
+      ann.sdk.loadSave = get;
+      const save = await get();
+      await bobArrives();
+      return save;
+    };
+  } else if (how === '"Add it" that the hub has taken') {
+    const put = ann.sdk.writeSave!;
+    ann.sdk.writeSave = async (data, opts) => {
+      const save = await put(data, opts);
+      await bobArrives();
+      return save;
+    };
+  } else {
+    await bobArrives();
+  }
+  if (how === '"Add it" that the hub has taken') {
+    assert.equal(await offer!.accept(), 'pending');
+    assert.equal(decided(hub), 0, "Bob's own import stays open");
+    assert.equal(await (await signIn(hub, { player: 'ann' })).store.importOffer!(), null);
+    assert.deepEqual([cloud(hub, 'bob'), cloud(hub, 'ann'), hub.calls('account.import_decide').map((sent) => sent.userId)], [bobs, { run: 1, levels: ['1'], coins: 0 }, ['ann']]);
+    continue;
+  }
+  if (offer) {
+    assert.equal(await offer.accept(), 'failed', how);
+    assert.equal(stored(ann, `${KEY}:imported-by`), null, how);
+  } else if (how === 'the last save') {
+    assert.equal(ann.store.flushKeepalive(), false);
+    await new Promise((done) => setTimeout(done, 5));
+  } else {
+    await ann.store.flush();
+    assert.deepEqual([ann.store.sync(), ann.errors.map((error) => (error as { code?: string }).code)], ['error', ['session_closed']], how);
+  }
+  assert.deepEqual([cloud(hub, 'bob'), cloud(hub, 'ann'), hub.calls('save.put').length], [bobs, null, 0], how);
+  assert.deepEqual(ann.store.get().levels, offer ? [] : ["ann's"], `${how}: and nothing of Bob's comes to her`);
+
+  // The page goes on: the next tries are refused too, then the game moves the store on, and Bob's saves work. (A page
+  // that waits here for itself hangs this test.)
+  if (offer) assert.equal(await offer.accept(), 'failed', how);
+  await ann.store.flush();
+  await ann.store.attach(ann.sdk, 'bob');
+  ann.store.update((save) => ({ ...save, coins: 3 }));
+  await ann.store.flush();
+  assert.deepEqual([ann.store.sync(), cloud(hub, 'bob'), cloud(hub, 'ann')], ['synced', { ...bobs, coins: 3 }, null], `${how}: then Bob plays`);
+  hub.player('bob').save(GAME, bobs);
+
+  const next = await signIn(hub, { player: 'ann' });
+  if (offer) assert.equal(await (await offerOf(next)).accept(), 'imported', how);
+  assert.deepEqual([cloud(hub, 'bob'), cloud(hub, 'ann')], [bobs, { run: 1, levels: [offer ? '1' : "ann's"], coins: 0 }], how);
 }
 
 // Another player arrives on the same page while a call waits: Ann's answer is never written down for Bob.
@@ -436,6 +852,27 @@ assert.deepEqual([IMPORT_TEXT.accept, IMPORT_TEXT.decline], ['Add it', 'Not mine
   assert.equal(await (await offerOf(await signIn(hub))).accept(), 'imported');
   await notAsked(hub, await signIn(hub, { player: 'mika' }), 'player-1 has it');
   assert.equal(cloud(hub, 'mika'), null);
+}
+
+// Two accounts with the question open at the same time, each in its own tab: the first answer takes it.
+{
+  const hub = newHub();
+  await playAlone(hub, ['1']);
+  const [kenji, mika] = [await signIn(hub), await signIn(hub, { player: 'mika' })];
+  const [first, second] = [await offerOf(kenji), await offerOf(mika)];
+  assert.equal(await first.accept(), 'imported');
+  assert.equal(await second.accept(), 'failed');
+  assert.deepEqual([mika.store.get().levels, cloud(hub, 'mika'), stored(mika, `${KEY}:imported-by`), decided(hub)], [[], null, 'player-1', 1]);
+  await notAsked(hub, mika, 'it is taken');
+}
+// Also when both press at once.
+{
+  const hub = newHub();
+  await playAlone(hub, ['1']);
+  const [kenji, mika] = [await signIn(hub), await signIn(hub, { player: 'mika' })];
+  const [first, second] = [await offerOf(kenji), await offerOf(mika)];
+  assert.deepEqual((await Promise.all([first.accept(), second.accept()])).sort(), ['failed', 'imported']);
+  assert.equal([cloud(hub), cloud(hub, 'mika')].filter(Boolean).length, 1);
 }
 
 // "Not mine" counts for this account on this device, and the hub never hears of it.
