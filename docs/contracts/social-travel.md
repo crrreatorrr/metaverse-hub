@@ -65,12 +65,13 @@ Types: `packages/hub-sdk/src/social.ts`, sub-path `@metaverse/hub-sdk/social`.
 
 - It works over HTTP alone. With a `HubRealtime`, changes arrive at once instead of at the next beat.
 - Without `friends.v1` or `party.v1` on the hub, `arrival()` answers null, `start()` does nothing, and the other methods reject with `unsupported`.
+- `unsupported` has two meanings, and `isMissing(error)` tells them apart. True: this hub does not have friends and parties, for as long as the page is open. The SDK throws that one itself, with status 404. False: the hub answered it, because a switch was off at that moment. The next call may go through, so nothing gives up for good: the heartbeat goes on, `runPartyArrival` asks again, and the plaza reads its list again.
 - When the SDK knows of no feature at all, `socialFromSdk` reads `profile.get` once more before it says so ([registry-sdk-touch.md §3.2](registry-sdk-touch.md)). Otherwise one lost request in `init` would keep a player out of their party's room.
 
 ### 3.1 Heartbeat and pushes
 
 - `start({ shard? })` beats at once, then after each answer's `nextMs`. The plaza starts it as soon as the player is signed in, and again with `shard` when the plaza has a place for them: without the first one, a member whose plaza never opens would turn "away" with the page open. When a hidden page becomes visible and the last beat is older than `nextMs`, it beats at once.
-- `session_closed`, `unauthorized` and `no_session` stop the heartbeat. Any other failure waits for the next one. In the plaza a call that is refused for its login first tries to renew it, as a portal does, and goes out once more. Over: the page loads again with the log-in form.
+- `session_closed`, `unauthorized`, `no_session` and a hub without the feature (`isMissing`) stop the heartbeat. Any other failure waits for the next beat. In the plaza a call that is refused for its login first tries to renew it, as a portal does, and goes out once more. Over: the page loads again with the log-in form.
 - `onParty` fires when the party changes or goes away. A view of the same party with a lower `rev` is dropped.
 - `onInvite` fires once per invite, from a push, or from `party.get` when a beat counts a different number than the page knows. `invites()` answers the page that asks, and fires no `onInvite`.
 - `onInviteGone(cb)` fires once, with the invite's id, when an invite this page knew is not open any more: answered here or in another tab, out of time, withdrawn, or the party is over. The page takes the card away.
@@ -86,7 +87,7 @@ Types: `packages/hub-sdk/src/social.ts`, sub-path `@metaverse/hub-sdk/social`.
 | `wait` | asks again after `retryMs` |
 | `ready` | calls `adapter.join`, reports `arrived(ok)`, result `joined` |
 | `ended` | result `failed` with the answer's `code` |
-| error `room_failed`, a retryable one (`HubSdkError.retryable`), or no answer at all | asks again after 2 s |
+| error `room_failed`, `unsupported` from the hub, a retryable one (`HubSdkError.retryable`), or no answer at all | asks again after 2 s |
 | error `version_mismatch` | result `failed`. The page shows "This page is out of date. Reload." |
 | any other error | result `failed` with its code |
 
@@ -94,6 +95,7 @@ Types: `packages/hub-sdk/src/social.ts`, sub-path `@metaverse/hub-sdk/social`.
 - `adapter.join` has 60 s, as long as a room waits for its players. Then the seat is given back with `arrived(timeout)`, and the result is `failed` with `timeout`.
 - The player waits at most 2 s for `party.arrived` to be answered. If the report is lost, the seat stays `entered`, which harms nothing.
 - When `adapter.join` throws `already_in_match`, it tries the same room again every 2 s for up to 20 s. A game keeps a player's last match for a few seconds after they leave it.
+- When `adapter.join` throws `match_ended` or `match_not_found`, the room ended before this page was in it. Coop Battle's rooms can still be found for about 2 s after they close. Nothing is reported, because that would give the seat up for good. It asks again after 2 s, within the same 30 s, and the hub opens another room or answers `ended`.
 - Any other join error is reported with its code, and the result is `failed` with that code. `HubRealtime` puts `match_rejected:` in front of a room's reason; that part is taken off. An error without a code counts as `failed`.
 - Every failure ends at the game's normal menu. The session stays open, so the player can still play.
 - A page shows its own text for a code. It never shows a raw code or puts one into HTML.
@@ -108,7 +110,7 @@ Bodies and answers are JSON. A refusal is `{ error, message, …details }` with 
 
 **A hub login must still be good.** For a plaza session, every RPC below first checks `game.login_ok`, as `portal.enter` does, and otherwise answers `unauthorized`. So a login from before a password reset cannot read friends or show the player as online. The login that called `account.sign_out` gets `unauthorized` here too, also after a restart of the hub (`game.social_signed_out`): another tab with the same login would otherwise put the player back in the plaza with its next beat. A login on another device goes on. `portal.enter` is the exception. The login itself stays good after a sign-out ([sign-in-import.md](sign-in-import.md)), so a player who starts a game in that other tab plays it, and friends see it.
 
-**Feature flags.** `friends.v1` covers `friends.*` and `social.*` (flag `social_friends`). `party.v1` covers `party.*` and the `travel` field (flag `social_party`). Off answers `unsupported`, before the scope and everything else about the call is checked. `portal.enter` with `travel` answers it too, at the place given in §6.4.
+**Feature flags.** `friends.v1` covers `friends.*` and `social.*` (flag `social_friends`). `party.v1` covers `party.*` and the `travel` field, and needs both flags, `social_party` and `social_friends`: the heartbeat that keeps a member in their party belongs to the friends. Off answers `unsupported`, before the scope and everything else about the call is checked. `portal.enter` with `travel` answers it too, at the place given in §6.4. A flag that cannot be read answers `rpc_failed`, not `unsupported`: a page must not take a moment without the database for a feature that is gone.
 
 **The wrong kind of session has two names**, and a page treats them alike:
 
@@ -127,8 +129,8 @@ A call that exists keeps its code. A new one takes the code of the file it is bu
 |---|---|---|---|---|---|
 | `friends.list` | any | `{ state?: 0\|1\|2\|3 }` | `{ friends: SocialFriend[] }` | | 12/min |
 | `friends.add` | any; `username` hub only | `{ userId }` or `{ username }` | `{ state: 0\|1 }` | `not_found`, `self`, `sign_in_required`, `muted`, `blocked_by_you`, `friends_full`, `requests_full` | new requests: 10/h, and one per person in 24 h. All calls: 30/min |
-| `friends.remove` | any; a friend hub only | `{ userId }` | `{ ok: true }` | `not_found` | 30/h |
-| `friends.block` | any | `{ userId }` | `{ ok: true }` | `self`, `not_found`, `blocks_full` | 30/h |
+| `friends.remove` | any; a friend hub only | `{ userId }` | `{ ok: true }` | `not_found` | declining a request: 120/h. Anything else: 30/h. All calls: 300/h |
+| `friends.block` | any | `{ userId }` | `{ ok: true }` | `self`, `not_found`, `blocks_full` | 30/h. From a game session, friends: 5/h |
 | `friends.unblock` | hub | `{ userId }` | `{ ok: true }` | `not_found` | 30/h |
 | `social.beat` | any | `{ shard?: matchId }` | `{ rev, party: PartyView \| null, invites: number, requests: number, nextMs: 45000 }` | | 6/min |
 | `social.prefs` | read any; set hub | `{ set?: Partial<SocialPrefs> }` | `SocialPrefs` | | 30/min |
@@ -153,14 +155,15 @@ A call that exists keeps its code. A new one takes the code of the file it is bu
 |---|---|
 | friends | `{ state: 0 }`, nothing written |
 | the caller's request is waiting | `{ state: 1 }`, nothing written |
-| the other person's request is waiting | accepts it: `{ state: 0 }` |
+| the other person's request is waiting, also one that is hidden behind a block that is lifted now (§5.1) | accepts it: `{ state: 0 }` |
 | the caller blocked them | `blocked_by_you` |
 | nothing, or they blocked the caller | a new request: `{ state: 1 }` |
 
 - Accepting counts toward neither request limit. A player with 40 waiting requests can accept them all.
 - `not_found` means no such account, or a guest. `username` is an exact match, and there is no search.
 - Only the caller's own numbers can refuse. `requests_full` is 50 requests the caller has sent and that wait. `friends_full` is 200 friends and sent requests together, so nobody passes 200 and nobody learns how full the other person's list is. How many requests someone has received never refuses a new one: otherwise 50 throwaway accounts could shut them off from real friends.
-- `friends.remove` removes a friend, cancels a request or declines one. It never unblocks: a person the caller has blocked answers `not_found`. When there is nothing to remove it answers `{ ok: true }`: with two calls at the same moment, any other answer would show whether the request was hidden (§5.1). From a game session an accepted friend answers `wrong_scope`, so a broken game page cannot empty a friends list.
+- `friends.remove` removes a friend, cancels a request or declines one. It never unblocks: a person the caller has blocked answers `not_found`. When there is nothing to remove it answers `{ ok: true }`: with two calls at the same moment, any other answer would show whether the request was hidden (§5.1). From a game session an accepted friend answers `wrong_scope`.
+- `friends.block` works from a game session for a friend too, because it protects people. It also ends the friendship, so a broken game page could use it to empty a friends list: it gets 5 friends an hour, and `rate_limited` after that.
 - `friends.list` returns up to 200 friends, the caller's own waiting requests, the 100 newest received requests and up to 500 blocks. `username` is the cleaned shown name. `online` equals `place.where !== 'offline'`. Only friends (state 0) have a `place`.
 
 ### 4.3 Reports
@@ -179,7 +182,7 @@ A call that exists keeps its code. A new one takes the code of the file it is bu
 - Only the leader invites. An invite from the leader takes that person off the party's kicked list, so a mistaken kick can be undone. A kicked account cannot come back through `open: 'friends'`.
 - `party.join` takes a friend who is in a party with `open: 'friends'` whose leader is also the caller's friend. A friend who hides their place (`presence: 'nobody'`) answers `invite_invalid`, or the join would tell what they hide.
 - `party.set` with a person who is not in the party, or with the leader's own id, changes nothing and answers the current view.
-- `PartyView.travel` is the open trip. Without one, it is the newest closed trip in which the caller's seat is `entered` or `joined` and whose match still runs, so that "Rejoin" can be offered. Otherwise null.
+- `PartyView.travel` is the open trip. Without one, it is the newest closed trip in which the caller's seat is `entered` or `joined`, not `removed`, and whose match still runs, so that "Rejoin" can be offered. Otherwise null.
 - `PartyView.blocked` is only in the caller's own view, and goes away when the next trip starts.
 
 ### 4.5 Notifications
@@ -213,6 +216,8 @@ A member who leaves or is removed also gets 1101, with the new `rev`, and finds 
 | Public matchmaking | not affected in version 1 |
 
 **A blocked person cannot tell.** `friends.add` answers as if the request was sent and keeps a hidden row in `game.friend_ask`. `friends.list` shows hidden rows as waiting requests, they count toward the 50, and `friends.remove` sets `hidden` to false and `ended` to true, keeps `asked_at`, and answers ok. To the sender it looks like a request that nobody answers, and asking again waits 24 hours as always. Someone who blocks also loses their own waiting or hidden request to that person, and `friends.unblock` ends it once more, for one that another tab sent in the same moment. `asked_at` stays then too.
+
+**Asking someone whose request a block has hidden.** The caller blocked them once, they asked, and the block is lifted now. The two become friends at once, and the other person hears what they hear whenever somebody accepts. That is what happens without a block when two people ask each other, so anything else would show the block. `friend_ask_claim` answers `meet`, and the server first hands their request to Nakama and then the caller's. If they take theirs back in that moment, the caller's becomes a request like any other.
 
 **Both directions** are one read of Nakama's table, for many people at once. If it fails, the contact is refused with `rate_limited`. It is never let through.
 
@@ -259,7 +264,8 @@ All in `nk.localcache`, as strings:
 | `soc:login:<uid>:<auth_at>` | this login is good, with the login mark | 10 s | the login check in §4 |
 | `soc:c:<uid>` | party id, invite count and request count, with the counts mark. Used only while both counts are 0 | 1 h | a beat |
 | `soc:m:login:<uid>` | the login mark: a new random id each time a session opens or closes, and at a sign-out or reset | 2 h | see below |
-| `soc:m:counts:<uid>` | the counts mark: a new one each time their party, invites or requests change | 2 h | see below |
+| `soc:m:counts:<uid>` | the counts mark: a new one each time their party, invites, requests, friends or blocks change | 2 h | see below |
+| `soc:f:<uid>`, `soc:x:<uid>` | their friends, and who has a block with them, with the counts mark. For a game's server code (§10) | 30 s | `HubFriends.friendIds`, `blockedIds` |
 | `soc:bk:<uid>:<other>` | they have just blocked this person (§5.1) | 60 s | `friends.block` |
 
 Where someone is; the first match wins:
@@ -311,8 +317,8 @@ There is no timer job. `game.party_sweep` applies these rules when a member beat
 
 A seat is **live** when it is `joined`, or `held` before `enter_by`, or `entered` without a code, or `entered` with a code before `enter_by`. `enter_by` is 10 minutes after the trip starts. The roster is always the live seats, never everyone who was asked, and without the `held` seats of a trip that has closed.
 
-- **Leaving the party takes the seat.** A kick, a block, `party.leave`, joining another party, and being dropped set the account's `held` and `entered` seats to `failed` with code `removed`, in the same transaction. This covers every trip of that party, closed ones too, because a closed trip's room can still be running. `joined` seats keep their state, but the room gets a `drop` for them too. Someone who is in it stays until they leave.
-- **A room that already exists is told.** When a seat stops being live, or someone with a `joined` seat leaves the party, the server sends the room `drop:<userId>` (§7). Someone who is already in the room stays, but cannot come back after leaving.
+- **Leaving the party takes the seat.** A kick, a block, `party.leave`, joining another party, and being dropped set the account's `held` and `entered` seats to `failed` with code `removed`, in the same transaction. This covers every trip of that party, closed ones too, because a closed trip's room can still be running. A `joined` seat stays `joined` and gets the code `removed` as well: whoever is in the room plays on, also after a reload, and nothing leads back to it. There is no "Rejoin", `portal.enter` answers `not_on_travel`, and the other members see the seat as `failed`. The room gets a `drop` for it too.
+- **A room that already exists is told.** When a seat stops being live, or someone with a `joined` seat leaves the party, the server sends the room `drop:<userId>` (§7). Someone who is already in the room stays, but cannot come back after leaving. If the room does not confirm, the seat is marked with `drop_due`, and the party's next `game.party_sweep` tells it again, until it confirms or is over. A party that is gone has no sweep.
 - **A trip closes** when:
 
 | Reason | `closed_code` |
@@ -339,7 +345,9 @@ A seat is **live** when it is `joined`, or `held` before `enter_by`, or `entered
 8. Send 1103 to everyone with a seat and 1101 to the others.
 
 **A member in the plaza** sees "Going to X with your party" for 3 seconds, with "Stay here". Then the page calls `portal.enter { game, travel }` and opens the address it always opened.
-
+- The three seconds count only while the player can look at the card. They start again after a hidden page, after a window over the card, after the chat box was open, and after a text that is not sent stood in the friends panel. An open chat box is enough, also an empty one. In the panel only a field with text in it holds the trip, wherever the focus is. While it waits, the card says so instead of the seconds.
+- Esc answers the card first, also in the chat. A second Esc closes the chat or the panel. An Esc that is held down counts once.
+- After "Stay here" the keyboard focus goes back to where it was, when it was there by keyboard. After a click it goes to the plaza, or Space would press that button instead of jumping.
 - Only the visible plaza tab launches, and the automatic launch never sends `confirm`.
 - "Stay here" calls `party.stay`.
 - When the plaza starts and finds a `held` seat in `party.get`, it shows the same banner.
@@ -397,7 +405,8 @@ The refusals come in this order. "Rejoin" sends no `confirm` the first time, so 
 | Too few | `party_too_small { min }` |
 | Too few after someone declined or left | no room yet: the trip closes and arrivals get `ended`, `party_too_small`. Room exists: the match gets a `drop`, and a two-player room is cancelled at once |
 | A solo game | room kind `none`. The banner says "Everyone plays their own run". The plaza does not know it before the trip starts |
-| An online game whose adapter is off | also `none`. No room is made that its page would ignore |
+| An online game whose adapter is off for the leader | also `none`. No room is made that its page would ignore |
+| The adapter's flag goes off during a trip | no new room opens: `solo`. A room that runs goes on, and whoever is still on the way to it gets in. A flag that cannot be read answers `rpc_failed`, and the page asks again |
 | A member is late | a held seat can enter for 10 minutes. If the match no longer takes players, the seat fails with the game's code, and the party place stays |
 | Reload | the same `sid` and the same answer. The match takes the account back within its own time. Fighter does not after the start (§7) |
 | Tab closed | the plaza shows "Rejoin" while the seat is `entered` or `joined`. It binds the seat to a new session |
@@ -406,6 +415,15 @@ The refusals come in this order. "Rejoin" sends no `confirm` the first time, so 
 | The leader cancels while members load | no room yet: null, and the page shows its normal menu. Room running: they still get in |
 | Everyone's page is out of date | all seats keep `entered`, the trip stays open, and a reload works |
 | Room over, or the server restarted | `ended`. Coop Battle's own `coop.resume` still works. It makes a new match that the trip does not know, so a kick after a restart no longer reaches that room |
+
+### 5.8 The plaza's screens
+
+- **Rows stay where they are** while the panel is open. Requests, friends and invites are put in order once, when the first read for this opening has ended, also when it failed. What comes later stands below. When a row goes, presses on the rows count again after 0.4 s, so a double tap does not answer the next person.
+- **Places that may be old.** Two lost reads in a row, at least 2 s apart, bring the line "No news from the hub. This may be old." under the rows and under the party bar, so nothing moves. The friends (`friends.list`) and the party (`party.get`, `social.beat`) are counted apart. After the first lost read the page asks once more, 5 s later. An answer takes the line away. For `unauthorized` it is there at once, with "Log in", on every screen of the panel. On a touch screen or in a low window the party bar leaves the line out; the panel has it.
+- **A portal waits** while the panel is open. Whoever stands in its ring is not taken away.
+- **When a trip or a portal starts**, the panel, the menu and the Account panel close first.
+- **Settings that could not be read** say why, with "Try again".
+- An invite card keeps its buttons to its own invite. The answer to one does not put the keyboard on a button of the next.
 
 ## 6. Database
 
@@ -508,6 +526,7 @@ CREATE TABLE IF NOT EXISTS game.party_seat (
   sid       uuid,                                -- the game session it is bound to
   state     text NOT NULL DEFAULT 'held' CHECK (state IN ('held','entered','joined','failed','declined')),
   code      text NOT NULL DEFAULT '' CHECK (code ~ '^[a-z0-9_]{0,40}$'),
+  drop_due  boolean NOT NULL DEFAULT false,      -- the room has not confirmed yet that they are not coming
   PRIMARY KEY (travel_id, user_id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS party_seat_sid ON game.party_seat (sid) WHERE sid IS NOT NULL;
@@ -530,7 +549,7 @@ The JavaScript runtime has no transaction across statements, so every change wit
 
 - Whoever adds a `party_member` row holds `party-user:` of that user. Whoever changes a party's members, invites, trips or seats holds `party:` of that party. The one exception is a beat, which sets `seen_at` of its own row. For a trip, the key is `party_travel.party_id`, even when the party is gone.
 - After taking a `party:` lock, a function reads again what it read before. Functions are `VOLATILE`, so each statement sees what the last holder committed.
-- `friend-ask:<user>` stands alone. Nothing else is locked with it.
+- `friend-ask:<user>` stands alone: no other kind of lock is held with it. `friend_ask_claim` takes it for both people, in ascending order of id. The other functions take one.
 - A function that waits for `portal:` never holds a `party-user:` or `party:` lock.
 
 ### 6.3 Functions
@@ -540,11 +559,11 @@ The code is `server/modules/src/games/hub_social_schema.ts`. The SQL in this cha
 - A function that a player's own action calls answers with a refusal as `{ error, retryAt? }`, or with its result. `retryAt` is missing where waiting does not help.
 - Every function that can change a party adds `notify` and `drops` to its answer: `notify` is one entry per party, `{ partyId, rev, users }`, for the 1101 messages, and `drops` is `{ matchId, game, userId }` for each room that must be told. The RPC sends both after the commit.
 - `party_join` and `party_block` also answer `invites`: whose invite went away because of a block. Nothing is pushed to them; their next beat counts one less.
-- `party_trip_check` answers `{ changed, drops }`, and `party_room_gone` answers `{ result: 'retry' | 'ended' }`, `ended` too for a trip that has been deleted meanwhile. `party_room_store` answers an empty roster for one. A held seat that runs out at `enter_by` gets a `drop`. An entered seat with a code gets none, because its page may still come back while the room runs.
+- `party_trip_check` answers `{ changed, drops }`, and `party_room_gone` answers `{ result: 'retry' | 'ended' }`, `ended` too for a trip that has been deleted meanwhile. `party_room_store` answers an empty roster for one. A new room starts with nobody left to tell, so `retry` also clears `drop_due`. A held seat that runs out at `enter_by` gets a `drop`. An entered seat with a code gets none, because its page may still come back while the room runs.
 
 | Function | Locks | Does |
 |---|---|---|
-| `game.friend_ask_claim(from, to, moved)` | `friend-ask:<from>` | Reads both edges and answers per §4.2, the caller's own block first. For a new request it checks, in this order: 24 h since `asked_at` for this person; 10 rows with `asked_at` in the last hour and not `moved`; 50 waiting (own state-1 edges plus hidden rows); 200 friends and waiting together. Then it writes the row, not `ended`, and with `hidden` when the other person blocked the sender. `moved` counts `social_prefs.pb_moved` up to 50 instead of the hourly 10. Rows under 10 s old without an edge count as waiting too, and the same person gets `waiting` for one that has not `ended`: `nk.friendsAdd` for them is still on its way. The limit of 50 moved friends answers `rate_limited` without `retryAt` |
+| `game.friend_ask_claim(from, to, moved)` | `friend-ask:` of both, ascending | Reads both edges and answers per §4.2, the caller's own block first. Then `meet`, when a hidden request of the other person waits and neither blocks the other (§5.1). For a new request it checks, in this order: 24 h since `asked_at` for this person; 10 rows with `asked_at` in the last hour and not `moved`; 50 waiting (own state-1 edges plus hidden rows); 200 friends and waiting together. Then it writes the row, not `ended`, and with `hidden` when the other person blocked the sender. `moved` counts `social_prefs.pb_moved` up to 50 instead of the hourly 10. Rows under 10 s old without an edge count as waiting too, and the same person gets `waiting` for one that has not `ended`: `nk.friendsAdd` for them is still on its way. The limit of 50 moved friends answers `rate_limited` without `retryAt` |
 | `game.friend_ask_undo(from, to)` | `friend-ask:<from>` | Deletes the row, when `nk.friendsAdd` threw after the claim, and gives a moved friend's count back. If the hub stops between the claim and Nakama's call, the row stays, and this one person can be asked again after 24 hours |
 | `game.party_invite_send(from, to, new_party, invite, deliver)` | `party-user:<from>`, `party:` | Counts `party_ask` (once a minute per person, 10 min after `refused_at`, 12/min, 60/h). Checks leader, size, that the two are friends (a state-0 edge; a block removes it). Makes the party if there is none. Writes `party_ask`, takes `to` off `kicked`, and with `deliver` writes the invite, replacing an older one. With a block between `to` and any member it writes none and answers `delivered: false`; the leader is told the same as always |
 | `game.party_respond_no(user, invite)` | `party:` | Deletes the invite and sets `refused_at` on the newest `party_ask` row of that pair |
@@ -574,7 +593,7 @@ Internal helpers. The caller holds the `party:` lock:
 | Helper | Does |
 |---|---|
 | `game.party_out(party, user)` | Deletes the member, runs `party_seats_drop`, hands over the lead by §5.4, runs `party_trip_check`. Without members left, closes the open trip and deletes the party |
-| `game.party_seats_drop(party, user)` | The user's `held` and `entered` seats in every trip of the party → `failed`, `removed`. Also returns the user's `joined` seats of trips with a room, unchanged, so that the RPC sends their `drop` |
+| `game.party_seats_drop(party, user)` | The user's `held` and `entered` seats in every trip of the party → `failed`, `removed`. A `joined` seat stays `joined` and gets the code `removed`. Returns every such seat of a trip with a room, so that the RPC sends the `drop` |
 | `game.party_trip_check(party)` | Closes the open trip by §5.5 |
 | `game.party_trip_close(party)` | The leader ends the open trip. Answers `changed`, and a `drop` for each `held` seat of a trip with a room: nobody can enter with one any more, and the room must not wait for them |
 | `game.party_blocks(party, user)` | Whether any member has a block with this person, in either direction |
@@ -657,7 +676,7 @@ BEGIN
   SELECT * INTO v_trip FROM game.party_travel WHERE travel_id = p_travel;
   IF NOT FOUND THEN RETURN jsonb_build_object('error', 'not_on_travel'); END IF;
   SELECT * INTO v_seat FROM game.party_seat WHERE travel_id = p_travel AND user_id = p_user;
-  IF NOT FOUND OR (v_seat.state = 'failed' AND v_seat.code = 'removed') THEN
+  IF NOT FOUND OR v_seat.code = 'removed' THEN
     RETURN jsonb_build_object('error', 'not_on_travel');
   END IF;
   IF v_trip.game_id <> p_game THEN RETURN jsonb_build_object('error', 'travel_wrong_game'); END IF;
@@ -706,7 +725,7 @@ $fn$;
 
 **`HubRpc.portalEnter` with `travel`**, in order:
 
-1. Everything it does without `travel` up to the `ranked` check, the early `game.login_ok` (`unauthorized`) included. Then: `travel` is a uuid, and `confirm` is a boolean or missing (missing = false), or `bad_json`; no `ranked: true`; the flag `social_party`; `mature_required`.
+1. Everything it does without `travel` up to the `ranked` check, the early `game.login_ok` (`unauthorized`) included. Then: `travel` is a uuid, and `confirm` is a boolean or missing (missing = false), or `bad_json`; no `ranked: true`; the flags `social_party` and `social_friends`; `mature_required`.
 2. `game.claim_portal_rate`, in its own transaction, as today.
 3. `ensureHubCustomId`. It runs before the function here, because after the commit nothing may fail.
 4. Make the session id, the ticket and its hash, and read `HubIdentity.loginAt(ctx)`. Read `soc:g` and `soc:b`. Read the trip's `match_id` and ask `nk.matchGet`.
@@ -725,7 +744,7 @@ Nothing else in this area makes a login, a ticket or a code that lets someone in
 | **Two devices enter with `confirm`** | One after the other. The last one has the open session and the seat, always the same `sid`. The first page gets `session_closed` |
 | **Kick, leave or block before the entry** | The seat is `removed`: `not_on_travel`, and the player's current game goes on |
 | **Kick, leave or block after the entry** | It waited for `party:`. It finds the seat `entered` and removes it. `party.arrival` answers `ended`, `removed`. A room that exists gets a `drop` and refuses the account |
-| **`party.arrived` before the kick** | With a room: the seat stays `joined` and the room gets a `drop`. Whoever is in the room stays, and whoever is not is refused. Without a room: `party.arrived` was refused, and the kick removes the seat |
+| **`party.arrived` before the kick** | With a room: the seat stays `joined`, with the code `removed`, and the room gets a `drop`. Whoever is in the room stays, and whoever is not is refused. Without a room: `party.arrived` was refused, and the kick removes the seat |
 | **Kick while a room is being made** | The room's roster still has the person. `party_room_store` returns the live seats of that moment, and the RPC sends a `drop` for anyone missing |
 | **Kick after `party.arrival` answered `ready`** | Either the join comes first and the person stays in the room, or the `drop` comes first and the room refuses them |
 | **Cancel before the entry** | `travel_closed`. The current game goes on |
@@ -957,7 +976,7 @@ One list for the server and the mock. The server keeps it as constants in `frien
 | Find out who blocked you | the same answers and notifications as an unanswered request or a removed friend (§5.1). `GET /v2/account` is closed |
 | Shut someone off from friends with throwaway accounts | received requests never refuse a new one. Guests cannot ask |
 | Join a party room with a listed match id | the roster check |
-| Walk into the room after a kick or a block | the seat is removed in the same transaction, and the room gets a `drop`, also for a seat that says `joined` |
+| Walk into the room after a kick or a block | the seat is removed in the same transaction, and the room gets a `drop`, also for a seat that says `joined`. A room that does not confirm is told again |
 | Report `joined` before there is a room, to keep the seat | `not_on_travel` |
 | Use someone else's travel id | the seat is found by the caller's account |
 | Send a false session or travel id to `party.arrival` | it reads only `ctx` |
@@ -966,7 +985,7 @@ One list for the server and the mock. The server keeps it as constants in `frien
 | Fill a Coop room with extra controllers | §7.1 |
 | Put text in front of the party with `arrived` | codes only, by pattern, and pages show their own text |
 | A tab left open after signing out | `session_closed` on every RPC of this area |
-| A broken or hostile game page | cannot invite, kick, lead, travel, unblock, change settings or remove friends |
+| A broken or hostile game page | cannot invite, kick, lead, travel, unblock, change settings or remove friends. It can block, 5 friends an hour at most |
 | A muted account | cannot send friend requests or invites (`HubChat.mutedUntil`) |
 | Offensive names | `HubMatch.cleanName` on every name sent. An empty result becomes "Player" |
 | Farm rewards with a friend | not solved here. Normal caps apply. Party matches carry `party`, so the rewards area can tell them apart |
@@ -1018,7 +1037,7 @@ COPY modules/lua/social_hooks.lua /nakama/data/modules/social_hooks.lua
 | Private messages | stay in the game, and check hub friends and blocks |
 | No reports | `social.report` |
 
-For that, `friends.ts` has server functions that `pb_world.ts` can call: `HubFriends.friendIds(nk, userId)` and `HubFriends.blockedIds(nk, userId)`, each cached for 30 s, `HubFriends.askMoved(…)` (the allowance) and `HubFriends.report(…)`. No RPC takes the `moved` argument.
+For that, `friends.ts` has server functions that `pb_world.ts` can call: `HubFriends.friendIds(nk, userId)` and `HubFriends.blockedIds(nk, userId)`, each kept for up to 30 s, and only until the player's friends or blocks change (the counts mark of §5.3), `HubFriends.askMoved(…)` (the allowance) and `HubFriends.report(…)`. No RPC takes the `moved` argument.
 
 ## 11. The mock
 
@@ -1059,7 +1078,7 @@ It does not copy: calls per minute, a game's gates, `maintenance`, `drop` messag
 | `portal.enter` without `travel` | unchanged |
 | A plaza page from before the release | sends no `travel` and shows no party. The member's seat lapses at `enter_by` |
 
-**Order:** the server with hooks on and flags off; the plaza; Coop Battle with SDK 0.17.0; its adapter flag; then `social_friends` and `social_party`. The owner turns the flags on. Turning a flag off is the way back. The SDK change is optional members only.
+**Order:** the server with hooks on and flags off; the plaza; Coop Battle with SDK 0.17.0; its adapter flag; then `social_friends`, then `social_party`. The owner turns the flags on. Turning them off, in the opposite order, is the way back. The SDK change is optional members only.
 
 **Load, estimated, not measured,** at 1,000 players online:
 
@@ -1067,7 +1086,7 @@ It does not copy: calls per minute, a game's gates, `maintenance`, `drop` messag
 |---|---|
 | Beats | about 22 a second. One player's first beat reads the party, invite and request counts. After that, a player without a party costs one small read per beat, or two while an invite or a request waits. A party member costs one update and one read more |
 | Login and session check | one indexed read per beat, because the 10 s entry is gone by the next one |
-| Friends panel | one read of friends, preferences and open parties, then memory. Again on 1104, or every 30 s while it is open |
+| Friends panel | one read of friends, preferences and open parties, then memory. Again on 1104, every 30 s while it is open, and once 5 s after a read that failed |
 | Party change | up to 6 notifications |
 | Trip | one match, made on arrival; at most 3. Racer stays within its 12 rooms |
 
@@ -1089,7 +1108,12 @@ The load test adds beats at this rate before launch. With a second Nakama node, 
 10. A login that has signed out, or is from before a reset, gets `unauthorized` from every hub call here and shows nobody as online, also from a second tab and when the reset answered `reset_failed`. A login on another device goes on. A beat that crosses the sign-out leaves nothing behind.
 10a. Calls that cross: a removal in one tab does not lift a block from another; a request during a block looks like one that waits; a count read just before a change is not kept.
 10b. An invite never shows a block: with any member, in either direction, and whichever comes first of the invite, the block and the join.
-10c. `drop` counts only `{"ok":true}`: an echo and an empty answer count as "not confirmed".
+10c. `drop` counts only `{"ok":true}`: an echo and an empty answer count as "not confirmed". A room that did not confirm is told again with the party's next sweep, and no more once it has confirmed or ended.
+10d. Two people who ask each other become friends in the same way with an earlier block and without: the same answers, lists and pushes. Also when one takes the request back meanwhile, blocks, asks twice, or Nakama is away.
+10e. Someone who left the party or was kicked while in the room: no "Rejoin" after they come back to the party, `portal.enter` refuses and leaves the game they play open, and they have a seat on the next trip.
+10f. The note about a sign-out, or the clean-up it sets off, fails: the sign-out goes through. The party part of an account deletion fails: the note stays, and the hourly run finishes it.
+10g. Without `social_friends`, `party.v1` is not listed and its RPCs answer `unsupported`. A flag that cannot be read answers `rpc_failed`. With `party_coop_battle` off during a trip, no room opens and a running one goes on.
+10h. 120 requests can be declined in an hour, 5 friends blocked from a game page. `friendIds` and `blockedIds` never keep a list that was read before a change.
 
 **Database** (`server/test/pg/party.test.ts`; the rig needs a stand-in for Nakama's `user_edge`)
 
@@ -1121,7 +1145,7 @@ Each later adapter brings its own version of 20 to 24. Fighter is exempt from "r
 **SDK and browser**
 
 27. Every sample passes on the mock (`packages/hub-sdk/test/contract.test.ts`) and on the server (`server/test/pg/social_samples.test.ts`).
-28. `packages/hub-sdk/test/social.test.ts`: `runPartyArrival`, each row of §3.2, the limits of 30 s, 60 s and 2 s with calls that nobody answers, and `already_in_match` for 6 s and then ok.
+28. `packages/hub-sdk/test/social.test.ts`: `runPartyArrival`, each row of §3.2, the limits of 30 s, 60 s and 2 s with calls that nobody answers, `already_in_match` for 6 s and then ok, and a room that ended before the join. The heartbeat and the arrival go on after one `unsupported` from the hub, and stop on a hub without the feature.
 29. A 0.16.1 build runs against the new hub.
 30. On a phone-sized page, two signed-in friends: invite, accept, travel, and both stand in the same Coop Battle room. Phase 2 is not done without this one.
 31. The plaza's screens against the mock hub, two to four pages side by side: `apps/hub/test/social-screens.test.ts`, `social-plaza.test.ts` and `social-texts.test.ts`.
@@ -1142,7 +1166,7 @@ Shared files. [phase-2-files.md](phase-2-files.md) names the owner of each. The 
 |---|---|---|
 | `server/modules/src/main.ts` | `hub-identity` | 18 RPC lines, the 12 JavaScript hooks of §9, and `SocialPresence.booted(nk)` at boot, right after `PbWorld.sweepOnlineAtBoot` |
 | `server/modules/src/rpcs.ts` | `hub-identity` | `portalEnter`: the `travel` branch of §6.4. `sessionClose`: `SocialPresence.sessionClosed(nk, userId, sid)`. After a plain `open_portal`: `SocialPresence.sessionOpened(nk, userId)` |
-| `server/modules/src/identity.ts` | `hub-identity` | `account.sign_out` runs inside `SocialPresence.signOut(ctx, logger, nk, userId, end)`, which stores the login as signed out before `end` closes the sessions, and `account.reset_confirm` calls `SocialPresence.clear(nk, userId)` in a `finally`. Deleting an account calls `HubParty.erase(nk, userId)`: `game.social_erase`, the `drop` signals, `SocialPresence.clear`, and 1101 to the party |
+| `server/modules/src/identity.ts` | `hub-identity` | `account.sign_out` runs inside `SocialPresence.signOut(ctx, logger, nk, userId, end)`, which stores the login as signed out before `end` closes the sessions. If that note cannot be written, the server logs an error and the sign-out goes on. If `end` fails, the presence is cleared all the same and the error is passed on. `account.reset_confirm` calls `SocialPresence.clear(nk, userId)` in a `finally`. Deleting an account calls `HubParty.erase(nk, userId)`: `game.social_erase`, the `drop` signals, `SocialPresence.clear`, and 1101 to the party |
 | `server/modules/tsconfig.json` | `hub-identity` | the four server files in `files`, just before `main.ts` |
 | `server/modules/src/nakama.d.ts` | `hub-identity` | `friendsAdd`, `friendsDelete`, `friendsBlock`, `streamCount`, the hook registrations |
 | `server/test/dup/accounts.ts`, `standalone.ts` | `hub-identity` | the one `GET /v2/account` in each reads the database instead, because the new hook refuses that call. `hub-social` makes this change |
@@ -1174,7 +1198,7 @@ Each `HubFeatures.add` line is at the top level of `friends.ts` and `party.ts`, 
 - When a phone freezes a hidden game page for more than 150 s, its session no longer counts as in use, and a trip can close it.
 - A name filter cleans characters, not meaning. Reports are the way to flag a name.
 - `friends_full` can be passed by one or two when several accepts run at the same moment.
-- A request sent while blocked never arrives, even if the other person unblocks later. The sender can cancel it and ask again after the 24 hours.
+- A request sent while blocked never arrives, even if the other person unblocks later. The sender can cancel it and ask again after the 24 hours. If the other person asks them, the two are friends.
 - `friends.add` does more work on the server when the other person does not block the sender. Someone who measures the time of an answer very exactly could guess from that. There is one try per person in 24 hours.
+- A page that loads in a moment in which the server cannot read a flag gets a list of features without it, and shows no friends or no parties until it is loaded again. `HubFeatures.list` counts such a flag as off, for every feature. Calls of a page that is open answer `rpc_failed` instead, and are tried again.
 - Three calls about the same person that cross within a few milliseconds can still show a difference between blocked and ignored. The third has to arrive inside the first.
-- If someone unblocks a person whose request was hidden, and then asks them, a page that listens to every push can tell that the old request was never answered: without a block, asking each other makes two people friends at once.
