@@ -517,6 +517,42 @@ for (const [call, use, again, good] of [
     assert.deepEqual(await use(tab), { ok: false, text: `The hub has not confirmed the ${what} yet. Sign in again, then try again. You will not pay twice.` }, call);
     assert.equal(tab.pages, 1);
   }
+  for (const before of ['offline', null] as const) {
+    // The login is over by the second press, and the plaza finds out before it sends anything: only an earlier send can have gone through.
+    const tab = await kenji();
+    if (before) {
+      tab.backend.next(call, before);
+      await use(tab);
+    }
+    const sent = tab.backend.count(call);
+    tab.backend.endLogins('kenji');
+    await lastMinutes(remembered(tab).token!, async () => {
+      const text = before ? `The hub has not confirmed the ${what} yet. Sign in again, then try again. You will not pay twice.` : call === 'pets.buy' ? NOT_BOUGHT : NOT_EXCHANGED;
+      assert.deepEqual(await use(tab), { ok: false, text }, `${call}, ${before}`);
+      await tab.settle();
+    });
+    assert.equal(tab.backend.count(call), sent);
+    assertEnded(tab, call);
+  }
+  {
+    // The first send goes through while the login is renewed for the second one. The player hears that, once.
+    const tab = await kenji();
+    const answer = tab.backend.hold(call);
+    assert.deepEqual((await use(tab)).text, NO_ANSWER);
+    const renew = tab.backend.hold(REFRESH);
+    tab.backend.next(call, REFUSED, { status: 200, body: good });
+    const second = use(tab);
+    while (tab.backend.holding < 2) await new Promise((next) => { setImmediate(next); });
+    answer();
+    await tab.settle();
+    renew();
+    assert.equal((await second).ok, true, call);
+    assert.deepEqual([tab.backend.count(call), keysOf(tab).size], [2, 1], call);
+    // Settled: the next one is a new request.
+    tab.backend.next(call, REFUSED);
+    assert.deepEqual(await use(tab), again, call);
+    assert.equal(keysOf(tab).size, 2);
+  }
   {
     // Refused twice. The key is the same, but the hub has answered both: nothing was taken.
     const tab = await kenji();

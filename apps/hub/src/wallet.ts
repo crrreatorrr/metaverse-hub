@@ -184,22 +184,27 @@ export function settleWhenAnswered<T>(
  * Which keys have been sent with a request that may have gone through: every one, until the hub turns it
  * down. A refused login turns it down too, although the key then stays for the retry.
  */
-export function createOpenSends(): {
+export function createOpenSends<T>(): {
   /** Counts a request that goes out with `key`. */
-  watch<T>(key: string, request: Promise<T>): Promise<T>;
+  watch(key: string, request: Promise<T>): Promise<T>;
   has(key: string): boolean;
+  /** What the hub has said if one of them did go through. */
+  answer(key: string): T | undefined;
 } {
   const open = new Map<string, number>();
+  const answers = new Map<string, T>();
   const add = (key: string, by: number) => open.set(key, (open.get(key) ?? 0) + by);
   return {
     watch(key, request) {
       add(key, 1);
-      request.catch((error: unknown) => {
-        if (loginRefused(error) || serverAnswered(error)) add(key, -1);
-      });
+      request.then(
+        (answer) => answers.set(key, answer),
+        (error: unknown) => { if (loginRefused(error) || serverAnswered(error)) add(key, -1); },
+      );
       return request;
     },
     has: (key) => (open.get(key) ?? 0) > 0,
+    answer: (key) => answers.get(key),
   };
 }
 
