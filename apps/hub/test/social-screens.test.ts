@@ -1349,7 +1349,7 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
 
 {
   // While the player writes in the chat: the trip waits, and the first Esc is for the card, not for the line.
-  const { pages: [, bob], start, seat, pass } = await party(['ann', 'bob']);
+  const { clock, pages: [, bob], start, seat, pass } = await party(['ann', 'bob']);
   const field = bob!.page.hud.querySelector('.chat-field')!;
   const write = (words: string): void => {
     bob!.do(() => bob!.chat.show());
@@ -1367,6 +1367,7 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   assert.deepEqual([bob!.chat.open, field.value, bob!.page.document.activeElement], [true, 'wait for me', field], 'the line is still there');
   bob!.chatKey('Escape', { repeat: true });
   assert.equal(bob!.chat.open, true, 'the same press, held down');
+  clock.jump(500);
   bob!.chatKey('Escape');
   assert.equal(bob!.chat.open, false);
 
@@ -1606,7 +1607,7 @@ for (const how of ['tap', 'Escape', 'pad'] as const) {
 
 {
   // Esc held down answers the card. It does not go on to close the panel and throw the report away.
-  const { pages: [, bob], start, pass } = await party(['ann', 'bob']);
+  const { clock, pages: [, bob], start, pass } = await party(['ann', 'bob']);
   bob!.do(() => bob!.press!('cat', 'Cat', null));
   await bob!.click('Report: Cat');
   await start(COOP);
@@ -1614,8 +1615,56 @@ for (const how of ['tap', 'Escape', 'pad'] as const) {
   assert.ok(bob!.key('Escape'));
   for (let i = 0; i < 5; i += 1) assert.ok(bob!.key('Escape', null, true));
   assert.deepEqual([bob!.shown('trip-card'), bob!.shown('social-story')], [false, true]);
+  clock.jump(500);
   assert.ok(bob!.key('Escape'));
   assert.ok(!bob!.shown('social-story'));
+}
+{
+  // Esc twice answers the card once. The second press does not throw the report away, nor the line in the chat.
+  const { hub, clock, pages: [ann, bob], start, pass } = await party(['ann', 'bob']);
+  bob!.do(() => bob!.press!('cat', 'Cat', null));
+  await bob!.click('Report: Cat');
+  ann!.do(() => ann!.chat.show());
+  const field = ann!.page.hud.querySelector('.chat-field')!;
+  field.value = 'wait for me';
+  await start(COOP);
+  await pass(1000);
+  for (const wait of [0, 150, 249]) {
+    clock.jump(wait);
+    assert.ok(bob!.key('Escape'));
+    ann!.chatKey('Escape');
+    await settle();
+    assert.deepEqual([bob!.shown('trip-card'), bob!.shown('social-story'), ann!.chat.open, field.value], [false, true, true, 'wait for me'], String(wait));
+  }
+  assert.equal(hub.calls('party.stay').length, 2, 'one answer each');
+  clock.jump(1);
+  assert.ok(bob!.key('Escape'));
+  ann!.chatKey('Escape');
+  assert.deepEqual([bob!.shown('social-story'), ann!.chat.open], [false, false]);
+}
+{
+  // The party bar is under the card too, and it has the keyboard's focus back.
+  const { pages: [, bob], start, seat } = await party(['ann', 'bob']);
+  const head = (): string => bob!.page.app.querySelector('.party-head')!.getAttribute('aria-label')!;
+  await start(COOP);
+  await bob!.click('Stay here');
+  await bob!.click(head(), true);
+  assert.deepEqual([await seat('bob'), bob!.shown('social-panel')], ['declined', false]);
+  await bob!.click(head());
+  assert.equal(bob!.shown('social-panel'), true);
+}
+{
+  const { pages: [ann], pass } = await party(['ann', 'bob', 'cat']);
+  const travel = 'Travel: pick a game for your party';
+  await ann!.click('Friends and party');
+  await ann!.click('Party');
+  await until(pass, () => ann!.has('Leave the party'));
+  ann!.yes = false;
+  await ann!.click('Leave the party');
+  await ann!.click(travel, true);
+  assert.deepEqual([ann!.asked.length, ann!.text('social-title')], [1, 'Party']);
+  await ann!.click(travel);
+  assert.equal(ann!.text('social-title'), 'Travel');
 }
 {
   // A window lies over the card. The Esc that closes it, held down, does not answer the card nobody has seen.
@@ -2160,6 +2209,8 @@ for (const [then, button] of [['rate_limited', 'Try again'], ['mature_required',
     assert.deepEqual(confirms(), [undefined], 'no: the run in the other window goes on');
     assert.equal(await seat('bob'), 'entered');
     assert.ok(bob.has('Rejoin') && !bob.shown('trip-card'));
+    await bob.click('Rejoin', true);
+    assert.deepEqual([bob.asked.length, confirms()], [1, [undefined]], 'the second press on the answer does not go on to the bar under it');
   }
   for (const yes of [false, true]) {
     // Enter twice on "Rejoin": the question has come up meanwhile, with the focus on yes. It is asked again, and that answer counts.
@@ -2205,13 +2256,24 @@ for (const [then, button] of [['rate_limited', 'Try again'], ['mature_required',
 // ---------- Who goes, and what is said about it
 
 {
-  const { hub, pages: [ann, bob, cat], pass } = await party(['ann', 'bob', 'cat']);
+  const { hub, clock, pages: [ann, bob, cat], pass } = await party(['ann', 'bob', 'cat']);
   await ann!.click('Travel');
   await ann!.click('Go to Sproto Fighter');
   assert.equal(ann!.text('social-title'), 'Who goes?');
   assert.match(ann!.text('social-body'), /room for 2. Pick one friend/);
   assert.ok(ann!.has('Go with 1 friend'), 'as many as fit are picked already');
   await ann!.click('Cat comes along');
+  // The second press of a double tap does not take the pick back. The next one that is meant does.
+  for (const wait of [0, 399]) {
+    clock.jump(wait);
+    await ann!.click('Cat comes along', true);
+    assert.ok(ann!.has('Go with 1 friend'), String(wait));
+  }
+  await ann!.click('Cat comes along');
+  assert.ok(ann!.has('Go alone'));
+  // Another name at once is another pick.
+  await ann!.click('Bob comes along', true);
+  await ann!.click('Cat comes along', true);
   await ann!.click('Go with 1 friend');
   assert.deepEqual(hub.calls('party.travel').at(-1)!.body, { game: FIGHTER, members: ['cat'] });
   assert.ok(cat!.shown('trip-card') && !bob!.shown('trip-card'));
