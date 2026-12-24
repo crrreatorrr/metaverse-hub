@@ -986,7 +986,9 @@ try {
     const move = <T>(body: object): Promise<T> => again.rt.rpc<T>('pb.friends_move', body);
     const again = await load(ann, anns.token, anns.sid);
     const [bens, dans] = [ben, dan].map((one) => ({ userId: one.id, name: one.name, state: 'ask' })) as [Moved['names'][0], Moved['names'][0]];
-    assert.deepEqual(await until('the old names', async () => { const now = await move<Moved>({}); return now.names.length === 2 && now; }, 80_000), { names: [bens, dans], left: 50 });
+    // Twenty calls a minute.
+    const saved = async () => { const now = await move<Moved>({}); if (now.names.length === 2) return now; await sleep(4_000); return null; };
+    assert.deepEqual(await until('the old names', saved, 80_000), { names: [bens, dans], left: 50 });
     assert.equal(await codeOf(ann.rt.rpc('pb.friends_move', {})), 'wrong_scope');
     // Ben says yes later. Dan has blocked her: she cannot tell, and he hears nothing.
     const quiet = dan.heard.length;
