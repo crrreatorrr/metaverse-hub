@@ -239,51 +239,74 @@ namespace HubFriends {
   });
 
   export var block = SocialCall.serve({ rpc: "friends.block", flag: "social_friends", scope: "any", limit: 30, windowMs: SocialCall.HOUR_MS }, function (call) {
-    var nk = call.nk;
     var me = call.who.userId;
     var other = SocialCall.idIn(call.body, "userId");
     if (other === me) throw SocialCall.refuse("self");
-    if (!exists(nk, other)) throw SocialCall.refuse("not_found");
+    if (!exists(call.nk, other)) throw SocialCall.refuse("not_found");
+    if (call.who.scope !== "hub" && edge(call.nk, me, other) === FRIEND) allow(call, "friends.block.friend", GAME_BLOCKS_FRIENDS);
+    if (blockFor(call, me, [other]).length) throw SocialCall.refuse("blocks_full");
+    return { ok: true };
+  });
+
+  /**
+   * `me` blocks all of these people: for the RPC above, and for a game's own server code (§10). It has no limit per hour,
+   * that is the caller's. Accounts that do not exist are left out. Answers who did not fit into the list of BLOCKS_MAX.
+   */
+  export function blockFor(call: SocialCall.Server, me: string, others: string[]): string[] {
+    var nk = call.nk;
     var found = nk.sqlQuery(
-      "SELECT COALESCE((SELECT state FROM user_edge WHERE source_id = $1::uuid AND destination_id = $2::uuid), -1) AS state",
-      [me, other],
-    );
-    if (!found || !found.length) throw new Error("empty_result");
-    var state = Number(found[0].state);
-    if (state === FRIEND && call.who.scope !== "hub") allow(call, "friends.block.friend", GAME_BLOCKS_FRIENDS);
-    if (state !== BLOCKED) {
-      var blocks = nk.sqlQuery("SELECT count(*)::integer AS n FROM user_edge WHERE source_id = $1::uuid AND state = 3", [me]);
-      if (blocks && blocks.length && Number(blocks[0].n) >= BLOCKS_MAX) throw SocialCall.refuse("blocks_full");
-    }
-    var name = nameOf(nk, me);
-    var knew = state >= 0 && state !== BLOCKED;
-    nk.localcachePut("soc:bk:" + me + ":" + other, "1", BLOCKING_S);
-    try {
-      if (knew) {
-        // First a removal: a block alone sends the other person nothing, and they could tell the two apart.
-        endAsks(nk, me, other);
-        nk.friendsDelete(me, name, [other]);
+      "SELECT u.id::text AS id, COALESCE(e.state, -1) AS state, (SELECT count(*)::integer FROM user_edge WHERE source_id = $1::uuid AND state = 3) AS n"
+        + " FROM users u LEFT JOIN user_edge e ON e.source_id = $1::uuid AND e.destination_id = u.id WHERE u.id = ANY ($2::uuid[]) AND u.id <> $1::uuid",
+      [me, SocialCall.uuids(others)],
+    ) || [];
+    var states: { [id: string]: number } = {};
+    for (var f = 0; f < found.length; f++) states[String(found[f].id)] = Number(found[f].state);
+    var room = found.length ? BLOCKS_MAX - Number(found[0].n) : 0;
+    var ids: string[] = [];
+    var full: string[] = [];
+    var knew: string[] = [];
+    for (var o = 0; o < others.length; o++) {
+      var state = states[others[o]];
+      if (state === undefined || ids.indexOf(others[o]) >= 0 || full.indexOf(others[o]) >= 0) continue;
+      if (state !== BLOCKED && room-- <= 0) {
+        full.push(others[o]);
+        continue;
       }
-      nk.sqlExec("UPDATE game.friend_ask SET hidden = false, ended = true WHERE from_user = $1::uuid AND to_user = $2::uuid", [me, other]);
-      nk.friendsBlock(me, name, [other]);
+      ids.push(others[o]);
+      if (state >= 0 && state !== BLOCKED) knew.push(others[o]);
+    }
+    if (!ids.length) return full;
+    var name = nameOf(nk, me);
+    for (var b = 0; b < ids.length; b++) nk.localcachePut("soc:bk:" + me + ":" + ids[b], "1", BLOCKING_S);
+    try {
+      if (knew.length) {
+        // First a removal: a block alone sends the other person nothing, and they could tell the two apart.
+        for (var k = 0; k < knew.length; k++) endAsks(nk, me, knew[k]);
+        nk.friendsDelete(me, name, knew);
+      }
+      nk.sqlExec("UPDATE game.friend_ask SET hidden = false, ended = true WHERE from_user = $1::uuid AND to_user = ANY ($2::uuid[])", [me, SocialCall.uuids(ids)]);
+      nk.friendsBlock(me, name, ids);
     } catch (e) {
       // There is no block, so a removal that follows is only that.
-      nk.localcacheDelete("soc:bk:" + me + ":" + other);
+      for (var c = 0; c < ids.length; c++) nk.localcacheDelete("soc:bk:" + me + ":" + ids[c]);
       throw e;
     }
     // At once, because what follows may have to wait or fail: no kept list may miss a block that is there.
-    SocialPresence.forget(nk, [me, other]);
+    SocialPresence.forget(nk, [me].concat(ids));
     // A request of theirs that came since the state was read went with the block, and they were told
     // nothing. It has to look like one that waits. An older row without an answer never went out.
     nk.sqlExec(
-      "UPDATE game.friend_ask SET hidden = true WHERE from_user = $1::uuid AND to_user = $2::uuid AND NOT hidden AND NOT ended AND asked_at > now() - interval '1 minute'",
-      [other, me],
+      "UPDATE game.friend_ask SET hidden = true WHERE from_user = ANY ($1::uuid[]) AND to_user = $2::uuid AND NOT hidden AND NOT ended AND asked_at > now() - interval '1 minute'",
+      [SocialCall.uuids(ids), me],
     );
-    // Last: from here on nobody can join past the block, and whoever did before is taken out.
-    HubParty.settle(call, SocialCall.sql(nk, "SELECT game.party_block($1::uuid, $2::uuid)::text AS result", [me, other]) || {});
-    changed(nk, call.logger, knew ? [me, other] : [me]);
-    return { ok: true };
-  });
+    // Last: from here on nobody can join past the block, and whoever did before is taken out. One at a time, because
+    // each takes the locks of the two in their order.
+    for (var p = 0; p < ids.length; p++) {
+      HubParty.settle(call, SocialCall.sql(nk, "SELECT game.party_block($1::uuid, $2::uuid)::text AS result", [me, ids[p]]) || {});
+    }
+    changed(nk, call.logger, [me].concat(knew));
+    return full;
+  }
 
   export var unblock = SocialCall.serve({ rpc: "friends.unblock", flag: "social_friends", scope: "hub", limit: 30, windowMs: SocialCall.HOUR_MS }, function (call) {
     var other = SocialCall.idIn(call.body, "userId");
