@@ -2,7 +2,7 @@
 // co-op match (docs/contracts/social-travel.md §5.6, §5.7, §7). The rules of a trip in general are in
 // party_rpc.test.ts. What the room does by itself is in server/test/games/arcade_party.test.ts.
 import assert from 'node:assert/strict';
-import { createSocial, HubSdkError, runPartyArrival } from '../../../packages/hub-sdk/src/index.ts';
+import { createSocial, HubSdkError, runPartyArrival } from '../../../packages/hub-sdk/src/index';
 import { plain, presence, type MatchDriver, type Presence } from '../unit/harness';
 import { freshPg, openGameSession, setFlag } from './rig';
 import { makeParty, newMinute, ok, page, person, plaza, socialOn, type PartyView } from './social_kit';
