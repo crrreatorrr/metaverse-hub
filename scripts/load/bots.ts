@@ -1,6 +1,6 @@
 // Parts the load scripts share: plaza-bots.ts, coop-bots.ts and mixed.ts. Nothing here runs on import.
 import { randomUUID } from 'node:crypto';
-import { createNakamaClient, type MatchHandle, type NakamaClient } from '../../packages/hub-sdk/src/index';
+import { createNakamaClient, HubSdkError, userIdFromToken, type MatchHandle, type NakamaClient } from '../../packages/hub-sdk/src/index';
 
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -20,8 +20,29 @@ export function guestDeviceId(): string {
 /** Follows no redirect: a server that points somewhere else must not take the bots there. */
 export const directFetch: typeof fetch = (input, init) => fetch(input, { ...init, redirect: 'error' });
 
-export function botClient(serverUrl: string, serverKey: string, requestTimeoutMs?: number): NakamaClient {
-  return createNakamaClient({ serverUrl, serverKey, fetchImpl: directFetch, requestTimeoutMs });
+export interface Session { token: string; refreshToken: string; userId: string }
+
+/** The SDK's client, and the log-in with a name and password, which only the hub's own page has (apps/hub/src/auth.ts). */
+export interface BotClient extends NakamaClient {
+  logIn(username: string, password: string): Promise<Session>;
+}
+
+export function botClient(serverUrl: string, serverKey: string, requestTimeoutMs = 15_000): BotClient {
+  return {
+    ...createNakamaClient({ serverUrl, serverKey, fetchImpl: directFetch, requestTimeoutMs }),
+    async logIn(username, password) {
+      const response = await directFetch(`${serverUrl.replace(/\/$/, '')}/v2/account/authenticate/email?${new URLSearchParams({ create: 'false', username })}`, {
+        method: 'POST',
+        headers: { Authorization: `Basic ${btoa(`${serverKey}:`)}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: '', password }),
+        signal: AbortSignal.timeout(requestTimeoutMs),
+      });
+      const text = await response.text();
+      if (!response.ok) throw new HubSdkError('auth_failed', text || `HTTP ${response.status}`, response.status);
+      const { token, refresh_token } = JSON.parse(text) as { token: string; refresh_token: string };
+      return { token, refreshToken: refresh_token, userId: userIdFromToken(token) };
+    },
+  };
 }
 
 export interface WireBytes { down: number; up: number }

@@ -1,339 +1,43 @@
 // The four kinds of player in the mixed load test (mixed.ts). Each function plays until `field.stop`
 // is set, then finishes what it was doing: a solo player still gets paid and reads the wallet.
 import { randomUUID } from 'node:crypto';
-import {
-  createRealtime,
-  HubSdkError,
-  tokenExpiryMs,
-  type HubRealtime,
-  type MatchData,
-  type MatchHandle,
-  type NakamaClient,
-} from '../../packages/hub-sdk/src/index';
-import {
-  COOP_DEVICE, COOP_OP, coopHello, coopReady, countingSocket, directFetch, guestDeviceId, mailHas, PLAZA_OP, PLAZA_POSE_MS, plazaWalk, sleep,
-  type CoopPin, type WireBytes,
-} from './bots';
+import { HubSdkError, type MatchData, type MatchHandle } from '../../packages/hub-sdk/src/index';
+import { COOP_DEVICE, COOP_OP, coopHello, coopReady, mailHas, sleep, type CoopPin } from './bots';
 import { coopBoss, coopFallen, coopKeys, CoopView, type CoopEnvelope, type CoopPicture } from './coop-brain';
-import type { Meter } from './meter';
-import type { Stay } from './places';
-import type { Part } from './plan';
+import { Goals, type ItemGoal } from './items';
+import { between, keepGoing, Link, LONGEST_VISIT_MS, reasonOf, type Field, type Player, type Visit } from './player';
+import { openPlaza } from './plaza';
 import { Pulse } from './pulse';
-import type { Ledger, Reward, RewardBook } from './rewards';
+import type { Reward } from './rewards';
+import { isParty, sitTogether, travelAsParty, type Placed, type Seat } from './trip';
 
 export const PB = 'peoples-bitcoin';
 export const COOP = 'sproto-coop-battle';
 
-/** The end of the test. Waiting bots wake up at once, so all of them can finish. */
-export class Stop {
-  reason: string | null = null;
-  private readonly waiting = new Set<() => void>();
-
-  now(reason: string): void {
-    if (this.reason !== null) return;
-    this.reason = reason;
-    for (const wake of [...this.waiting]) wake();
-  }
-
-  sleep(ms: number): Promise<void> {
-    if (this.reason !== null) return Promise.resolve();
-    return new Promise((resolve) => {
-      const done = (): void => {
-        clearTimeout(timer);
-        this.waiting.delete(done);
-        resolve();
-      };
-      const timer = setTimeout(done, ms);
-      this.waiting.add(done);
-    });
-  }
-}
-
-/** What all bots share. */
-export interface Field {
-  url: string;
-  client: NakamaClient;
-  meter: Meter;
-  book: RewardBook;
-  stop: Stop;
-  bytes: WireBytes;
-  /** Every bot that was started. */
-  players: Player[];
-  /** The bots that are in the plaza, a world, a match or a solo game right now. */
-  playing: Set<Player>;
-  /** Every coop boss a bot saw fall, by match and boss, whether it was paid for or not. */
-  bossesFallen: Set<string>;
-}
-
-const between = (from: number, to: number): number => from + Math.random() * (to - from);
-
-/**
- * Answers that ask the player to wait. The real clients try again, so they are not errors, unless the
- * same player keeps getting them and stays outside for longer than MOST_WAIT_MS.
- */
-const MOST_WAIT_MS = 60_000;
-const WAIT_CODES = new Set(['too_soon', 'already_in_match', 'match_rejected:already_in_match', 'match_rejected:already_online', 'match_rejected:world_full']);
-
-export function reasonOf(error: unknown): string {
-  if (error instanceof HubSdkError) return error.status ? `${error.code} (HTTP ${error.status})` : error.code;
-  if (!(error instanceof Error)) return String(error);
-  const cause = error.cause as { code?: string } | undefined;
-  return cause?.code ?? error.message;
-}
-
-const counted = new WeakSet<object>();
-
-/** One request: its answer time, or its error, counts for `kind`. */
-async function ask<T>(player: Player, kind: string, run: () => Promise<T>): Promise<T> {
-  const { field } = player;
-  const from = performance.now();
-  try {
-    const answer = await run();
-    field.meter.answer(kind, performance.now() - from);
-    return answer;
-  } catch (error) {
-    if (!(error instanceof HubSdkError) || !WAIT_CODES.has(error.code)) field.meter.error(kind, reasonOf(error));
-    else if (player.waitedMs() > MOST_WAIT_MS) field.meter.error(kind, `still asked to wait after ${MOST_WAIT_MS / 1000} s (${error.code})`);
-    else field.meter.note(`${kind}: asked to wait (${error.code})`);
-    if (error instanceof Error) counted.add(error);
-    throw error;
-  }
-}
-
-/** Repeats `cycle` until the test stops. After a failure it waits longer each time, up to 30 s. */
-async function keepGoing(field: Field, cycle: () => Promise<void>): Promise<void> {
-  let failed = 0;
-  while (field.stop.reason === null) {
-    try {
-      await cycle();
-      failed = 0;
-    } catch (error) {
-      // Not from a request: a fault in this script. It must show, not look like a quiet server.
-      if (!(error instanceof Error) || !counted.has(error)) field.meter.error('this script', error instanceof Error ? (error.stack ?? error.message) : String(error));
-      failed += 1;
-      await field.stop.sleep(Math.min(30_000, 1000 * 2 ** failed) * between(0.5, 1));
-    }
-  }
-}
-
-/** One stay in a game: the game session behind a portal ticket. */
-interface Visit { game: string; token: string; since: number }
-
-/** Sessions last two hours. A bot signs in again, or enters its game again, well before that. */
-const FRESH_MS = 20 * 60_000;
-const LONGEST_VISIT_MS = 45 * 60_000;
-
-export class Player {
-  readonly name: string;
-  ledger: Ledger | null = null;
-  /** When it was in the plaza, a world, a match or a solo game. */
-  readonly stays: Stay[] = [];
-  private refusedSince: number | null = null;
-  private readonly device = guestDeviceId();
-  private token = '';
-
-  constructor(readonly field: Field, readonly part: Part, number: number) {
-    this.name = `${part}-${number}`;
-    field.players.push(this);
-  }
-
-  /** It is somewhere now, and that place answers. Called for every picture, so it may be there already. */
-  arrive(): void {
-    if (this.field.playing.has(this)) return;
-    this.field.playing.add(this);
-    this.stays.push({ from: performance.now(), to: Infinity });
-    this.refusedSince = null;
-  }
-
-  depart(): void {
-    if (this.field.playing.delete(this)) this.stays[this.stays.length - 1]!.to = performance.now();
-  }
-
-  /** For how long it has been turned away. Called for each refusal; 0 for the first, and while it is somewhere. */
-  waitedMs(): number {
-    if (this.field.playing.has(this)) return 0;
-    this.refusedSince ??= performance.now();
-    return performance.now() - this.refusedSince;
-  }
-
-  async signIn(): Promise<void> {
-    const { token, userId } = await ask(this, 'sign-in', () => this.field.client.authenticateDevice(this.device));
-    this.token = token;
-    this.ledger ??= this.field.book.open(this.name, userId);
-  }
-
-  /** The plaza session, renewed before it runs out. */
-  async hub(): Promise<string> {
-    if (!this.token || tokenExpiryMs(this.token) - Date.now() < FRESH_MS) await this.signIn();
-    return this.token;
-  }
-
-  /** The first sign-in and the wallet the rewards are counted from. */
-  async begin(): Promise<void> {
-    if (this.ledger?.entries.length) return;
-    await this.signIn();
-    await this.readWallet();
-  }
-
-  async rpc<T>(id: string, body: object, token: string): Promise<T> {
-    return ask(this, id, () => this.field.client.rpc<T>(id, body, { token }));
-  }
-
-  /** Every game's Tickets, written down for the comparison. */
-  async readWallet(): Promise<void> {
-    const token = await this.hub();
-    const { wallets } = await this.rpc<{ wallets: { game: string; balance: number }[] }>('tickets.balances', {}, token);
-    this.ledger!.entries.push({ type: 'wallet', tickets: Object.fromEntries(wallets.map((row) => [row.game, Number(row.balance)])) });
-  }
-
-  /** Travels to a game: portal, then the game's own sign-in with the ticket. */
-  async enter(game: string): Promise<Visit> {
-    const { ticket } = await this.rpc<{ ticket: string }>('portal.enter', { game, ranked: false }, await this.hub());
-    const session = await ask(this, 'game sign-in', () => this.field.client.authenticateCustom!(`t:${ticket}`, false, { game }));
-    return { game, token: session.token, since: Date.now() };
-  }
-
-  async leave(visit: Visit): Promise<void> {
-    await this.rpc('session.close', {}, visit.token);
-  }
-}
-
-/** One realtime connection. It reconnects like the real clients do; each loss is counted. */
-class Link {
-  readonly rt: HubRealtime;
-  private leaving = false;
-  private down = false;
-
-  constructor(private readonly player: Player, getToken: () => string | Promise<string>, private readonly onLost: () => void = () => undefined) {
-    const { field, part } = player;
-    this.rt = createRealtime({
-      serverUrl: field.url,
-      getToken,
-      reconnect: { maxDelayMs: 5000, giveUpAfterMs: 30_000 },
-      WebSocketImpl: countingSocket(field.bytes),
-      fetchImpl: directFetch,
-    });
-    this.rt.onState((state, info) => {
-      if (this.leaving) return;
-      if (state === 'reconnecting' && !this.down) {
-        this.down = true;
-        player.depart();
-        field.meter.lost(part, `connection closed (${[info.code, info.reason].filter(Boolean).join(' ') || 'no reason'})`);
-        this.onLost();
-      } else if (state === 'open' && this.down) {
-        this.down = false;
-        field.meter.reconnected += 1;
-      }
-    });
-  }
-
-  /** Checks once a second that the match is alive, until the returned function is called. */
-  watch(pulse: Pulse): () => void {
-    const timer = setInterval(() => {
-      if (this.down) pulse.restart();
-      else pulse.check();
-    }, 1000);
-    return () => clearInterval(timer);
-  }
-
-  async open(): Promise<void> {
-    await ask(this.player, 'connect', () => this.rt.connect());
-  }
-
-  async join(matchId: string, metadata?: Record<string, string>): Promise<MatchHandle> {
-    return ask(this.player, 'match join', () => this.rt.joinMatch({ matchId }, metadata));
-  }
-
-  rpc<T>(id: string, body: object = {}): Promise<T> {
-    return ask(this.player, id, () => this.rt.rpc<T>(id, body));
-  }
-
-  /** Resolves when the match closes. That is a loss, unless the bot left or `over` says the match was finished. */
-  ended(match: MatchHandle, why: () => string = () => '', over: () => boolean = () => false): Promise<void> {
-    return new Promise((resolve) => {
-      match.onClose((reason) => {
-        this.player.depart();
-        // After a dropped connection the loss is counted already.
-        if (!this.leaving && reason !== 'left' && !this.down && !over()) {
-          this.player.field.meter.lost(this.player.part, `match closed: ${why() || reason}`);
-          this.onLost();
-        }
-        resolve();
-      });
-    });
-  }
-
-  close(): void {
-    this.leaving = true;
-    this.player.depart();
-    this.rt.disconnect();
-  }
-}
-
-/** How often a plaza player times one of its own moves. */
-const PLAZA_PING_MS = 5000;
-
-/**
- * Joins the least crowded plaza the server names and walks there. Returns how to stop walking.
- *
- * The plaza answers no question of its own, but it shows every player its own moves too. So every 5 s
- * the bot turns a little and waits until the plaza shows it: 100 ms at most when all is well.
- */
-async function joinPlaza(player: Player, link: Link): Promise<{ match: MatchHandle; stopWalking: () => void }> {
-  const placed = await link.rpc<{ matchId: string }>('hub.join');
-  const match = await link.join(placed.matchId);
-  const pulse = new Pulse(player.field.meter, 'plaza', false);
-  let slot = -1;
-  let turn = 0;
-  let nextPing = performance.now() + between(0, PLAZA_PING_MS);
-  /** The timed move and every later one: the plaza shows only the newest of a turn. Empty: none is waited for. */
-  const moves = new Set<string>();
-  match.onMessage((msg) => {
-    if (msg.opCode === PLAZA_OP.SNAPSHOT) {
-      slot = msg.json<{ you: number }>().you;
-      player.arrive();
-    } else if (msg.opCode === PLAZA_OP.DELTA && moves.size) {
-      const mine = msg.json<{ p: number[][] }>().p.find((row) => row[0] === slot);
-      if (!mine || !moves.has(String(mine.slice(1)))) return;
-      moves.clear();
-      pulse.pong(turn);
-    }
-  });
-  const next = plazaWalk(Math.random() < 0.3);
-  const timer = setInterval(() => {
-    const pose = next();
-    if (!pose) return;
-    const timed = performance.now() >= nextPing;
-    if (timed) turn += 1;
-    pose[3] = (pose[3]! + turn) & 255;
-    if (!match.send(PLAZA_OP.POSE, pose)) return;
-    if (timed) {
-      nextPing = performance.now() + PLAZA_PING_MS;
-      moves.clear();
-      pulse.ping(turn);
-    }
-    if (timed || moves.size) moves.add(String(pose));
-  }, PLAZA_POSE_MS);
-  const unwatch = link.watch(pulse);
-  return { match, stopWalking: () => { clearInterval(timer); unwatch(); } };
-}
-
 const LONG_MS = 24 * 3600_000;
+
+/** Of every ten plaza players the first three are friends of each other, and the first one keeps the friends panel open. */
+const GROUP = { of: 10, friends: 3, panel: 1 } as const;
 
 /** Stays in the plaza for the whole test. */
 export async function plazaPlayer(player: Player): Promise<void> {
   const { field } = player;
+  const place = (player.number - 1) % GROUP.of;
+  /** The friends who came before this player. It asks them, and whoever comes later asks this one. */
+  let mates: Player[] = [];
+  let arrived = false;
   await keepGoing(field, async () => {
     await player.begin();
-    const link = new Link(player, () => player.hub());
-    try {
-      await link.open();
-      const { match, stopWalking } = await joinPlaza(player, link);
-      await Promise.race([link.ended(match), field.stop.sleep(LONG_MS)]);
-      stopWalking();
-    } finally {
-      link.close();
+    if (!arrived && place < GROUP.friends && player.features.has('friends')) {
+      const group = Math.floor((player.number - 1) / GROUP.of);
+      mates = field.groups.get(group) ?? [];
+      field.groups.set(group, [...mates, player]);
+      for (const mate of mates) field.friends.plan(mate.userId, player.userId);
     }
+    arrived = true;
+    const stay = await openPlaza(player, { panel: place < GROUP.panel, ask: () => mates });
+    await Promise.race([stay.over, field.stop.sleep(LONG_MS)]);
+    await stay.close();
     // hub.join allows six joins a minute.
     await field.stop.sleep(10_000);
   });
@@ -407,8 +111,6 @@ export async function pbPlayer(player: Player): Promise<void> {
   });
 }
 
-interface CoopSeat { player: Player; visit: Visit; link: Link }
-
 /** Why the server may refuse to pay a coop boss clear without anything being wrong (coop_rewards.ts, decide). */
 const COOP_RULES = new Set(['practice', 'god_mode', 'stage_select', 'unknown_boss', 'cpu_takeover', 'late_join', 'afk', 'knocked_out']);
 const COOP_BOSS_TICKETS = 20;
@@ -438,7 +140,7 @@ class CoopHand {
   private finished = false;
   private left = false;
 
-  constructor(readonly seat: CoopSeat, readonly match: MatchHandle, pin: CoopPin) {
+  constructor(readonly seat: Seat, readonly match: MatchHandle, pin: CoopPin) {
     const { field, ledger } = seat.player;
     this.pulse = new Pulse(field.meter, 'Coop Battle', true);
     let endReason = '';
@@ -556,15 +258,15 @@ class CoopHand {
   }
 }
 
-async function takeSeat(player: Player): Promise<CoopSeat> {
-  await player.begin();
+/** The player's own way into the game, for a team with a room code. */
+async function takeSeat(player: Player): Promise<Seat> {
   const visit = await player.enter(COOP);
   const link = new Link(player, () => visit.token, () => player.ledger!.entries.push({ type: 'gap', game: COOP, why: 'its connection dropped during a match' }));
   await link.open();
   return { player, visit, link };
 }
 
-async function createRoom(seat: CoopSeat): Promise<{ matchId: string; code: string }> {
+async function createRoom(seat: Seat): Promise<{ matchId: string; code: string }> {
   // The last match blocks a new one until the server has closed it.
   for (let i = 0; ; i += 1) {
     try {
@@ -576,16 +278,40 @@ async function createRoom(seat: CoopSeat): Promise<{ matchId: string; code: stri
   }
 }
 
-/** Plays one match from the room code to the end screen, or until the test stops. */
-async function coopMatch(field: Field, seats: CoopSeat[]): Promise<void> {
+/** One player opens a room, and the others come with its code. */
+async function byCode(seats: readonly Seat[]): Promise<Placed[]> {
   const host = seats[0]!;
-  const pin = await host.link.rpc<CoopPin>('coop.version');
   const room = await createRoom(host);
-  const hands = await Promise.all(seats.map(async (seat) => {
-    const { matchId } = seat === host ? room : await seat.link.rpc<{ matchId: string }>('coop.room_join', { code: room.code });
-    // snapDelta: pictures as differences, which the real client asks for too.
-    return new CoopHand(seat, await seat.link.join(matchId, { snapDelta: '1' }), pin);
-  }));
+  return Promise.all(seats.map(async (seat) => ({
+    ...seat, matchId: seat === host ? room.matchId : (await seat.link.rpc<{ matchId: string }>('coop.room_join', { code: room.code })).matchId,
+  })));
+}
+
+/** A party's room can still find a player in its last match. The page tries again for this long (packages/hub-sdk/src/social.ts). */
+const JOIN_GIVE_UP_MS = 20_000;
+const JOIN_RETRY_MS = 2000;
+
+/** Takes the seat's place in the room. A party tells the hub that it is there. */
+async function sit(seat: Placed, pin: CoopPin): Promise<CoopHand> {
+  const { player, visit, link, matchId, travelId } = seat;
+  const giveUpAt = performance.now() + JOIN_GIVE_UP_MS;
+  for (;;) {
+    try {
+      // snapDelta: pictures as differences, which the real client asks for too.
+      const hand = new CoopHand(seat, await link.join(matchId, { snapDelta: '1' }), pin);
+      if (travelId) await player.rpc('party.arrived', { travelId, ok: true }, visit.token);
+      return hand;
+    } catch (error) {
+      const busy = error instanceof HubSdkError && error.code === 'match_rejected:already_in_match';
+      if (!travelId || !busy || performance.now() > giveUpAt) throw error;
+      await player.field.stop.sleep(JOIN_RETRY_MS);
+    }
+  }
+}
+
+/** Plays one match from the room to the end screen, or until the test stops. */
+async function coopMatch(field: Field, seats: readonly Placed[], pin: CoopPin): Promise<void> {
+  const hands = await sitTogether(field, seats, (seat) => sit(seat, pin));
   try {
     const seated = await Promise.all(hands.map((hand) => mailHas(hand.mail, COOP_OP.WELCOME, 10_000)));
     for (const hand of hands) coopReady(hand.match);
@@ -608,7 +334,16 @@ async function coopMatch(field: Field, seats: CoopSeat[]): Promise<void> {
 
 /** Up to four bots who play Coop Battle together, match after match. */
 export async function coopTeam(field: Field, players: Player[]): Promise<void> {
-  let seats: CoopSeat[] = [];
+  let seats: Seat[] = [];
+  let pin: Promise<CoopPin> | null = null;
+  /** A real game page knows its versions. The team asks once. */
+  const versionsOf = (link: Link): Promise<CoopPin> => {
+    pin ??= link.rpc<CoopPin>('coop.version').catch((error: unknown) => {
+      pin = null;
+      throw error;
+    });
+    return pin;
+  };
   const goHome = async (): Promise<void> => {
     const old = seats;
     seats = [];
@@ -617,15 +352,22 @@ export async function coopTeam(field: Field, players: Player[]): Promise<void> {
   };
   await keepGoing(field, async () => {
     try {
+      let party: Placed[] | null = null;
+      if (!seats.length) {
+        await Promise.all(players.map((player) => player.begin()));
+        if (isParty(players)) seats = party = await travelAsParty(field, players, COOP, versionsOf) ?? [];
+      }
       if (!seats.length) {
         const taken = await Promise.allSettled(players.map(takeSeat));
         seats = taken.flatMap((row) => (row.status === 'fulfilled' ? [row.value] : []));
         const failed = taken.find((row) => row.status === 'rejected');
         if (failed) throw failed.reason;
       }
-      await coopMatch(field, seats);
+      const versions = await versionsOf(seats[0]!.link);
+      await coopMatch(field, party?.length ? party : await byCode(seats), versions);
       await Promise.all(players.map((player) => player.readWallet()));
-      if (field.stop.reason !== null || Date.now() - seats[0]!.visit.since > LONGEST_VISIT_MS) await goHome();
+      // A party goes back to the plaza and sets out from there again.
+      if (party?.length || field.stop.reason !== null || Date.now() - seats[0]!.visit.since > LONGEST_VISIT_MS) await goHome();
       else await field.stop.sleep(between(3000, 6000));
     } catch (error) {
       await goHome().catch(() => undefined);
@@ -674,56 +416,81 @@ class WinList {
   }
 }
 
-/** Reports a win until the server answers, with the same key each time, as the games' outbox does. */
-async function claim(player: Player, visit: Visit, win: Win): Promise<void> {
-  const reward: Reward = { game: win.game, key: randomUUID(), amount: win.amount, outcome: 'unanswered' };
-  player.ledger!.entries.push({ type: 'reward', reward });
-  const send = (): Promise<unknown> => player.rpc(win.rpc, { ...win.body, key: reward.key }, visit.token);
+interface WinAnswer { granted_items?: string[] }
+
+/** Sends until the server answers, with the same key each time, as the games' outbox does. */
+async function report(send: () => Promise<WinAnswer>): Promise<{ outcome: Reward['outcome']; detail?: string; items: string[] }> {
+  let detail = '';
   for (let i = 0; i < 5; i += 1) {
     try {
-      await send();
-      reward.outcome = 'paid';
-      delete reward.detail;
-      break;
+      return { outcome: 'paid', items: (await send()).granted_items ?? [] };
     } catch (error) {
-      reward.detail = reasonOf(error);
-      if (error instanceof HubSdkError && !error.retryable) {
-        reward.outcome = 'refused';
-        return;
-      }
+      detail = reasonOf(error);
+      if (error instanceof HubSdkError && !error.retryable) return { outcome: 'refused', detail, items: [] };
       const wait = error instanceof HubSdkError && error.retryAt ? error.retryAt - Date.now() + 500 : 1000 * 2 ** i;
       await sleep(Math.min(25_000, Math.max(500, wait)));
     }
   }
-  // A lost answer makes a real game send a win again. The second one must not pay.
-  if (reward.outcome === 'paid' && Math.random() < 0.25) {
-    player.field.meter.note('the same win sent a second time, on purpose');
-    await send().catch(() => undefined);
-  }
+  return { outcome: 'unanswered', detail, items: [] };
 }
 
-/** Plaza, portal, a solo game with saves and one win, back, wallet; again and again. */
+/** A lost answer makes a real game send a win again. The second one must not pay, and must bring no second item. */
+async function again(player: Player, send: () => Promise<WinAnswer>): Promise<void> {
+  player.field.meter.note('the same win sent a second time, on purpose');
+  await send().catch(() => undefined);
+}
+
+function keep(player: Player, items: readonly string[]): void {
+  for (const item of items) if (player.bag.add(item)) player.field.seen.itemsWon += 1;
+}
+
+/** A win that pays Tickets. */
+async function claim(player: Player, visit: Visit, win: Win): Promise<void> {
+  const reward: Reward = { game: win.game, key: randomUUID(), amount: win.amount, outcome: 'unanswered' };
+  player.ledger!.entries.push({ type: 'reward', reward });
+  const send = (): Promise<WinAnswer> => player.rpc(win.rpc, { ...win.body, key: reward.key }, visit.token);
+  const { items, ...result } = await report(send);
+  Object.assign(reward, result);
+  keep(player, items);
+  if (reward.outcome === 'paid' && Math.random() < 0.25) await again(player, send);
+}
+
+/** A win that brings an item. The hub confirms it, so from then on the item must be there. */
+async function claimItem(player: Player, visit: Visit, { eventId, data, item }: ItemGoal): Promise<void> {
+  const key = randomUUID();
+  const send = (): Promise<WinAnswer> => player.rpc('session.event', { eventId, data, key }, visit.token);
+  const { outcome, items } = await report(send);
+  if (outcome !== 'paid') return;
+  keep(player, [item, ...items]);
+  if (Math.random() < 0.5) await again(player, send);
+}
+
+/** A game reads the items twice after a win: the hub can need a moment (packages/hub-sdk/src/inventory.ts, announceEarned). */
+const READ_AGAIN_MS = 4000;
+
+/** Plaza, portal, a solo game with saves and its wins, back, wallet; again and again. */
 export async function soloPlayer(player: Player): Promise<void> {
   const { field } = player;
   const wins = new WinList();
+  const goals = new Goals();
   /** The last save this bot wrote per game, to notice one that got lost. */
   const saved = new Map<string, number>();
   let saves = 0;
   await keepGoing(field, async () => {
-    if (player.ledger?.entries.length) await player.signIn();
-    else await player.begin();
+    if (player.known) {
+      await player.renew();
+      await player.rpc('profile.get', {}, await player.hub());
+    } else await player.begin();
+    const items = player.features.has('items');
     const win = wins.next();
     const game = win?.game ?? 'nobu';
-    const link = new Link(player, () => player.hub());
+    const stay = await openPlaza(player);
     try {
-      await player.rpc('profile.get', {}, await player.hub());
-      await link.open();
-      const { match, stopWalking } = await joinPlaza(player, link);
-      await Promise.race([link.ended(match), field.stop.sleep(between(8000, 15_000))]);
-      stopWalking();
-      match.send(PLAZA_OP.TRAVEL, { game });
+      if (items && Math.random() < 0.5) await player.dress();
+      await Promise.race([stay.over, field.stop.sleep(between(8000, 15_000))]);
+      stay.bye(game);
     } finally {
-      link.close();
+      await stay.close();
     }
     if (field.stop.reason !== null) return;
 
@@ -733,6 +500,8 @@ export async function soloPlayer(player: Player): Promise<void> {
       await player.rpc('profile.get', {}, visit.token);
       const cloud = await player.rpc<{ data: { save?: number } | null; version?: string }>('save.get', {}, visit.token);
       if (saved.has(game) && (cloud.data?.save ?? 0) < saved.get(game)!) field.meter.error('save.get', 'an older save came back');
+      // The first visit with the account finds progress on the device, and asks whether it was taken over already.
+      if (!saved.has(game) && player.features.has('import')) await player.rpc('account.import_get', {}, visit.token);
       let version = cloud.version ?? '';
       for (let i = 0; i < 3; i += 1) {
         await field.stop.sleep(between(8000, 12_000));
@@ -743,6 +512,13 @@ export async function soloPlayer(player: Player): Promise<void> {
         if (field.stop.reason !== null) break;
       }
       if (win) await claim(player, visit, win);
+      const goal = items ? goals.next(game) : null;
+      if (goal) await claimItem(player, visit, goal);
+      if (items) {
+        await player.readItems(visit.token);
+        await field.stop.sleep(READ_AGAIN_MS);
+        await player.readItems(visit.token);
+      }
       await player.leave(visit);
     } finally {
       player.depart();

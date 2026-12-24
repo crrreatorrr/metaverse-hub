@@ -3,7 +3,7 @@
 // nothing after it runs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DEFAULTS, seconds } from '../../../scripts/load/plan';
+import { DEFAULTS, seconds, USAGE } from '../../../scripts/load/plan';
 
 const page = readFileSync(new URL('../../../docs/operations/load-test.md', import.meta.url), 'utf8');
 const blocks = [...page.matchAll(/```bash\n([\s\S]*?)```/g)].map((match) => match[1]!.trimEnd().split('\n'));
@@ -20,4 +20,9 @@ assert.equal(row('`--plaza`, `--pb`, `--coop`, `--solo`'), [plaza, pb, coop, sol
 assert.equal(seconds(row('`--ramp`').replaceAll('`', ''), 'ramp'), DEFAULTS.rampS);
 assert.equal(seconds(row('`--hold`').replaceAll('`', ''), 'hold'), DEFAULTS.holdS);
 assert.equal(row('`--step`, `--steps`, `--step-hold`').replaceAll('`', ''), `${DEFAULTS.step}, ${DEFAULTS.steps}, ${DEFAULTS.stepHoldS / 60}m`);
+assert.equal(DEFAULTS.social, true);
+assert.equal(row('`--without social`'), 'not set');
+// Every option of the script is in the table, and no other.
+const listed = page.split('\n').filter((line) => line.startsWith('| `--')).flatMap((line) => [...line.split('|')[1]!.matchAll(/`(--[a-z-]+)/g)].map((match) => match[1]!));
+assert.deepEqual(listed.sort(), [...USAGE.matchAll(/^ +(--[a-z-]+)/gm)].map((match) => match[1]!).sort());
 console.log('load docs ok');

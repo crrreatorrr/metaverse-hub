@@ -1,11 +1,26 @@
-// A made-up Nakama on loopback for load_mixed.test.ts: just enough of the plaza, The People's Bitcoin
-// and Coop Battle for scripts/load/mixed.ts, with faults a real server only shows when it breaks.
+// A made-up Nakama on loopback for load_mixed.test.ts: just enough of the plaza, The People's Bitcoin,
+// Coop Battle, solo games, items, friends and parties for scripts/load/mixed.ts, with faults a real server
+// only shows when it breaks.
 import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 
+/** The switches of Release 2. All are off unless a test turns them on. */
+export interface Switches { items?: boolean; friends?: boolean; parties?: boolean; rooms?: boolean }
+export const ALL_ON: Switches = { items: true, friends: true, parties: true, rooms: true };
+
 export interface Faults {
+  on?: Switches;
+  /** Each member of a party gets a room of its own. */
+  split?: boolean;
+  /** The hub answers every beat, and shows everybody offline. */
+  hidden?: boolean;
+  /** An item that was won is not in the inventory, or is there twice. */
+  items?: 'lost' | 'double';
+  /** No push arrives, as on a bad connection. Then only the beats tell. */
+  deaf?: boolean;
   /** Every world of The People's Bitcoin turns players away. */
   full?: boolean;
   /** Matches let players in and then never send anything. */
@@ -14,7 +29,13 @@ export interface Faults {
   unpaid?: boolean;
 }
 
-export interface FakeHub { url: string; hang(): void; close(): void }
+export interface FakeHub {
+  url: string;
+  /** How often each call came. */
+  calls: ReadonlyMap<string, number>;
+  hang(): void;
+  close(): void;
+}
 
 interface Seat { pinged: number; uid: string; slot: number; pose: number[] | null; told: string; ready: boolean; send(op: number, body: unknown): void }
 interface Room { id: string; seats: Map<object, Seat>; startedAt: number; paid: boolean; over: boolean; tick: number }
@@ -23,28 +44,226 @@ const COOP = 'sproto-coop-battle';
 /** A coop match here: the boss falls after 1.5 s, and everybody is down after 8 s. */
 const BOSS_MS = 1500;
 const OVER_MS = 8000;
+/** Calls a minute for one player, as on the real hub, from the first call on. */
+const A_MINUTE: Record<string, number> = {
+  'social.beat': 6, 'friends.list': 12, 'friends.add': 30, 'party.get': 30, 'party.invite': 12, 'party.respond': 20, 'party.travel': 4,
+  'party.arrival': 40, 'party.arrived': 20, 'inventory.get': 30, 'loadout.equip': 60, 'hub.join': 6, 'portal.enter': 10,
+};
+interface ItemData {
+  items: { id: string; uses?: { hub?: { slot: string } } }[];
+  rules: { item: string; game: string; event: string; match: Record<string, unknown> }[];
+}
+const ITEMS = JSON.parse(readFileSync(new URL('../../data/items.json', import.meta.url), 'utf8')) as ItemData;
+
+interface Who { uid: string; game: string }
+interface Account { username: string; password: string }
+interface Party { id: string; rev: number; members: string[]; trip: { id: string; game: string; seats: Map<string, 'held' | 'entered' | 'joined'>; asked: Set<string> } | null }
+/** A refusal, as the hub's calls answer it. */
+const no = (error: string): object => ({ error, message: error });
 
 export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
   let hung = false;
+  const { on = {} } = faults;
+  const calls = new Map<string, number>();
+  const windows = new Map<string, { from: number; count: number }>();
   const devices = new Map<string, string>();
-  const tickets = new Map<string, string>();
-  const wallets = new Map<string, number>();
+  const accounts = new Map<string, Account>();
+  const tickets = new Map<string, Who>();
+  /** Tickets by player and game. */
+  const wallets = new Map<string, Map<string, number>>();
+  const saves = new Map<string, { data: unknown; version: string }>();
+  const answered = new Map<string, unknown>();
+  const owned = new Map<string, string[]>();
+  const slots = new Map<string, { seq: number; slots: Record<string, string | null> }>();
+  /** One player's friends: 0 friend, 1 asked by this player, 2 asked this player. */
+  const edges = new Map<string, Map<string, number>>();
+  const beats = new Map<string, number>();
+  const invites = new Map<string, { to: string; party: Party; from: string }>();
+  const parties = new Set<Party>();
   const rooms = new Map<string, Room>();
   const open = new Set<Duplex>();
+  const listeners = new Map<string, Set<(value: unknown) => void>>();
 
-  const tokenOf = (uid: string): object => ({
-    token: ['e30', Buffer.from(JSON.stringify({ uid, usn: 'bot', tid: randomUUID(), exp: Math.floor(Date.now() / 1000) + 7200 })).toString('base64url'), 'x'].join('.'),
-    refresh_token: 'r',
+  const tokenOf = (uid: string, game = ''): object => ({
+    token: ['e30', Buffer.from(JSON.stringify({ uid, game, usn: 'bot', tid: randomUUID(), exp: Math.floor(Date.now() / 1000) + 7200 })).toString('base64url'), 'x'].join('.'),
+    refresh_token: `refresh ${uid}`,
   });
-  const uidIn = (token: string): string => (JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString() || '{}') as { uid?: string }).uid ?? '';
+  const whoIn = (token: string): Who => {
+    const { uid = '', game = '' } = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString() || '{}') as Partial<Who>;
+    return { uid, game };
+  };
   const roomOf = (id: string): Room => {
     let room = rooms.get(id);
     if (!room) rooms.set(id, (room = { id, seats: new Map(), startedAt: 0, paid: false, over: false, tick: 0 }));
     return room;
   };
+  const pay = (uid: string, game: string, amount: number): void => {
+    const own = wallets.get(uid) ?? new Map<string, number>();
+    wallets.set(uid, own.set(game, (own.get(game) ?? 0) + amount));
+  };
+  const push = (uid: string, code: number, content: object): void => {
+    if (faults.deaf) return;
+    for (const send of listeners.get(uid) ?? []) send({ notifications: { notifications: [{ id: randomUUID(), subject: 'x', code, content: JSON.stringify(content) }] } });
+  };
 
-  function rpc(name: string, body: { code?: string }, uid: string): unknown {
-    if (name === 'tickets.balances') return { wallets: [{ game: COOP, balance: wallets.get(uid) ?? 0 }] };
+  // --- items: the hub's own rules
+
+  function won(uid: string, game: string, event: string, data: Record<string, unknown>): string[] {
+    const own = owned.get(uid) ?? [];
+    owned.set(uid, own);
+    const fresh = ITEMS.rules
+      .filter((rule) => rule.game === game && rule.event === event && Object.entries(rule.match).every(([key, value]) => data[key] === value))
+      .map((rule) => rule.item).filter((item) => !own.includes(item));
+    if (on.items && faults.items !== 'lost') own.push(...fresh, ...(faults.items === 'double' ? fresh : []));
+    return on.items ? fresh : [];
+  }
+
+  // --- friends and parties
+
+  const edgesOf = (uid: string): Map<string, number> => {
+    if (!edges.has(uid)) edges.set(uid, new Map());
+    return edges.get(uid)!;
+  };
+  const partyOf = (uid: string): Party | undefined => [...parties].find((party) => party.members.includes(uid));
+  const changed = (party: Party): void => {
+    party.rev += 1;
+    for (const uid of party.members) push(uid, 1101, { partyId: party.id, rev: party.rev });
+  };
+  const view = (uid: string): object | null => {
+    const party = partyOf(uid);
+    if (!party) return null;
+    const { id, rev, members, trip } = party;
+    const travel = trip && { travelId: trip.id, game: trip.game, room: on.rooms ? 'private' : 'none', seats: [...trip.seats].map(([userId, state]) => ({ userId, state })) };
+    return { partyId: id, rev, leaderId: members[0], members: members.map((userId) => ({ userId })), travel };
+  };
+  const invitesTo = (uid: string): [string, { party: Party; from: string }][] => [...invites].filter(([, invite]) => invite.to === uid);
+
+  function social(name: string, body: { userId?: string; username?: string; inviteId?: string; game?: string; cancel?: boolean; travelId?: string }, { uid, game }: Who): unknown {
+    if (!on.friends || (name.startsWith('party.') && !on.parties)) return no('unsupported');
+    if (!accounts.has(uid)) return no('sign_in_required');
+    if (name === 'social.beat') {
+      beats.set(uid, Date.now());
+      const requests = [...edgesOf(uid).values()].filter((state) => state === 2).length;
+      return { rev: 0, party: on.parties ? view(uid) : null, invites: invitesTo(uid).length, requests, nextMs: faults.deaf ? 15_000 : 45_000 };
+    }
+    if (name === 'friends.list') {
+      return {
+        friends: [...edgesOf(uid)].map(([userId, state]) => ({
+          userId, username: accounts.get(userId)!.username, state, online: state === 0 && !faults.hidden && Date.now() - (beats.get(userId) ?? 0) < 150_000,
+        })),
+      };
+    }
+    if (name === 'friends.add') {
+      const to = body.userId ?? [...accounts].find(([, account]) => account.username === body.username)?.[0];
+      if (!to) return no('user_not_found');
+      const accepts = edgesOf(uid).get(to) === 2;
+      edgesOf(uid).set(to, accepts ? 0 : 1);
+      edgesOf(to).set(uid, accepts ? 0 : 2);
+      push(to, 1104, {});
+      return { state: accepts ? 0 : 1 };
+    }
+    if (name === 'party.get') return { party: view(uid), invites: invitesTo(uid).map(([inviteId, { party, from }]) => ({ inviteId, partyId: party.id, from: { userId: from } })) };
+    if (name === 'party.respond') {
+      const invite = invites.get(body.inviteId!);
+      if (invite?.to !== uid) return no('invite_invalid');
+      invites.delete(body.inviteId!);
+      invite.party.members.push(uid);
+      changed(invite.party);
+      return { party: view(uid) };
+    }
+    let party = partyOf(uid);
+    if (name === 'party.invite') {
+      if (edgesOf(uid).get(body.userId!) !== 0) return no('not_allowed');
+      if (!party) parties.add((party = { id: randomUUID(), rev: 1, members: [uid], trip: null }));
+      if (party.members[0] !== uid) return no('not_leader');
+      const inviteId = randomUUID();
+      invites.set(inviteId, { to: body.userId!, party, from: uid });
+      push(body.userId!, 1102, { inviteId, partyId: party.id, from: uid, name: 'bot', size: party.members.length, expiresAt: Date.now() + 600_000 });
+      return { sent: true };
+    }
+    if (name === 'party.travel') {
+      if (party?.members[0] !== uid || game) return no('not_leader');
+      party.trip = body.cancel ? null : { id: randomUUID(), game: body.game!, seats: new Map(party.members.map((member) => [member, 'held'])), asked: new Set() };
+      changed(party);
+      for (const member of party.trip ? party.members : []) push(member, 1103, { partyId: party.id, travelId: party.trip!.id, game: body.game });
+      return { party: view(uid) };
+    }
+    const trip = party?.trip;
+    if (!trip?.seats.has(uid) || trip.game !== game) return name === 'party.arrival' ? { arrival: null } : no('not_on_travel');
+    if (name === 'party.arrival') {
+      // Whoever asks first has to wait once.
+      const state = trip.asked.has(uid) ? 'ready' : 'wait';
+      trip.asked.add(uid);
+      return { arrival: { travelId: trip.id, game, room: 'private', state, ...(state === 'wait' ? { retryMs: 300 } : { matchId: `coop.${trip.id}${faults.split ? `.${uid}` : ''}` }) } };
+    }
+    if (name === 'party.arrived') {
+      trip.seats.set(uid, 'joined');
+      changed(party!);
+      return { ok: true };
+    }
+    return no('not_found');
+  }
+
+  // --- the calls
+
+  interface Body {
+    code?: string; username?: string; password?: string; game?: string; travel?: string; amount?: number; key?: string; eventId?: string;
+    data?: Record<string, unknown>; catalogVersion?: string; target?: string; slot?: string; itemId?: string; seq?: number;
+  }
+
+  function limited(name: string, uid: string): boolean {
+    const most = A_MINUTE[name];
+    if (!most) return false;
+    const key = `${name} ${uid}`;
+    let window = windows.get(key);
+    if (!window || Date.now() - window.from >= 60_000) windows.set(key, (window = { from: Date.now(), count: 0 }));
+    window.count += 1;
+    return window.count > most;
+  }
+
+  function rpc(name: string, body: Body, who: Who): unknown {
+    const { uid, game } = who;
+    calls.set(name, (calls.get(name) ?? 0) + 1);
+    if (limited(name, uid)) return no('rate_limited');
+    if (/^(social|friends|party)\./.test(name)) return social(name, body, who);
+    if (name === 'tickets.balances') return { wallets: [...(wallets.get(uid) ?? [])].map(([id, balance]) => ({ game: id, balance })) };
+    if (name === 'profile.get') {
+      return { features: ['identity.v1', 'import.v1', ...(on.items ? ['items.v1'] : []), ...(on.friends ? ['friends.v1'] : []), ...(on.friends && on.parties ? ['party.v1'] : [])] };
+    }
+    if (name === 'account.claim') {
+      if (accounts.has(uid)) return no('account_claimed');
+      accounts.set(uid, { username: body.username!, password: body.password! });
+      // From now on only the name and the password lead to this account.
+      for (const [device, id] of devices) if (id === uid) devices.delete(device);
+      return { claimed: true };
+    }
+    if (name === 'inventory.get') {
+      if (!on.items) return no('unsupported');
+      const items = [...new Set(owned.get(uid))].map((id) => ({ id, qty: owned.get(uid)!.filter((one) => one === id).length }));
+      return { ok: true, v: 1, catalogVersion: 'c1', items, worn: { hub: { seq: slots.get(uid)?.seq ?? 0 } }, serverTime: Date.now(), ...(body.catalogVersion !== 'c1' && { catalog: ITEMS.items }) };
+    }
+    if (name === 'loadout.equip') {
+      const worn = slots.get(uid) ?? { seq: 0, slots: {} };
+      const fits = ITEMS.items.find(({ id }) => id === body.itemId)?.uses?.hub?.slot === body.slot;
+      const reason = !fits ? 'bad_slot' : !owned.get(uid)?.includes(body.itemId!) ? 'not_owned' : body.seq! <= worn.seq ? 'stale_seq' : '';
+      if (!reason) slots.set(uid, { seq: body.seq!, slots: { ...worn.slots, [body.slot!]: body.itemId! } });
+      return { ok: !reason, ...(reason && { reason }), ...(slots.get(uid) ?? worn) };
+    }
+    if (name === 'tickets.earn' || name === 'session.event') {
+      const key = `${uid} ${body.key}`;
+      if (!answered.has(key)) {
+        const boss = body.eventId === 'sproto.boss_defeated';
+        if (name === 'tickets.earn' || boss) pay(uid, game, body.amount ?? 20);
+        answered.set(key, name === 'tickets.earn' ? { ok: true } : { granted_items: won(uid, game, body.eventId!, body.data!) });
+      }
+      return answered.get(key);
+    }
+    if (name === 'save.get') return saves.get(`${uid} ${game}`) ?? { data: null };
+    if (name === 'save.put') {
+      const save = { data: body.data, version: randomUUID() };
+      saves.set(`${uid} ${game}`, save);
+      return { version: save.version };
+    }
     if (name === 'hub.join') return { matchId: 'plaza.1', shard: 1 };
     if (name === 'pb.worlds') return { sim: 's', worlds: [{ world: 1, matchId: 'pb.1', players: 0, max: 100 }] };
     if (name === 'coop.version') return { protocol: 1, fingerprint: 'f' };
@@ -54,8 +273,14 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
     }
     if (name === 'coop.room_join') return { matchId: `coop.${body.code}` };
     if (name === 'portal.enter') {
+      const party = partyOf(uid);
+      if (body.travel) {
+        if (party?.trip?.id !== body.travel || party!.trip!.game !== body.game) return no('not_on_travel');
+        party!.trip!.seats.set(uid, 'entered');
+        changed(party!);
+      }
       const ticket = randomUUID();
-      tickets.set(ticket, uid);
+      tickets.set(ticket, { uid, game: body.game! });
       return { ticket, sessionId: randomUUID() };
     }
     return { ok: true };
@@ -67,13 +292,20 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
     req.on('end', () => {
       if (hung) return;
       const url = new URL(req.url!, 'http://x');
-      const body = JSON.parse(text || '{}') as { id?: string; code?: string };
+      const body = JSON.parse(text || '{}') as Body & { id?: string; token?: string };
       const answer = (value: unknown): void => void res.setHeader('content-type', 'application/json').end(JSON.stringify(value));
       if (url.pathname.endsWith('/authenticate/device')) {
         if (!devices.has(body.id!)) devices.set(body.id!, randomUUID());
         answer(tokenOf(devices.get(body.id!)!));
-      } else if (url.pathname.endsWith('/authenticate/custom')) answer(tokenOf(tickets.get(body.id!.slice(2))!));
-      else answer(rpc(decodeURIComponent(url.pathname.split('/v2/rpc/')[1]!), body, uidIn((req.headers.authorization ?? '').slice(7))));
+      } else if (url.pathname.endsWith('/authenticate/custom')) {
+        const { uid, game } = tickets.get(body.id!.slice(2))!;
+        answer(tokenOf(uid, game));
+      } else if (url.pathname.endsWith('/authenticate/email')) {
+        const uid = [...accounts].find(([, { username, password }]) => username === url.searchParams.get('username') && password === body.password)?.[0];
+        if (!uid) res.statusCode = 401;
+        answer(uid ? tokenOf(uid) : { code: 16, message: 'Invalid credentials.' });
+      } else if (url.pathname.endsWith('/session/refresh')) answer(tokenOf(body.token!.slice('refresh '.length)));
+      else answer(rpc(decodeURIComponent(url.pathname.split('/v2/rpc/')[1]!), body, whoIn((req.headers.authorization ?? '').slice(7))));
     });
   });
 
@@ -118,7 +350,7 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
         if (age > BOSS_MS && !room.paid) {
           room.paid = true;
           for (const seat of faults.unpaid ? [] : seats) {
-            wallets.set(seat.uid, (wallets.get(seat.uid) ?? 0) + 20);
+            pay(seat.uid, COOP, 20);
             seat.send(20, { t: 'receipt', boss: '01-marina-bront', status: 'paid', tickets: 20, reason: '' });
           }
         }
@@ -135,7 +367,8 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
   server.on('upgrade', (req, sock: Duplex) => {
     if (hung) return;
     open.add(sock);
-    const uid = uidIn(new URL(req.url!, 'http://x').searchParams.get('token') ?? '');
+    const who = whoIn(new URL(req.url!, 'http://x').searchParams.get('token') ?? '');
+    const { uid } = who;
     const key = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
     sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`);
     const send = (value: unknown): void => {
@@ -143,8 +376,10 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
       const data = Buffer.from(JSON.stringify(value));
       sock.write(Buffer.concat([data.length < 126 ? Buffer.from([0x81, data.length]) : Buffer.from([0x81, 126, data.length >> 8, data.length & 255]), data]));
     };
+    listeners.set(uid, (listeners.get(uid) ?? new Set()).add(send));
     const gone = (): void => {
       open.delete(sock);
+      listeners.get(uid)!.delete(send);
       for (const room of rooms.values()) room.seats.delete(sock);
     };
     sock.on('error', gone);
@@ -156,7 +391,7 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
         match_data_send?: { match_id: string; op_code: string; data: string };
       };
       if (e.ping) send({ cid: e.cid, pong: {} });
-      else if (e.rpc) send({ cid: e.cid, rpc: { id: e.rpc.id, payload: JSON.stringify(rpc(e.rpc.id, JSON.parse(e.rpc.payload || '{}') as object, uid)) } });
+      else if (e.rpc) send({ cid: e.cid, rpc: { id: e.rpc.id, payload: JSON.stringify(rpc(e.rpc.id, JSON.parse(e.rpc.payload || '{}') as Body, who)) } });
       else if (e.match_join) {
         const id = e.match_join.match_id;
         if (faults.full && id.startsWith('pb')) return send({ cid: e.cid, error: { code: 5, message: 'world_full' } });
@@ -203,6 +438,7 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    calls,
     hang: () => { hung = true; },
     close: () => {
       clearInterval(loop);
