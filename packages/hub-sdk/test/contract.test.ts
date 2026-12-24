@@ -210,7 +210,8 @@ function difference(expected: unknown, got: unknown, at = 'answer'): string | nu
 
 /** Runs one case on a fresh hub. Returns what went wrong, or null. */
 async function run(sample: Sample): Promise<string | null> {
-  const hub = createMockHub();
+  // The mock leaves this boss out. `items.json` has it, because the real hub knows it.
+  const hub = createMockHub({ storyBosses: [{ game: 'sproto', boss: 'obama', itemId: 'pet_presidential_sproto' }] });
   seed(hub, sample.given);
   const calls: Call[] = [...(sample.steps ?? []), sample];
   if (calls.some((call) => (call.as ?? sample.as) === 'guest')) hub.player().guest = true;

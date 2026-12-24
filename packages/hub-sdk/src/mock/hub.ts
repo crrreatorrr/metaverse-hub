@@ -182,6 +182,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     get realtime() {
       return realtime;
     },
+    storyBosses: options.storyBosses ?? [],
     now,
     nextId,
     has: (feature) => features.includes(feature),

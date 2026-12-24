@@ -202,9 +202,12 @@ async function goalNeverThrows(): Promise<void> {
   assert.equal(sent, 1);
 }
 
+/** The boss the mock leaves out, so the tests name it. */
+const PRESIDENT = { game: 'sproto', boss: 'obama', itemId: 'pet_presidential_sproto' } as const;
+
 /** Duel's second boss pays 20 Tickets and gives a pet. At the cap the Tickets are refused and the pet stays. */
 async function ticketCapKeepsTheItem(): Promise<void> {
-  const hub = newHub();
+  const hub = newHub({ storyBosses: [PRESIDENT] });
   const { sdk } = await enter(hub, 'sproto');
   insideOf(hub).openSession(hub.player().id)!.credited = 200;
   const win = () => sdk.reportEvent('sproto.boss_defeated', { boss: 'obama', elapsed: 60 }, 'win-1');
@@ -227,7 +230,7 @@ async function ticketCapKeepsTheItem(): Promise<void> {
 
 /** Today's hub stops at the cap: the Relic is granted, the item is lost, and the answer has no `granted_items`. */
 async function ticketCapBefore017(): Promise<void> {
-  const hub = newHub({ features: [] });
+  const hub = newHub({ features: [], storyBosses: [PRESIDENT] });
   const { sdk } = await enter(hub, 'sproto');
   const session = insideOf(hub).openSession(hub.player().id)!;
   session.credited = 200;
@@ -246,12 +249,12 @@ async function ticketCapBefore017(): Promise<void> {
 /** Twelve reported items a day, for one account in all games. */
 async function reportedCap(): Promise<void> {
   const hub = newHub();
-  const extra = ['pet_baby_sproto', 'pet_coom_sproto', 'pet_hopium_sproto'];
+  const extra = ['pet_speed_sproto', 'pet_baby_sproto', 'pet_coom_sproto', 'pet_hopium_sproto'];
   const at = ITEM_RULES.length;
   ITEM_RULES.push(...extra.map((itemId, n) => ({ game: 'nobu' as const, event: 'test.goal', match: { n }, itemId, trust: 'reported' as const })));
   try {
     const browser = ITEM_RULES.slice(0, at).filter((rule) => rule.trust === 'reported' && rule.game !== PB && !rule.held);
-    assert.equal(browser.length, 10);
+    assert.equal(browser.length, 9);
     for (const [i, rule] of browser.entries()) {
       const { sdk } = await enter(hub, rule.game);
       // Duel's page sends the length of the fight too, and the hub refuses a boss win without it.
@@ -262,17 +265,18 @@ async function reportedCap(): Promise<void> {
     const { sdk } = await enter(hub, 'nobu');
     const test = async (on: HubSdk, n: number, key: string) => (await on.reportEvent('test.goal', { n }, key)).granted_items;
     assert.deepEqual(await test(sdk, 0, 'n0'), [extra[0]]);
-    assert.deepEqual(await test(sdk, 1, 'n1'), [extra[1]], 'the twelfth');
-    assert.deepEqual(await test(sdk, 2, 'n2'), []);
+    assert.deepEqual(await test(sdk, 1, 'n1'), [extra[1]]);
+    assert.deepEqual(await test(sdk, 2, 'n2'), [extra[2]], 'the twelfth');
+    assert.deepEqual(await test(sdk, 3, 'n3'), []);
     hub.advance(DAY);
     const tomorrow = await enter(hub, 'nobu');
-    assert.deepEqual(await test(tomorrow.sdk, 2, 'n3'), [extra[2]]);
+    assert.deepEqual(await test(tomorrow.sdk, 3, 'n4'), [extra[3]]);
   } finally {
     ITEM_RULES.splice(at);
   }
   // The real rules never reach the cap: a rule that makes it 13 needs a higher cap first.
   const reachable = ITEM_RULES.filter((rule) => rule.trust === 'reported' && !rule.held && !rule.requires);
-  assert.ok(new Set(reachable.map((rule) => rule.itemId)).size <= 12);
+  assert.ok(new Set([PRESIDENT.itemId, ...reachable.map((rule) => rule.itemId)]).size <= 12);
 }
 
 /** An empty inventory that says the hub's time. */
@@ -354,7 +358,7 @@ async function catalogOncePerVersion(): Promise<void> {
   assert.deepEqual(hub.calls('inventory.get').map((call) => call.body), [{ v: 1 }, { v: 1, catalogVersion: CATALOG_VERSION }, { v: 1, catalogVersion: CATALOG_VERSION }]);
   assert.equal(second.defs, first.defs);
   assert.equal(first.defs.size, CATALOG.length);
-  assert.equal(first.defs.get('pb_gavel')!.howTo, "Finish the quest The Way Out in The People's Bitcoin.");
+  assert.equal(first.defs.get('pb_gavel')!.howTo, 'Finish the quest The Way Out in the 18+ game.');
 
   // A hub release while the page is open: the new catalog comes once.
   let version = 'a';
@@ -1387,7 +1391,8 @@ async function catalogRows(): Promise<void> {
   assert.equal(new Set(CATALOG.map((def) => def.sort)).size, 66);
   for (const id of [...STARTERS, ...Object.values(FROM_RELIC).flat(), ...ITEM_RULES.map((rule) => rule.itemId)]) assert.ok(ids.includes(id), id);
   assert.equal(Object.values(FROM_RELIC).flat().length, 30);
-  assert.equal(ITEM_RULES.length, 17, "today's nine, five new goals and three for servers");
+  assert.equal(ITEM_RULES.some((rule) => rule.itemId === PRESIDENT.itemId), false, 'left out');
+  assert.equal(ITEM_RULES.length, 16, "eight of today's nine (one is left out, see PRESIDENT), five new goals and three for servers");
   for (const def of CATALOG) {
     assert.match(def.id, /^[a-z][a-z0-9_]{1,47}$/);
     assert.ok(def.name.length >= 1 && def.name.length <= 40, def.id);
@@ -1414,7 +1419,7 @@ async function catalogRows(): Promise<void> {
     }
   }
 
-  // HPOS10I scans the SDK for the 18+ game's id and name: this code takes both from SERVER_ONLY_GAME.
+  // HPOS10I scans the SDK for the 18+ game's id and name: this code refers to that game by SERVER_ONLY_GAME and never names it.
   for (const file of ['inventory.ts', 'entry/inventory.ts', 'mock/items.ts', 'mock/items.gen.ts']) {
     assert.doesNotMatch(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'), /people'?s[\s_-]*bitcoin/i, file);
   }

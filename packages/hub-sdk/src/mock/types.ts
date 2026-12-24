@@ -109,6 +109,8 @@ export interface MockArea {
 /** The parts of the fake server the areas share. */
 export interface MockHubCore {
   readonly realtime: MockRealtimeServer;
+  /** From `MockHubOptions`. */
+  readonly storyBosses: readonly MockStoryBoss[];
   now(): number;
   /** Counted ids: `sid-1`, `party-2`. The same calls give the same ids. */
   nextId(kind: string): string;
@@ -130,6 +132,13 @@ export interface MockHubCore {
   state<T>(area: string, make: () => T): T;
 }
 
+export interface MockStoryBoss {
+  game: GameId;
+  boss: string;
+  /** What the win gives besides its Tickets. */
+  itemId?: string;
+}
+
 export interface MockHubOptions {
   /**
    * Default: every feature. `[]` acts as a hub from before 0.17.0: no `features` field, no new functions.
@@ -139,6 +148,12 @@ export interface MockHubOptions {
   features?: HubFeature[];
   /** Default: `Date.now`. */
   now?: () => number;
+  /**
+   * Story bosses of Sproto Duel and Sproto Fighter that this mock does not know. One is missing in Duel: its id is
+   * the name of a real person, and HPOS10I's copy of the SDK must not have such names. On the hub it pays 20 Tickets
+   * and gives `pet_presidential_sproto`.
+   */
+  storyBosses?: readonly MockStoryBoss[];
   /** The account that `enter` and `page` use when none is named. */
   player?: { id?: string; name?: string; guest?: boolean; matureOk?: boolean };
   /**

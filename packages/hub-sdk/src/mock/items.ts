@@ -2,7 +2,7 @@ import { SERVER_ONLY_GAME } from '../earnRules';
 import { GOALS, type EquipResponse, type ItemDef, type ItemTarget, type Look, type OwnedItem, type WornRow } from '../inventory';
 import { isGameId, type GameId, type HubGateView, type RelicId } from '../types';
 import { requireHub, sessionIsOpen } from './core';
-import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, SLOTS, STARTERS, TARGET_NAMES } from './items.gen';
+import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, SLOTS, STARTERS, TARGET_NAMES, type ItemRule } from './items.gen';
 import { refuse, sized } from './refuse';
 import type { MockArea, MockCtx, MockEvent, MockOwned } from './types';
 
@@ -14,10 +14,10 @@ const REPORTED_A_DAY = 12;
 /** Which plaza item wins when two fit the same slot of a game. */
 const PLAZA_ORDER = ['trail', 'outfit', 'held', 'pet'];
 
-/** Story bosses pay 20 Tickets, once a UTC day each. */
+/** Story bosses pay 20 Tickets, once a UTC day each. `MockHubOptions.storyBosses` says which one is missing, and adds it. */
 const BOSS_TICKETS = 20;
 const BOSSES: Partial<Record<GameId, { event: string; ids: readonly string[] }>> = {
-  sproto: { event: 'sproto.boss_defeated', ids: ['sahil', 'obama', 'broccoli', 'agent', 'tinubu'] },
+  sproto: { event: 'sproto.boss_defeated', ids: ['sahil', 'broccoli', 'agent', 'tinubu'] },
   'sproto-fighter': {
     event: 'fighter.boss_defeated',
     ids: ['sproto3215', 'sproto2616', 'sproto3152', 'rivet', 'sproto865', 'sproto943', 'nick', 'guest07', 'vela', 'vaudream'],
@@ -164,6 +164,14 @@ export function setHubPet(ctx: MockCtx, body: Record<string, unknown>): object {
   return answer(next);
 }
 
+/** The rules of the bosses that the test named itself. */
+function addedRules(ctx: MockCtx): ItemRule[] {
+  return ctx.hub.storyBosses.flatMap(({ game, boss, itemId }) => {
+    const event = BOSSES[game]?.event;
+    return event && itemId ? [{ game, event, match: { boss }, itemId, trust: 'reported' as const }] : [];
+  });
+}
+
 /** The items a rule gives for this event. What the browser sent only picks the rule: the item comes from the rule. */
 function grant(ctx: MockCtx, event: MockEvent): string[] {
   const { reported } = state(ctx);
@@ -171,7 +179,7 @@ function grant(ctx: MockCtx, event: MockEvent): string[] {
   const isNewGoal = Object.prototype.hasOwnProperty.call(GOALS, event.eventId);
   if (isNewGoal && !ctx.hub.has('rewards.v1')) return [];
   const granted: string[] = [];
-  for (const rule of ITEM_RULES) {
+  for (const rule of [...ITEM_RULES, ...addedRules(ctx)]) {
     if (rule.game !== ctx.game || rule.event !== event.eventId || rule.held) continue;
     if (rule.trust === 'verified' && !verified) continue;
     if (!Object.entries(rule.match).every(([field, value]) => event.data[field] === value)) continue;
@@ -190,7 +198,8 @@ function grant(ctx: MockCtx, event: MockEvent): string[] {
 /** The row of `bossesPaid` for this win, or null when it is no story boss. */
 function bossRow(ctx: MockCtx, { eventId, data }: MockEvent): string | null {
   const rule = ctx.game ? BOSSES[ctx.game] : undefined;
-  if (rule?.event !== eventId || typeof data.boss !== 'string' || !rule.ids.includes(data.boss)) return null;
+  if (rule?.event !== eventId || typeof data.boss !== 'string') return null;
+  if (!rule.ids.includes(data.boss) && !ctx.hub.storyBosses.some(({ game, boss }) => game === ctx.game && boss === data.boss)) return null;
   return `${today(ctx)}\n${ctx.game}\n${data.boss}`;
 }
 
