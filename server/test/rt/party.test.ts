@@ -491,7 +491,7 @@ try {
     assert.deepEqual(await arriveInRacer(back), { result: 'joined' });
     assert.equal(back.matchId, room);
     const inRace = (await heard(back, RACE.welcome)).json<{ phase: string; you: number }>();
-    assert.deepEqual([inRace.you, ['countdown', 'race'].includes(inRace.phase)], [1, true], inRace.phase);
+    assert.deepEqual([inRace.you, ['starting', 'race'].includes(inRace.phase)], [1, true], inRace.phase);
 
     // Ben leaves the party in the race. The hub tells the room, and he races on.
     await ben.social.party.leave();
