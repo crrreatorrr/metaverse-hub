@@ -882,11 +882,9 @@ function cleanUp(owner: Owner): string {
   return psql(`SELECT COALESCE((SELECT CASE WHEN erased_at IS NULL THEN 'asked' ELSE 'done once' END FROM game.account_erase WHERE user_id = '${sqlId(owner.userId)}'), 'over')`);
 }
 
-async function friends(token: string): Promise<string[]> {
-  const response = await fetch(`${BASE}/v2/friend`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
-  assert.equal(response.status, 200);
-  const list = (await response.json()) as { friends?: { user?: { id?: string } }[] };
-  return (list.friends ?? []).map((friend) => friend.user?.id ?? '');
+/** Nakama's own list, from its table: its calls for friends are closed, and friends.list has a switch. */
+function friends(userId: string): string {
+  return psql(`SELECT COALESCE(string_agg(destination_id::text, ' '), '') FROM user_edge WHERE source_id = '${sqlId(userId)}'`);
 }
 
 /** An account with a pet, Tickets, a Relic, a cloud save and a recovery code. */
@@ -908,14 +906,13 @@ async function deletions(test: TestFn): Promise<void> {
   await test('identity', 'a deleted account is gone, and the same email starts at zero', async () => {
     const { owner, hub, game } = await richAccount();
     const friend = await guest();
-    assert.equal((await account(hub.token, 'POST', `/v2/friend?ids=${friend.userId}`)).status, 200);
-    assert.equal((await account(friend.token, 'POST', `/v2/friend?ids=${owner.userId}`)).status, 200);
-    assert.deepEqual(await friends(friend.token), [owner.userId]);
+    const pair = [owner.userId, friend.userId].map(sqlId);
+    psql(`INSERT INTO user_edge (source_id, position, destination_id, state) VALUES ('${pair[0]}', 1, '${pair[1]}', 0), ('${pair[1]}', 1, '${pair[0]}', 0)`);
+    assert.equal(friends(friend.userId), owner.userId);
     const ledger = rows('tickets_ledger', owner.userId);
     const socket = await Socket.open(hub.token);
-    // A report from a direct chat, whose id is made of both players' ids.
-    const chat = (await socket.ask({ channel_join: { target: friend.userId, type: 2, persistence: true, hidden: false } })).channel?.id ?? '';
-    assert.ok(chat.includes(owner.userId), `direct chat ${chat}`);
+    // A report from a direct chat, whose id is made of both players' ids. The chat itself is closed.
+    const chat = `4.${[owner.userId, friend.userId].sort().join('.')}.`;
     const report = { channelId: chat, messageId: 'dup', userId: friend.userId, text: 'rude words', reason: 'abuse' };
     assert.deepEqual((await call('chat.report', report, hub.token)).body, { ok: true });
 
@@ -932,7 +929,7 @@ async function deletions(test: TestFn): Promise<void> {
     const kept = psql(`SELECT COALESCE(reporter::text, 'nobody') || '|' || channel_id || '|' || text FROM game.chat_report WHERE target = '${sqlId(friend.userId)}'`);
     assert.equal(kept, 'nobody||rude words', 'the report stays, without the reporter');
     assert.equal(num(`SELECT count(*) FROM game.game_session WHERE user_id = '${sqlId(owner.userId)}' AND state = 'open'`), 0);
-    assert.deepEqual(await friends(friend.token), []);
+    assert.equal(friends(friend.userId), '');
     await until('the socket to close', () => socket.closed, 3_000);
     socket.close();
     const stale: Stale = { what: 'deleted account', owner, hub, game, deleted: true };
@@ -946,7 +943,7 @@ async function deletions(test: TestFn): Promise<void> {
     const mine = tokens(await logIn(owner, NEW_PASSWORD), 'the new account');
     assert.equal(claims(mine.token).uid, newcomer.userId);
     assert.notEqual(newcomer.userId, owner.userId);
-    assert.deepEqual(await friends(mine.token), []);
+    assert.equal(friends(newcomer.userId), '');
     const profile = (await call('profile.get', {}, mine.token)).body as { relics?: string[]; tickets?: Record<string, number> };
     assert.deepEqual(profile.relics, [], JSON.stringify(profile));
     assert.equal(ticketBalance(newcomer.userId, 'sproto'), 0);

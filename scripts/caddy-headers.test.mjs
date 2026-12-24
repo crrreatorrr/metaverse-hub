@@ -1,5 +1,5 @@
 // Serves a sample tree with deploy/Caddyfile and checks precompression,
-// Cache-Control and the closed mail RPCs on both hosts. Needs a caddy binary: CADDY_BIN, or caddy on
+// Cache-Control and the closed RPCs of the workers on both hosts. Needs a caddy binary: CADDY_BIN, or caddy on
 // PATH. Without one it prints a skip line and exits 0, so `npm test` still
 // runs on machines without Caddy. On GitHub (`CI`) that is a failure.
 //
@@ -37,10 +37,13 @@ export const CSP = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'";
   // account.mail_claim hands out reset links to whoever has the HTTP key, so no host may proxy it. Both
   // get the 404 from the snippet they share, and nothing outside it reaches Nakama. It has to be a path
   // matcher: a regexp, even with (?i), lets account.ma%C4%B0l_claim through, which Nakama takes.
+  // The check worker's check.claim and check.done are closed the same way.
   const snippet = /^\(nakama_proxy\) \{\n([\s\S]*?)\n\}/m.exec(text)?.[1] ?? '';
-  const closed = snippet.search(/^\thandle \/v2\/rpc\/account\.mail_\* \{\n(\t\theader .*\n)?\t\trespond 404\n\t\}$/m);
-  assert.ok(closed >= 0, 'the mail RPCs answer 404');
-  assert.ok(closed < snippet.indexOf('handle /v2* {'), 'the 404 comes before the /v2 proxy');
+  for (const [whose, path] of [['mail', 'account\\.mail_\\*'], ['check', 'check\\.\\*']]) {
+    const closed = snippet.search(new RegExp(`^\\thandle /v2/rpc/${path} \\{\\n(\\t\\theader .*\\n)?\\t\\trespond 404\\n\\t\\}$`, 'm'));
+    assert.ok(closed >= 0, `the ${whose} RPCs answer 404`);
+    assert.ok(closed < snippet.indexOf('handle /v2* {'), `the 404 of the ${whose} RPCs comes before the /v2 proxy`);
+  }
   assert.equal(text.split('\timport nakama_proxy\n').length - 1, 2, 'the apex and play hosts both import it');
   const proxies = (part) => part.match(/^\s*reverse_proxy /gm)?.length;
   assert.equal(proxies(text), proxies(snippet), 'no other block proxies to Nakama');
@@ -171,6 +174,29 @@ const MAIL_RPCS = [
   '/ws/../v2/rpc/account.mail_claim',
   '/ws%2f..%2fv2/rpc/account.mail_claim',
 ];
+// The same ways to write the check worker's two, for a rule of its own. %E2%84%AA is the Kelvin sign, which Go
+// lowercases to a plain k.
+const CHECK_RPCS = [
+  '/v2/rpc/check.claim',
+  '/v2/rpc/check.done?unwrap=true',
+  '/v2/rpc/CHECK.Claim',
+  '/v2/rpc/chec%E2%84%AA.done',
+  '/v2/rpc/check.cla%C4%B0m',
+  '/v2/rpc/check%2edone',
+  '/v2/rpc/%63heck%2Eclaim',
+  '/v2/%72pc/check.claim',
+  '/%76%32/rpc/check.done',
+  '/v2%2frpc%2Fcheck.claim',
+  '//v2/rpc/check.claim',
+  '/v2//rpc///check.done',
+  '/v2/rpc/%2fcheck.claim',
+  '/v2/rpc/check.claim/',
+  '/v2/rpc/check.done/x/..',
+  '/v2/./rpc/x/../check.claim',
+  '/v2/rpc/x/%2e%2e/check.done',
+  '/ws/../v2/rpc/check.claim',
+  '/ws%2f..%2fv2/rpc/check.done',
+];
 
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 const cases = [
@@ -220,9 +246,9 @@ try {
     if (!ok) failed++;
     console.log(`${ok ? 'ok  ' : 'FAIL'} play.hub.test${path} -> ${res.status} ${res.headers.location ?? null}${ok ? '' : ` want 308 ${location}`}`);
   }
-  // The mail worker's RPCs stop at Caddy on both hosts, however they are written.
+  // The workers' RPCs stop at Caddy on both hosts, however they are written.
   for (const host of ['hub.test', 'play.hub.test']) {
-    for (const path of [...MAIL_RPCS, `http://${host}:${port}/v2/rpc/account.mail_claim`]) {
+    for (const path of [...MAIL_RPCS, ...CHECK_RPCS, ...['account.mail_claim', 'check.claim'].map((rpc) => `http://${host}:${port}/v2/rpc/${rpc}`)]) {
       for (const method of ['POST', 'GET']) {
         reached.length = 0;
         const res = await once(host, path, 'gzip', method);
