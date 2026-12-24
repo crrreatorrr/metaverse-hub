@@ -103,8 +103,9 @@ The port is part of the host. A referrer that is not an http(s) address counts a
   - `visit`: `location` with the fragment as it arrived, and `replaceUrl(url)`. After a sign-in, `url` is the address the player left **with `#t=<ticket>` in it again**. Such a page keeps the ticket and shows the rest.
   - `readHash`: the kept fragment, with the ticket, until `writeHash` is called.
   - `writeHash(hash)`: forgets the ticket.
-  - `signIn` takes the way back from `visit`, which is the first address. When the player has moved on since, the page passes `signIn(game, { search, hash })`. A ticket that comes later through `readHash` is judged as one that did not open the page (§2.3).
+  - `signIn` takes the way back from `visit`, which is the first address. When the player has moved on since, the page passes `signIn(game, { search, hash })`. A ticket that comes later, through `readHash` or in the address, is judged as one that did not open the page (§2.3). The page's present path and query stay.
 - **A game with its own `readHash` and `writeHash` only** handles the fragment. The SDK puts the query back itself, in `init`. A game that reads its query earlier calls `beginHubVisit` first.
+- **The browser may refuse to change the address,** for example in a sandboxed page. The answer and the sign-in are the same. The ticket then stays visible, and one from another site is still not used.
 - **A game with its own `assign`** goes to the address it is given. `exit` and `signIn` give different ones.
 - A record older than 15 minutes still counts as a match. The only difference is that the old address is not put back.
 - The record is deleted the first time a `state` arrives, whether it matches or not.
@@ -265,7 +266,7 @@ Sign in must work without a pointer. A game that can be played with a controller
 
 **Two `init` calls at once,** or an `init` and a `redeemTicket`: when a new ticket has opened a session, or one `init` has found the session gone, a late answer to the other changes nothing. Of two tickets, the newer one that opened a session counts. A new session starts with nothing known about the player before.
 
-**When a new ticket is refused or gets no answer,** `init` rejects and the page keeps the session it had, as in 0.16.1. `sessionState()` and `supports()` then say what they said before. If the sign-out from that session had been noticed before, nothing is kept and the state is `none`: somebody else may be playing by then.
+**When a new ticket is refused or gets no answer,** `init` rejects and the page keeps the session it had, as in 0.16.1. The newest ticket without an answer goes back into the address, so that a reload tries it again, but not when a newer one has opened the page. `sessionState()` and `supports()` then say what they said before. If the sign-out from that session had been noticed before, nothing is kept and the state is `none`: somebody else may be playing by then.
 
 **The browser's Back** can show a page again as it was, with the account of that moment: after `signIn()`, or after another player has opened a game in the same tab. The game then loads the page again:
 
