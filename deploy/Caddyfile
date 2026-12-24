@@ -22,6 +22,11 @@
 		header Cache-Control "no-store"
 		respond 404
 	}
+	# The check worker's RPCs (check.claim, check.done), for this machine only too.
+	handle /v2/rpc/check.* {
+		header Cache-Control "no-store"
+		respond 404
+	}
 	handle /v2* {
 		header Cache-Control "no-store"
 		reverse_proxy 127.0.0.1:7350
