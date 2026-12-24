@@ -288,16 +288,16 @@ namespace SprotoArena {
    * inside the pair and daily caps, count the win on sproto_wins. Every ranked marker
    * goes through the caps: online wins mint no Tickets for any marker (there is no
    * HubEconomy.earn here, and migration 0031 sets srv_pvp_win max_amount to 0), so the
-   * row's `paid` column now means "counted on the board". A missing row (SQL error, or
-   * a repeat whose row already exists) posts nothing.
+   * row's `paid` column now means "counted on the board". A missing row (SQL error)
+   * posts nothing, and a repeat posts the same win again, which the board counts once.
    */
   export function payout(nk: nkruntime.Nakama, logger: nkruntime.Logger, matchId: string, players: string[], winnerSeat: number, status: string): void {
     var winner = players[winnerSeat], loser = players[1 - winnerSeat];
     if (!winner || !loser) return;
     var counted = false;
     try {
-      var rows = nk.sqlQuery(PAY_SQL, [matchId, winner, loser, status, PVP_PAIR_DAILY, PVP_DAILY_PAID_WINS]);
-      counted = !!rows && rows.length > 0 && rows[0].paid === true;
+      nk.sqlExec(resultRowSql(matchId, winner, loser, status), []);
+      counted = resultRow(nk, matchId) === true;
     } catch (e) {
       logger.error("sproto_arena result row failed " + matchId + ": " + String(e));
     }
@@ -312,18 +312,34 @@ namespace SprotoArena {
     }
   }
 
-  // One statement: the advisory lock serialises payouts for this winner, the counts see
-  // every paid (counted) row of the UTC day, and ON CONFLICT keeps a repeat call from inserting twice.
-  export var PAY_SQL =
-    "WITH lock AS (SELECT pg_advisory_xact_lock(hashtext('sproto_pvp:' || $2::text))), " +
-    "counts AS (SELECT " +
-    "(SELECT count(*) FROM game.sproto_pvp_result r, lock WHERE r.day = (now() AT TIME ZONE 'utc')::date AND r.paid " +
-    "AND LEAST(r.winner, r.loser) = LEAST($2::uuid, $3::uuid) AND GREATEST(r.winner, r.loser) = GREATEST($2::uuid, $3::uuid)) AS pair_n, " +
-    "(SELECT count(*) FROM game.sproto_pvp_result r, lock WHERE r.day = (now() AT TIME ZONE 'utc')::date AND r.paid AND r.winner = $2::uuid) AS win_n), " +
-    "ins AS (INSERT INTO game.sproto_pvp_result (match_id, winner, loser, day, status, paid) " +
-    "SELECT $1::text, $2::uuid, $3::uuid, (now() AT TIME ZONE 'utc')::date, $4::text, (pair_n < $5::int AND win_n < $6::int) FROM counts " +
-    "ON CONFLICT (match_id) DO NOTHING RETURNING paid) " +
-    "SELECT (SELECT paid FROM ins) AS paid";
+  /**
+   * Writes the row. A duel can end while the check settles another one of the same player, so both players are locked,
+   * always in the same order. The locks are statements of their own: the counts then start after the payout that held
+   * the lock, and see its row.
+   *
+   * A DO block, because nk has no transactions. It takes no parameters, so the values stand in its text: they are the
+   * hub's own, and anything that does not look like one is refused.
+   */
+  function resultRowSql(matchId: string, winner: string, loser: string, status: string): string {
+    if (!UUID_RE.test(winner) || !UUID_RE.test(loser) || !/^[\w.-]{1,128}$/.test(matchId) || !/^[a-z]+$/.test(status)) throw new Error("bad result row");
+    var both = [winner, loser].sort();
+    return "DO $pay$ BEGIN " +
+      "PERFORM pg_advisory_xact_lock(hashtextextended('sproto_pvp:" + both[0] + "', 0)); " +
+      "PERFORM pg_advisory_xact_lock(hashtextextended('sproto_pvp:" + both[1] + "', 0)); " +
+      "INSERT INTO game.sproto_pvp_result (match_id, winner, loser, day, status, paid) " +
+      "SELECT '" + matchId + "', w, l, today, '" + status + "', " +
+      "(SELECT count(*) FROM game.sproto_pvp_result r WHERE r.day = today AND r.paid " +
+      "AND LEAST(r.winner, r.loser) = LEAST(w, l) AND GREATEST(r.winner, r.loser) = GREATEST(w, l)) < " + PVP_PAIR_DAILY + " AND " +
+      "(SELECT count(*) FROM game.sproto_pvp_result r WHERE r.day = today AND r.paid AND r.winner = w) < " + PVP_DAILY_PAID_WINS + " " +
+      "FROM (SELECT '" + winner + "'::uuid AS w, '" + loser + "'::uuid AS l, (now() AT TIME ZONE 'utc')::date AS today) duel " +
+      "ON CONFLICT (match_id) DO NOTHING; END $pay$";
+  }
+
+  /** Whether the match's row counts on the board. Null: it has no row. */
+  function resultRow(nk: nkruntime.Nakama, matchId: string): boolean | null {
+    var rows = nk.sqlQuery("SELECT paid FROM game.sproto_pvp_result WHERE match_id = $1", [matchId]);
+    return rows && rows.length ? rows[0].paid === true : null;
+  }
 
   function finish(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, d: nkruntime.MatchDispatcher, tick: number, state: State, status: string, winnerSeat: number | null, reason: string): void {
     if (state.phase === "done") return;
@@ -334,7 +350,7 @@ namespace SprotoArena {
     var pays = status === "verified" || (status === "forfeit" && elapsedS(state, tick) >= MIN_PLAY_S && state.rounds.length >= 1);
     if (winnerSeat !== null && pays) payout(nk, logger, ctx.matchId || "", state.players, winnerSeat, status);
     // Stored before the pages hear of the outcome, because it tells them. Any other record waits until they know.
-    if (status === "disputed" && storeRecord(ctx, logger, nk, state, recorder, out) && willCount(nk, logger, state)) out.checking = true;
+    if (status === "disputed" && storeRecord(ctx, logger, nk, state, recorder, out) && willCount(nk, logger, state, out)) out.checking = true;
     state.outcome = out;
     state.phase = "done";
     state.doneTick = tick;
@@ -351,12 +367,16 @@ namespace SprotoArena {
   // ---------------------------------------------------------------- the check of a finished match
 
   /**
-   * By seat: may this seat get something from the check? Not one whose win the other page's RESULT contradicts: for that
-   * seat the match is only counted (docs/games/sproto-arena.md).
+   * By seat: may this seat get something from the check? Of an agreed match the winner. A disputed one is paid to the
+   * winner that the replay shows, but not to the host when the guest's RESULT names itself or a draw: such a match is
+   * only counted (docs/games/sproto-arena.md).
    */
-  function canEarn(state: State): boolean[] {
-    var a = state.results["0"], b = state.results["1"];
-    return [!b || b.winnerSeat === 0, !a || a.winnerSeat === 1];
+  function canEarn(state: State, out: Outcome): boolean[] {
+    if (out.status !== "disputed") return [out.winnerSeat === 0, out.winnerSeat === 1];
+    var guest = state.results[String(1 - state.hostSeat)];
+    var earns = [true, true];
+    earns[state.hostSeat] = !guest || guest.winnerSeat === state.hostSeat;
+    return earns;
   }
 
   /** Hands the match to the check worker's queue. False, and nothing else, when it was not recorded or the queue refuses it. */
@@ -368,13 +388,15 @@ namespace SprotoArena {
         var r = state.results[String(seat)];
         results.push(r ? { winnerSeat: r.winnerSeat, wins: [r.wins[0], r.wins[1]], rounds: r.rounds } : null);
       }
-      var record = SprotoRecord.finish(recorder, results);
+      // The check compares the replay with the host's RESULT. That is for a match in which the pages agree: in a disputed
+      // one only the replay decides, so its record goes without the RESULTs, and `said` keeps them.
+      var record = SprotoRecord.finish(recorder, out.status === "disputed" ? [null, null] : results);
       if (!record) {
         logger.info("sproto_arena " + (ctx.matchId || "") + " has no record: " + (recorder.lost ? "too long" : "no pieces from the host " + state.players[state.hostSeat]));
         return false;
       }
       return HubChecks.add(nk, logger, {
-        game: GAME_ID, matchId: ctx.matchId || "", sim: recorder.head.sim, players: [state.players[0], state.players[1]], title: canEarn(state),
+        game: GAME_ID, matchId: ctx.matchId || "", sim: recorder.head.sim, players: [state.players[0], state.players[1]], title: canEarn(state, out),
         said: { status: out.status, reason: out.reason, winnerSeat: out.winnerSeat, hostSeat: state.hostSeat, results: results },
         record: record,
       });
@@ -384,11 +406,11 @@ namespace SprotoArena {
     }
   }
 
-  /** Whoever the replay may name: does the win count then? */
-  function willCount(nk: nkruntime.Nakama, logger: nkruntime.Logger, state: State): boolean {
-    var earns = canEarn(state);
+  /** Whoever the replay may name: is the win paid then? */
+  function willCount(nk: nkruntime.Nakama, logger: nkruntime.Logger, state: State, out: Outcome): boolean {
+    var earns = canEarn(state, out);
     for (var seat = 0; seat < 2; seat++) if (earns[seat] && !Flags.on(nk, HubChecks.PAYS_FLAG, state.players[seat], logger)) return false;
-    return earns[0] || earns[1];
+    return true;
   }
 
   /** The text-only item for a confirmed win (server/data/items.json), and the event that gives it. */
@@ -435,12 +457,6 @@ namespace SprotoArena {
     // recordWin counts a match once, and throws when it cannot.
     if (paid) HubBoards.recordWin(nk, winner, WINS_BOARD, match.matchId);
     return true;
-  }
-
-  /** Whether the match's row counts on the board. Null: it has no row. */
-  function resultRow(nk: nkruntime.Nakama, matchId: string): boolean | null {
-    var rows = nk.sqlQuery("SELECT paid FROM game.sproto_pvp_result WHERE match_id = $1", [matchId]);
-    return rows && rows.length ? rows[0].paid === true : null;
   }
 
   function cancel(ctx: nkruntime.Context, nk: nkruntime.Nakama, d: nkruntime.MatchDispatcher, tick: number, state: State, reason: string, seat?: number): void {

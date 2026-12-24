@@ -104,7 +104,7 @@ try {
     assert.equal(sim, SIM);
     assert.deepEqual(rest, {
       format: 1, sim: SIM, seed: match.seed, staffs: ['duel_staff_sproto', 'duel_staff_sproto'], hostSeat: match.hostSeat, broken: [],
-      results: match === agreed ? [won, won] : [won, result(0, [2, 1], 3)],
+      results: match === agreed ? [won, won] : [null, null],
     });
     // The host's page got every frame that is in the record, in the same order, and no other.
     const seen = new Set<number>();
