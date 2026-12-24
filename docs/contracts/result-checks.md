@@ -122,4 +122,4 @@ SELECT count(*), min(created_at) FROM game.result_check WHERE state IN ('waiting
 
 A deleted account: `HubChecks.erase` clears its column in every row, and the row stays for the other player ([sign-in-import.md §4.10](sign-in-import.md#410-deleting-an-account)).
 
-Tests: `server/test/pg/result_checks.test.ts`, `server/test/pg/identity_erase.test.ts`, `scripts/check-worker.test.mjs` and `scripts/caddy-headers.test.mjs`.
+Tests: `server/test/pg/result_checks.test.ts`, `server/test/pg/result_checks_items.test.ts` (with the real inventory), `server/test/pg/identity_erase.test.ts`, `scripts/check-worker.test.mjs` and `scripts/caddy-headers.test.mjs`.
