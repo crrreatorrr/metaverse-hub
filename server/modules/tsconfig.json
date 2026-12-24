@@ -51,6 +51,7 @@
     "src/friends.ts",
     "src/party.ts",
     "src/party_travel.ts",
+    "src/checks.ts",
     "src/main.ts"
   ],
   // Game files (Contract C3): emitted after `files`, alphabetically, so they can

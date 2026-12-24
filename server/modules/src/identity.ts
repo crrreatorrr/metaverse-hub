@@ -707,6 +707,9 @@ namespace HubIdentity {
    */
   export function erase(nk: nkruntime.Nakama, logger: nkruntime.Logger, userId: string): boolean {
     if (accountExists(nk, userId)) return false;
+    // >>> area: checks
+    HubChecks.erase(nk, userId);
+    // <<< area: checks
     HubParty.erase(nk, logger, userId);
     // hub-inventory adds: HubInventory.erase(nk, userId);
     // Last, because it also marks the note that brings the hourly run back here as done.
