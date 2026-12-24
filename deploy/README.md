@@ -259,31 +259,43 @@ cd /opt/metaverse/deploy
 scripts/restore-postgres.sh --check /var/backups/metaverse/nakama-<stamp>.dump   # optional: tries the dump, changes nothing
 docker compose --env-file .env -f compose.yml stop nakama
 scripts/restore-postgres.sh /var/backups/metaverse/nakama-<stamp>.dump
-scripts/list-deleted-accounts.sh nakama_before_<stamp> <number>                   # before Nakama starts, see below
+```
+
+The script loads the dump into a new database and renames it into place. The old one is kept as `nakama_before_<another stamp>`. Drop it only after the two sections below: both lists come from it. Do not run `pg_restore --clean` on the live database: over a newer schema it stops part way and mixes new accounts with old wallets.
+
+**Leave Nakama stopped** until the list in the next section is made.
+
+### After a restore: repeat the account deletions
+
+The dump brings back every account that was deleted since it was made, with its email and password. `list-deleted-accounts.sh` finds them. The restore prints the whole command when it ends. Run it **before `start nakama`**: from then on, anybody with the old password can use those accounts again. If Nakama has run already, stop it and make the list now.
+
+```bash
+sudo scripts/list-deleted-accounts.sh <the name that the restore printed> <number>
+```
+
+- `<number>` is how many accounts were deleted since the dump, so usually 0. Count the ones you deleted in the Nakama console, but not those that joined after the dump: they are not in it. The server also accepts a player's own request, but no page of ours sends one. More than 20 needs `--many` before the name.
+- The script changes no database and prints only ids and counts. When the number is right, it writes the ids to `/var/backups/metaverse/deleted.txt`. When it is not, when the script cannot tell for an account, or when anything fails, it says `STOP`, why, and leaves no list. **Delete nobody then until you know every account.** This shows who one is, and `WHERE username = '<name>'` finds one by its name:
+
+  ```bash
+  docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres -d nakama -c \
+    "SELECT id, username, create_time FROM users WHERE id = '<id>'"
+  ```
+- After two or more restores in a row it asks every replaced database. Run it once, with the name from the last restore, and drop none of them before.
+- On a new server after a lost one there is nothing to compare. The script says `STOP`. Start Nakama all the same, and repeat the deletions you know of.
+- An account that was deleted by mistake, and that you made the restore for, is on the list too. Count it, and do not delete it.
+
+Then start Nakama:
+
+```bash
 docker compose --env-file .env -f compose.yml start nakama
 ```
 
-The script loads the dump into a new database and renames it into place; the old one is kept as `nakama_before_<stamp>`. Do not run `pg_restore --clean` on the live database: over a newer schema it stops part way and mixes new accounts with old wallets.
-
-**After a restore, repeat the account deletions made since the dump.** The dump brings those players back, with their email and password. Make the list **before `start nakama`**. From then on, new guests are missing in the old database too, and would be deleted with the others.
-
-```bash
-scripts/list-deleted-accounts.sh nakama_before_<stamp> <number>
-```
-
-- `nakama_before_<stamp>` is the name that `restore-postgres.sh` printed just now. Its stamp is not the one of the dump. **After two restores in a row, use the name from the first one.** The second one replaced only the first dump.
-- `<number>` is how many accounts were deleted since the dump, so usually 0. Count the ones you deleted in the Nakama console, but not those that joined after the dump: they are not in it. The server also accepts a player's own request, but no page of ours sends one.
-
-The script changes neither database. It shows the name of every account that is in the restored database and not in the replaced one. If there are exactly as many as you said, and the replaced database was used after the dump, it writes their ids to `/var/backups/metaverse/deleted.txt`. If not, it says `STOP` and writes nothing: **delete nobody until you know every name.**
-
-Then start Nakama. For each id in the file, write the note first, then delete the account in the Nakama console (`127.0.0.1:7351`, Accounts) within a day. The console deletes only Nakama's own rows. The note makes the hourly run remove the rest, at the first portal entry after it is due.
+For each id in the file, write the note first, then delete the account in the Nakama console (`127.0.0.1:7351`, Accounts) within a day. The console shows the name: compare it with your own notes. It deletes only Nakama's own rows; the note makes the hourly run remove the rest, at the first portal entry after it is due.
 
 ```bash
 docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres -d nakama -c \
   "INSERT INTO game.account_erase (user_id) VALUES ('<id>') ON CONFLICT (user_id) DO UPDATE SET asked_at = now(), erased_at = NULL"
 ```
-
-Do this before you drop `nakama_before_<stamp>`, which the script offers when it ends: the two databases are the only source of that list. After a lost server there is none, and you can repeat only the deletions you know of.
 
 Accounts deleted in the console without a note, or under an image from before migration 0091, leave their rows in `game.*`. This writes the missing notes:
 
@@ -299,12 +311,16 @@ docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres 
    ON CONFLICT (user_id) DO NOTHING"
 ```
 
-**Password resets made since the dump are undone as well.** The old password works again, and so do logins that the reset had ended. Change both login keys, as under "Rollback" in [Upgrading Nakama](#upgrading-nakama-without-killing-live-matches), restart Nakama, and tell the players it concerns to reset once more. This lists them:
+### After a restore: password resets
+
+The ones made since the dump are undone as well. The old password works again, and so do logins that the reset had ended. Change both login keys, as under "Rollback" in [Upgrading Nakama](#upgrading-nakama-without-killing-live-matches), restart Nakama, and tell the players it concerns to reset once more. This lists them. After two restores in a row, run it on each `nakama_before_…`:
 
 ```bash
 docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres -d nakama_before_<stamp> -Atc \
   "SELECT user_id, sessions_valid_after FROM game.account_identity WHERE sessions_valid_after > '<time of the dump>'"
 ```
+
+### Database password
 
 `POSTGRES_PASSWORD` is applied when the data volume is created. To rotate it, put the new hex in `.env`, then on the server:
 

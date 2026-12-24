@@ -121,7 +121,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | `server/test/unit/harness.ts` | `hub-identity`: fakes for `sessionLogout`, `sessionDisconnect`, `streamUserList`, `base64UrlDecode`, `secureRandomBytes`, `base16Encode`, and for social's `friendsAdd`, `friendsDelete`, `friendsBlock`, `streamCount`, all in its first small pull request | `hub-social` tells the owner, before that pull request, what its four must answer. Later changes go to the owner as a request |
 | `server/test/dup/{accounts,standalone}.ts` | `hub-identity`: `auth_at` in the four exact comparisons, and unlinking an email is now `account_claimed` | `hub-social`: the one `GET /v2/account` in each reads the database instead, because its new hook refuses that call |
 | `deploy/Caddyfile`, `deploy/systemd/metaverse-mail.service`, `scripts/mail-worker.mjs`, `scripts/mail/` | `hub-identity` | |
-| `deploy/scripts/list-deleted-accounts.sh` | `hub-identity`, with its test in `scripts/restore-postgres.test.mjs`, a file without an owner | |
+| `deploy/scripts/list-deleted-accounts.sh`, `deploy/scripts/restore-postgres.sh`, `docs/operations/live-state-and-restore.md` | `hub-identity`, with the test in `scripts/restore-postgres.test.mjs`. The last three had no owner; the orchestrator said yes | |
 | `docs/CONTRACTS.md` | the session that releases 0.17.0 | Each area: its own rows |
 | `docs/migration-allocations.md` | | Each area: its own row |
 | `docs/contracts/<area>.md` | the area's session | A change that another area relies on needs that session's yes |
