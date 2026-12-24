@@ -450,7 +450,8 @@ for (const [n, fails] of [() => { throw new Error('the match is busy'); }, () =>
   };
   const [early, late] = [trip(2), trip(2)];
   const [one, two] = early.ids.map((who) => [who, ok<{ sessionId: string }>(enter(who, early.id)).sessionId] as const);
-  const [three] = late.ids.map((who) => [who, ok<{ sessionId: string }>(enter(who, late.id)).sessionId] as const);
+  // The friend of the second party, not its leader.
+  const [, three] = late.ids.map((who) => [who, ok<{ sessionId: string }>(enter(who, late.id)).sessionId] as const);
   const { matchId } = ok<{ arrival: Arrival }>(arrive(...one!)).arrival;
   flag("state = 'off'");
   const rooms = nk.matches.size;
