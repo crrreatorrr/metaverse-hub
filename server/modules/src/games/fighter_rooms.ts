@@ -17,7 +17,7 @@ namespace FighterRooms {
   var SLOT_FRESH_MS = 10000;
   /** How long a room waits for the second player. The code is good for as long. */
   export var WAIT_S = 600;
-  /** How long two players have to be ready. */
+  /** How long two players have to be ready, and before that, how long a party's room waits for both. */
   export var JOIN_S = 120;
   /** How long the second place is kept for a player who used the code and has not arrived. */
   export var HOLD_S = 30;
@@ -248,12 +248,14 @@ namespace FighterRooms {
   export interface Room {
     /** Ticks the room waits for the second player. 0 when the match was made with both. */
     waitTicks: number;
-    /** Ticks two players have to be ready. */
+    /** Ticks two players have to be ready. A room that was made for both waits as long for them to arrive. */
     joinTicks: number;
     /** The code while it still leads here, or "". */
     code: string;
     /** Tick the current wait began: the room's first tick, then the second player's arrival. */
     since: number;
+    /** Who has been here, in a room that was made for both. */
+    came: { [userId: string]: boolean };
     /** Tick the second player last knocked, while they are on the way. Otherwise -1. */
     admitted: number;
     /** Tick from which nobody was here, or -1. */
@@ -267,7 +269,7 @@ namespace FighterRooms {
     if (!params["joinS"]) return null;
     return {
       waitTicks: (Number(params["waitS"]) || 0) * tickRate, joinTicks: (Number(params["joinS"]) || JOIN_S) * tickRate,
-      code: String(params["code"] || ""), since: 0, admitted: -1, emptySince: -1, dropped: {},
+      code: String(params["code"] || ""), since: 0, came: {}, admitted: -1, emptySince: -1, dropped: {},
     };
   }
 
@@ -284,15 +286,21 @@ namespace FighterRooms {
   }
 
   /**
-   * A player's socket is in. The second player of a room with a code starts the time to be ready. HELLO
-   * means "ready" here and can be minutes old, so a page that joins before the start has to say it itself.
+   * A player's socket is in. The time to be ready starts when the second of the two is here for the first
+   * time, with a code or for a party: whoever comes late has to pick a fighter as well. HELLO means "ready"
+   * here and can be minutes old, so a page that joins before the start has to say it itself.
    */
   export function joined(nk: nkruntime.Nakama, state: SprotoDuel.DuelState, presence: nkruntime.Presence, tick: number): void {
     state.names[presence.userId] = HubMatch.cleanName(presence.username, 32);
     if (state.phase === "joining") delete state.hello[presence.userId];
-    if (state.room!.admitted < 0 || presence.userId !== state.players[1]) return;
-    state.room!.admitted = -1;
-    state.room!.since = tick;
+    var room = state.room!;
+    if (!room.waitTicks && !room.came[presence.userId]) {
+      room.came[presence.userId] = true;
+      if (room.came[state.players[1 - state.players.indexOf(presence.userId)]]) room.since = tick;
+    }
+    if (room.admitted < 0 || presence.userId !== state.players[1]) return;
+    room.admitted = -1;
+    room.since = tick;
     releaseCode(nk, state);
   }
 

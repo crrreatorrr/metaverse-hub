@@ -2,6 +2,7 @@
 // duel match (docs/contracts/social-travel.md §5.6, §5.7, §7). The rules of a trip in general are in
 // party_rpc.test.ts. What the room does by itself is in server/test/games/fighter_party.test.ts.
 import assert from 'node:assert/strict';
+import { createSocial, HubSdkError, runPartyArrival } from '../../../packages/hub-sdk/src/index.ts';
 import { plain, presence } from '../unit/harness';
 import { freshPg } from './rig';
 import { makeParty, newMinute, ok, page, person, plaza, socialOn, type PartyView } from './social_kit';
@@ -151,6 +152,43 @@ for (const how of ['stays', 'is kicked', 'leaves the party'] as const) {
   ok(plaza(pg, ben, 'party.stay', { travelId: id }));
   const { state, code } = arrive(ann, sids[ann]!).arrival!;
   assert.deepEqual([state, code, nk.matches.size], ['ended', 'party_too_small', matches]);
+}
+
+// ---- the first page has the room made and never gets into it. After the 120 s the match is over, and for two more
+// seconds it can still be found: the friend's page is refused with match_over. Thrown as match_ended (§7.2), it leads
+// the real runPartyArrival into a new room. Passed on as it is, it would cost the friend the seat.
+for (const says of ['match_ended', 'match_over']) {
+  const { ann, ben, id, sids } = trip();
+  const old = pg.mod.driver(ok<{ arrival: Arrival }>(arrive(ann, sids[ann]!)).arrival.matchId!);
+  old.ticks(121 * 20);
+  assert.equal((old.state as Duel).phase, 'done');
+  let asked = 0;
+  const social = createSocial({
+    rpc: async <T>(rpc: string, body: object): Promise<T> => {
+      if (rpc === 'party.arrival' && (asked += 1) > 1) old.ticks(60);
+      const answer = page<Refused>(pg, ben, GAME, sids[ben]!, rpc, body as Record<string, unknown>);
+      if (answer.error) throw new HubSdkError(answer.error, 'refused');
+      return answer as T;
+    },
+  });
+  const tried: string[] = [];
+  const result = await runPartyArrival(social, {
+    versions: { sim },
+    join: async ({ matchId }) => {
+      tried.push(matchId);
+      const [{ accept, rejectMessage }] = pg.mod.driver(matchId).join([presence(ben)], { userId: ben, vars: { scope: 'game', game: GAME, sid: sids[ben]! } }) as [{ accept: boolean; rejectMessage?: string }];
+      if (!accept) throw new HubSdkError(rejectMessage === 'match_over' ? says : `match_rejected:${rejectMessage}`, 'refused');
+    },
+    // Its two seconds between two questions are a tenth of one here.
+  }, { now: Date.now, set: (run, ms) => setTimeout(run, ms / 20), clear: (timer) => clearTimeout(timer as NodeJS.Timeout) });
+  if (says === 'match_ended') {
+    assert.deepEqual([result, tried.length, new Set(tried).size], [{ result: 'joined' }, 2, 2]);
+    assert.deepEqual(seats(party(ann)), { [ann]: 'entered', [ben]: 'joined' });
+    assert.equal(arrive(ann, sids[ann]!).arrival!.matchId, tried[1], 'and a reload brings the first one there too');
+  } else {
+    assert.deepEqual([result, tried.length], [{ result: 'failed', code: 'match_over' }, 1]);
+    assert.deepEqual(pg.run('SELECT state, code FROM game.party_seat WHERE travel_id = $1::uuid AND user_id = $2::uuid', [id, ben]), [{ state: 'failed', code: 'match_over' }]);
+  }
 }
 
 // ---- drop:<user> for somebody who is in the room. Kicked, blocked or gone from the party: they keep their seat until

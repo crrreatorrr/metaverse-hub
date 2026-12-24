@@ -946,14 +946,14 @@ Rooms made with a code, and matchmade rooms, behave as before.
 
 ### 7.2 Sproto Fighter
 
-The adapter is `FighterRooms.partyRoom`. The match was already a room by its `joinS`, because rooms with a code came first ([sproto-online-duels.md](../sproto-online-duels.md#rooms)), so the trip changes nothing in it. `versions()` answers `sim`, the pin that HELLO carries. `check` covers maintenance, and any option is `bad_options`.
+The adapter is `FighterRooms.partyRoom`. The match was already a room by its `joinS`, because rooms with a code came first ([sproto-online-duels.md](../sproto-online-duels.md#rooms)), and the trip adds only the rule for the time below. `versions()` answers `sim`, the pin that HELLO carries. `check` covers maintenance, and any option is `bad_options`.
 
 | Point | Rule |
 |---|---|
 | Who | the two travellers and nobody else, for as long as the match lives. A third member of the party has no seat, and no code leads to the room |
 | Seats | whoever started the trip has the first seat, so the fight is on their stage |
 | Parameters | those of the table above and no others. A duel with `joinS` never holds a wager. `party: "1"` is not needed: both places are given when the match is made, and nothing gives them again |
-| Time | both have 120 s to be there and ready, from the moment the first page asked for the room. Then `CANCEL` `join_timeout` |
+| Time | both have 120 s to be there, from the moment the first page asked for the room. When the second of the two is there for the first time, both have 120 s to be ready, as in a room with a code. The time begins anew only this once, not after a reload. When it is over: `CANCEL` `join_timeout` |
 | Room slots | none. The 12 places are for rooms with a code |
 | Rematch | a match of its own through the matchmaker, outside the trip |
 
@@ -964,6 +964,12 @@ The adapter is `FighterRooms.partyRoom`. The match was already a room by its `jo
 - Before the start a reload or a lost connection counts as leaving, for a player who was dropped. Anybody else may come back until the time is up.
 
 For a player who is **not** in the room, the room ends at once with `player_left`, and the other one hears it.
+
+**The page.** Besides the table above:
+
+- `versions` is `{ sim }`, taken from the same constant as the `sim` in HELLO. The mock does not compare it yet (§11), so the game's own test has to.
+- A join that the room refuses with `match_over` goes on to `runPartyArrival` as `match_ended`. The room ended before this page was in it, and it can still be found for 2 s. The page then asks again, and the hub makes another room or says `room_ended`. With `match_over` the seat would be given up for good. An `ACK` before any `START` stays `match_over`.
+- The 120 s to be ready can be shown from the moment both players are in the match's presences for the first time. Before that, or after a reload, the page does not know how much is left, and shows no number.
 
 ## 8. Limits
 
@@ -1087,7 +1093,7 @@ One `MockArea` in `packages/hub-sdk/src/mock/social.ts`, part of `createMockHub(
 - `hub.plaza(id).social` is a `HubSocial` of the plaza page. `player.befriend(other)` skips the request.
 - `party.v1` without `friends.v1` is no hub: as on the server, parties are then off as well.
 - Every adapter of §7 is on. A room is a match on `hub.realtime`: the one the game's test registered there under the server's match name, with the parameters of §7, or else a relay match.
-- The server's own versions are not known to the mock. The first page that asks sets them for the trip, and another page must have the same. Coop Battle's page must send both of its keys.
+- The server's own versions are not known to the mock. The first page that asks sets them for the trip, and another page must have the same. Coop Battle's page must send both of its keys. For Sproto Fighter the mock does not know yet that `sim` is needed (§7.2).
 - Pushes go through `hub.realtime`, with the codes and the exact contents of §4.5. A mock that sent a friendlier shape once hid that the SDK dropped every real invite push.
 - `advance(ms)` applies §5.4 and §5.5: away, new leader, dropped, invites and trips that end.
 - `await mockArrival({ game, size, state? })` seeds a party that has just travelled to `game` and answers `{ hub, page, others, travelId }`. The game's test runs the real SDK on `page.env`, then `runPartyArrival`. `others` are the pages of the other members. `state` is what the first page is told: `ready` (default), `wait` for the first 10 s, `solo`, or `ended`.
@@ -1185,7 +1191,7 @@ Each later adapter brings its own version of 20 to 24. Fighter is exempt from "r
 
 20f. Nobody but the two gets in: before the start, in the fight, after it, with one of them away or dropped. A quick duel never leads into the room.
 21f. The switch without a row is off. Three members: the leader picks one friend. One alone: `party_too_small`.
-22f. A friend who never comes: over after 120 s. One who stays in the plaza, is kicked or leaves the party on the way: over at once.
+22f. A friend who never comes: over after 120 s. One who comes late: both have 120 s from then on, once. One whose join meets a room that has just ended: with `match_ended` the SDK leads them into a new one. One who stays in the plaza, is kicked or leaves the party on the way: over at once.
 23f. Kicked, blocked or gone from the party while in the room: they stay, the fight starts and goes on. When they leave before the start: over, and no way back.
 24f. No wager, also with the switch for wagers on. Quick, rematch and wagered duels pass `sproto_duel_pin.test.ts` unchanged.
 
