@@ -8,20 +8,16 @@ export const NOBU_RUN = '{"v":1,"variant":"4","ms":26017,"n":302,"o":[-3.68,0,-1
 /** The layout in HPOS_RUN, and the course number NOBU has for each of its trials. */
 export const HPOS_COURSE = 'bb4a0984';
 export const NOBU_COURSE = 1;
-/** The longest text each game's own reader takes. */
-export const HPOS_LONGEST = 18_788;
+/** The longest text NOBU's own reader takes. */
 export const NOBU_LONGEST = 44_204;
 
-const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-
-/** Base64 of `bytes` bytes that no compression makes small. */
-function noise(bytes: number): string {
+/** Random numbers below 1, the same ones on every run. */
+function dice(): () => number {
   let seed = 7;
-  return Array.from({ length: Math.ceil(bytes / 3) * 4 }, () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return LETTERS[seed >>> 26];
-  }).join('');
+  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
 }
+
+const base64 = (bytes: number[]): string => Buffer.from(bytes).toString('base64');
 
 /** FNV-1a over a text, as HPOS10I closes its ghosts. */
 function checksum(text: string): string {
@@ -30,26 +26,53 @@ function checksum(text: string): string {
   return (h >>> 0).toString(16);
 }
 
-/** HPOS_RUN with other header fields: magic, version, act, ticks, layout, points. */
-export function hposText(change: { magic?: string; version?: string; act?: string; ticks?: number | string; layout?: string; points?: string } = {}): string {
+/** One number of HPOS10I's points: seven bits a byte, low ones first. */
+export const seven = (value: number): number[] => (value > 127 ? [(value % 128) + 128, ...seven(Math.floor(value / 128))] : [value]);
+/** The first point of a run: so many ticks after the start, idle. The 0x88 is "exactly where it was heading". */
+const first = (ticks: number): number[] => [...seven(ticks * 8 + 5), 0, 0x88];
+
+/**
+ * HPOS_RUN with other header fields: magic, version, act, ticks, layout. With other `ticks` it is a run of that
+ * length that only stands still. `points` are bytes, or the text for that field.
+ */
+export function hposText(change: { magic?: string; version?: string; act?: string; ticks?: number | string; layout?: string; points?: number[] | string } = {}): string {
   const [magic, version, act, ticks, layout, points] = HPOS_RUN.split('|');
-  const was = { magic, version, act, ticks, layout, points, ...change };
-  const body = [was.magic, was.version, was.act, was.ticks, was.layout, was.points].join('|');
+  const was = { magic, version, act, ticks, layout, points: change.ticks === undefined ? points! : first(Number(change.ticks)), ...change };
+  const body = [was.magic, was.version, was.act, was.ticks, was.layout, typeof was.points === 'string' ? was.points : base64(was.points)].join('|');
   return `${body}|${checksum(body)}`;
 }
 
-/** NOBU_RUN with other fields. */
+/** NOBU_RUN with other fields. With another `ms` it is a run of that length that only stands still. */
 export function nobuText(change: Record<string, unknown> = {}): string {
-  return JSON.stringify({ ...(JSON.parse(NOBU_RUN) as Record<string, unknown>), ...change });
+  const run = { ...(JSON.parse(NOBU_RUN) as Record<string, unknown>), ...change };
+  if ('ms' in change) {
+    const n = Math.min(Math.max(Math.ceil(Number(change.ms) / 100) + 1, 2), 3001);
+    Object.assign(run, { n, holds: [], cuts: [], d: 'A'.repeat(n * 12) }, change);
+  }
+  return JSON.stringify(run);
 }
 
-/** The longest text HPOS10I can write: 14,000 bytes of points. */
-export const hposLargest = (ticks: number): string => hposText({ ticks, points: noise(14_000) });
+/** The longest text HPOS10I can write: 14,000 bytes of points, here for a run of almost ten minutes. */
+export function hposLargest(): string {
+  const random = dice();
+  const points = first(1);
+  let ticks = 1;
+  // Three bytes a point: up to 14 ticks, a turn that no compression makes small, and straight on. The last one has no turn.
+  while (points.length < 14_000) {
+    const span = 1 + Math.floor(random() * 14);
+    ticks += span;
+    if (points.length === 13_998) points.push(span * 8 + 4, 0x88);
+    else points.push(span * 8 + 6, Math.floor(random() * 128), 0x88);
+  }
+  return hposText({ ticks, points });
+}
 
 /** A NOBU run of five minutes with every hold and cut there can be, filled up to the longest text the game reads. */
 export function nobuLargest(ms: number, variant = '4'): string {
-  const holds = Array.from({ length: 64 }, (_, i) => [i * 100, 313]);
+  const random = dice();
+  const holds = Array.from({ length: 64 }, (_, i) => [i * 100, i ? 0 : 300_000 - ms]);
   const cuts = Array.from({ length: 64 }, (_, i) => [i * 100, -912_345, -812_345, -712_345, 612_345, 512_345, 412_345]);
-  const text = nobuText({ variant, ms, n: 3001, holds, cuts, d: noise(3001 * 9), pad: '' });
+  const d = base64(Array.from({ length: 3001 * 9 }, () => Math.floor(random() * 256)));
+  const text = nobuText({ variant, ms, n: 3001, holds, cuts, d, pad: '' });
   return text.replace('"pad":""', `"pad":"${'A'.repeat(NOBU_LONGEST - text.length)}"`);
 }

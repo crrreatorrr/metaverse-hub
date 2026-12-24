@@ -5,16 +5,14 @@
 // The board decides whose ghost there is: one without a row on game.ranked_score, or faster than it, is not
 // there. So deleting a row hides the ghost as well.
 //
-// The texts are the games' own (HPOS10I src/ghost/ghost_codec.ts, NOBU src/game/ghostStore.js). The hub reads
-// their header and keeps them as they are. They are too long for a socket: these RPCs are called over HTTP.
+// The texts are the games' own. The hub looks whether the game could read one (hub_ghost_texts.ts) and keeps it as
+// it is. They are too long for a socket: these RPCs are called over HTTP.
 
 namespace HubGhosts {
   var FLAG = "ghost_races";
   /** Small, for the lists: time, course and format. And the text by itself. Always written together. */
   var INFO = "ghost_info";
   var TEXT = "ghost";
-  /** The only format either game has. */
-  var FORMAT = 1;
   var BODY_MAX = 4096;
   var PUT_EVERY_MS = 5000;
   var READS_PER_MINUTE = 30;
@@ -22,16 +20,12 @@ namespace HubGhosts {
   var BOARD_ROWS = 50;
   var BEST_MAX = 5;
   var FRIENDS_MAX = 20;
-  /** The longest text each game's own reader takes. */
-  var HPOS_LONGEST = 18788;
-  var NOBU_LONGEST = 44204;
   /** The rest of a put's body, and the quotes in a NOBU text that are escaped there. */
   var PUT_ROOM = 2048;
-  var HPOS_TICKS_MAX = 36000;
-  var HPOS_TEXT = /^HPOSGHOST\|1\|z1_retro_rush_hills:1\|([1-9][0-9]{0,4})\|([0-9a-f]{1,8})\|[A-Za-z0-9+\/=]+\|[0-9a-f]{1,8}$/;
   var HPOS_COURSE = /^(?:0|[1-9a-f][0-9a-f]{0,7})$/;
-  /** All that JSON.stringify writes for a NOBU ghost. */
-  var NOBU_TEXT = /^\{[A-Za-z0-9+\/=\[\]{}",:.\-]+\}$/;
+  /** Nobody's id. The storage has no ghost for it. */
+  var NOBODY = "00000000-0000-0000-0000-000000000000";
+  var PUT_TRIES = 3;
 
   interface Track {
     game: string;
@@ -39,11 +33,10 @@ namespace HubGhosts {
     /** The board's variant, and the ghost's name in the storage. For HPOS10I each session has one of two. */
     variant: string;
     key: string;
-    longest: number;
     /** The level's number or fingerprint as the game names it, or false. */
     isCourse(value: unknown): boolean;
-    /** The time in the text's own header, or 0 when it is no ghost of this track, course and format. */
-    timeOf(text: string, course: unknown): number;
+    /** The time in the text's own header, or 0 when the game would read no ghost of this track and course in it. */
+    timeOf(nk: nkruntime.Nakama, text: string, course: unknown): number;
     /** That time as the board has it. */
     onBoard(time: number): number;
   }
@@ -80,13 +73,8 @@ namespace HubGhosts {
       board: "hpos10i_act_time",
       variant: ranked ? "" : HubBoards.HPOS_OPEN_VARIANT,
       key: ranked ? "z1a1.ranked" : "z1a1.open",
-      longest: HPOS_LONGEST,
       isCourse: function (value) { return typeof value === "string" && HPOS_COURSE.test(value); },
-      timeOf: function (text, course) {
-        var found = HPOS_TEXT.exec(text);
-        var ticks = found && found[2] === course ? Number(found[1]) : 0;
-        return ticks <= HPOS_TICKS_MAX ? ticks : 0;
-      },
+      timeOf: HubGhostTexts.hpos,
       // Whole seconds, rounded as HubBoards.submit rounds them.
       onBoard: function (ticks) { return Math.round(ticks / 60); },
     };
@@ -98,19 +86,8 @@ namespace HubGhosts {
       board: "nobu_trial_time",
       variant: variant,
       key: variant,
-      longest: NOBU_LONGEST,
       isCourse: function (value) { return typeof value === "number" && value >= 1 && value <= 9999 && Math.floor(value) === value; },
-      // The text does not name its course. JSON.parse, because the game reads it with that too.
-      timeOf: function (text) {
-        var run: { v?: unknown; variant?: unknown; ms?: unknown } | null = null;
-        try {
-          if (NOBU_TEXT.test(text)) run = JSON.parse(text);
-        } catch (_e) {
-          return 0;
-        }
-        if (!run || run.v !== FORMAT || run.variant !== variant || typeof run.ms !== "number") return 0;
-        return run.ms >= 1 && run.ms <= HubBoards.NOBU_CEIL_MS && Math.floor(run.ms) === run.ms ? run.ms : 0;
-      },
+      timeOf: function (_nk, text) { return HubGhostTexts.nobu(text, variant); },
       onBoard: function (ms) { return ms; },
     };
   }
@@ -148,6 +125,7 @@ namespace HubGhosts {
   /**
    * The checks in the order of the contract. As SocialCall.serve, but for a game's page only, with room for a
    * ghost in the body, and with the counter before the body: a long text is not read more often than allowed.
+   * Each game's page has counters of its own, so what one of them asks takes nothing from the next one.
    */
   function serve(rpc: string, limit: number, windowMs: number, run: (asked: Asked) => SocialCall.Json): nkruntime.RpcFunction {
     var put = rpc === "put";
@@ -160,8 +138,8 @@ namespace HubGhosts {
         if (vars.scope !== "game") throw SocialCall.refuse("wrong_scope");
         var session = sessionOf(nk, userId, vars.sid);
         if (put && HubChat.isGuest(nk, logger, userId)) throw SocialCall.refuse("sign_in_required");
-        if (!HubRealtimeRpc.allow(nk, "ghost:" + rpc + ":" + userId, limit, windowMs, Date.now())) throw SocialCall.refuse("rate_limited");
-        var body = parse(payload, put ? NOBU_LONGEST + PUT_ROOM : BODY_MAX);
+        if (!HubRealtimeRpc.allow(nk, "ghost:" + rpc + ":" + session.game + ":" + userId, limit, windowMs, Date.now())) throw SocialCall.refuse("rate_limited");
+        var body = parse(payload, put ? HubGhostTexts.NOBU_LONGEST + PUT_ROOM : BODY_MAX);
         var track = trackIn(body, session);
         if (!track.isCourse(body.course)) throw SocialCall.refuse("bad_json");
         return JSON.stringify(run({ nk: nk, logger: logger, userId: userId, body: body, track: track, course: body.course }));
@@ -223,22 +201,35 @@ namespace HubGhosts {
   export var put = serve("put", 1, PUT_EVERY_MS, function (asked) {
     var text = asked.body.text;
     if (typeof text !== "string" || !text) throw SocialCall.refuse("bad_json");
-    var time = text.length <= asked.track.longest ? asked.track.timeOf(text, asked.course) : 0;
+    var time = asked.track.timeOf(asked.nk, text, asked.course);
     if (!time) throw SocialCall.refuse("bad_ghost");
     var row = boardRows(asked, [asked.userId], 0)[0];
-    var info: Info = { time: time, course: asked.course, format: FORMAT };
+    var info: Info = { time: time, course: asked.course, format: HubGhostTexts.FORMAT };
     // Not "equal": after a change of the level the old time stays on the board, and the new ghosts are slower.
     if (!row || !counts(asked, info, row)) throw SocialCall.refuse("no_score");
-    var stored = asked.nk.storageRead([key(INFO, asked, asked.userId)])[0];
-    var old = stored ? (stored.value as unknown as Info) : null;
-    if (old && fits(asked, old, FORMAT) && counts(asked, old, row) && old.time <= time) return { kept: false, time: old.time };
-    // One write: a list never offers a ghost without its text, or with another one's.
-    asked.nk.storageWrite([
-      { collection: INFO, key: asked.track.key, userId: asked.userId, value: { time: time, course: asked.course, format: FORMAT }, permissionRead: 0, permissionWrite: 0 },
-      { collection: TEXT, key: asked.track.key, userId: asked.userId, value: { text: text }, permissionRead: 0, permissionWrite: 0 },
-    ]);
-    return { kept: true, time: time };
+    for (var tries = 0; tries < PUT_TRIES; tries++) {
+      var stored = asked.nk.storageRead([key(INFO, asked, asked.userId)])[0];
+      var old = stored ? (stored.value as unknown as Info) : null;
+      if (old && fits(asked, old, info.format) && counts(asked, old, row) && old.time <= time) return { kept: false, time: old.time };
+      if (write(asked, info, text, stored ? stored.version : "*")) return { kept: true, time: time };
+    }
+    throw SocialCall.refuse("rate_limited");
   });
+
+  /** False when another ghost of this player came in since `version` was read ("*": there was none). */
+  function write(asked: Asked, info: Info, text: string, version: string): boolean {
+    try {
+      // One write: a list never offers a ghost without its text, or with another one's.
+      asked.nk.storageWrite([
+        { collection: INFO, key: asked.track.key, userId: asked.userId, value: { time: info.time, course: info.course, format: info.format }, version: version, permissionRead: 0, permissionWrite: 0 },
+        { collection: TEXT, key: asked.track.key, userId: asked.userId, value: { text: text }, permissionRead: 0, permissionWrite: 0 },
+      ]);
+      return true;
+    } catch (e) {
+      if (String(e).indexOf("version check") < 0) throw e;
+      return false;
+    }
+  }
 
   /** { track, course, format } → { mine, friends, best }: whom this player can race, the fastest first. */
   export var list = serve("list", READS_PER_MINUTE, SocialCall.MINUTE_MS, function (asked) {
@@ -284,8 +275,10 @@ namespace HubGhosts {
     var hidden = blocked(asked);
     var none = { time: null };
     var row = userId ? boardRows(asked, [userId], 0)[0] : null;
-    if (!row || hidden.indexOf(userId) >= 0) return none;
-    var stored = asked.nk.storageRead([key(INFO, asked, userId), key(TEXT, asked, userId)]);
+    if (!row) return none;
+    // Behind a block the storage is asked as well, for nobody's ghost: that takes as long as for a player without one.
+    var whose = hidden.indexOf(userId) < 0 ? userId : NOBODY;
+    var stored = asked.nk.storageRead([key(INFO, asked, whose), key(TEXT, asked, whose)]);
     var info: Info | null = null;
     var text: unknown = null;
     for (var i = 0; i < stored.length; i++) {

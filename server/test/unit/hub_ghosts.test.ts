@@ -2,7 +2,7 @@
 // is kept, who gets one, and that a blocked player's ghost looks like none at all.
 // The board query itself runs in server/test/pg/ghosts.test.ts, Nakama's storage in server/test/rt/ghosts.test.ts.
 import assert from 'node:assert/strict';
-import { HPOS_COURSE, HPOS_LONGEST, HPOS_RUN, hposLargest, hposText, NOBU_COURSE, NOBU_LONGEST, NOBU_RUN, nobuLargest, nobuText } from './ghost_texts';
+import { HPOS_COURSE, HPOS_RUN, hposLargest, hposText, NOBU_COURSE, NOBU_LONGEST, NOBU_RUN, nobuLargest, nobuText, seven } from './ghost_texts';
 import { loadModule, type LoadedModule } from './harness';
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`;
@@ -76,6 +76,18 @@ function world(): World {
   w.score = (user, track, value, half = 'open') => { w.board.set(track === 'z1a1' ? `hpos10i_act_time:${half}:${user}` : `nobu_trial_time:${track}:${user}`, value); };
   w.later = () => mod.nk.localcache.clear();
   return w;
+}
+
+type Read = (keys: { collection: string; key: string; userId: string }[]) => unknown[];
+/** Calls `then` after every look into the storage, with what was asked for and how much was there. Gives the way back. */
+function afterReads(w: World, then: (keys: Parameters<Read>[0], found: number) => void): () => void {
+  const storageRead = w.mod.nk.storageRead as Read;
+  w.mod.nk.storageRead = ((keys) => {
+    const rows = storageRead(keys);
+    then(keys, rows.length);
+    return rows;
+  }) satisfies Read;
+  return () => { w.mod.nk.storageRead = storageRead; };
 }
 
 /** A world where these players have a NOBU ghost of this time on trial 4, with a board row to match. */
@@ -194,29 +206,37 @@ const RPCS = ['ghosts.put', 'ghosts.list', 'ghosts.get'];
   assert.notEqual(w.get(ME, ANN), NONE);
 }
 
-// The longest text of each game goes in. One character more does not, and neither does an endless body.
+// The longest text of each game goes in. A little more does not, and neither does an endless body.
 {
-  for (const [track, text, longest, value] of [['z1a1', hposLargest(3323), HPOS_LONGEST, 55], ['4', nobuLargest(30_000), NOBU_LONGEST, 30_000]] as const) {
+  const hpos = hposLargest();
+  const [ticks, points] = [Number(hpos.split('|')[3]), Buffer.from(hpos.split('|')[5]!, 'base64')];
+  const nobu = nobuLargest(30_000);
+  assert.deepEqual([points.length, hpos.length, nobu.length], [14_000, 18_726, NOBU_LONGEST]);
+  // One more point of two bytes, that fits as well as the others: only the length is against it.
+  const over = hposText({ ticks: ticks + 1, points: [...points, 12, 0x88] });
+  for (const [track, text, value, longer] of [['z1a1', hpos, Math.round(ticks / 60), over], ['4', nobu, 30_000, nobu.replace('"pad":"', '"pad":"A')]] as const) {
     const w = world();
     w.score(ME, track, value);
-    assert.ok(text.length <= longest && text.length > longest - 100, `${text.length} of ${longest}`);
     assert.equal(w.put(ME, text).kept, true, track);
     assert.equal((JSON.parse(w.get(ANN, ME, track)) as { text: string }).text, text);
     w.later();
-    const more = longest + 1 - text.length;
-    const longer = track === '4' ? text.replace('"pad":"', `"pad":"${'A'.repeat(more)}`) : hposText({ points: text.split('|')[5]! + 'A'.repeat(more) });
-    assert.equal(longer.length, longest + 1);
     assert.equal(w.put(ME, longer).error, 'bad_ghost', track);
     w.later();
     assert.equal(w.put(ME, text, { pad: 'x'.repeat(NOBU_LONGEST) }).error, 'bad_json');
   }
 }
 
-// What is no ghost of this track in this format.
+// What the page of the game would not read is no ghost: another track or format, a damaged text, or a run that
+// is not the one in the header. Each of these texts is wrong in one place only.
 {
   const w = world();
-  w.score(ME, 'z1a1', 23);
-  w.score(ME, '4', 24_000);
+  w.score(ME, 'z1a1', 0);
+  w.score(ME, '4', 0);
+  const real = JSON.parse(NOBU_RUN) as { d: string };
+  const cut = [5000, 0, 0, 0, 0, 0, 0];
+  // Points of HPOS10I: idle at the start, one tick each, and straight on.
+  const start = [13, 0, 0x88];
+  const hpos = (what: string, ticks: number, ...points: number[]): [string, unknown] => [what, hposText({ ticks, points })];
   const bad: [string, unknown, Record<string, unknown>?][] = [
     ['empty', '', { track: '4' }], ['a number', 7, { track: '4' }], ['missing', undefined, { track: '4' }],
     ['another game', NOBU_RUN, { track: 'z1a1' }], ['another game', HPOS_RUN, { track: '4' }], ['another trial', nobuText({ variant: '5' }), { track: '4' }],
@@ -228,6 +248,24 @@ const RPCS = ['ghosts.put', 'ghosts.list', 'ghosts.get'];
     ['no points', hposText({ points: '' })], ['a field too many', `${HPOS_RUN}|1`], ['a line more', `${HPOS_RUN}\n`], ['cut short', NOBU_RUN.slice(0, -1)], ['a list', '[1]'], ['null', 'null'], ['a text', '"x"'],
     ['markup', nobuText({ pad: '<b>' })], ['markup', hposText({ points: '<b>' })], ['a character of another script', nobuText({ pad: '\u0416' })], ['a control character', nobuText({ pad: '\u0000' })],
     ['a space', nobuText({ pad: ' ' })], ['an escape', NOBU_RUN.replace('"ms"', '"\\u006ds"')],
+
+    ['another checksum', HPOS_RUN.replace(/.$/, '6')], ['one letter changed', HPOS_RUN.replace('|CQDA', '|CQDB')],
+    ['points cut short', hposText({ points: HPOS_RUN.split('|')[5]!.slice(0, -8) })], ['half of the last letters', hposText({ points: HPOS_RUN.split('|')[5]!.slice(0, -1) })],
+    ['the points of a longer run', hposText({ points: hposText({ ticks: 3324 }).split('|')[5] })], ['the points of a shorter run', hposText({ points: hposText({ ticks: 3322 }).split('|')[5] })],
+    hpos('a point too many', 2, ...start, 12, 0x88, 12, 0x88), hpos('a point without its last byte', 2, ...start, 12), hpos('a point on the same tick', 1, ...start, 4, 0x88),
+    hpos('no look', 1, 12, 0x88), hpos('a look that is not there', 1, 13, 15, 0x88), hpos('a look past the facing', 1, 13, 32, 0x88), hpos('a number without an end', 1, 9, 0, 0x80, 0x80, 0x80, 0x80, 0),
+    hpos('a point out of the world', 1, 9, 0, ...seven(131_073 * 2), 0), hpos('a point under the world', 1, 9, 0, 0, ...seven(131_073 * 2)), hpos('a turn without an end', 1, 15, 0, ...seven(131_073 * 2), 0x88),
+    hpos('out of the world at the speed it has', 3, 9, 0, ...seven(60_000 * 2), 0, 12, 0x88, 12, 0x88), hpos('under it at the speed it has', 3, 9, 0, 0, ...seven(60_000 * 2), 12, 0x88, 12, 0x88),
+
+    ['no samples', nobuText({ d: undefined })], ['samples cut short', nobuText({ d: real.d.slice(0, -12) })], ['a sample too many', nobuText({ d: `${real.d}AAAAAAAAAAAA` })], ['samples that are not base64', nobuText({ d: real.d.replace('c', '=') })],
+    ...[undefined, '302', 302.5].map((n): [string, unknown] => [`${String(n)} samples`, nobuText({ n })]), ['one sample', nobuText({ ms: 1, n: 1, d: 'A'.repeat(12) })],
+    ['a run over five minutes', nobuText({ ms: 300_100, n: 3002, d: 'A'.repeat(3002 * 12) })],
+    ['samples for a shorter run', nobuText({ ms: 30_000, n: 300, d: 'A'.repeat(3600) })], ['samples for a longer run', nobuText({ ms: 30_000, n: 303, d: 'A'.repeat(3636) })],
+    ...[undefined, 7, [[5000]], [[5000, '4017']], [[5000.5, 4017]], [[-1, 4017]], [[26_018, 4017]], [[5000, 4018], [5000, -1]], [[5000, 4017], [4999, 0]], Array.from({ length: 65 }, (_, i) => [0, i ? 0 : 4017]), { 0: [5000, 4017], length: 1 }, [{ 0: 5000, 1: 4017 }]].map((holds): [string, unknown] => [`holds ${JSON.stringify(holds)}`, nobuText({ holds })]),
+    ...[undefined, 7, [[5000, 1, 2]], [[...cut, 0]], [['5000', 0, 0, 0, 0, 0, 0]], [[5000, 0, 0, 0.5, 0, 0, 0]], [[5000, 0, 0, 0, 0, 0, 1_000_001]], [[-1, 0, 0, 0, 0, 0, 0]], [[30_151, 0, 0, 0, 0, 0, 0]], [cut, [4999, 0, 0, 0, 0, 0, 0]], Array(65).fill(cut), { length: 0 }, [{ ...cut, length: 7 }]]
+      .map((cuts): [string, unknown] => [`cuts ${JSON.stringify(cuts)}`, nobuText({ cuts })]),
+    ...[undefined, [0, 0], [0, 0, 0, 0], [0, '0', 0], [0, 0, -10_001], [0, null, 0], { ...[0, 0, 0], length: 3 }].map((o): [string, unknown] => [`origin ${JSON.stringify(o)}`, nobuText({ o })]),
+    ...[undefined, 0, -0.01, 0.2, '0.01'].map((q): [string, unknown] => [`scale ${JSON.stringify(q)}`, nobuText({ q })]),
   ];
   for (const [what, text, more] of bad) {
     w.later();
@@ -236,6 +274,16 @@ const RPCS = ['ghosts.put', 'ghosts.list', 'ghosts.get'];
     assert.equal(answer.error, typeof text === 'string' && text ? 'bad_ghost' : 'bad_json', `${what}: ${String(text).slice(0, 60)}`);
   }
   assert.equal(w.mod.nk.storage.size, 0);
+  // And what is just inside those limits goes in.
+  for (const text of [
+    hposText({ ticks: 1 }), hposText({ ticks: 36_000 }), hposText({ ticks: 1, points: [15, 30, 1, 0] }), hposText({ ticks: 1, points: [11, 0, ...seven(131_072 * 2), ...seven(131_072 * 2), ...seven(131_072 * 2 - 1)] }),
+    nobuText({ ms: 300_000 }), nobuText({ ms: 1 }), nobuText({ ms: 30_000, n: 302, d: 'A'.repeat(3624) }), nobuText({ ms: 30_049, n: 301, d: 'A'.repeat(3612) }), nobuText({ o: [10_000, -10_000, 0], q: 0.1 }),
+    nobuText({ holds: [[0, 0], [26_017, 4017], [26_017, 0]] }), nobuText({ cuts: [[0, 0, 0, 0, 0, 0, 0], [30_150, 1_000_000, -1_000_000, 0, 0, 0, 0]] }), nobuText({ holds: Array.from({ length: 64 }, (_, i) => [0, i ? 0 : 4017]), cuts: Array(64).fill(cut) }),
+  ]) {
+    w.later();
+    w.mod.nk.storage.clear();
+    assert.equal(w.put(ME, text).kept, true, text.slice(0, 80));
+  }
 }
 
 // The ghost needs a time on the board, and may not be faster than it.
@@ -294,6 +342,32 @@ const RPCS = ['ghosts.put', 'ghosts.list', 'ghosts.get'];
   assert.equal(w.get(ANN, ME, '4', { course: 2 }), NONE);
   assert.notEqual(w.get(ANN, ME, '4', { course: 2, format: 2 }), NONE);
   assert.deepEqual(put(41_000, 2), { kept: true, time: 41_000 });
+}
+
+// Two runs that end at the same moment: the faster ghost stays, whichever is written first, and its page is told so.
+{
+  /** Between a put's look at the old ghost and its own write, `other` comes in. */
+  const meanwhile = (w: World, other: () => void, times = 1) => afterReads(w, () => { if (times-- > 0) other(); });
+  for (const had of [true, false]) {
+    for (const [mine, other, stays] of [[40_000, 30_000, 30_000], [30_000, 40_000, 30_000]] as const) {
+      const w = had ? ran({ [ME]: 50_000 }) : world();
+      w.score(ME, '4', 30_000);
+      const done = meanwhile(w, () => { w.later(); assert.equal(w.put(ME, nobuText({ ms: other })).kept, true); });
+      assert.deepEqual(w.put(ME, nobuText({ ms: mine })), { kept: mine === stays, time: stays }, `${mine} while ${other} comes in, ${had ? 'after' : 'without'} an older one`);
+      done();
+      assert.deepEqual(JSON.parse(w.get(ANN, ME)), { time: stays, text: nobuText({ ms: stays }) });
+    }
+  }
+  // If that never ends, this ghost is lost like any other that comes too often. Another fault is not hidden.
+  const w = ran({ [ME]: 50_000 });
+  w.score(ME, '4', 30_000);
+  const info = w.mod.nk.storage.get(`ghost_info/4/${ME}`)!;
+  const done = meanwhile(w, () => { info.version += '+'; }, 99);
+  assert.equal(w.raw('ghosts.put', ME, { track: '4', course: 1, text: nobuText({ ms: 40_000 }) }), '{"error":"rate_limited","message":"rate_limited"}');
+  done();
+  w.later();
+  w.mod.nk.storageWrite = () => { throw new Error('the storage is away'); };
+  assert.equal(w.put(ME, nobuText({ ms: 40_000 })).error, 'rpc_failed');
 }
 
 // A page gets only ghosts of its own course and format.
@@ -375,6 +449,21 @@ const RPCS = ['ghosts.put', 'ghosts.list', 'ghosts.get'];
       assert.equal(list.mine!.userId, who);
     }
     assert.notEqual(w.get(BOB, ANN), NONE);
+
+    // Nor does the time tell: the database is asked the same questions as for a player on the board without a ghost.
+    w.score(CAT, '4', 31_000);
+    let read: string[] = [];
+    afterReads(w, (keys, found) => { read.push(`${keys.map((one) => `${one.collection}/${one.key}`).join()}: ${found}`); });
+    const work = (who: string, whose: string) => {
+      read = [];
+      w.mod.nk.sqlCalls.length = 0;
+      assert.equal(w.get(who, whose), NONE);
+      return [...w.mod.nk.sqlCalls.map((one) => one.sql), ...read];
+    };
+    const without = work(ME, CAT);
+    assert.equal(without.at(-1), 'ghost_info/4,ghost/4: 0');
+    assert.deepEqual(work(ME, ANN), without);
+    assert.deepEqual(work(ANN, ME), without);
   }
   // Blocks that cannot be read: nobody gets through, not even to the own ghost.
   const w = ran({ [ME]: 30_000, [ANN]: 31_000 });
@@ -397,6 +486,11 @@ const RPCS = ['ghosts.put', 'ghosts.list', 'ghosts.get'];
   assert.equal(w.list(ME).error, 'rate_limited');
   assert.equal((JSON.parse(w.get(ME, ANN)) as Put).error, 'rate_limited');
   assert.equal(w.list(ANN).error, undefined);
+  // The page of the other game has its own thirty, and its own five seconds.
+  w.score(ME, 'z1a1', 55);
+  assert.equal(w.put(ME, HPOS_RUN).kept, true);
+  assert.equal(w.list(ME, 'z1a1').mine?.time, 3323);
+  assert.equal(w.get(ME, ANN, 'z1a1'), NONE);
 }
 
 console.log('hub_ghosts: ok');

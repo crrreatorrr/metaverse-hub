@@ -3,7 +3,7 @@
 // The largest ghost of each game over HTTP, in Nakama's own storage: listed and fetched by another player, gone
 // behind a block, and gone with its account. The two flags are on only while it runs.
 import assert from 'node:assert/strict';
-import { BASE, call, guest, openGame, psql, sleep, sqlId, waitReady } from '../dup/harness.ts';
+import { BASE, call, guest, openGame, psql, psqlAsync, sleep, sqlId, waitReady } from '../dup/harness.ts';
 import { HPOS_COURSE, hposLargest, NOBU_COURSE, nobuLargest, nobuText } from '../unit/ghost_texts.ts';
 
 interface Player { id: string; name: string; token: string }
@@ -30,9 +30,11 @@ async function rpc<T>(name: string, token: string, body: object): Promise<T> {
   return JSON.parse(answer.text) as T;
 }
 
+const HPOS = hposLargest();
+const TICKS = Number(HPOS.split('|')[3]);
 const NONE: Answer = { status: 200, text: '{"time":null}' };
 const GAMES = [
-  { game: 'hpos10i', track: { track: 'z1a1', course: HPOS_COURSE, format: 1 }, key: 'z1a1.open', time: 3323, text: hposLargest(3323), score: { boardId: 'hpos10i_act_time', value: 3323 / 60, meta: { zone: 'z1_retro_rush_hills', act: 1 } } },
+  { game: 'hpos10i', track: { track: 'z1a1', course: HPOS_COURSE, format: 1 }, key: 'z1a1.open', time: TICKS, text: HPOS, score: { boardId: 'hpos10i_act_time', value: TICKS / 60, meta: { zone: 'z1_retro_rush_hills', act: 1 } } },
   { game: 'nobu', track: { track: '4', course: NOBU_COURSE, format: 1 }, key: '4', time: 279_968, text: nobuLargest(279_968), score: { boardId: 'nobu_trial_time', value: 279_968, meta: { level: '4' } } },
 ] as const;
 
@@ -97,12 +99,28 @@ try {
   // The server's script reads the header of a NOBU text as the browser does: of two times the last one counts.
   const cat = await player('cat');
   const cats = await openGame(cat.token, 'nobu');
-  const twice = nobuText({ ms: 30_000 }).replace(/\}$/, ',"ms":40000}');
+  const twice = nobuText({ ms: 40_000 }).replace('"ms":', '"ms":30000,"ms":');
   assert.equal((JSON.parse(twice) as { ms: number }).ms, 40_000);
   assert.equal((await rpc<{ accepted?: boolean }>('score.submit', cats.gameToken, { boardId: 'nobu_trial_time', value: 30_000, meta: { level: '4' } })).accepted, true);
   assert.deepEqual(await rpc('ghosts.put', cats.gameToken, { track: '4', course: NOBU_COURSE, text: twice }), { kept: true, time: 40_000 });
   assert.equal((await rpc<{ error?: string }>('ghosts.put', cats.gameToken, { track: '4', course: NOBU_COURSE, text: twice })).error, 'rate_limited');
-  console.log('ok   the header is read as the game reads it, and a second ghost has to wait');
+  // The page of HPOS10I has not sent one yet.
+  const other = await openGame(cat.token, 'hpos10i');
+  assert.equal((await rpc<{ error?: string }>('ghosts.put', other.gameToken, { track: 'z1a1', course: HPOS_COURSE, text: HPOS })).error, 'no_score');
+  console.log('ok   the header is read as the game reads it, and a second ghost of the same game has to wait');
+
+  // While a ghost of 40 s is on its way into the storage, one of 35 s gets there first. It stays.
+  const dan = await player('dan');
+  const dans = await openGame(dan.token, 'nobu');
+  const put = (ms: number) => rpc('ghosts.put', dans.gameToken, { track: '4', course: NOBU_COURSE, text: nobuText({ ms }) });
+  await rpc('score.submit', dans.gameToken, { boardId: 'nobu_trial_time', value: 30_000, meta: { level: '4' } });
+  assert.deepEqual(await put(50_000), { kept: true, time: 50_000 });
+  await sleep(5_100);
+  const first = psqlAsync(`BEGIN; UPDATE storage SET value = jsonb_set(value, '{time}', '35000'), version = md5('35000') WHERE collection = 'ghost_info' AND key = '4' AND user_id = '${sqlId(dan.id)}'; SELECT pg_sleep(4); COMMIT`);
+  while (psql("SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND query LIKE '%ghost_info%'") === '0') await sleep(100);
+  assert.deepEqual(await put(40_000), { kept: false, time: 35_000 });
+  await first;
+  console.log('ok   of two ghosts at the same moment the faster one stays');
 } finally {
   psql("DELETE FROM game.server_flags WHERE key = 'ghost_races'");
   psql(`UPDATE game.server_flags SET state = '${FRIENDS_WAS === 'on' ? 'on' : 'off'}' WHERE key = 'social_friends'`);
