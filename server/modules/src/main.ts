@@ -449,6 +449,11 @@ function InitModule(
   initializer.registerRpc("save.get", rpcSaveGet);
   initializer.registerRpc("save.put", rpcSavePut);
   initializer.registerRpc("score.submit", rpcScoreSubmit);
+  // >>> area: ghosts (games/hub_ghosts.ts)
+  initializer.registerRpc("ghosts.put", rpcGhostsPut);
+  initializer.registerRpc("ghosts.list", rpcGhostsList);
+  initializer.registerRpc("ghosts.get", rpcGhostsGet);
+  // <<< area: ghosts
   initializer.registerRpc("leaderboard.top", rpcLeaderboardTop);
   initializer.registerRpc("tickets.earn", rpcTicketsEarn);
   initializer.registerRpc("tickets.exchange", rpcTicketsExchange);
