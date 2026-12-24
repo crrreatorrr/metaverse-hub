@@ -480,6 +480,7 @@ The new hint ships in Phase 2 even without a provider. While it is not available
 | 3 | `afterDeleteAccount`, new | `HubParty.erase(nk, userId)`, `HubInventory.erase(nk, userId)`, then `game.account_erase_run` (§8). The last one also sets `erased_at` in the row of step 1 |
 | 4 | The hourly run, a day later | Step 3 once more, and then the row goes. A Coop battle that is still running while the account is deleted saves its players' names again |
 
+- After a rollback to an older release only the function is left. So 0092 and 0093 each replace `game.account_erase_run` with the body before and one line more: `DELETE FROM game.loadout …`, and `PERFORM game.social_erase(p_user);` right after the `portal:` lock. `inventory_migration.test.ts` compares the bodies, and `identity_erase.test.ts` runs the function alone. A later area with a player's id in a table does the same.
 - Every part of step 3 can run twice. Nakama drops an error of an after-hook, so the hook logs it and the row of step 1 stays as it was. Once an hour `portal.enter` runs step 3 for rows older than a minute that have no `erased_at`, and step 4 for those with one older than a day. It is claimed through `game.maint_sweep` (name `account_erase`), the way `sweepExpiredTickets` does it. A row whose account still exists after a day is dropped: that deletion never happened.
 - `game.login_ok` is false for an account that is gone. So an old access token that outlives a server restart opens no session, ticket or code for it.
 

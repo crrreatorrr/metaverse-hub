@@ -123,6 +123,9 @@ const labelOf = (m: MatchDriver) => JSON.parse(m.match.label) as Record<string, 
 }
 
 const on = load('on');
+// The hub and these tests write some opcodes out. A new race bundle that moves one must not pass.
+const opcodes = (on.global.RacerSim as { api(): { netInfo(): { op: Record<string, number> } } }).api().netInfo().op;
+for (const [name, code] of Object.entries(OP)) assert.equal(opcodes[name], code, `opcode ${name}`);
 const manifest = plain((on.global.RacerSim as { contentManifest(): { cars: { id: string }[]; drivers: string[] } }).contentManifest());
 const CAR = manifest.cars[0]!.id;
 const DRIVER = manifest.drivers[0]!;
@@ -529,6 +532,8 @@ function inputFrom(mod: LoadedModule, seat: number, tick: number, throttle: numb
 {
   const props = { game: GAME, version: PIN.netVersion, simVersion: PIN.simVersion, mode: 'race' };
   const six = [0, 1, 2, 3, 4, 5].map((i) => presence(`00000000-0000-4000-8000-0000000002${String(i).padStart(2, '0')}`, `racer${i}`, `77777777-7777-4777-8777-0000000000${String(i).padStart(2, '0')}`));
+  // Signed in, so only the missing finish time keeps the Racing Stripes away below.
+  for (const p of six) on.nk.accounts.set(p.userId, { user: { userId: p.userId, username: p.username }, email: `${p.username}@example.test` });
   const id = on.matchmake(six.map((p) => ({ presence: p, properties: props })));
   assert.ok(id);
   const m = on.driver(id);
@@ -566,6 +571,9 @@ function inputFrom(mod: LoadedModule, seat: number, tick: number, throttle: numb
   const results = sent.filter((s) => s.opCode === OP.RESULT);
   assert.ok(results.length >= 1, 'everyone is sent the results');
   assert.equal(sent.filter((s) => s.opCode === OP.ERROR).length, 0, 'no race_timeout error');
+  const top = (JSON.parse(results[0]!.text!) as { standings: { human: boolean; finishUs: number | null }[] }).standings[0]!;
+  assert.deepEqual([top.human, top.finishUs], [true, null]);
+  assert.equal(on.nk.sqlCalls.filter((c) => c.sql.includes('SELECT game.award_event(')).length, 0, 'first place without a finish wins no Racing Stripes');
 
   // A matched account that does not turn up loses its place after 15 s.
   const pair = on.matchmake(six.slice(0, 2).map((p) => ({ presence: p, properties: props })));
@@ -658,6 +666,219 @@ function inputFrom(mod: LoadedModule, seat: number, tick: number, throttle: numb
   assert.equal(drained.call<{ error?: string }>('racer.room_create', session(A), {}).error, 'maintenance');
   assert.throws(() => drained.rtBefore('MatchmakerAdd', { ...session(A), sessionId: 's-a' }, { matchmakerAdd: { stringProperties: props } }), /maintenance/);
   assert.equal(drained.matchmake([{ presence: presence(A), properties: props }, { presence: presence(B), properties: props }]), undefined);
+}
+
+// Racing Stripes (docs/contracts/items-rewards.md, section 5.4): the rule on its own. Each kart is
+// [account, driven ticks, race ticks], in the order of the finish. '' is a computer driver.
+{
+  type Row = { place: number; seat: number; human: boolean; finishUs: number | null; raceTicks?: number; drivenTicks?: number };
+  type Kart = readonly [owner: string, driven: number | undefined, race: number | undefined, more?: Partial<Row>];
+  const { stripesOf } = on.global.RacerMatch as { stripesOf(rows: Row[], seats: { id: number; owner: string | null }[]): { winner: string; rivals: string[] } | null };
+  const LAP = 6480;
+  const full = [LAP, LAP] as const;
+  const cases: [string, Kart[], string | null, string[]?][] = [
+    ['both drove throughout', [[A, ...full], [B, ...full]], A, [B]],
+    ['the computer drove, with one input at the end', [[A, 30, LAP], [B, ...full]], null],
+    ['one tick less than half', [[A, LAP / 2 - 1, LAP], [B, ...full]], null],
+    ['exactly half, both', [[A, LAP / 2, LAP], [B, LAP / 2, LAP]], A, [B]],
+    ['the player drove most of it, and the computer over the line', [[A, 6000, LAP, { human: false }], [B, ...full]], null],
+    ['the other one joined and never drove', [[A, ...full], [B, 0, LAP, { human: false, finishUs: null }]], null],
+    ['the other one drove one tick less than half', [[A, ...full], [B, LAP / 2 - 1, LAP]], null],
+    ['the other one drove, but was too slow to finish', [[A, ...full], [B, 7000, 8000, { finishUs: null }]], A, [B]],
+    ['the other one left near the end', [[A, ...full], [B, 5000, 8000, { human: false, finishUs: null }]], A, [B]],
+    ['phones locked for 6 seconds, both', [[A, LAP - 390, LAP], [B, LAP - 390, LAP]], A, [B]],
+    ['two seats of the same account', [[A, ...full], [A, ...full]], null],
+    ['two seats of the same account, and somebody else', [[A, ...full], [A, ...full], [B, ...full], [C, ...full], [B, ...full]], A, [B, C]],
+    ['alone against the computer', [[A, ...full], ['', 0, LAP], ['', 0, LAP]], null],
+    ['a computer driver wins', [['', 0, LAP, { human: false }], [A, ...full], [B, ...full]], null],
+    ['first place without a finish', [[A, ...full, { finishUs: null }], [B, ...full]], null],
+    ['a race that never started', [[A, 0, 0], [B, 0, 0]], null],
+    ['an older race version: no numbers', [[A, undefined, undefined], [B, undefined, undefined]], null],
+    ['no numbers for the winner', [[A, undefined, undefined], [B, ...full]], null],
+    ['no numbers for the other one', [[A, ...full], [B, undefined, undefined]], null],
+    ['nobody', [], null],
+  ];
+  for (const [label, karts, winner, rivals = []] of cases) {
+    // Seats are not in the order of the finish: the last kart home sits on seat 0.
+    const seats = karts.map(([owner], i) => ({ id: karts.length - 1 - i, owner: owner || null })).reverse();
+    const rows = karts.map(([, drivenTicks, raceTicks, more], i): Row => ({ place: i + 1, seat: karts.length - 1 - i, human: true, finishUs: 108_000_000 + i, raceTicks, drivenTicks, ...more }));
+    assert.deepEqual(plain(stripesOf(rows, seats)), winner && { winner, rivals }, label);
+  }
+}
+
+// The award around that rule: once a race, for signed-in players, before anybody has the result. The
+// vendored host runs every race here. Nobody drives three laps: the test puts the karts just before the line.
+{
+  interface Host { phase: string; raceTick: number; world: { track: { length: number }; state: { actors: { finish: number | null; kart: { s: number; speed: number } }[] } } }
+  const awards = (mod: LoadedModule) => mod.nk.sqlCalls.filter((c) => c.sql.includes('SELECT game.award_event('));
+
+  /** A race that just started, `who` on seats 0, 1, … `guests` have no email on their account. */
+  const race = (who: string[], guests: string[] = []) => {
+    const mod = load('on');
+    for (const id of who) mod.nk.accounts.set(id, { user: { userId: id, username: 'racer' }, ...(guests.includes(id) ? {} : { email: `${id.slice(-2)}@example.test` }) });
+    /** How many RESULT messages were out when the award ran. */
+    const sentBefore: number[] = [];
+    mod.nk.onSql(/game\.award_event/, () => {
+      sentBefore.push(sent.filter((s) => s.opCode === OP.RESULT).length);
+      return [{ result: JSON.stringify({ granted_items: ['racer_racing_stripes'] }) }];
+    });
+    const sim = mod.global.RacerSim as { createMatchHost(options: object): Host };
+    // The same race every time: in one of some 270 the kart that is put in front is just falling off the track.
+    (mod.global.RacerProto as { serverSeed(): number }).serverSeed = () => 1;
+    const make = sim.createMatchHost;
+    let host: Host | null = null;
+    sim.createMatchHost = (options) => (host = make(options));
+    /** Seats whose player sends nothing. The computer drives their kart after 3 s, until they send again. */
+    const silent = new Set<number>();
+    const made = mod.call<{ matchId: string; code: string }>('racer.room_create', session(who[0]!), { courseId: 'track01' });
+    const m = mod.driver(made.matchId);
+    const sent = tap(m);
+    const here = who.map((id, i) => presence(id, `racer${i}`, `99999999-9999-4999-8999-00000000000${i}`));
+    for (const p of here) {
+      if (p !== here[0]) mod.call('racer.room_join', session(p.userId), { code: made.code });
+      assert.equal(m.join([p], session(p.userId))[0]!.accept, true);
+    }
+    m.loop(here.map((p) => ({ sender: p, opCode: OP.HELLO, data: hello() })));
+    m.loop(here.map((p) => ({ sender: p, opCode: OP.READY, data: { ready: true } })));
+    assert.equal(stateOf(m).phase, 'starting');
+    /** One tick. Ten times a second everyone who is not silent sends what they steer. */
+    const step = (): void => {
+      const { raceTick } = host!;
+      const driving = raceTick % 6 ? [] : here.filter((_, seat) => !silent.has(seat));
+      assert.ok(m.loop(driving.map((sender) => ({ sender, opCode: OP.INPUT, data: inputFrom(mod, here.indexOf(sender), raceTick + 2, 0) }))));
+    };
+    const until = (raceTick: number) => { while (host!.raceTick < raceTick) step(); };
+    /** Everyone crosses the line, `first` ahead of the rest. Returns the standing with place 1. */
+    const finish = (first: number, afterLine?: () => void) => {
+      const { track, state } = host!.world;
+      state.actors.forEach((a, seat) => { a.kart.s = track.length * 3 - (seat === first ? 2 : 20 + seat * 8); a.kart.speed = 60; });
+      for (let i = 0; i < 30 * RATE && stateOf(m).phase !== 'finished'; i += 1) {
+        step();
+        if (!afterLine || state.actors[first]!.finish === null) continue;
+        assert.notEqual(stateOf(m).phase, 'finished', 'the others are still racing');
+        afterLine();
+        afterLine = undefined;
+      }
+      assert.equal(afterLine, undefined);
+      assert.equal(stateOf(m).phase, 'finished');
+      const standing = json<{ standings: { seat: number; human: boolean; finishUs: number | null; raceTicks: number; drivenTicks: number }[] }>(sent, OP.RESULT).at(-1)!.standings[0]!;
+      assert.equal(standing.seat, first, 'the kart the test put in front won');
+      return standing;
+    };
+    /** To the end of the match, however long the room stays open after a race. */
+    const close = () => {
+      for (let i = 0; i < 300 * RATE && stateOf(m).endReason !== 'finished'; i += 1) assert.ok(m.loop([]));
+      assert.equal(stateOf(m).endReason, 'finished');
+      assert.equal(m.loop([]), false);
+      assert.equal(sent.filter((s) => s.opCode === OP.ERROR).length, 0);
+    };
+    return { mod, m, here, matchId: made.matchId, sent, sentBefore, silent, until, finish, close };
+  };
+
+  // The award names the winner, and fits the rule in the catalog. A race gives one.
+  {
+    const run = race([A, B]);
+    run.until(600);
+    run.finish(1);
+    assert.equal(awards(run.mod).length, 1, 'awarded when the race finishes');
+    assert.deepEqual([run.sentBefore, json(run.sent, OP.RESULT).length], [[0], 1], 'a game that reads the inventory on RESULT finds the item');
+    const args = plain(awards(run.mod)[0]!.args);
+    assert.deepEqual(args.slice(0, 5), [B, GAME, 'srv.racer.race_won', '{"online":true}', `srv:racer_racing_stripes:${sha256(run.matchId).slice(0, 16)}`]);
+    const rule = plain((run.mod.global.ItemCatalog as { RULES: { itemId: string; game: string; event: string; match: object }[] }).RULES).find((row) => row.itemId === 'racer_racing_stripes')!;
+    assert.deepEqual([rule.game, rule.event, rule.match], [args[1], args[2], JSON.parse(String(args[3]))]);
+    run.close();
+    assert.equal(awards(run.mod).length, 1, 'one award per race');
+  }
+  // Who really drove, as the race code counts it. In every row but the last two, the winner is at the wheel on the line.
+  for (const [label, seat, from, to, count] of [
+    ['the computer drove most of it, and the winner came back for the end', 0, 120, 1700, 0],
+    ['the other one stopped after 10 s', 1, 600, 9999, 0],
+    ['the winner had a locked phone for 6 s', 0, 600, 960, 1],
+    ['the other one had a locked phone for 6 s', 1, 600, 960, 1],
+    ['the other one never drove', 1, 0, 9999, 0],
+    ['the winner drove most of it, and the computer over the line', 0, 1500, 9999, 0],
+  ] as const) {
+    const run = race([A, B]);
+    for (let tick = 0; tick < 1800; tick += 1) {
+      if (tick >= from && tick < to) run.silent.add(seat);
+      else run.silent.delete(seat);
+      run.until(tick + 1);
+    }
+    const winner = run.finish(0);
+    assert.equal(winner.human, !(seat === 0 && to === 9999), label);
+    assert.ok(winner.raceTicks > 1600 && winner.drivenTicks <= winner.raceTicks, label);
+    assert.equal(awards(run.mod).length, count, label);
+  }
+  // Guests neither win the item nor count as an opponent. Computer drivers never do.
+  for (const [label, who, guests, first, count] of [
+    ['the winner is a guest', [A, B], [A], 0, 0],
+    ['the only opponent is a guest', [A, B], [B], 0, 0],
+    ['a guest and a signed-in opponent', [A, B, C], [B], 0, 1],
+    ['alone against the computer', [A], [], 0, 0],
+    ['a computer driver wins', [A, B], [], 2, 0],
+  ] as const) {
+    const run = race([...who], [...guests]);
+    run.until(600);
+    assert.equal(run.finish(first).human, first < who.length, label);
+    assert.equal(awards(run.mod).length, count, label);
+  }
+  // The winner left and the computer took their kart over the line: the seat is still theirs, the win is not.
+  {
+    const run = race([A, B]);
+    run.until(600);
+    run.m.leave([run.here[0]!]);
+    assert.equal(run.finish(0).human, false);
+    assert.equal(awards(run.mod).length, 0, 'the computer drove');
+  }
+  // The winner drove home and closed the page before the others were in: the win stays.
+  {
+    const run = race([A, B]);
+    run.until(600);
+    assert.equal(run.finish(0, () => run.m.leave([run.here[0]!])).human, true);
+    assert.equal(awards(run.mod).length, 1, 'gone after the line');
+    // Everyone has the result before the offer to race again.
+    const { OP_REMATCH_STATE: offer } = run.mod.global.RacerProto as { OP_REMATCH_STATE: number };
+    const order = run.sent.map((s) => s.opCode).filter((op) => op === OP.RESULT || op === offer);
+    assert.deepEqual(order.slice(0, 2), [OP.RESULT, offer]);
+  }
+  // The account cannot be read as the race ends. HubChat.isGuest says "guest" then. The log names the
+  // player and the item. A player who was read before the race still gets it.
+  for (const known of [false, true]) {
+    const run = race([A, B]);
+    const isGuest = (run.mod.global.HubChat as { isGuest(nk: unknown, logger: unknown, userId: string): boolean }).isGuest;
+    for (const id of [A, B]) {
+      run.mod.nk.localcache.delete(`guest:${id}`);
+      if (known) assert.equal(isGuest(run.mod.nk, run.mod.logger, id), false);
+    }
+    run.until(600);
+    run.mod.nk.accountGetId = () => { throw new Error('accounts down'); };
+    run.finish(0);
+    assert.equal(awards(run.mod).length, known ? 1 : 0);
+    assert.equal(run.mod.logger.lines.some((l) => l.level === 'error' && l.message.includes('racer_racing_stripes') && l.message.includes(A) && l.message.includes('accounts down')), !known);
+    assert.equal(json(run.sent, OP.RESULT).length, 1, 'the players have their result');
+  }
+  // One rival whose account cannot be read does not hide the next one.
+  {
+    const run = race([A, B, C]);
+    for (const id of [A, B, C]) run.mod.nk.localcache.delete(`guest:${id}`);
+    const read = run.mod.nk.accountGetId as (id: string) => unknown;
+    run.mod.nk.accountGetId = (id: string) => { if (id === B) throw new Error('account not found'); return read(id); };
+    run.until(600);
+    run.finish(0);
+    assert.equal(awards(run.mod).length, 1, 'the third player is a signed-in rival');
+    assert.equal(run.mod.logger.lines.some((l) => l.message.includes('not given')), false);
+  }
+  // A failed award changes nothing about how the race ends.
+  for (const broken of ['the database', 'the award itself']) {
+    const run = race([A, B]);
+    if (broken === 'the database') run.mod.nk.onSql(/game\.award_event/, () => { throw new Error('db down'); });
+    else (run.mod.global.HubInventory as { award: unknown }).award = () => { throw new Error('award broke'); };
+    run.until(600);
+    run.finish(0);
+    assert.ok(run.mod.logger.lines.some((l) => l.level === 'error' && /db down|award broke/.test(l.message)), `${broken}: logged`);
+    assert.equal(json(run.sent, OP.RESULT).length, 1, 'the players have their result');
+    run.close();
+  }
 }
 
 // ---- Finishing online racing: the switch at the door, Relics, and racing again as a group ----

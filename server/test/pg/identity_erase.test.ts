@@ -33,6 +33,7 @@ const LIST: Record<string, Entry> = {
   // items and look
   item_owned: ['gone', 'user_id', 'ref_id'],
   item_owned_pending: ['gone', 'user_id', 'session_id'],
+  loadout: ['gone', 'user_id'],
   relic_claim_pending: ['gone', 'user_id', 'session_id'],
   // boards and reports
   score_best: ['gone', 'user_id'],
@@ -93,7 +94,7 @@ const LIST: Record<string, Entry> = {
   shooter_verification_worker: ['kept', 'account_id'],
 };
 /** Rows of §4.10 whose tables a later migration makes. That migration's area moves its line up, with the columns. */
-const LATER = ['loadout'];
+const LATER: string[] = [];
 
 const words = (text: string | undefined): string[] => (text ?? '').split(' ').filter(Boolean);
 const lines = (rows: readonly string[]): string => rows.map((row) => `\n  ${row}`).join('');
@@ -301,6 +302,15 @@ pg.run('DELETE FROM game.account_erase WHERE user_id = $1::uuid', [gone]);
 pg.run(missing);
 const note = () => pg.run('SELECT user_id, erased_at FROM game.account_erase WHERE user_id = $1::uuid', [gone]).map((row) => row.erased_at);
 assert.deepEqual(note(), [''], 'a note, and not erased yet');
+
+// A server that was rolled back to an older release has only the function in the database. By itself it has to reach
+// the tables of every area, those that came later too.
+{
+  const theirs = Object.entries(LIST).filter(([table, [fate]]) => fate === 'gone' && table !== 'account_erase')
+    .flatMap(([table, [, players]]) => words(players).map((column) => `SELECT '${table}.${column}' AS v FROM game.${table} WHERE ${column} = '${gone}'`));
+  const found = pg.run(`BEGIN; DO $$ BEGIN PERFORM game.account_erase_run('${gone}'); END $$; ${[...theirs, `SELECT 'leader_id' FROM game.party WHERE leader_id = '${gone}'`].join(' UNION ')}; ROLLBACK;`).map((row) => row.v);
+  assert.deepEqual(found, [], 'left of a deleted account after a rollback');
+}
 
 let since: ReturnType<typeof note> = [];
 for (const run of ['first', 'second', "next day's"] as const) {

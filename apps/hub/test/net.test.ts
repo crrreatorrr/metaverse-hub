@@ -381,6 +381,43 @@ for (const how of ['message', 'kick'] as const) {
   }
 }
 
+// The worn look (`lk`): slot to item id, whatever else the wire carries is dropped.
+{
+  const wire = (s: number, extra: object = {}) => ({ s, u: `u${s}`, n: `P${s}`, c: 'sproto', st: 'none', pt: '', r: [], g: '', away: false, ...extra });
+  const worn = { title: 'fighter_duelist_title', trail: 'hpos_speed_trail' };
+  const snapshot = parseSnapshot({ you: 0, shard: 1, p: [], roster: [
+    wire(0, { lk: worn }), wire(1, { lk: { ...worn, held: null, outfit: 7, raft: ['x'], decal: { id: 'x' } } }), wire(2),
+    ...[null, 'x', 3, ['fighter_duelist_title'], true].map((lk, i) => wire(3 + i, { lk })),
+  ] })!;
+  assert.deepEqual(snapshot.roster.map((e) => e.lk), [worn, worn, {}, {}, {}, {}, {}, {}]);
+  assert.equal(snapshot.roster.length, 8, 'a bad look never drops the player');
+
+  const w = createRemoteWorld();
+  w.applySnapshot(snapshot, 0);
+  assert.deepEqual(w.players.get(1)?.look, worn);
+  assert.deepEqual(w.players.get(2)?.look, {}, 'an older hub sends no lk: nothing worn');
+  const { version } = w.players.get(1)!;
+  w.applyRoster(parseRoster({ upd: [wire(1, { lk: { held: 'arc_the_remote' } }), wire(2, { lk: worn })] })!);
+  assert.deepEqual(w.players.get(1)?.look, { held: 'arc_the_remote' }, 'a new entry replaces the whole look');
+  assert.ok(w.players.get(1)!.version > version, 'and the name tag is drawn again');
+  assert.deepEqual(w.players.get(2)?.look, worn);
+  w.applyRoster(parseRoster({ upd: [wire(1)] })!);
+  assert.deepEqual(w.players.get(1)?.look, {}, 'taken off');
+  // A reconnect sends everyone anew, under the same slots. What changed meanwhile has to be drawn.
+  const joined = (lk: object) => parseSnapshot({ you: 0, shard: 1, p: [], roster: [wire(0), wire(1, { lk }), wire(2)] })!;
+  w.applySnapshot(joined({}), 0);
+  const drawn = w.players.get(1)!.version;
+  w.applySnapshot(joined(worn), 0);
+  assert.deepEqual(w.players.get(1)?.look, worn);
+  assert.notEqual(w.players.get(1)!.version, drawn);
+  // Another player on the slot does not get the last one's look.
+  w.applyRoster(parseRoster({ add: [{ ...wire(2), u: 'someone-else' }] })!);
+  assert.deepEqual(w.players.get(2)?.look, {});
+  // Entries this page makes itself (sims) carry none.
+  w.applyRoster({ add: [wire(9)] });
+  assert.deepEqual(w.players.get(9)?.look, {});
+}
+
 // Every client route is backed by an allow-listed server realm.
 {
   const mod = loadModule({ noInit: true });

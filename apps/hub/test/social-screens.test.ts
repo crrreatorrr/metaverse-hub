@@ -1029,6 +1029,12 @@ for (const features of [[], ['identity.v1'], ['party.v1']] as MockHubOptions['fe
   assert.ok(!ann.shown('invite-card'));
   await invite('dan');
   await ann.click('Accept', true);
+  // The panel covers the card. Closed, it uncovers the same invite under the finger.
+  w.clock.jump(5000);
+  ann.key('KeyP');
+  assert.ok(!ann.shown('invite-card'));
+  ann.do(() => ann.screens.closePanel());
+  await ann.click('Not now', true);
   assert.equal(w.hub.calls('party.respond').length, 2);
   // A clock that is set back does not lock the buttons.
   w.clock.jump(-3_600_000);

@@ -33,6 +33,7 @@
 //   finishes within 15 minutes all close.
 // - A room holds one of twelve storage slots from before it is created until it closes, so the
 //   node limit holds even while a new room is not yet listed.
+// - The winner of a race against another signed-in player gets an item, the Racing Stripes (stripesOf).
 //
 // Every message goes to an explicit list of presences. Nothing is broadcast with an empty list,
 // which Nakama would send to the whole match.
@@ -258,6 +259,8 @@ namespace RacerMatch {
     unbound: { slot: number; code: string };
     /** The loop the race finished on, or 0. */
     finishedLoop: number;
+    /** The RESULT message, from the tick that ends the race until the award has run. */
+    result: Uint8Array | string | null;
     /** Messages with nobody to send them to, or from a socket that is not the account's current one. */
     dropped: number;
     hostErrors: number;
@@ -403,6 +406,7 @@ namespace RacerMatch {
       nextCode: "",
       unbound: { slot: -1, code: "" },
       finishedLoop: 0,
+      result: null,
       dropped: 0,
       hostErrors: 0,
       samples: [],
@@ -427,7 +431,9 @@ namespace RacerMatch {
         sendTo(room, playerId, op, data);
       },
       broadcast: function (op: number, data: Uint8Array | string): void {
-        sendAll(room, op, data);
+        // clocks() sends it, in the same loop: a game that reads the inventory on RESULT finds the item.
+        if (op === RacerProto.OP_RESULT) room.result = data;
+        else sendAll(room, op, data);
       },
       onError: function (): void {
         room.hostErrors += 1;
@@ -592,6 +598,67 @@ namespace RacerMatch {
     return out;
   }
 
+  /** A line of a race result, as far as the rule below reads it. An older race version has no ticks in it. */
+  interface StripesRow {
+    place: number;
+    seat: number;
+    human: boolean;
+    finishUs: number | null;
+    /** Ticks from GO to this kart's finish, or to the end of the race. */
+    raceTicks?: number;
+    /** How many of those the seat's player drove. */
+    drivenTicks?: number;
+  }
+
+  function droveHalf(row: StripesRow): boolean {
+    return typeof row.raceTicks === "number" && typeof row.drivenTicks === "number" && row.raceTicks > 0 && row.drivenTicks * 2 >= row.raceTicks;
+  }
+
+  /**
+   * The rule for the Racing Stripes (items contract, section 5.4): who won them, and the other accounts that
+   * really raced. The winner drove over the line first. Winner and rivals each drove at least half of their
+   * own race. Null when nobody won them. Exported for tests.
+   */
+  export function stripesOf(rows: StripesRow[], seats: { id: number; owner: string | null }[]): { winner: string; rivals: string[] } | null {
+    var winner = "";
+    var drivers: string[] = [];
+    for (var i = 0; i < rows.length; i++) {
+      var owner = "";
+      for (var s = 0; s < seats.length; s++) if (seats[s].id === rows[i].seat) owner = seats[s].owner || "";
+      if (!owner || !droveHalf(rows[i])) continue;
+      if (rows[i].place === 1 && rows[i].human && typeof rows[i].finishUs === "number") winner = owner;
+      if (drivers.indexOf(owner) < 0) drivers.push(owner);
+    }
+    var rivals = drivers.filter(function (id) { return id !== winner; });
+    return winner && rivals.length ? { winner: winner, rivals: rivals } : null;
+  }
+
+  /** The Racing Stripes for the winner, when the winner and a rival are signed in. Never throws. */
+  function awardStripes(nk: nkruntime.Nakama, logger: nkruntime.Logger, room: Room, matchId: string): void {
+    var won = room.host.results ? stripesOf(room.host.results.standings, room.host.seats) : null;
+    if (!won) return;
+    var problem = "";
+    try {
+      if (!HubInventory.mayWin(nk, logger, won.winner)) return;
+      for (var i = 0; i < won.rivals.length; i++) {
+        // An account that cannot be read says nothing about the other rivals.
+        var signedIn = false;
+        try {
+          signedIn = HubInventory.mayWin(nk, logger, won.rivals[i]);
+        } catch (e) {
+          problem = "rival " + won.rivals[i] + ": " + String(e);
+        }
+        if (!signedIn) continue;
+        HubInventory.award(nk, logger, { userId: won.winner, game: RacerProto.GAME_ID }, "srv.racer.race_won", { online: true },
+          "srv:racer_racing_stripes:" + nk.sha256Hash(matchId).slice(0, 16));
+        return;
+      }
+    } catch (e) {
+      problem = String(e);
+    }
+    if (problem) logger.error("sproto_racer " + matchId + " racer_racing_stripes not given to " + won.winner + ": " + problem.slice(0, 240));
+  }
+
   /** Someone is in the lobby and everyone who is has pressed READY. */
   function allReady(room: Room): boolean {
     var here = room.host.lobby();
@@ -612,7 +679,7 @@ namespace RacerMatch {
   }
 
   /** The timers the host does not have. Returns the reason the match should end, or "". */
-  function clocks(state: State, room: Room, logger: nkruntime.Logger, matchId: string): string {
+  function clocks(nk: nkruntime.Nakama, state: State, room: Room, logger: nkruntime.Logger, matchId: string): string {
     var rate = RacerProto.TICK_RATE;
     for (var id in room.joining) {
       if (Object.prototype.hasOwnProperty.call(room.joining, id) && room.loops > room.joining[id]) delete room.joining[id];
@@ -640,6 +707,9 @@ namespace RacerMatch {
         room.finishedLoop = room.loops;
         var results = room.host.results;
         logger.info("sproto_racer finished " + matchId + " tick " + (results ? results.tick : -1) + " hash " + (results ? results.hash : ""));
+        awardStripes(nk, logger, room, matchId);
+        if (room.result !== null) sendAll(room, RacerProto.OP_RESULT, room.result);
+        room.result = null;
       }
       // Longer while somebody is here: they may want to race again.
       if (room.loops - room.finishedLoop > (count(room.present) ? RacerProto.REMATCH_S : RacerProto.LINGER_S) * rate) return "finished";
@@ -980,7 +1050,7 @@ namespace RacerMatch {
           if (taken && message.opCode === RacerProto.OP_HELLO && state.rematch) tellRematch(room, sender.userId, rematchView(state, room));
         }
         room.host.tick();
-        var over = clocks(state, room, logger, matchId);
+        var over = clocks(nk, state, room, logger, matchId);
         rematchClock(logger, nk, state, room, over);
         if (over) {
           if (over !== "finished") logger.info("sproto_racer closed " + matchId + " " + over);

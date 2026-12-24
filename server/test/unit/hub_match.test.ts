@@ -390,6 +390,116 @@ console.log('hub match tests ok');
   console.log('hub match pets ok');
 }
 
+// Worn items (docs/contracts/items-rewards.md, section 6.4): `lk` in the roster entry, read once for all who
+// join together; the "look" signal makes the shard read one player again. gojaState: the match state as
+// Nakama hands it back between callbacks.
+{
+  const [ANA, BO, CY, DEE, LATE] = [9501, 9502, 9503, 9504, 9505] as const;
+  interface Worn { hub: Record<string, string | null> | null; owned: string[]; mature?: boolean }
+  const wears: Record<string, Worn> = {
+    [uid(ANA)]: { hub: { title: 'fighter_duelist_title', trail: 'hpos_speed_trail' }, owned: ['fighter_duelist_title', 'hpos_speed_trail', 'arc_the_remote', 'pet_moon_sproto'] },
+    [uid(BO)]: { hub: null, owned: ['pet_starter'] },
+    [uid(CY)]: { hub: { title: 'fighter_duelist_title', held: 'pb_gavel' }, owned: ['fighter_duelist_title', 'pb_gavel'] },
+    [uid(DEE)]: { hub: { held: 'pb_gavel' }, owned: ['pb_gavel'], mature: true },
+    [uid(LATE)]: { hub: { title: 'fighter_duelist_title' }, owned: ['fighter_duelist_title'] },
+  };
+  const looks = loadModule({ gojaState: true });
+  const reads: string[][] = [];
+  let down = false;
+  looks.nk.onSql(/FROM game\.loadout l WHERE l\.user_id = u\.id/, (args) => {
+    const ids = JSON.parse(String(args[0])) as string[];
+    reads.push(ids);
+    if (down) throw new Error('db down');
+    return [{ result: JSON.stringify(ids.map((u) => ({ u, game: null, mature: false, ...wears[u]! }))) }];
+  });
+  looks.nk.onSql(/'i', item_id/, () => [{ result: JSON.stringify([{ u: uid(ANA), i: 'pet_moon_sproto' }]) }]);
+  looks.nk.onSql(/AT TIME ZONE/, () => [{ result: '2026-11-19T00:00:00Z' }]);
+  looks.nk.storage.set(`loadout/hub/${uid(ANA)}`, { value: { v: 1, slots: { pet: 'pet_moon_sproto' }, seq: 1 }, version: 'v1', permissionRead: 1, permissionWrite: 0 });
+  type Entry = { u: string; pt: string; away: boolean; lk?: Record<string, string> };
+  const m = looks.startMatch('hub', { shard: '18' });
+  const snapshot = () => plain(m.dispatcher.sent<{ roster: Entry[] }>(2).at(-1)!.body.roster);
+  const updates = () => plain(m.dispatcher.sent<{ upd?: Entry[] }>(4).flatMap((s) => s.body.upd ?? []));
+  const of = (entries: Entry[], n: number) => entries.find((e) => e.u === uid(n))!;
+  const signal = (n: number) => m.signal(JSON.stringify({ op: 'look', u: uid(n) }));
+
+  m.join([P(DEE)], HUB);
+  reads.length = 0;
+  m.dispatcher.clear();
+  m.join([P(ANA), P(BO), P(CY)], HUB);
+  assert.deepEqual(reads, [[uid(ANA), uid(BO), uid(CY)]], 'one read for everyone who joined together');
+  const roster = snapshot();
+  assert.deepEqual(of(roster, ANA).lk, { title: 'fighter_duelist_title', trail: 'hpos_speed_trail' }, 'the worn items, without the pet');
+  assert.equal(of(roster, ANA).pt, 'pet_moon_sproto', 'which stays in pt, 18+ or not, as before');
+  assert.equal('lk' in of(roster, BO), false, 'no lk for a player who wears nothing');
+  assert.deepEqual(of(roster, CY).lk, { title: 'fighter_duelist_title' }, 'an 18+ item is left out until the account said yes');
+  assert.deepEqual(of(roster, DEE).lk, { held: 'pb_gavel' }, 'and shown after that');
+  const added = m.dispatcher.sent<{ add: Entry[] }>(4)[0]!;
+  assert.deepEqual(plain(added.to!.map((p) => p.userId)), [uid(DEE)]);
+  assert.deepEqual(plain(added.body.add.map((e) => e.lk ?? null)), [of(roster, ANA).lk, null, of(roster, CY).lk], 'the players already here get the same');
+
+  // The signal carries no look: the shard reads it and tells everyone on the next loop, once.
+  wears[uid(ANA)]!.hub = { title: null, held: 'arc_the_remote' };
+  reads.length = 0;
+  m.dispatcher.clear();
+  assert.equal(signal(ANA), 'ok');
+  assert.deepEqual(reads, [[uid(ANA)]]);
+  assert.equal(m.dispatcher.sent(4).length, 0, 'not before the loop');
+  m.loop([]);
+  assert.deepEqual(updates().map((e) => [e.u, e.lk]), [[uid(ANA), { held: 'arc_the_remote' }]]);
+  assert.deepEqual(plain(m.dispatcher.sent(4)[0]!.to!.map((p) => p.userId)).sort(), [ANA, BO, CY, DEE].map(uid), 'everyone in the shard');
+  m.dispatcher.clear();
+  m.loop([]);
+  assert.equal(m.dispatcher.sent(4).length, 0, 'sent once');
+  // Taking the last item off leaves the entry without lk.
+  wears[uid(ANA)]!.hub = { title: null, held: null };
+  signal(ANA);
+  m.loop([]);
+  assert.deepEqual(updates().map((e) => 'lk' in e), [false]);
+  // A player of another shard is not read here, and a signal without a player is ignored.
+  reads.length = 0;
+  m.dispatcher.clear();
+  assert.equal(signal(LATE), 'ok');
+  assert.equal(m.signal(JSON.stringify({ op: 'look' })), '');
+  m.loop([]);
+  assert.deepEqual([reads.length, m.dispatcher.sent(4).length], [0, 0]);
+
+  // loadout.equip sends that signal to the shard.
+  wears[uid(ANA)]!.hub = { title: 'fighter_duelist_title' };
+  looks.nk.onSql(/game\.equip_item/, () => [{ result: JSON.stringify({ written: true, slots: { title: 'fighter_duelist_title' }, seq: 5, updatedAt: 1 }) }]);
+  const worn = looks.call<{ ok: boolean }>('loadout.equip', { userId: uid(ANA), ...HUB }, { v: 1, target: 'hub', slot: 'title', itemId: 'fighter_duelist_title', seq: 5 });
+  assert.equal(worn.ok, true, JSON.stringify(worn));
+  m.loop([]);
+  assert.deepEqual(updates().map((e) => [e.u, e.lk]), [[uid(ANA), { title: 'fighter_duelist_title' }]]);
+
+  // The read fails after a signal: the old look stays, and nothing is sent.
+  wears[uid(ANA)]!.hub = { trail: 'hpos_speed_trail' };
+  down = true;
+  m.dispatcher.clear();
+  looks.logger.lines.length = 0;
+  signal(ANA);
+  m.loop([]);
+  assert.equal(m.dispatcher.sent(4).length, 0);
+  assert.ok(looks.logger.lines.some((l) => l.level === 'warn' && l.message.includes('hub look read failed')));
+  // It fails at join: the player gets in, without a look. The others keep theirs.
+  assert.equal(m.join([P(LATE)], HUB)[0]!.accept, true);
+  assert.equal('lk' in of(snapshot(), LATE), false);
+  assert.deepEqual(of(snapshot(), ANA).lk, { title: 'fighter_duelist_title' });
+
+  // Back within the grace: the slot keeps its look without a read, and has heard the change made meanwhile.
+  m.leave([P(ANA)]);
+  assert.deepEqual(of(updates(), ANA).lk, { title: 'fighter_duelist_title' }, 'an entry for another reason carries the look too');
+  reads.length = 0;
+  m.join([{ ...P(ANA), sessionId: 'sess-ana-2' }], HUB);
+  assert.deepEqual([reads.length, of(snapshot(), ANA).lk], [0, { title: 'fighter_duelist_title' }]);
+  m.leave([{ ...P(ANA), sessionId: 'sess-ana-2' }]);
+  down = false;
+  signal(ANA);
+  reads.length = 0;
+  m.join([{ ...P(ANA), sessionId: 'sess-ana-3' }], HUB);
+  assert.deepEqual([reads.length, of(snapshot(), ANA).lk], [0, { trail: 'hpos_speed_trail' }]);
+  console.log('hub match looks ok');
+}
+
 // AOI (handoff §3.2): full rate within the 3x3 grid cells, 2 Hz beyond, same {t, p} message.
 {
   const aoi = loadModule();

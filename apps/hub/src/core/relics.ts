@@ -5,7 +5,7 @@ export const RELICS: readonly { id: RelicId; name: string; color: string }[] = [
   { id: 'hpos10i_core', name: 'HPOS10I Core', color: '#ff2ea6' },
   { id: 'genesis_shard', name: 'Genesis Block Shard', color: '#f5b942' },
   { id: 'cones_tip', name: "Cone's Tip", color: '#3ec6ff' },
-  { id: 'tinubu_crown', name: "Tinubu's Crown", color: '#8d6bff' },
+  { id: 'tinubu_crown', name: "Archmage's Crown", color: '#8d6bff' },
   { id: 'tidebreaker_belt', name: 'Tidebreaker Belt', color: '#66d7e8' },
   { id: 'breakwater_coin', name: 'Breakwater Coin', color: '#3ec6ff' },
   { id: 'marina_anchor', name: 'Marina Anchor', color: '#2ee6c8' },
@@ -25,7 +25,7 @@ export const RELIC_INFO: Record<RelicId, { game: string; how: string; fighter: s
   hpos10i_core: { game: 'HPOS10I', how: 'Clear Retro Rush Hills, act 1.', fighter: 'Sun God' },
   genesis_shard: { game: "The People's Bitcoin", how: 'Finish the tutorial quest.', fighter: 'Captain Green', unlock: 'Genesis Block Shard aura · Moonward Staff (Sproto Duel)' },
   cones_tip: { game: 'NOBU: Saviour Dog', how: 'Defeat Cone.', fighter: 'Pissing Sproto' },
-  tinubu_crown: { game: 'Sproto Duel', how: 'Defeat Tinubu.', fighter: 'Yelnacio Globulous', unlock: "Tinubu's Crown aura · Fighter Staff (Sproto Duel)" },
+  tinubu_crown: { game: 'Sproto Duel', how: 'Beat the last boss of the Boss Gauntlet.', fighter: 'Yelnacio Globulous', unlock: "Archmage's Crown aura · Fighter Staff (Sproto Duel)" },
   tidebreaker_belt: {
     game: 'Sproto Fighter (Bar arcade)',
     how: 'Win the first Story fight (chapter 1, Yannix).',
@@ -34,7 +34,7 @@ export const RELIC_INFO: Record<RelicId, { game: string; how: string; fighter: s
   },
   breakwater_coin: {
     game: 'Sproto Arcade (Bar arcade)',
-    how: 'Beat Fat Head Dave at Tidebreak Marina, the first story boss. God mode counts.',
+    how: 'Beat the first story boss at Tidebreak Marina. God mode counts.',
     fighter: 'Pissing Sproto',
     unlock: 'Breakwater Coin aura · Alien Ray Staff (Sproto Duel) · Nobu skin (HPOS10I) · Wizard Hat II (NOBU)',
   },
