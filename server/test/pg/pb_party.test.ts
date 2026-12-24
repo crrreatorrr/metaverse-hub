@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createSocial, HubSdkError, runPartyArrival } from '../../../packages/hub-sdk/src/index';
 import { plain, presence } from '../unit/harness';
-import { freshPg, openGameSession } from './rig';
+import { freshPg, keepOpen, openGameSession } from './rig';
 import { friendCalls, makeFriends, makeParty, newMinute, ok, page, person, plaza, sentTo, socialOn, type PartyView } from './social_kit';
 
 const GAME = 'peoples-bitcoin';
@@ -12,6 +12,7 @@ const FLAG = 'party_peoples_bitcoin';
 const OP = { hello: 1, kick: 107 };
 const pg = freshPg('pb_party');
 socialOn(pg);
+const kept = keepOpen(pg);
 const { nk } = pg.mod;
 const { constants } = pg.mod.global.PbSim as { constants(): { PROTOCOL_VERSION: number; SIM_VERSION: string } };
 const VERSIONS = { proto: String(constants().PROTOCOL_VERSION), sim: constants().SIM_VERSION };
@@ -38,10 +39,10 @@ const arrived = (me: string, sid: string, travelId: string, body: Record<string,
 const forgetSwitches = () => { for (const key of [...nk.localcache.keys()]) if (key.startsWith('flag:')) nk.localcache.delete(key); };
 /** The owner's line from docs/social.md. */
 const switchOn = () => {
-  pg.run(`INSERT INTO game.server_flags (key, state) VALUES ('${FLAG}', 'on') ON CONFLICT (key) DO UPDATE SET state = 'on', updated_at = now()`);
+  kept.run(`INSERT INTO game.server_flags (key, state) VALUES ('${FLAG}', 'on') ON CONFLICT (key) DO UPDATE SET state = 'on', updated_at = now()`);
   forgetSwitches();
 };
-const switchOff = () => { pg.run(`DELETE FROM game.server_flags WHERE key = '${FLAG}'`); forgetSwitches(); };
+const switchOff = () => { kept.run(`DELETE FROM game.server_flags WHERE key = '${FLAG}'`); forgetSwitches(); };
 const drain = (rpc: string, body = {}) => assert.equal(pg.mod.call<{ ok?: boolean }>(rpc, { userId: undefined, vars: null }, body).ok, true);
 const deploy = () => drain('maint.begin', { reason: 'deploy test', deadline: Math.floor(Date.now() / 1000) + 120 });
 
@@ -50,7 +51,8 @@ const [eve] = people(1) as [string];
 const evesPage = openGameSession(pg, eve, GAME);
 const worlds = () => page<{ worlds: World[] }>(pg, eve, GAME, evesPage, 'pb.worlds').worlds;
 const numberOf = (matchId: string) => worlds().find((world) => world.matchId === matchId)?.world;
-const matchOf = (tripId: string) => pg.run('SELECT match_id FROM game.party_travel WHERE travel_id = $1::uuid', [tripId])[0]!.match_id!;
+/** The match a trip leads to, or "none". */
+const matchOf = (tripId: string) => kept.run("SELECT COALESCE(match_id, 'none') AS match FROM game.party_travel WHERE travel_id = $1::uuid", [tripId])[0]!.match!;
 const end = (matchId: string) => { pg.mod.driver(matchId).match.ended = true; };
 const fill = (matchId: string, players: number) => {
   const { presences } = pg.mod.driver(matchId).match;
@@ -88,7 +90,7 @@ function trip(size: number, leaving = size) {
 
 // ---- the switch has no row, and that is off: the game opens for everyone, and nobody was promised one world
 {
-  assert.deepEqual(pg.run(`SELECT 1 AS x FROM game.server_flags WHERE key = '${FLAG}'`), []);
+  assert.deepEqual(kept.run(`SELECT 1 AS x FROM game.server_flags WHERE key = '${FLAG}'`), []);
   const { crew: [ann], id, sids } = trip(3);
   assert.deepEqual([party(ann!)!.travel!.room, party(ann!)!.travel!.travelId], ['none', id], 'as before this room existed');
   const before = nk.matches.size;
@@ -103,7 +105,7 @@ function trip(size: number, leaving = size) {
   const { crew, id, ready, visit } = trip(6);
   const [ann, ben] = crew as [string, string];
   const before = nk.matches.size;
-  assert.deepEqual([party(ann)!.travel!.room, matchOf(id)], ['world', null], 'nothing is chosen before the first page asks');
+  assert.deepEqual([party(ann)!.travel!.room, matchOf(id)], ['world', 'none'], 'nothing is chosen before the first page asks');
   const places = crew.map(ready);
   const matchId = places[0]!.matchId!;
   assert.deepEqual(places.map((place) => [place.state, place.matchId, place.room, place.leaderId, place.seats.length]), places.map(() => ['ready', matchId, 'world', ann, 6]));
@@ -138,7 +140,7 @@ function trip(size: number, leaving = size) {
   assert.deepEqual(refusedBy(enter(ben, id)), { error: 'mature_required' });
   assert.deepEqual(refusedBy(enter(ben, id, { confirm: true })), { error: 'mature_required' });
   assert.deepEqual(seats(party(ann)), { [ann]: 'entered', [ben]: 'held' }, 'the others do not see the question');
-  assert.deepEqual(pg.run('SELECT 1 AS x FROM game.game_session WHERE user_id = $1::uuid', [ben]), []);
+  assert.deepEqual(kept.run('SELECT 1 AS x FROM game.game_session WHERE user_id = $1::uuid', [ben]), []);
 
   // Where Ann is. Ben learns that it is a game, and which one only after his yes. In the party and among friends.
   assert.equal(arrive(ann, sid).arrival!.state, 'ready');
@@ -169,7 +171,7 @@ function trip(size: number, leaving = size) {
   for (const versions of [{}, { sim: VERSIONS.sim }, { ...VERSIONS, sim: 'other' }, { ...VERSIONS, proto: '0' }]) {
     assert.deepEqual(refusedBy(arrive(ann, sids[ann]!, versions as Record<string, string>)), { error: 'version_mismatch', want: VERSIONS });
   }
-  assert.deepEqual([seats(party(ben))[ann], matchOf(id)], ['entered:version_mismatch', null]);
+  assert.deepEqual([seats(party(ben))[ann], matchOf(id)], ['entered:version_mismatch', 'none']);
   assert.equal(arrive(ann, sids[ann]!).arrival!.state, 'ready', 'loaded again');
 }
 
@@ -178,7 +180,7 @@ function trip(size: number, leaving = size) {
   const [stranger, second] = people(2) as [string, string];
   const { crew, sids, ready } = trip(3);
   const [ann, ben, cat] = crew as [string, string, string];
-  const blocks = (me: string) => pg.run('SELECT destination_id::text AS id FROM user_edge WHERE source_id = $1::uuid AND state = 3', [me]).map((one) => one.id);
+  const blocks = (me: string) => kept.run('SELECT destination_id::text AS id FROM user_edge WHERE source_id = $1::uuid AND state = 3', [me]).map((one) => one.id);
   const ignore = (me: string, ...ids: string[]) => nk.storage.set(`pb_character/main/${me}`, { value: { save: { player: { social: { ignores: ids.map((id) => ({ id, name: 'x' })) } } } }, version: 'v', permissionRead: 0, permissionWrite: 0 });
   // Ann also ignores a friend of the party. A block would put one of them out of it.
   ignore(ann, stranger, ben);
@@ -233,7 +235,7 @@ for (const how of ['is kicked', 'is blocked', 'leaves the party'] as const) {
   m.ticks(10);
   assert.deepEqual([nk.signals.slice(signals).filter((one) => String(one.data).startsWith('drop:')), kicks(matchId), m.match.presences.size >= 2], [[], [], true], how);
   // Nothing is left to tell the world later.
-  assert.deepEqual(pg.run('SELECT 1 AS x FROM game.party_seat WHERE travel_id = $1::uuid AND drop_due', [id]), []);
+  assert.deepEqual(kept.run('SELECT 1 AS x FROM game.party_seat WHERE travel_id = $1::uuid AND drop_due', [id]), []);
   // The trip leads neither of them there any more. The list of the worlds does, as it does everybody.
   for (const who of [ben, cat]) assert.equal(enter(who, id, { confirm: true }).error, 'not_on_travel', how);
   assert.deepEqual(come(matchId, cat, openGameSession(pg, cat, GAME)), { accept: true });
@@ -321,7 +323,7 @@ for (const says of ['world_full', 'already_online'] as const) {
   assert.equal(visit(dan), next);
 
   // The next restart, with nobody in the plaza, is a page's to find out. And the time to set out has passed.
-  pg.run("UPDATE game.party_travel SET enter_by = now() - interval '1 second' WHERE travel_id = $1::uuid", [id]);
+  kept.run("UPDATE game.party_travel SET enter_by = now() - interval '1 second' WHERE travel_id = $1::uuid", [id]);
   end(next);
   const third = ready(ben).matchId!;
   assert.deepEqual([numberOf(third), matchOf(id)], [world, third]);
@@ -395,4 +397,5 @@ for (const says of ['world_full', 'already_online'] as const) {
   assert.deepEqual([state, code], ['ended', 'room_ended']);
 }
 
+void kept.close();
 console.log('pb party on Postgres ok');

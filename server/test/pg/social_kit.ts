@@ -58,7 +58,7 @@ export function makeParty(pg: Pg, ids: string[], open?: 'friends' | 'invite'): P
   }
   // A party starts with its first invite, so someone who leads alone has one that was refused.
   if (!others.length) {
-    const passer = person(pg, `passer_${leader.slice(0, 8)}`);
+    const passer = person(pg, `passer_${leader.slice(-12)}`);
     makeFriends(pg, leader, passer);
     ok(plaza(pg, leader, 'party.invite', { userId: passer }));
     ok(plaza(pg, passer, 'party.respond', { inviteId: ok<{ invites: { inviteId: string }[] }>(plaza(pg, passer, 'party.get')).invites[0]!.inviteId, accept: false }));
