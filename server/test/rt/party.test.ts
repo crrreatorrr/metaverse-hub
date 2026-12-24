@@ -425,7 +425,7 @@ try {
     assert.equal(await cancelled(second.page), 'player_left');
   });
 
-  // Sproto Arcade's version of test 25. Its rooms take a reloaded page back at any time, so one reloads three times.
+  // Sproto Arcade's version of test 25. Its rooms take a reloaded page back at any time, so one reloads four times.
   await test('two friends travel into one Sproto Arcade run and clear it; nobody else gets in', async () => {
     const [ann, ben, cat] = (await Promise.all(['ann', 'ben', 'cat'].map(player))) as [Player, Player, Player];
     await together(ann, ben);
@@ -433,19 +433,21 @@ try {
     assert.equal(party.room, 'private');
     const [annsPage, bensPage] = await Promise.all([ann, ben].map(async (one) => pageOf(one, await enter(one, party.travelId, undefined, ARCADE), ARCADE))) as [Page, Page];
     /** Ben's page loads again, with the same session. */
-    const reload = async (old: Page, gone: boolean): Promise<Page> => {
+    const reload = async (old: Page, gone: boolean, hello = true): Promise<Page> => {
       if (gone) old.rt.disconnect();
       const page = await load(ben, bensPage.token, bensPage.sid);
-      assert.deepEqual(await arriveInArcade(page), { result: 'joined' });
+      assert.deepEqual(await arriveInArcade(page, hello), { result: 'joined' });
       assert.equal(page.matchId, old.matchId, 'the same room');
       return page;
     };
     const said = (page: Page, ...ops: number[]): number[] => page.mail.map((message) => message.opCode).filter((op) => ops.includes(op));
 
-    // Ben waits alone, and loads the page again. Nobody has a start without Ann.
+    // Ben waits alone, and loads the page again, twice. Nobody has a start without Ann. The second time the hub still has
+    // the old connection, which had said hello, and the new page has not.
     assert.deepEqual(await arriveInArcade(bensPage), { result: 'joined' });
     const room = bensPage.matchId!;
-    const early = await reload(bensPage, true);
+    const replaced = await reload(bensPage, true);
+    const early = await reload(replaced, false, false);
 
     // Someone else with the room's id, from a game page and from the plaza. The quick search and codes lead elsewhere.
     const stranger = await load(cat, (await openGame(cat.token, ARCADE)).gameToken, '');
@@ -457,9 +459,13 @@ try {
     for (const code of ['', 'AAAAA']) assert.equal(await codeOf(stranger.rt.rpc('arcade.coop_join', { code })), 'not_found');
     assert.deepEqual(said(early, CLEAR.start, CLEAR.cancel), []);
 
-    // Ann comes, and it starts by itself: the level that the trip has, and the same one for both.
+    // Ann comes and says hello. When Ben's page has said it too, it starts by itself: the level that the trip has, and the
+    // same one for both.
     assert.deepEqual(await arriveInArcade(annsPage), { result: 'joined' });
     assert.equal(annsPage.matchId, room, 'one room for both');
+    await sleep(1_000);
+    assert.deepEqual([annsPage, early].map((page) => said(page, CLEAR.start)), [[], []], "no start on the word of Ben's old page");
+    helloArcade(early);
     assert.deepEqual(seats(await ann.social.party.get()), same('joined', ann, ben));
     const starts = await Promise.all([early, annsPage].map(async (page) => (await heard(page, CLEAR.start)).json() as { seat: number; levelIndex: number; names: string[]; seed: number }));
     const names = [ben.name, ann.name].map((name) => name.slice(0, 16));
@@ -497,7 +503,7 @@ try {
     for (const page of [annsPage, third]) page.match!.send(CLEAR.result, { status: 'clear', level: 1, tick: 120, god: false });
     const outcomes = await Promise.all([annsPage, third].map(async (page) => (await heard(page, CLEAR.outcome)).json()));
     assert.deepEqual(outcomes, [ann, ben].map(() => ({ status: 'clear', rewards: { tickets: 20, relics: ['breakwater_coin'] } })));
-    assert.deepEqual([annsPage, early, second, third].flatMap((page) => said(page, CLEAR.cancel, CLEAR.seatDrop)), []);
+    assert.deepEqual([annsPage, replaced, early, second, third].flatMap((page) => said(page, CLEAR.cancel, CLEAR.seatDrop)), []);
 
     // The run is over, and the trip with it.
     const back = async (): Promise<string | undefined> => {

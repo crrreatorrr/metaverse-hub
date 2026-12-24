@@ -133,6 +133,8 @@ namespace ArcadeCoop {
     both: boolean;
     /** Why the room was called off, "" while it was not. */
     ended: string;
+    /** By account: the game session of the page that was let in last. Only the join check hears it. */
+    sids: { [userId: string]: string };
   }
 
   export interface State {
@@ -624,7 +626,7 @@ namespace ArcadeCoop {
       roster = [];
     }
     var joinS = Number(params.joinS);
-    return { roster: roster, joinTicks: (joinS > 0 ? joinS : JOIN_S) * TICK_RATE, since: 0, first: "", both: false, ended: "" };
+    return { roster: roster, joinTicks: (joinS > 0 ? joinS : JOIN_S) * TICK_RATE, since: 0, first: "", both: false, ended: "", sids: {} };
   }
 
   /** The second of the two is there for the first time: from now on both have the whole time to get started. */
@@ -685,44 +687,55 @@ namespace ArcadeCoop {
     if (!presence || !presence.userId) return { state: state, accept: false, rejectMessage: "unauthorized" };
     if (!vars || vars["scope"] !== "game" || vars["game"] !== GAME_ID || !vars["sid"]) return { state: state, accept: false, rejectMessage: "wrong_scope" };
     if (state.phase === "done") return { state: state, accept: false, rejectMessage: "ended" };
+    var sid = String(vars["sid"]);
     var mine = seatOfUser(state, presence.userId);
+    if (mine && mine.dropped) return { state: state, accept: false, rejectMessage: "dropped" };
+    if (!mine && state.party && state.party.roster.indexOf(presence.userId) < 0) return { state: state, accept: false, rejectMessage: "not_in_roster" };
+    if (state.party) state.party.sids[presence.userId] = sid;
     if (mine) {
-      if (mine.dropped) return { state: state, accept: false, rejectMessage: "dropped" };
-      mine.sid = String(vars["sid"]);
+      mine.sid = sid;
       return { state: state, accept: true };
     }
-    if (state.party && state.party.roster.indexOf(presence.userId) < 0) return { state: state, accept: false, rejectMessage: "not_in_roster" };
     if (state.phase !== "lobby") return { state: state, accept: false, rejectMessage: "started" };
-    for (var i = 0; i < SEATS; i++) {
-      if (!state.seats[i]) {
-        state.seats[i] = {
-          seat: i,
-          userId: presence.userId,
-          sid: String(vars["sid"]),
-          name: HubMatch.cleanName(presence.username || "", 16),
-          pilot: "",
-          sim: "",
-          presence: null,
-          present: false,
-          hello: false,
-          ready: false,
-          awayTick: tick,
-          covered: 0,
-          received: 0,
-          nonZero: 0,
-          result: null,
-          dropped: false,
-        };
-        return { state: state, accept: true };
-      }
-    }
+    if (takeSeat(state, presence, sid, tick)) return { state: state, accept: true };
     return { state: state, accept: false, rejectMessage: "full" };
+  }
+
+  /** The first free seat, held for an account whose page is on its way. null: none is free. */
+  function takeSeat(state: State, presence: nkruntime.Presence, sid: string, tick: number): Seat | null {
+    for (var i = 0; i < SEATS; i++) {
+      if (state.seats[i]) continue;
+      state.seats[i] = {
+        seat: i,
+        userId: presence.userId,
+        sid: sid,
+        name: HubMatch.cleanName(presence.username || "", 16),
+        pilot: "",
+        sim: "",
+        presence: null,
+        present: false,
+        hello: false,
+        ready: false,
+        awayTick: tick,
+        covered: 0,
+        received: 0,
+        nonZero: 0,
+        result: null,
+        dropped: false,
+      };
+      // Read back: Nakama stores a copy (see onHash).
+      return state.seats[i];
+    }
+    return null;
   }
 
   export function matchJoin(ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, joined: nkruntime.Presence[]): { state: State } {
     for (var i = 0; i < joined.length; i++) {
       var pr = joined[i];
       var seat = pr ? seatOfUser(state, pr.userId) : null;
+      // A lobby frees a seat when its connection ends, or when no page comes for it. This one may have been let in just
+      // before that. Both seats are for the two travellers, so it gets one again.
+      if (!seat && pr && state.party && state.phase === "lobby") seat = takeSeat(state, pr, state.party.sids[pr.userId] || "", tick);
       if (!seat) continue;
       var replaced = seat.present && !!seat.presence && seat.presence.sessionId !== pr.sessionId;
       if (replaced) dispatcher.matchKick([seat.presence as nkruntime.Presence]);
@@ -734,6 +747,11 @@ namespace ArcadeCoop {
         // the partner waits until it has loaded. A page that only lost its connection says READY again on LOBBY.
         if (state.phase === "loading" || state.phase === "play") back = back || replaced;
         if (back) seat.ready = false;
+        // HELLO starts the run, so it counts for the connection that said it. Whoever comes with a new one says it again.
+        if (state.phase === "lobby") {
+          seat.hello = false;
+          seat.pilot = "";
+        }
       }
       seat.presence = pr;
       seat.present = true;

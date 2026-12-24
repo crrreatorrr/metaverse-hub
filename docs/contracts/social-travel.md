@@ -981,18 +981,19 @@ The adapter is `ArcadeCoop.partyRoom`. A match with a `roster` among its paramet
 | Seats | whoever comes first has the first seat, as in every co-op room |
 | Level | the trip's `level`, else 1. The plaza sends none today. Whoever has not unlocked it plays it all the same, as with a friend's code |
 | Time | as in Fighter (§7.2): 120 s to be there. When the second of the two is there for the first time, both have 120 s from then on, this once. When it is over: `CANCEL` `lobby_timeout`. The room stays for all that time, also while nobody is in it |
-| Start | by itself, as soon as both pages have said HELLO, as in every co-op room. Then both have 120 s to load the level |
+| Start | by itself, as soon as both pages have said HELLO, as in every co-op room. A HELLO counts only for the connection that sent it. Then both have 120 s to load the level |
 | What it counts for | what a run in a room with a code counts for: 20 Tickets for a clear and the Breakwater Coin for level 1, inside the same limits, and the record for the check with its title ([result-checks.md §2.1](result-checks.md#21-sproto-arcade)) |
 | Another run | a room of the game's own, or another trip |
 
 **`drop:<userId>`** before the start ends the room at once with `CANCEL` `peer_left`, whether that player is in it or not. Fighter's rule, to keep the seat of somebody who is in the room, does not fit here: there is no Ready to wait for, so the run could start by itself in the next moment. From `START` on a drop changes nothing: the run goes on, a clear pays both, and a lost connection has its 15 seconds as always.
 
-**A reload** works until the run is over. The hub leads the page back to the room, it hears `START` again and loads the level anew, and the partner waits for it. A new connection takes the place of one that is still open, which is kicked.
+**A reload** works until the run is over. The hub leads the page back to the room. Before `START` the page says HELLO as if it came for the first time, and nothing starts without it. After that it hears `START` again and loads the level anew, and the partner waits for it. A new connection takes the place of one that is still open, which is kicked.
 
 **The page.** Besides the table above:
 
 - `versions` is `{ v }`, as a string, from the same constant as the `v` in HELLO. The mock of SDK 0.17.0 lets a page without it in (§11), so the game's own test has to look at it.
 - Joining by match id is what the code path does after `arcade.coop_join`. HELLO names no level, because the room's comes with `START`. It starts the run, so a page that lets its player pick a pilot first sends it after that.
+- **After a lost connection a page says HELLO again.** The SDK joins the match again by itself, and the hub takes that for a new connection. So a page that has said HELLO and has not heard `START` says it once more in `match.onRejoin`. Otherwise both wait until the time is over. The code path says it only once, so the game's own test has to look at this too.
 - `LOBBY` has an empty `code`. The page shows none.
 - A join that is refused with `ended` goes on to `runPartyArrival` as `match_ended`, for the reason given in §7.2. With `ended` the seat would be given up for good.
 - From the first arrival to `START` up to 240 s can pass. The page does not know how much is left, and shows no number.
@@ -1228,7 +1229,7 @@ Each later adapter brings its own version of 20 to 24. Fighter is exempt from "r
 
 20a. Nobody but the two gets in: before the start, while the level loads, in the run and after it, with one of them away or dropped. No code and no quick search leads into the room.
 21a. The switch without a row is off. Three members: the leader picks one friend. One alone: `party_too_small`. A level outside 1 to 14: `bad_options`.
-22a. A friend who never comes, comes late, meets a room that has just ended, stays in the plaza, is kicked or leaves the party on the way: as in 22f. A reload before the start, while the level loads and in the run, with the old connection gone or still open.
+22a. A friend who never comes, comes late, meets a room that has just ended, stays in the plaza, is kicked or leaves the party on the way: as in 22f. A reload before the start, while the level loads and in the run, with the old connection gone or still open. Before the start the run waits for the new page's HELLO, and a page that was let in has a seat, also when the old connection ends in that moment.
 23a. Kicked, blocked or gone from the party: before the start the room ends at once, also with them in it. In the run they play on and are paid.
 24a. A run of two friends sends, pays and stores what one in a room with a code does. Rooms with a code and quick rooms pass `arcade_coop_pin.test.ts`, recorded before the change, message by message.
 
@@ -1236,7 +1237,7 @@ Each later adapter brings its own version of 20 to 24. Fighter is exempt from "r
 
 25. Two accounts: request, accept, invite, travel to Coop Battle, same match id. One reloads and is back in the match.
 25f. The same with Sproto Fighter, up to the result: a reload before the start, a stranger with the match id, two others in the queue, and `drop` for a friend who is in the room and for one who never comes.
-25a. The same with Sproto Arcade, up to the cleared level and its reward: a reload before the start, one while the level loads and one in the run, a stranger with the match id, the quick search, and both kinds of `drop`.
+25a. The same with Sproto Arcade, up to the cleared level and its reward: two reloads before the start, one while the level loads and one in the run, a stranger with the match id, the quick search, and both kinds of `drop`.
 26. Stop and start the server: the party is still there with the same leader.
 
 **SDK and browser**

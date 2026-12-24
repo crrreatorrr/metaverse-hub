@@ -22,7 +22,7 @@ interface Adapter {
   open(ctx: unknown, logger: unknown, nk: unknown, room: Room): string;
   drop(nk: unknown, logger: unknown, matchId: string, userId: string): boolean;
 }
-interface State { phase: string; level: number; code: string; seats: ({ userId: string } | null)[]; party: { roster: string[] } | null }
+interface State { phase: string; level: number; code: string; seats: ({ userId: string; sid: string } | null)[]; party: { roster: string[] } | null }
 
 /** A server whose match state behaves as in Nakama: what is assigned into it is a copy. The check is on, and pays the title. */
 function server(): LoadedModule {
@@ -378,11 +378,17 @@ for (const gone of [true, false]) {
   };
   const got = (m: MatchDriver, who: Who) => m.dispatcher.broadcasts.filter((message) => message.presences?.some((one) => one.sessionId === who.sessionId)).map((message) => message.opCode).filter((op) => op !== OP.LOBBY);
 
+  // Ben had said HELLO. His new page has not, so Ann's does not start the run, and nobody is told that he is ready. The
+  // same goes for a page that stayed and only has a new connection: it says HELLO again.
   const early = both();
   early.m.loop([hello(early.ben)]);
   const first = reload(early);
-  early.m.loop([hello(first), hello(early.ann)]);
+  early.m.loop([hello(early.ann)]);
+  assert.deepEqual([state(early.m).phase, got(early.m, first)], ['lobby', []], how);
+  assert.deepEqual((sent(early.m, OP.LOBBY).at(-1)!.body.seats as { pilot: string }[]).map((seat) => seat.pilot), ['sproto', ''], how);
+  early.m.loop([hello(first, { pilot: 'pepe' })]);
   assert.deepEqual([state(early.m).phase, got(early.m, first)], ['loading', [OP.START]], how);
+  assert.deepEqual(sent(early.m, OP.START)[0]!.body.pilots, ['sproto', 'pepe'], 'with what he picked now');
 
   // Ben had said READY. His new page has to load the level again, and the run waits for it.
   const load = loading();
@@ -390,6 +396,7 @@ for (const gone of [true, false]) {
   const second = reload(load);
   load.m.loop([hello(second), say(load.ann, OP.READY)]);
   assert.deepEqual([state(load.m).phase, got(load.m, second)], ['loading', [OP.START]], how);
+  assert.deepEqual(sent(load.m, OP.START)[0]!.body.pilots, ['sproto', 'goldie'], how);
   load.m.loop([say(second, OP.READY)]);
   assert.deepEqual([state(load.m).phase, got(load.m, second)], ['play', [OP.START, OP.GO]], how);
 
@@ -403,6 +410,54 @@ for (const gone of [true, false]) {
   assert.deepEqual(sent(run.m, OP.DESYNC).map(({ body }) => [body.resync, body.source]), [['rejoin', source], ['rejoin', source]], how);
   run.m.ticks(16 * SECOND);
   assert.equal(state(run.m).phase, 'play', how);
+}
+
+// ---- a page that was let in has a seat, also when the one of its account was freed before it arrived
+{
+  const [old, late] = [id(70), id(71)];
+  const session = (sid: string) => ({ userId: ANN, vars: { ...game(ANN).vars, sid } });
+  /** Ann's page arrives, and something happens between the answer to it and its arrival. */
+  const cross = (m: MatchDriver, happens: () => void): Who => {
+    const page = user(ANN, 's2');
+    const ask = m.joinAttempt;
+    m.joinAttempt = function (...args) {
+      const answer = ask.apply(m, args);
+      m.joinAttempt = ask;
+      happens();
+      assert.deepEqual(taken(m).filter((who) => who === ANN), [], 'the seat was freed');
+      return answer;
+    };
+    assert.deepEqual(plain(m.join([page], session(late))[0]), yes);
+    return page;
+  };
+  const ways: Record<string, (m: MatchDriver) => Who> = {
+    'her old connection ends': (m) => {
+      const before = user(ANN);
+      m.join([before], session(old));
+      m.loop([hello(before)]);
+      return cross(m, () => m.leave([before]));
+    },
+    'the seat was kept for a page that never came, and that time ends': (m) => {
+      assert.deepEqual(plain(m.joinAttempt(user(ANN), session(old))), yes);
+      m.ticks(10 * SECOND - 2);
+      return cross(m, () => m.ticks(2));
+    },
+    'her page takes longer than a seat is kept': (m) => cross(m, () => m.ticks(10 * SECOND)),
+  };
+  for (const alone of [true, false]) for (const [why, arrive] of Object.entries(ways)) {
+    const how = `${why}, ${alone ? 'alone' : 'with Ben there'}`;
+    const { m, come } = trip();
+    const ben = alone ? null : come(BEN);
+    const page = arrive(m);
+    assert.deepEqual(taken(m), alone ? [ANN, null] : [BEN, ANN], how);
+    const lobby = sent(m, OP.LOBBY).at(-1)!;
+    assert.ok(lobby.to.includes(socket(page)), how);
+    assert.deepEqual((lobby.body.seats as object[]).at(-1), { seat: alone ? 0 : 1, name: 'player 2', pilot: '', present: true }, how);
+    m.loop([hello(page), hello(ben ?? come(BEN))]);
+    assert.equal(state(m).phase, 'loading', how);
+    // Her reward goes to the game session of the page that plays.
+    assert.equal(state(m).seats.find((seat) => seat?.userId === ANN)!.sid, late, how);
+  }
 }
 
 // ---- a page of another protocol, or one that names another level, hears so and leaves the other one alone
