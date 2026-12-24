@@ -203,7 +203,7 @@ for (const how of ['stays', 'is kicked', 'leaves the party'] as const) {
 }
 
 // ---- the first page has the room made and never gets into it. After the 120 s the match is over, and for a moment
-// it can still be found: the friend's page is refused with `ended`. Thrown as match_ended (§7.3), it leads the real
+// it can still be found: the friend's page is refused with `ended`. Thrown as match_ended (§7.5), it leads the real
 // runPartyArrival into a new room. Passed on as it is, it would cost the friend the seat.
 for (const says of ['match_ended', 'ended']) {
   const { ann, ben, id, sids } = trip();

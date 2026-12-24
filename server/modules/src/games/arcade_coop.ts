@@ -27,7 +27,7 @@
 // when the match closes, long after its OUTCOME, and the check worker plays it again. The format is the game's:
 // docs/COOP-CHECK.md in its repository. No message depends on it.
 //
-// A party's trip has a room of its own for its two travellers (`partyRoom` below, docs/contracts/social-travel.md §7.3).
+// A party's trip has a room of its own for its two travellers (`partyRoom` below, docs/contracts/social-travel.md §7.5).
 // It is a room with a `roster` among its parameters. Without one `state.party` is null, and nothing here is different.
 namespace ArcadeCoop {
   export var MATCH_NAME = "sproto_arcade_coop";

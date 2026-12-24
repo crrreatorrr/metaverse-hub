@@ -3,7 +3,7 @@
 // arcade_coop_pin.json holds everything the match and its three RPCs did in the scenes below: the parameters a room is
 // made with, every message and who got it, every kick, label, log line, storage row and database call in order, and the
 // answers to joins, signals and RPCs. It was recorded with the module of commit d0a1bfbd, from before a party could travel
-// into a room (docs/contracts/social-travel.md §7.3). A room that is not a party's must keep doing exactly that. What a
+// into a room (docs/contracts/social-travel.md §7.5). A room that is not a party's must keep doing exactly that. What a
 // whole match sends, up to its reward, is in arcade_coop_before.json as well.
 //
 // To record again after a change that is meant to be seen: ARCADE_COOP_PIN=write npx tsx server/test/games/arcade_coop_pin.test.ts
