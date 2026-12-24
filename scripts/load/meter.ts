@@ -13,6 +13,18 @@ export const STOP = {
   minErrors: 5,
 } as const;
 
+/** How this computer watches itself: a busy one sees every answer late, and that must not look like a slow server. */
+export const OWN = {
+  /** It looks at the clock this often. Up to as much late is nothing: timers are like that. */
+  lookMs: 20,
+  /** So late for 1% of a part of the test is too busy. */
+  lateMs: 50,
+  /** So long at once can break connections: the server closes a quiet one, and nobody here sees it in time. */
+  longMs: 1000,
+  /** For so long after that its errors can still come: a request waits as long for its answer. */
+  errorsMs: 10_000,
+} as const;
+
 /**
  * Making an account and logging in: the hub hashes a password, which takes about half a second on purpose.
  * Their errors count like all others, but their times have a limit of their own: while the bots join they would
@@ -40,7 +52,29 @@ export interface PhaseRow extends Row {
   friendless: number;
 }
 
-interface Bucket { ms: Map<string, number[]>; errors: Map<string, number>; lost: number; worldMs: Map<string, number[]>; silent: Map<string, number> }
+/** What this computer itself did to the numbers of one part of the test. */
+export interface Own {
+  /** How late its timers ran, but for the worst 1% of the time. Up to `OWN.lookMs` counts as 0. */
+  lateMs: number;
+  /** The longest time in which nothing ran here. */
+  mostMs: number;
+  /**
+   * 95% of the answers within this, not counting the time in which nothing ran here. The server was not quicker than
+   * this. It can have been slower: it can have worked in that time.
+   */
+  p95: number;
+  passwordsP95: number;
+  /** Errors, lost connections and silent matches right after it stood still for `OWN.longMs` or more. */
+  errorsAfter: number;
+}
+
+interface Bucket {
+  ms: Map<string, number[]>; errors: Map<string, number>; lost: number; worldMs: Map<string, number[]>; silent: Map<string, number>;
+  /** The times in `ms` without the time in which nothing ran on this computer. */
+  ownMs: Map<string, number[]>;
+  /** How often this computer looked at the clock, or should have, and how late it was each time that it was late. */
+  looks: number; late: number[]; mostMs: number; errorsAfter: number;
+}
 
 export class Meter {
   /** The phase new results count for. Null: nothing is counted (before the start and after the end). */
@@ -51,13 +85,16 @@ export class Meter {
   private readonly phases = new Map<string, Bucket>();
   private readonly notes = new Map<string, number>();
   private recent: { at: number; error: boolean; inside: boolean }[] = [];
+  /** This computer's last look at the clock, and the late ones of the last seconds. */
+  private lookedAt: number | null = null;
+  private late: { at: number; ms: number }[] = [];
 
   constructor(private readonly now: () => number = Date.now) {}
 
   private bucket(): Bucket | null {
     if (this.phase === null) return null;
     let bucket = this.phases.get(this.phase);
-    if (!bucket) this.phases.set(this.phase, (bucket = { ms: new Map(), errors: new Map(), lost: 0, worldMs: new Map(), silent: new Map() }));
+    if (!bucket) this.phases.set(this.phase, (bucket = { ms: new Map(), errors: new Map(), lost: 0, worldMs: new Map(), silent: new Map(), ownMs: new Map(), looks: 0, late: [], mostMs: 0, errorsAfter: 0 }));
     return bucket;
   }
 
@@ -72,9 +109,8 @@ export class Meter {
   answer(kind: string, ms: number): void {
     const bucket = this.bucket();
     if (!bucket) return;
-    const list = bucket.ms.get(kind);
-    if (list) list.push(ms);
-    else bucket.ms.set(kind, [ms]);
+    add(bucket.ms, kind, ms);
+    add(bucket.ownMs, kind, ms - this.stoodStill(ms));
     this.seen(false);
   }
 
@@ -82,6 +118,7 @@ export class Meter {
     const bucket = this.bucket();
     if (!bucket) return;
     bucket.errors.set(kind, (bucket.errors.get(kind) ?? 0) + 1);
+    this.afterLong(bucket);
     this.reason(`${kind}: ${reason}`);
     this.seen(true);
   }
@@ -91,6 +128,7 @@ export class Meter {
     const bucket = this.bucket();
     if (!bucket) return;
     bucket.lost += 1;
+    this.afterLong(bucket);
     const key = `${part}: ${reason}`;
     this.lostBy.set(key, (this.lostBy.get(key) ?? 0) + 1);
     this.seen(true);
@@ -100,9 +138,7 @@ export class Meter {
   world(kind: string, ms: number): void {
     const bucket = this.bucket();
     if (!bucket) return;
-    const list = bucket.worldMs.get(kind);
-    if (list) list.push(ms);
-    else bucket.worldMs.set(kind, [ms]);
+    add(bucket.worldMs, kind, ms);
     this.seen(false, true);
   }
 
@@ -111,8 +147,44 @@ export class Meter {
     const bucket = this.bucket();
     if (!bucket) return;
     bucket.silent.set(kind, (bucket.silent.get(kind) ?? 0) + 1);
+    this.afterLong(bucket);
     this.reason(`${kind}: ${reason}`);
     this.seen(true, true);
+  }
+
+  /** To be called every `OWN.lookMs`. It comes late when this computer is busy. */
+  look(): void {
+    const ms = this.lateBy();
+    const at = (this.lookedAt = this.now());
+    if (ms) this.late = [...this.late.filter((look) => look.at > at - OWN.errorsMs), { at, ms }];
+    const bucket = this.bucket();
+    if (!bucket) return;
+    bucket.mostMs = Math.max(bucket.mostMs, ms);
+    bucket.looks += 1 + Math.floor(ms / OWN.lookMs);
+    // The looks that were due in the meantime were late too. So one long time counts for as long as it was.
+    for (let late = ms; late > OWN.lookMs; late -= OWN.lookMs) bucket.late.push(late);
+  }
+
+  /** How late the next look is by now. The answers that had to wait can be here before it. */
+  private lateBy(): number {
+    const ms = this.lookedAt === null ? 0 : this.now() - this.lookedAt - OWN.lookMs;
+    return ms > OWN.lookMs ? ms : 0;
+  }
+
+  /** For how much of the last `ms` nothing ran on this computer. */
+  private stoodStill(ms: number): number {
+    const from = this.now() - ms;
+    let still = Math.min(ms, this.lateBy());
+    for (let i = this.late.length - 1; i >= 0 && this.late[i]!.at > from; i -= 1) still += Math.min(this.late[i]!.ms, this.late[i]!.at - from);
+    return Math.min(ms, still);
+  }
+
+  /** An error. Counts it if this computer has just stood still for long, which can have been in the part before. */
+  private afterLong(bucket: Bucket): void {
+    const longest = Math.max(this.lateBy(), ...this.late.filter(({ at }) => at > this.now() - OWN.errorsMs).map(({ ms }) => ms));
+    if (longest < OWN.longMs) return;
+    bucket.errorsAfter += 1;
+    bucket.mostMs = Math.max(bucket.mostMs, longest);
   }
 
   /** Something to report that is not an error. */
@@ -162,10 +234,22 @@ export class Meter {
     const sum = (counts: Iterable<number>): number => [...counts].reduce((a, b) => a + b, 0);
     const size = (lists: Map<string, number[]>): number => sum([...lists.values()].map((ms) => ms.length));
     return {
-      ...row(name, [...bucket.ms].flatMap(([kind, ms]) => (PASSWORDS.has(kind) ? [] : ms)), sum(bucket.errors.values())),
+      ...row(name, requests(bucket.ms), sum(bucket.errors.values())),
       answers: size(bucket.ms), lost: bucket.lost,
       inside: { answers: size(bucket.worldMs), silent: sum(bucket.silent.values()) },
       passwords, apart: bucket.errors.get(TRIP) ?? 0, friendless: bucket.errors.get(FRIENDS) ?? 0,
+    };
+  }
+
+  /** What this computer itself did in one phase. */
+  own(name: string): Own {
+    const bucket = this.phases.get(name);
+    if (!bucket) return { lateMs: 0, mostMs: 0, p95: 0, passwordsP95: 0, errorsAfter: 0 };
+    const late = [...bucket.late].sort((a, b) => b - a);
+    return {
+      lateMs: late[Math.floor(bucket.looks / 100)] ?? 0, mostMs: bucket.mostMs,
+      p95: pct(requests(bucket.ownMs), 95), passwordsP95: pct([...PASSWORDS].flatMap((kind) => bucket.ownMs.get(kind) ?? []), 95),
+      errorsAfter: bucket.errorsAfter,
     };
   }
 
@@ -182,6 +266,17 @@ export class Meter {
   }
 }
 
+function add(lists: Map<string, number[]>, kind: string, ms: number): void {
+  const list = lists.get(kind);
+  if (list) list.push(ms);
+  else lists.set(kind, [ms]);
+}
+
+/** All times but those of the passwords. */
+function requests(lists: Map<string, number[]>): number[] {
+  return [...lists].flatMap(([kind, ms]) => (PASSWORDS.has(kind) ? [] : ms));
+}
+
 function row(kind: string, ms: number[], errors: number): Row {
   return { kind, answers: ms.length, errors, p50: pct(ms, 50), p95: pct(ms, 95), p99: pct(ms, 99) };
 }
@@ -192,13 +287,18 @@ export function errorShare(r: PhaseRow): number {
   return all ? (r.errors + r.lost) / all : 0;
 }
 
+function tooSlow(p95: number, passwordsP95: number): string[] {
+  const out: string[] = [];
+  if (p95 >= PASS.p95Ms) out.push(`95% of answers took up to ${Math.round(p95)} ms, the limit is ${PASS.p95Ms} ms`);
+  if (passwordsP95 >= PASS.passwordMs) {
+    out.push(`95% of the answers to ${[...PASSWORDS].join(' and ')} took up to ${Math.round(passwordsP95)} ms, their limit is ${PASS.passwordMs} ms`);
+  }
+  return out;
+}
+
 /** Why these numbers do not pass, or an empty list. */
 export function misses(r: PhaseRow): string[] {
-  const out: string[] = [];
-  if (r.p95 >= PASS.p95Ms) out.push(`95% of answers took up to ${Math.round(r.p95)} ms, the limit is ${PASS.p95Ms} ms`);
-  if (r.passwords.p95 >= PASS.passwordMs) {
-    out.push(`95% of the answers to ${[...PASSWORDS].join(' and ')} took up to ${Math.round(r.passwords.p95)} ms, their limit is ${PASS.passwordMs} ms`);
-  }
+  const out = tooSlow(r.p95, r.passwords.p95);
   const share = errorShare(r);
   if (share >= PASS.errorShare) out.push(`${(share * 100).toFixed(2)}% errors, the limit is ${PASS.errorShare * 100}%`);
   const { answers, silent } = r.inside;
@@ -208,6 +308,19 @@ export function misses(r: PhaseRow): string[] {
   if (r.apart) out.push(`parties: ${r.apart} ${r.apart === 1 ? 'trip' : 'trips'} did not bring the whole team to one room`);
   if (r.friendless) out.push(`friends: ${r.friendless} ${r.friendless === 1 ? 'time' : 'times'} a friend was not there or shown offline`);
   return out;
+}
+
+/** What it means for a part of the test that this computer was too busy in it, or null if it was not. It makes no part pass. */
+export function ownFault(r: PhaseRow, own: Own): string | null {
+  const slow = tooSlow(r.p95, r.passwords.p95);
+  const still = tooSlow(own.p95, own.passwordsP95);
+  if (own.lateMs <= OWN.lateMs && own.mostMs < OWN.longMs && slow.length === still.length) return null;
+  const out = [`it stood still for up to ${Math.round(own.mostMs)} ms at once.`];
+  if (still.length) out.push(`Also without that time ${still.join(', and ')}: this computer is not the reason.`);
+  else if (slow.length) out.push('Its slow answers can come from that: they do not show whether the server is too slow.');
+  const errors = r.errors + r.lost + r.inside.silent;
+  if (own.errorsAfter) out.push(`${own.errorsAfter} of ${errors} errors, lost connections and silences came within ${OWN.errorsMs / 1000} s after it stood still for ${OWN.longMs / 1000} s or more, which can be their reason.`);
+  return out.join(' ');
 }
 
 /** One phase of the test as the verdict needs it: its numbers, whether it ran to its end, and who was there. */

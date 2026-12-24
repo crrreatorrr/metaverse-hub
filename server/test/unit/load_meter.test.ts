@@ -1,6 +1,6 @@
 // The mixed load test's measuring (scripts/load/meter.ts): the stop rule and the pass rule.
 import assert from 'node:assert/strict';
-import { errorShare, FRIENDS, Meter, misses, TRIP, verdict, type Ran } from '../../../scripts/load/meter';
+import { errorShare, FRIENDS, Meter, misses, ownFault, TRIP, verdict, type Ran } from '../../../scripts/load/meter';
 
 let now = 0;
 const meter = new Meter(() => now);
@@ -129,4 +129,67 @@ assert.deepEqual(misses(meter.phaseRow('quick enough')), []);
 meter.error(FRIENDS, 'not friends after 150 s');
 meter.error(FRIENDS, 'a friend who is there is shown offline');
 assert.deepEqual(misses(meter.phaseRow('two hours')).slice(1), ['friends: 2 times a friend was not there or shown offline']);
+
+// This computer stands still for a while: a stopped process, or one that gets no processor. Every 100 ms a request leaves, and
+// the server takes `serverMs` for it. In `still` nothing runs here: what came in the meantime is seen after it, before the next look.
+function part(name: string, seconds: number, serverMs: number, still: { at: number; ms: number }[], errorsAt: number[] = []): string | null {
+  const start = now;
+  const sent: number[] = [];
+  let look = 0;
+  let send = 0;
+  meter.phase = name;
+  for (let t = 0; t < seconds * 1000; t += 1) {
+    if (still.some(({ at, ms }) => t >= at && t < at + ms)) continue;
+    now = start + t;
+    while (sent.length && t >= sent[0]! + serverMs) meter.answer('save.get', t - sent.shift()!);
+    if (errorsAt.includes(t)) meter.error('save.put', 'ECONNRESET');
+    if (t >= look) {
+      meter.look();
+      look = t + 20;
+    }
+    if (t >= send) {
+      sent.push(t);
+      send = t + 100;
+    }
+  }
+  now = start + seconds * 1000;
+  return ownFault(meter.phaseRow(name), meter.own(name));
+}
+const times = (count: number, everyMs: number, ms: number): { at: number; ms: number }[] => Array.from({ length: count }, (_, i) => ({ at: 510 + i * everyMs, ms }));
+now += 60_000;
+assert.equal(part('quiet', 30, 90, []), null);
+assert.deepEqual([meter.own('quiet').lateMs, meter.own('quiet').p95], [0, 90]);
+assert.equal(part('slow server', 30, 300, []), null, 'nothing to say about this computer');
+// Timers are always a little late. All that together must not excuse a server that is a little too slow.
+assert.equal(part('small delays', 30, 255, times(290, 100, 25)), null);
+assert.equal(misses(meter.phaseRow('small delays')).length, 1);
+// A slow server, and this computer stands still for 3% of the time: that must not excuse the server.
+assert.equal(part('slow server, short breaks', 30, 300, times(4, 6000, 200)), 'it stood still for up to 200 ms at once. Also without that time 95% of answers took up to 300 ms, the limit is 250 ms: this computer is not the reason.');
+// A quick server, and only this computer makes the answers late. It does not pass all the same.
+assert.equal(part('quick server, many breaks', 30, 120, times(29, 1000, 400)), 'it stood still for up to 400 ms at once. Its slow answers can come from that: they do not show whether the server is too slow.');
+assert.deepEqual(misses(meter.phaseRow('quick server, many breaks')), ['95% of answers took up to 500 ms, the limit is 250 ms']);
+assert.equal(meter.own('quick server, many breaks').p95, 120);
+// Never late by 50 ms, but twice or more in every answer.
+assert.equal(part('quick server, short breaks', 30, 230, times(290, 100, 45)), 'it stood still for up to 40 ms at once. Its slow answers can come from that: they do not show whether the server is too slow.');
+// One long time in 1500 looks. It counts for as long as it was, and the errors right after it are named, not those before it.
+assert.equal(part('one long break', 30, 90, [{ at: 10_010, ms: 6000 }], [5000, 16_010, 16_011]), 'it stood still for up to 5990 ms at once. 2 of 3 errors, lost connections and silences came within 10 s after it stood still for 1 s or more, which can be their reason.');
+assert.ok(meter.own('one long break').lateMs > 5000);
+// Under 1% of a long part, and it can still have broken connections.
+assert.equal(part('two seconds of an hour', 3600, 90, [{ at: 3_598_000, ms: 1500 }]), 'it stood still for up to 1500 ms at once.');
+assert.equal(meter.own('two seconds of an hour').lateMs, 0);
+// Its errors come in the next part of the test. That one says so too.
+assert.equal(part('the part after it', 30, 90, [], [3000, 20_000]), 'it stood still for up to 1500 ms at once. 1 of 2 errors, lost connections and silences came within 10 s after it stood still for 1 s or more, which can be their reason.');
+// What leaves right after it, and before the next look, did not wait for it.
+meter.phase = 'just after it';
+now += 1000;
+meter.look();
+now += 2000;
+const leaves = now;
+now += 10;
+meter.look();
+now += 20;
+meter.look();
+meter.answer('save.get', now - leaves);
+assert.equal(meter.own('just after it').p95, 20);
+assert.equal(ownFault(meter.phaseRow('never ran'), meter.own('never ran')), null);
 console.log('load meter ok');
