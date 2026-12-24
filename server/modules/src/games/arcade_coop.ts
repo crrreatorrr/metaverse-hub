@@ -302,7 +302,8 @@ namespace ArcadeCoop {
     }
     if (state.level === 1) {
       try {
-        var granted = HubRpc.grantEvent(nk, logger, who, RELIC_EVENT, RELIC_DATA, scope + ":coin");
+        // This match relays inputs and runs no sim, so the clear is the players' word.
+        var granted = HubRpc.grantEvent(nk, logger, who, RELIC_EVENT, RELIC_DATA, scope + ":coin", "reported");
         if (!granted.error && typeof granted.granted === "string") out.relics.push(String(granted.granted));
       } catch (e) {
         logger.warn("arcade coop relic failed " + String(e));

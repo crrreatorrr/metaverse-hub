@@ -1,4 +1,4 @@
-import { RELICS, RELIC_INFO, ownsFourLights } from './core/relics';
+import { RELICS, RELIC_INFO } from './core/relics';
 import type { RelicId } from '@metaverse/hub-sdk';
 import { CONDOR_PET_ID, DEFAULT_PET_ID, GORILLA_PET_ID, isFreePet } from './v2/pets';
 import { CHARACTERS, DEFAULT_STAFF, STAFFS, STAFF_RELICS, holdsStaff, type CharacterId, type StaffId } from './config';
@@ -11,7 +11,9 @@ import type { GameId } from '@metaverse/hub-sdk';
 import { trackPointers } from '@metaverse/hub-sdk/touch';
 import { createGraphicsSection } from './core/graphics-menu';
 import { relicOfGame, type GameInfo } from './game-list';
-import { WALLET_CLOSED_LABEL, WALLET_CLOSED_TEXT, WALLET_OFFLINE_TEXT, WALLET_RATE_LINE, applyExchange, exchangeOffer, offerLabel, type ExchangeAnswer, type WalletGameId, type WalletState } from './wallet';
+import { createItemsPanel, type ItemsStore } from './items-panel';
+import './items-panel.css';
+import { WALLET_CLOSED_LABEL, WALLET_CLOSED_TEXT, WALLET_GAMES, WALLET_OFFLINE_TEXT, WALLET_RATE_LINE, applyExchange, exchangeOffer, offerLabel, type ExchangeAnswer, type WalletGameId, type WalletState } from './wallet';
 import { HELD_NOTE, HELD_PET_NOTE, TICKET_PET_OWNED_LINE, grantBadge, isHeld, petSourceLine, storePriceLine, ticketPriceLine } from './v2/store-info';
 import { audio, type VolumeKey } from './audio';
 import { trapTab } from './core/focus-trap';
@@ -53,6 +55,8 @@ interface PetInfo {
   ownedFrom?: string;
   /** Owned whenever this Relic is claimed. */
   relic?: RelicId;
+  /** Nothing gives it today: only its owners see it. */
+  ownersOnly?: boolean;
 }
 
 /** Hub pet catalog, mirrored from `server/modules/src/pets.ts` and docs/m6-server-prep.md. */
@@ -64,19 +68,21 @@ const PETS: readonly PetInfo[] = [
   { id: 'pet_fighter', name: 'Fighter Pet', from: 'Relic: Tidebreaker Belt', relic: 'tidebreaker_belt' },
   { id: 'pet_mecha', name: 'Mecha Pet', from: 'Relic: Breakwater Coin', relic: 'breakwater_coin' },
   { id: 'pet_president', name: 'President Pet', from: 'Relic: Genesis Block Shard', relic: 'genesis_shard' },
-  { id: 'pet_wizard', name: 'Wizard Pet', from: "Relic: Tinubu's Crown", relic: 'tinubu_crown' },
+  { id: 'pet_wizard', name: 'Wizard Pet', from: "Relic: Archmage's Crown", relic: 'tinubu_crown' },
   { id: 'pet_runner', name: 'Runner Pet', from: 'Relic: HPOS10I Core', relic: 'hpos10i_core' },
   { id: 'pet_soldier', name: 'Soldier Pet', from: 'Relic: Dragon Scale', relic: 'dragon_scale' },
   { id: 'pet_speed_sproto', name: 'Speed Sproto', from: 'Relic: HPOS10I Core', relic: 'hpos10i_core' },
   { id: 'pet_nobu', name: 'Nobu', from: "Relic: Cone's Tip", relic: 'cones_tip' },
-  { id: 'pet_duelist_sproto', name: 'Duelist Sproto', from: "Relic: Tinubu's Crown", relic: 'tinubu_crown' },
-  { id: 'pet_four_lights_sproto', name: 'Four Lights Sproto', from: 'Own all four Relics' },
-  { id: 'pet_baby_sproto', name: 'Baby Sproto', from: 'Your first Ticket exchange' },
+  { id: 'pet_duelist_sproto', name: 'Duelist Sproto', from: "Relic: Archmage's Crown", relic: 'tinubu_crown' },
+  { id: 'pet_four_lights_sproto', name: 'Four Lights Sproto', from: 'A gift from the hub', ownersOnly: true },
+  { id: 'pet_baby_sproto', name: 'Baby Sproto', from: 'A gift from the hub', ownersOnly: true },
   { id: 'pet_honk_sproto', name: 'Honk Sproto', from: 'HPOS10I: Retro Rush Hills, act 2' },
   { id: 'pet_spiral_sproto', name: 'Spiral Sproto', from: 'HPOS10I: Wizard Academy, act 2' },
   { id: 'pet_mecha_sproto', name: 'Mecha Sproto', from: 'NOBU: defeat the Bird' },
   { id: 'pet_conehead_sproto', name: 'Conehead Sproto', from: 'NOBU: defeat the Cat' },
-  { id: 'pet_presidential_sproto', name: 'Presidential Sproto', from: 'Sproto Duel: defeat Obama' },
+  { id: 'pet_kennel_pup', name: 'Kennel Pup', from: 'NOBU: free every dog' },
+  { id: 'pet_presidential_sproto', name: 'Presidential Sproto', from: 'Sproto Duel: win the second fight of the Boss Gauntlet' },
+  { id: 'pet_scrapjaw', name: 'Scrapjaw', from: 'Sproto Open World: beat Scrapjaw' },
   { id: 'pet_moon_sproto', name: 'Moon Sproto', from: "People's Bitcoin: Moonward quest" },
   { id: 'pet_sproto_pup', name: 'Sproto Pup', from: "People's Bitcoin: Hatchery quest" },
   { id: 'pet_hopium_sproto', name: 'Hopium Sproto', from: storePriceLine('pet_hopium_sproto') },
@@ -84,6 +90,8 @@ const PETS: readonly PetInfo[] = [
 ];
 
 export interface MenuOptions {
+  /** What the account owns and wears, for the Items page. */
+  items: ItemsStore;
   /** Extra buttons beside Resume, for HUD panels a controller cannot click (Account, the "?" card). */
   footer?: readonly { label: string; onClick: () => void }[];
   look: () => AvatarLook;
@@ -266,6 +274,15 @@ export function createMenu(options: MenuOptions): Menu {
   walletText.append(verseLine, relicCount);
   wallet.append(pixelIcon('coin', 'menu-wallet-coin'), walletText);
   itemsPage.append(wallet);
+
+  const itemsPanel = createItemsPanel({
+    store: options.items,
+    pet: { active: options.activePet, set: options.setActivePet, deployable: options.deployablePets },
+    games: { list: options.games, nameOf: (id) => [...options.games, ...WALLET_GAMES].find((game) => game.id === id)?.label },
+    icon: pixelIcon,
+    asset: (path) => `${import.meta.env.BASE_URL}${path}`,
+  });
+  itemsPage.append(itemsPanel.element);
 
   // ---------- Controller (lives on Items so it is one LB press from the menu's first tab)
   const padNote = el('p', 'menu-note small', '');
@@ -730,14 +747,12 @@ export function createMenu(options: MenuOptions): Menu {
     recall.hidden = !active;
     following.classList.toggle('on', Boolean(active));
     petGrid.replaceChildren();
-    const all = ownsFourLights(relics);
     const owned = (pet: PetInfo) =>
       isFreePet(pet.id) || Boolean(serverPets?.has(pet.id)) ||
-      (!serverPets && pet.relic ? relics.has(pet.relic) : false) ||
-      (!serverPets && pet.id === 'pet_four_lights_sproto' && all);
+      (!serverPets && pet.relic ? relics.has(pet.relic) : false);
     const deployable = (pet: PetInfo) => owned(pet) && options.deployablePets.includes(pet.id);
     const rank = (pet: PetInfo) => (pet.id === active ? 3 : deployable(pet) ? 2 : owned(pet) ? 1 : 0);
-    const sorted = [...PETS].sort((a, b) => rank(b) - rank(a));
+    const sorted = PETS.filter((pet) => owned(pet) || !pet.ownersOnly).sort((a, b) => rank(b) - rank(a));
     for (const pet of sorted) {
       const has = owned(pet);
       const on = pet.id === active;
@@ -803,6 +818,7 @@ export function createMenu(options: MenuOptions): Menu {
       button.setAttribute('aria-selected', String(on));
     }
     for (const [id, body] of bodies) body.hidden = id !== next;
+    itemsPanel.setVisible(open && next === 'items');
     if ((next === 'wallet' || next === 'games') && open) refreshWallet();
     // Keep keyboard focus on the selected tab so the focus ring and the selection agree.
     if (leavingPage || tabBar.contains(active)) tabButtons.get(next)?.focus({ preventScroll: true });
@@ -822,6 +838,7 @@ export function createMenu(options: MenuOptions): Menu {
     open = true;
     audio.play('ui_open');
     if (tab === 'wallet' || tab === 'games') refreshWallet();
+    itemsPanel.setVisible(tab === 'items');
     root.hidden = false;
     options.onOpen();
     // On the Games page, Enter relaunches the last game played (Esc, Enter: two inputs).
@@ -833,6 +850,7 @@ export function createMenu(options: MenuOptions): Menu {
   function hide(): void {
     if (!open) return;
     open = false;
+    itemsPanel.setVisible(false);
     audio.play('ui_close');
     root.hidden = true;
     spin.releaseAll();
@@ -1037,6 +1055,7 @@ export function createMenu(options: MenuOptions): Menu {
     },
     refreshPets() {
       if (open) paintPets();
+      itemsPanel.petChanged();
     },
     setVerse(balance) {
       verse = balance;

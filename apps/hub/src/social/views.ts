@@ -22,6 +22,10 @@ function part(title: string, ...nodes: (Node | null)[]): HTMLElement {
 
 const text = (words: string, look = ''): HTMLElement => el('p', `social-text ${look}`.trim(), words);
 
+/** A button in the panel's list. One pressed just after the buttons changed places was meant for another. */
+const press = (c: Screens, words: string, run: () => void, options: ButtonOptions): HTMLButtonElement =>
+  button(words, () => { if (!c.moved) run(); }, options);
+
 function personRow(c: Screens, who: Someone, status: string, buttons: HTMLElement[], look = '', mark = false): HTMLElement {
   const item = el('li', `social-row ${look}`.trim());
   const names = el('span', 'social-who');
@@ -29,7 +33,7 @@ function personRow(c: Screens, who: Someone, status: string, buttons: HTMLElemen
   if (mark) name.prepend(leaderMark());
   names.append(name, el('span', 'social-place', status));
   item.append(names, ...buttons);
-  if (who.userId !== c.me) item.append(button('More', () => c.show({ at: 'person', who }), { key: `more:${who.userId}`, look: 'quiet', label: `More about ${who.name}` }));
+  if (who.userId !== c.me) item.append(press(c, 'More', () => c.show({ at: 'person', who }), { key: `more:${who.userId}`, look: 'quiet', label: `More about ${who.name}` }));
   return item;
 }
 
@@ -42,7 +46,7 @@ function list(rows: HTMLElement[]): HTMLElement {
 /** A button for one person: its key and its spoken name carry who it is for. */
 function forWho(c: Screens, words: string, act: string, who: Someone, run: () => void, options: ButtonOptions = {}): HTMLButtonElement {
   const key = `${act}:${who.userId}`;
-  return button(words, () => { if (!c.moved) run(); }, { key, label: `${words}: ${who.name}`, off: c.pending(key), ...options });
+  return press(c, words, run, { key, label: `${words}: ${who.name}`, off: c.pending(key), ...options });
 }
 
 function inviteButton(c: Screens, who: Someone): HTMLButtonElement | null {
@@ -56,7 +60,7 @@ function guestPart(c: Screens): HTMLElement {
   return part(
     'Play with friends',
     text('Sign up to add friends and play in a party. You stay the same player and keep everything you have.'),
-    button('Sign up or log in', () => c.signIn(), { key: 'sign' }),
+    press(c, 'Sign up or log in', () => c.signIn(), { key: 'sign' }),
   );
 }
 
@@ -163,8 +167,8 @@ function invitePart(c: Screens, invites: PartyInvite[]): Node[] {
     const off = c.pending(`answer:${one.inviteId}`);
     item.append(
       names,
-      button('Accept', () => { if (!c.moved) c.answer(one, true); }, { key: `yes:${one.inviteId}`, off, label: `Accept: ${inviteText(one)}` }),
-      button('Not now', () => { if (!c.moved) c.answer(one, false); }, { key: `no:${one.inviteId}`, off, look: 'quiet', label: `Not now: ${inviteText(one)}` }),
+      press(c, 'Accept', () => c.answer(one, true), { key: `yes:${one.inviteId}`, off, label: `Accept: ${inviteText(one)}` }),
+      press(c, 'Not now', () => c.answer(one, false), { key: `no:${one.inviteId}`, off, look: 'quiet', label: `Not now: ${inviteText(one)}` }),
     );
     return item;
   })))];
@@ -185,11 +189,11 @@ function partyParts(c: Screens): Node[] {
   const step = c.step(party);
   const mine = trip?.seats.find((seat) => seat.userId === c.me);
   const row = el('div', 'social-buttons');
-  if (step === 'go') row.append(button('Go to the game', () => c.go(), { key: 'step' }));
-  if (step === 'rejoin') row.append(button('Rejoin', () => c.rejoin(), { key: 'step' }));
-  if (mine?.state === 'held') row.append(button('Stay here', () => c.stay(), { key: 'stay', look: 'quiet' }));
-  if (lead) row.append(button(trip ? 'Another game' : 'Travel', () => c.show({ at: 'travel' }), { key: 'travel', look: trip ? 'quiet' : 'main', off: c.pending('travel') }));
-  if (lead && trip) row.append(button('Call it off', () => cancelTravel(c), { key: 'cancel', look: 'danger', off: c.pending('cancel') }));
+  if (step === 'go') row.append(press(c, 'Go to the game', () => c.go(), { key: 'step' }));
+  if (step === 'rejoin') row.append(press(c, 'Rejoin', () => c.rejoin(), { key: 'step' }));
+  if (mine?.state === 'held') row.append(press(c, 'Stay here', () => c.stay(), { key: 'stay', look: 'quiet' }));
+  if (lead) row.append(press(c, trip ? 'Another game' : 'Travel', () => c.show({ at: 'travel' }), { key: 'travel', look: trip ? 'quiet' : 'main', off: c.pending('travel') }));
+  if (lead && trip) row.append(press(c, 'Call it off', () => cancelTravel(c), { key: 'cancel', look: 'danger', off: c.pending('cancel') }));
   if (trip) nodes.push(part(`Trip to ${c.gameName(trip.game)}`, trip.room === 'none' ? text('Everyone plays their own run.', 'soft') : null, row));
   else if (lead) nodes.push(row);
 
@@ -204,14 +208,14 @@ function partyParts(c: Screens): Node[] {
 
   if (lead) {
     const open = party.open === 'friends';
-    nodes.push(part('Who can join', choices([
+    nodes.push(part('Who can join', choices(c, [
       { words: 'Only with an invite', on: !open, run: () => setOpen(c, 'invite') },
       { words: 'My friends', on: open, run: () => setOpen(c, 'friends') },
     ], 'open', c.pending('open'))), ...(invitesFriends(c) ? friendsToInvite(c) : []));
   } else {
     nodes.push(text(party.open === 'friends' ? 'Friends of the leader can join. The leader picks the games.' : 'The leader invites friends and picks the games.', 'soft'));
   }
-  nodes.push(button('Leave the party', () => leaveParty(c), { key: 'leave', look: 'danger', off: c.pending('leave') }));
+  nodes.push(press(c, 'Leave the party', () => leaveParty(c), { key: 'leave', look: 'danger', off: c.pending('leave') }));
   return nodes;
 }
 
@@ -229,10 +233,10 @@ function friendsToInvite(c: Screens): Node[] {
   })))];
 }
 
-function choices(rows: { words: string; on: boolean; run: () => void }[], key: string, off: boolean): HTMLElement {
+function choices(c: Screens, rows: { words: string; on: boolean; run: () => void }[], key: string, off: boolean): HTMLElement {
   const group = el('div', 'social-choices');
   group.setAttribute('role', 'group');
-  rows.forEach(({ words, on, run }, index) => group.append(button(words, () => { if (!on) run(); }, { key: `${key}:${index}`, look: 'quiet', pressed: on, off })));
+  rows.forEach(({ words, on, run }, index) => group.append(press(c, words, () => { if (!on) run(); }, { key: `${key}:${index}`, look: 'quiet', pressed: on, off })));
   return group;
 }
 
@@ -244,14 +248,14 @@ export function settingsView(c: Screens): Node[] {
   const nodes: Node[] = [];
   if (!prefs) {
     // With a login that is over the panel offers a new one, and trying again would not help.
-    if (c.prefsError) nodes.push(text(errorText(c.prefsError, c.now()), 'soft'), ...(c.old('friends') === 'login' ? [] : [button('Try again', () => c.loadPrefs(), { key: 'again' })]));
+    if (c.prefsError) nodes.push(text(errorText(c.prefsError, c.now()), 'soft'), ...(c.old('friends') === 'login' ? [] : [press(c, 'Try again', () => c.loadPrefs(), { key: 'again' })]));
     else nodes.push(text('Loading your settings…', 'soft'));
   } else {
     const set = (key: 'presence' | 'invites', value: 'friends' | 'nobody'): void => c.act(key, async () => {
       c.setPrefs(await c.social.setPrefs({ [key]: value }));
       return 'Saved.';
     });
-    const who = (key: 'presence' | 'invites'): HTMLElement => choices([
+    const who = (key: 'presence' | 'invites'): HTMLElement => choices(c, [
       // `everyone` is stored for later and means the same as friends today (§5.3).
       { words: 'Friends', on: prefs[key] !== 'nobody', run: () => set(key, 'friends') },
       { words: 'Nobody', on: prefs[key] === 'nobody', run: () => set(key, 'nobody') },
@@ -334,9 +338,9 @@ export function reportView(c: Screens, view: At<'report'>, draft: ReportDraft, r
   group.setAttribute('role', 'group');
   group.setAttribute('aria-label', 'Reason');
   for (const { reason, label } of REPORT_REASONS) {
-    group.append(button(label, () => { draft.reason = reason; repaint(); }, { key: `reason:${reason}`, look: 'quiet', pressed: draft.reason === reason }));
+    group.append(press(c, label, () => { draft.reason = reason; repaint(); }, { key: `reason:${reason}`, look: 'quiet', pressed: draft.reason === reason }));
   }
-  const send = button('Send report', () => c.act('report', async () => {
+  const send = press(c, 'Send report', () => c.act('report', async () => {
     const reason = REPORT_REASONS.find((one) => one.reason === draft.reason)?.reason;
     if (!reason) return 'Pick a reason first.';
     const words = draft.field.value.trim();
@@ -360,7 +364,7 @@ export function travelView(c: Screens): Node[] {
       item.style.setProperty('--accent', game.color);
       const names = el('span', 'social-who');
       names.append(el('span', 'social-name', game.label), el('span', 'social-place', game.mature ? `${game.blurb}  ·  18+, everyone is asked first` : game.blurb));
-      item.append(names, button('Go', () => travel(c, game.id), { key: `go:${game.id}`, label: `Go to ${game.label}`, off }));
+      item.append(names, press(c, 'Go', () => travel(c, game.id), { key: `go:${game.id}`, label: `Go to ${game.label}`, off }));
       return item;
     })),
   ];
@@ -387,12 +391,12 @@ export function pickView(c: Screens, view: At<'pick'>): Node[] {
     const item = el('li', 'social-row');
     const names = el('span', 'social-who');
     names.append(el('span', 'social-name', member.name || 'Player'), el('span', 'social-place', cannot.has(member.userId) ? 'Cannot come right now' : member.state === 'away' ? 'Away' : on ? 'Comes with you' : 'Stays here'));
-    item.append(names, button(on ? 'Going' : 'Pick', toggle, { key: `pick:${member.userId}`, look: on ? 'main' : 'quiet', pressed: on, off: stuck || full, label: `${member.name} comes along` }));
+    item.append(names, press(c, on ? 'Going' : 'Pick', toggle, { key: `pick:${member.userId}`, look: on ? 'main' : 'quiet', pressed: on, off: stuck || full, label: `${member.name} comes along` }));
     return item;
   });
   return [
     text(places < others.length ? `${c.gameName(game)} has room for ${seats}. Pick ${places === 1 ? 'one friend' : `up to ${places} friends`} to take along.` : `Pick who comes along to ${c.gameName(game)}.`, 'soft'),
     list(rows),
-    button(going.length ? `Go with ${going.length === 1 ? '1 friend' : `${going.length} friends`}` : 'Go alone', () => travel(c, game, going, seats), { key: 'pick-go', off: c.pending('travel') }),
+    press(c, going.length ? `Go with ${going.length === 1 ? '1 friend' : `${going.length} friends`}` : 'Go alone', () => travel(c, game, going, seats), { key: 'pick-go', off: c.pending('travel') }),
   ];
 }

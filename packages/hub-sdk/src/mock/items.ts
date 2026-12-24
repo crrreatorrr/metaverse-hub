@@ -2,7 +2,7 @@ import { SERVER_ONLY_GAME } from '../earnRules';
 import { GOALS, type EquipResponse, type ItemDef, type ItemTarget, type Look, type OwnedItem, type WornRow } from '../inventory';
 import { isGameId, type GameId, type HubGateView, type RelicId } from '../types';
 import { requireHub, sessionIsOpen } from './core';
-import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, STARTERS } from './items.data';
+import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, SLOTS, STARTERS, TARGET_NAMES } from './items.gen';
 import { refuse, sized } from './refuse';
 import type { MockArea, MockCtx, MockEvent, MockOwned } from './types';
 
@@ -11,18 +11,6 @@ const DAY_MS = 86_400_000;
 /** Items one account can get in one UTC day from goals that a browser reports. */
 const REPORTED_A_DAY = 12;
 
-/** What can be worn where. A game without a row has no slots. The plaza pet has its own RPC, `loadout.set_hub`. */
-const SLOTS: Readonly<Partial<Record<ItemTarget, readonly string[]>>> = {
-  hub: ['title', 'trail', 'outfit', 'held'],
-  hpos10i: ['feet', 'pet'],
-  nobu: ['raft', 'trail'],
-  sproto: ['staff_look', 'bolt'],
-  'sproto-fighter': ['nameplate'],
-  'sproto-arcade': ['vehicle', 'pet'],
-  'sproto-coop-battle': ['weapon', 'outfit', 'pet'],
-  'sproto-open-world': ['trail', 'outfit', 'pet'],
-  'sproto-racer': ['trail', 'passenger', 'decal'],
-};
 /** Which plaza item wins when two fit the same slot of a game. */
 const PLAZA_ORDER = ['trail', 'outfit', 'held', 'pet'];
 
@@ -77,6 +65,13 @@ function visible(ctx: MockCtx, row: WornRow): WornRow {
   return { ...row, slots: Object.fromEntries(Object.entries(row.slots).filter(([, id]) => id === null || mayShow(ctx, id))) };
 }
 
+/** For the plaza's items panel: the row of each game this account changed something in, by game id. */
+function gameRows(ctx: MockCtx): WornRow[] {
+  const mine = `${ctx.player.id}\n`;
+  const rows = [...state(ctx).worn].filter(([key, row]) => key.startsWith(mine) && row.target !== 'hub').map(([, row]) => visible(ctx, row));
+  return rows.sort((a, b) => (a.target < b.target ? -1 : 1));
+}
+
 /** What this session's target shows: its own choice first, then what is worn in the plaza and fits. */
 function shown(ctx: MockCtx): Look {
   const target = ctx.game ?? 'hub';
@@ -101,9 +96,13 @@ function inventoryGet(ctx: MockCtx, body: Record<string, unknown>): object {
     ok: true,
     v: 1,
     catalogVersion: CATALOG_VERSION,
-    ...(body.catalogVersion === CATALOG_VERSION ? {} : { catalog: CATALOG }),
+    matureOk: ctx.player.matureOk,
+    ...(body.catalogVersion === CATALOG_VERSION ? {} : { catalog: CATALOG, targetNames: TARGET_NAMES }),
     items: ownedItems(ctx.hub.owned(ctx.player.id)).filter(({ id }) => mayShow(ctx, id)),
-    worn: { hub: visible(ctx, wornAt(ctx, 'hub')), game: ctx.game ? visible(ctx, wornAt(ctx, ctx.game)) : null },
+    worn: {
+      hub: visible(ctx, wornAt(ctx, 'hub')),
+      ...(ctx.game ? { game: visible(ctx, wornAt(ctx, ctx.game)) } : { game: null, games: gameRows(ctx) }),
+    },
     shown: shown(ctx),
     serverTime: ctx.now,
   };

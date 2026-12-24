@@ -115,6 +115,7 @@ export function errorText(error: unknown, now: number, here: Record<string, stri
 export const WAIT_TEXTS = {
   chat: 'This waits until you close the chat.',
   panel: 'This waits until you are done writing.',
+  window: 'This waits until you close the window.',
 } as const;
 
 export const OLD_TEXTS = {

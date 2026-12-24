@@ -371,6 +371,30 @@
    },
    "pulses": []
   },
+  "pet_kennel_pup": {
+   "file": "glb/pet_nobu_base.glb",
+   "lod1": "glb/pet_nobu_base-lod1.glb",
+   "item_id": "pet_kennel_pup",
+   "rig": "nobu20",
+   "role": "Kennel Pup, on the shared Nobu body until its own art lands",
+   "vfx": {
+    "fx_anchor": "pet_fx_anchor",
+    "color": "#ffd23f"
+   },
+   "pulses": []
+  },
+  "pet_scrapjaw": {
+   "file": "glb/pet_sproto_base.glb",
+   "lod1": "glb/pet_sproto_base-lod1.glb",
+   "item_id": "pet_scrapjaw",
+   "rig": "sproto16",
+   "role": "Scrapjaw, on the shared Sproto body until its own art lands",
+   "vfx": {
+    "fx_anchor": "pet_fx_anchor",
+    "color": "#46c8ff"
+   },
+   "pulses": []
+  },
   "pet_moon_sproto": {
    "file": "glb/pet_moon_sproto.glb",
    "lod1": "glb/pet_moon_sproto-lod1.glb",

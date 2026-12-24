@@ -26,14 +26,14 @@ namespace StageRelics {
   export var COOP_BOSS = "01-marina-bront";
 
   /**
-   * Server grant for a banked Coop stage-1 clear. Same SQL path as a client report
-   * (game.claim_event_relic), so it is earn-once per account: relic_claim, one grant_relic
+   * Server grant for a banked Coop stage-1 clear. game.claim_server_relic is a client report's
+   * game.claim_event_relic, marked verified, so it is earn-once per account: relic_claim, one grant_relic
    * item_ledger row and game_beaten on the first clear, nothing on later ones. No Tickets.
    * Returns the Relic id when this call granted it, or "" when the account already had it.
    */
   export function grantCoopClear(nk: nkruntime.Nakama, userId: string, sessionId: string): string {
     var rows = nk.sqlQuery(
-      "SELECT COALESCE(game.claim_event_relic($1::uuid, $2::uuid, $3::text, $4::text, $5::jsonb), '') AS relic",
+      "SELECT COALESCE(game.claim_server_relic($1::uuid, $2::uuid, $3::text, $4::text, $5::jsonb), '') AS relic",
       [userId, sessionId, COOP_GAME, COOP_EVENT, JSON.stringify({ stage: COOP_STAGE, banked: true })],
     );
     if (!rows || !rows.length) return "";

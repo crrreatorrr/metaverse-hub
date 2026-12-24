@@ -50,6 +50,9 @@ namespace HubRpc {
       "email_taken",
       "account_claimed",
       "claim_failed",
+      "bad_target",
+      "wrong_game",
+      "inventory_unavailable",
     ];
     for (var i = 0; i < codes.length; i++) {
       if (message.indexOf(codes[i]) >= 0) return codes[i];
@@ -158,6 +161,12 @@ namespace HubRpc {
     if (typeof dailyLeft === "number" && isFinite(dailyLeft)) body.dailyCapLeft = dailyLeft;
     else if (typeof dailyLeft === "string" && dailyLeft !== "" && isFinite(Number(dailyLeft))) body.dailyCapLeft = Number(dailyLeft);
     if (typeof result.relic_granted === "boolean") body.relic_granted = result.relic_granted;
+    // A refused Ticket cap still grants the event's items.
+    var given = result.granted_items;
+    if (Object.prototype.toString.call(given) === "[object Array]") {
+      var itemIds = (given as unknown[]).filter(function (id) { return typeof id === "string"; });
+      if (itemIds.length === (given as unknown[]).length) body.granted_items = itemIds;
+    }
     // 0.12.0 SDKs keep these on HubSdkError.details.
     var extra = ["tickets", "verseCapLeft", "retryAt"];
     for (var i = 0; i < extra.length; i++) {
@@ -474,6 +483,11 @@ namespace HubRpc {
     var inventory = HubGate.forClient(nk, userId);
     profileBody.items = inventory.items;
     profileBody.gates = inventory.gates;
+    try {
+      profileBody.worn = HubInventory.shownFor(nk, ctx);
+    } catch (e) {
+      _logger.warn("worn read failed " + String(e));
+    }
     return ok(profileBody);
   }
 
@@ -584,7 +598,8 @@ namespace HubRpc {
     var data = body.data;
     var seq: number | null = null;
     if (!eventId || eventId.length > 80) return fail("bad_event", "Event id is required");
-    if (CoopRewards.clientBlocked(eventId)) return fail("server_reason", "This event is granted by the server");
+    // Ids that start with srv. are for HubInventory.award.
+    if (eventId.indexOf("srv.") === 0 || CoopRewards.clientBlocked(eventId)) return fail("server_reason", "This event is granted by the server");
     if (!key || key.length > 80) return fail("bad_key", "Idempotency key is required");
     if (!data || typeof data !== "object" || Object.prototype.toString.call(data) === "[object Array]") {
       return fail("bad_event", "Event data must be an object");
@@ -644,15 +659,20 @@ namespace HubRpc {
    * session.event for a match handler: the same game.apply_event call, request hash and Relic
    * storage sync as the RPC, for an account the match has seated (`who.sid` from its join).
    * Used by server-settled co-op clears so their Relic follows the single-player path exactly.
+   * The event counts as verified, so rules that need this server's word match too. A match that only
+   * relays what the players send passes "reported". The request hash stays as it is: the People's
+   * Bitcoin worlds reuse fixed keys.
    */
-  export function grantEvent(nk: nkruntime.Nakama, logger: nkruntime.Logger, who: { userId: string; sid: string; game: string }, eventId: string, data: { [key: string]: unknown }, key: string): { [key: string]: unknown } {
+  export function grantEvent(nk: nkruntime.Nakama, logger: nkruntime.Logger, who: { userId: string; sid: string; game: string }, eventId: string, data: { [key: string]: unknown }, key: string, trust?: "verified" | "reported"): { [key: string]: unknown } {
     if (!who || !UUID.test(who.userId || "") || !UUID.test(who.sid || "") || !GameRegistry.canOpenSession(who.game)) return { error: "not_game_session" };
     if (!eventId || eventId.length > 80 || !key || key.length > 80) return { error: "bad_event" };
     var reqHash = nk.sha256Hash("session.event\n" + stable({ eventId: eventId, data: data }));
     var result = queryJson(
       nk,
-      "SELECT game.apply_event($1::uuid, $2::uuid, $3::text, $4::text, $5::jsonb, $6::text, $7::text, $8::bigint)::text AS result",
-      [who.userId, who.sid, who.game, eventId, JSON.stringify(data), key, reqHash, null],
+      trust === "reported"
+        ? "SELECT game.apply_event($1::uuid, $2::uuid, $3::text, $4::text, $5::jsonb, $6::text, $7::text)::text AS result"
+        : "SELECT game.apply_server_event($1::uuid, $2::uuid, $3::text, $4::text, $5::jsonb, $6::text, $7::text)::text AS result",
+      [who.userId, who.sid, who.game, eventId, JSON.stringify(data), key, reqHash],
     );
     if (!result.error && typeof result.granted === "string") {
       try {

@@ -5,6 +5,8 @@ import { button, el, redraw } from './dom';
 
 /** An invite lives this long (§5.4). A computer's clock may be wrong, so no invite is kept longer. */
 const LIFE_MS = 10 * 60_000;
+/** The next invite takes the place of the one before. Nobody means its buttons who presses sooner than this. */
+const FRESH_MS = 400;
 
 export interface Invites {
   readonly all: readonly PartyInvite[];
@@ -33,6 +35,9 @@ export function createInvites(options: InviteOptions): Invites {
   const { timers } = options;
   let all: PartyInvite[] = [];
   const ends = new Map<string, unknown>();
+  /** The invite on the card, and since when. */
+  let front: string | undefined;
+  let frontAt = 0;
   const card = el('section', 'guide-card social-card invite-card');
   card.hidden = true;
   card.setAttribute('role', 'status');
@@ -42,12 +47,24 @@ export function createInvites(options: InviteOptions): Invites {
   function paint(): void {
     const invite = all[0];
     card.hidden = !invite || options.covered();
-    if (!invite || card.hidden) return card.replaceChildren();
+    if (!invite || card.hidden) {
+      front = undefined;
+      return card.replaceChildren();
+    }
+    if (front !== invite.inviteId) {
+      front = invite.inviteId;
+      frontAt = timers.now();
+    }
     const off = options.pending(invite);
     const row = el('div', 'guide-row');
+    const answer = (accept: boolean): void => {
+      const passed = timers.now() - frontAt;
+      // A clock that was set back says nothing.
+      if (passed < 0 || passed >= FRESH_MS) options.answer(invite, accept);
+    };
     // With the id in the key, the focus does not go from an answered invite to the buttons of the next one.
-    const yes = button('Accept', () => options.answer(invite, true), { key: `yes:${invite.inviteId}`, off });
-    const no = button('Not now', () => options.answer(invite, false), { key: `no:${invite.inviteId}`, off });
+    const yes = button('Accept', () => answer(true), { key: `yes:${invite.inviteId}`, off });
+    const no = button('Not now', () => answer(false), { key: `no:${invite.inviteId}`, off });
     yes.className = 'guide-close guide-yes';
     no.className = 'guide-close guide-no';
     row.append(yes, no);

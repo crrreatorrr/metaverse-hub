@@ -33,6 +33,8 @@ export interface RosterEntry {
   r: string[];
   g: string;
   away: boolean;
+  /** What the player wears in the plaza, slot to item id. Left out when nothing is worn, and by a hub from before the shared inventory. */
+  lk?: Record<string, string>;
 }
 
 export interface Snapshot { t: number; you: number; shard: number; roster: RosterEntry[]; p: PoseRow[] }
@@ -92,6 +94,11 @@ function isEntry(v: unknown): v is RosterEntry {
   return typeof e.s === 'number' && typeof e.u === 'string' && typeof e.n === 'string';
 }
 
+function look(v: unknown): Record<string, string> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  return Object.fromEntries(Object.entries(v).filter((slot): slot is [string, string] => typeof slot[1] === 'string'));
+}
+
 function entry(v: RosterEntry): RosterEntry {
   return {
     s: v.s,
@@ -103,6 +110,7 @@ function entry(v: RosterEntry): RosterEntry {
     r: Array.isArray(v.r) ? v.r.filter((x): x is string => typeof x === 'string') : [],
     g: typeof v.g === 'string' ? v.g : '',
     away: v.away === true,
+    lk: look(v.lk),
   };
 }
 

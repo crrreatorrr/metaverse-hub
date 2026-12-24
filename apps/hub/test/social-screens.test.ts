@@ -155,6 +155,13 @@ const global = (name: string, get: () => unknown): void => void Object.definePro
 global('document', () => inPage.getStore()!.document);
 global('window', () => inPage.getStore()!.window);
 global('HTMLElement', () => El);
+/** What one browser keeps. Every world starts with a new one. */
+const kept = new Map<string, string>();
+global('localStorage', () => ({
+  getItem: (key: string) => kept.get(key) ?? null,
+  setItem: (key: string, value: string) => void kept.set(key, value),
+  removeItem: (key: string) => void kept.delete(key),
+}));
 
 const { createChat } = await import('../src/chat');
 const { createLink } = await import('../src/social/link');
@@ -227,6 +234,8 @@ interface Tab {
   yes: boolean;
   signIns: number;
   busy: boolean;
+  /** The menu or the Account panel is open. */
+  window: boolean;
   blocked: ReadonlySet<string>;
   press: Parameters<SocialHost['chat']['onSpeaker']>[0];
   /** The plaza's chat box, as shell.ts makes it. */
@@ -247,23 +256,26 @@ interface Tab {
   /** Changes an answer of the hub on its way to the page, for what the mock hub does not do. */
   edit: ((rpc: string, answer: unknown) => unknown) | null;
   look(visible: boolean): Promise<void>;
+  /** Lets the answers go that `tab` held back from the start. */
+  release: (() => Promise<void>) | null;
   text(name: string): string;
   shown(name: string): boolean;
 }
 
 function world(options: MockHubOptions = {}) {
   const clock = handClock();
+  kept.clear();
   const hub: MockHub = createMockHub({ player: { id: 'ann', name: 'Ann' }, ...options, now: clock.now });
   for (const id of ['bob', 'cat', 'dan']) hub.player(id).name = id[0]!.toUpperCase() + id.slice(1);
 
-  async function tab(id: string, more: { visible?: boolean; shard?: string; place?: boolean } = {}): Promise<Tab> {
+  async function tab(id: string, more: { visible?: boolean; shard?: string; place?: boolean; hold?: string } = {}): Promise<Tab> {
     const page = new Page();
     if (more.visible === false) page.document.visibilityState = 'hidden';
     const plaza = hub.plaza(id);
     const inside = <T>(run: () => T): T => inPage.run(page, run);
     const held = new Map<string, Promise<void>>();
     const one: Tab = {
-      page, launches: [], saidMature: 0, left: null, said: [], asked: [], yes: true, signIns: 0, busy: false, blocked: new Set(), press: null, edit: null,
+      page, launches: [], saidMature: 0, left: null, said: [], asked: [], yes: true, signIns: 0, busy: false, window: false, blocked: new Set(), press: null, edit: null, release: null,
       screens: null as never,
       chat: inside(() => createChat({ name: () => id, onOpen() {}, onClose() {}, onEscape: () => one.screens.answerTrip() })),
       chatKey: (key, more = {}) => inside(() => page.hud.querySelector('.chat-field')!.emit('keydown', { key, stopPropagation() {}, ...more })),
@@ -302,6 +314,7 @@ function world(options: MockHubOptions = {}) {
       text: (name) => page.app.querySelectorAll(`.${name}`).filter((node) => node.shown).map((node) => node.textContent).join(' / '),
       shown: (name) => page.app.querySelectorAll(`.${name}`).some((node) => node.shown),
     };
+    const answers = more.hold ? one.hold(more.hold) : null;
     // Only what the social screens make counts.
     page.made = 0;
     one.screens = inside(() => createSocialScreens({
@@ -331,6 +344,7 @@ function world(options: MockHubOptions = {}) {
         }
       },
       busy: () => one.busy,
+      windowOpen: () => one.window || one.chat.open,
       clicked: () => page.clicked,
       clearScreen() {},
       releasePointer() {},
@@ -354,8 +368,14 @@ function world(options: MockHubOptions = {}) {
       },
       signIn: () => { one.signIns += 1; },
     }));
-    await settle();
+    let known = false;
+    void opened.then(() => { known = true; });
+    // The first list is asked for at once. The plaza waits a second for it and for the party, and no longer.
+    await clock.pass(0);
+    if (!known) await clock.pass(999);
+    if (!known) await clock.pass(1);
     await opened;
+    one.release = answers;
     if (more.place !== false) {
       inside(() => {
         one.screens.placed(more.shard ?? `shard-${id}`);
@@ -411,7 +431,8 @@ async function until(pass: (ms: number) => Promise<void>, so: () => boolean): Pr
 
 // ---------- Features off (§4): no element, no call, no timer
 
-for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
+// Parties need friends: a hub with their switch alone offers neither.
+for (const features of [[], ['identity.v1'], ['party.v1']] as MockHubOptions['features'][]) {
   const w = world({ features });
   const ann = await w.tab('ann');
   await w.pass(120_000);
@@ -430,13 +451,6 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   await ann.click('Friends and party');
   assert.ok(ann.has('Settings') && !ann.has('Party') && !ann.has('Invite'));
   assert.equal(w.hub.calls().filter((call) => call.rpc.startsWith('party.')).length, 0);
-  // Parties without friends: no friends call, so no heartbeat either.
-  const v = world({ features: ['party.v1'] });
-  const bob = await v.tab('bob');
-  await v.pass(60_000);
-  await bob.click('Party');
-  assert.match(bob.text('social-body'), /not in a party/);
-  assert.equal(v.hub.calls().filter((call) => /^(friends|social)\./.test(call.rpc)).length, 0);
 }
 
 // ---------- The heartbeat: from the start, again when the shard changes, over at sign-out
@@ -693,6 +707,93 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   assert.equal(w.hub.calls('social.prefs').length, 2);
 }
 
+// ---------- Whom the player blocks, before the hub's list is here
+
+{
+  const w = world();
+  const ann = w.hub.plaza('ann').social.friends;
+  await ann.block('bob');
+  // A browser that knows nothing: the plaza, and with it the chat's history, waits for the list.
+  const first = await w.tab('ann', { place: false });
+  assert.deepEqual([...first.blocked], ['bob']);
+  first.do(() => first.screens.close());
+  // From then on it remembers, also while the list does not come.
+  w.hub.fail('friends.list', { error: 'rpc_failed' }, 12);
+  const asked = w.clock.now();
+  const second = await w.tab('ann', { place: false, hold: 'friends.list' });
+  assert.deepEqual([[...second.blocked], w.clock.now() - asked], [['bob'], 0], 'the chat knows it at once, and the plaza does not wait');
+  await second.release!();
+  await w.pass(20_000);
+  assert.deepEqual([...second.blocked], ['bob']);
+  // What the player does meanwhile changes one person and keeps the rest.
+  for (const [id, name] of [['cat', 'Cat'], ['dan', 'Dan']] as const) {
+    second.do(() => second.press!(id, name, null));
+    await second.click(`Block: ${name}`);
+  }
+  assert.deepEqual([...second.blocked], ['bob', 'cat', 'dan']);
+  await second.click('Unblock: Dan');
+  assert.deepEqual([...second.blocked], ['bob', 'cat']);
+  second.do(() => second.screens.close());
+  assert.deepEqual([...second.blocked], [], 'signed out');
+  const third = await w.tab('ann');
+  assert.deepEqual([...third.blocked], ['bob', 'cat']);
+  // Another account in this browser has a list of its own.
+  assert.deepEqual([...(await w.tab('dan')).blocked], []);
+  // The hub's list takes the place of the old one. Unblocked on another device is unblocked here.
+  await ann.unblock('bob');
+  assert.ok(w.hub.calls('friends.list').length < 13, 'no list has come since');
+  await until(w.pass, () => !third.blocked.has('bob'));
+  assert.deepEqual([...third.blocked], ['cat']);
+}
+{
+  // The list is slow: a second, and then the plaza goes on. When it comes, it still counts.
+  const w = world();
+  await w.hub.plaza('ann').social.friends.block('bob');
+  const from = w.clock.now();
+  const ann = await w.tab('ann', { place: false, hold: 'friends.list' });
+  assert.deepEqual([[...ann.blocked], w.clock.now() - from], [[], 1000]);
+  await ann.release!();
+  assert.deepEqual([...ann.blocked], ['bob']);
+}
+{
+  // Until this browser has had a whole list, one own block is not taken for one: the next visit waits again.
+  const w = world();
+  w.hub.fail('friends.list', { error: 'rpc_failed' }, 100);
+  const ann = await w.tab('ann');
+  ann.do(() => ann.press!('cat', 'Cat', null));
+  await ann.click('Block: Cat');
+  assert.deepEqual([[...ann.blocked], [...kept.keys()]], [['cat'], []]);
+}
+
+// ---------- The hub says what became of a request
+
+{
+  // They asked at the same moment, and this page has not heard of it.
+  const w = world();
+  const ann = await w.tab('ann');
+  let state: object = { state: 0 };
+  ann.edit = (rpc, answer) => (rpc === 'friends.add' ? state : answer);
+  const byName = async (name: string): Promise<string> => {
+    ann.page.app.querySelector('.social-field')!.value = name;
+    await ann.click('Add');
+    return ann.text('social-note');
+  };
+  await ann.click('Friends and party');
+  assert.equal(await byName('Bob'), 'You and Bob are friends now.');
+  ann.do(() => ann.press!('cat', 'Cat', null));
+  await ann.click('Add friend: Cat');
+  assert.deepEqual([ann.text('social-note'), ann.has('Remove friend')], ['You and Cat are friends now.', true]);
+  state = { state: 1 };
+  ann.do(() => ann.press!('dan', 'Dan', null));
+  await ann.click('Add friend: Dan');
+  assert.deepEqual([ann.text('social-note'), ann.has('Take back request')], ['Request sent to Dan.', true]);
+  // A hub that does not say: the list that is here decides, as before.
+  state = {};
+  w.hub.player('eve').name = 'Eve';
+  await ann.click('Back');
+  assert.equal(await byName('Eve'), 'Request sent to Eve.');
+}
+
 // ---------- Rows stay where they are while the panel is open
 
 {
@@ -861,7 +962,6 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   const w = world();
   for (const id of ['bob', 'cat', 'dan']) await w.hub.plaza('ann').social.friends.add({ userId: id });
   const ann = await w.tab('ann');
-  ann.edit = (rpc, answer) => (rpc === 'friends.list' ? { ...(answer as object), friends: [...(answer as { friends: unknown[] }).friends].reverse() } : answer);
   await ann.click('Friends and party');
   await w.pass(6000);
   const names = (): string[] => ann.page.app.querySelectorAll('.social-row').filter((row) => row.shown).map((row) => /Bob|Cat|Dan|Eve/.exec(row.textContent)![0]);
@@ -878,6 +978,68 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   await w.hub.plaza('ann').social.friends.block('dan');
   await w.pass(31_000);
   assert.deepEqual(names(), ['Cat', 'Bob', 'Dan']);
+}
+
+{
+  // The first invite makes a party, and everything on the screen changes places. A second tap does nothing, whatever is there now.
+  const w = world();
+  for (const id of ['bob', 'cat']) w.hub.player('ann').befriend(id);
+  const ann = await w.tab('ann');
+  const party = async (): Promise<unknown> => {
+    const view = await w.hub.plaza('ann').social.party.get();
+    return view && [view.open, view.travel?.game ?? null];
+  };
+  await ann.click('Friends and party');
+  await ann.click('Party');
+  await w.pass(6000);
+  await ann.click('Invite: Bob');
+  assert.deepEqual(await party(), ['invite', null]);
+  await ann.click('My friends', true);
+  await ann.click('Leave the party', true);
+  assert.deepEqual([await party(), ann.asked], [['invite', null], []]);
+  await ann.click('My friends');
+  assert.deepEqual(await party(), ['friends', null]);
+  // The same when a tap brings another screen: the second one picks no game for the party.
+  await ann.click('Travel');
+  await ann.click('Go to Sproto Coop Battle', true);
+  assert.deepEqual(await party(), ['friends', null]);
+  await ann.click('Go to Sproto Coop Battle');
+  assert.deepEqual(await party(), ['friends', COOP]);
+}
+{
+  // Two invites, answered on the card. The second tap of a double tap does not answer the next one, which came in its place.
+  const w = world();
+  const ann = await w.tab('ann');
+  const invite = async (id: string): Promise<void> => {
+    w.hub.player(id).befriend('ann');
+    await w.hub.plaza(id).social.party.invite('ann');
+    await w.hub.realtime.flush();
+    await settle();
+  };
+  for (const id of ['bob', 'cat']) await invite(id);
+  await ann.click('Not now');
+  assert.match(ann.text('invite-card'), /Cat invites you/);
+  await ann.click('Accept', true);
+  await ann.click('Not now', true);
+  w.clock.jump(399);
+  await ann.click('Accept', true);
+  assert.deepEqual([w.hub.calls('party.respond').length, await w.hub.plaza('ann').social.party.get()], [1, null]);
+  // Nor one that comes when the last has just gone.
+  await ann.click('Not now');
+  assert.ok(!ann.shown('invite-card'));
+  await invite('dan');
+  await ann.click('Accept', true);
+  // The panel covers the card. Closed, it uncovers the same invite under the finger.
+  w.clock.jump(5000);
+  ann.key('KeyP');
+  assert.ok(!ann.shown('invite-card'));
+  ann.do(() => ann.screens.closePanel());
+  await ann.click('Not now', true);
+  assert.equal(w.hub.calls('party.respond').length, 2);
+  // A clock that is set back does not lock the buttons.
+  w.clock.jump(-3_600_000);
+  await ann.click('Accept', true);
+  assert.equal((await w.hub.plaza('ann').social.party.get())?.leaderId, 'dan');
 }
 
 // ---------- Places that nobody can check now
@@ -1205,6 +1367,33 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   assert.equal(bob!.launches.length, 1);
 }
 
+{
+  // B on a controller closes what is open, step by step, and never the seat with it. Y is there for that.
+  const { hub, pages: [, bob], start, seat, pass } = await party(['ann', 'bob']);
+  const state = async (): Promise<unknown[]> => [await seat('bob'), bob!.shown('social-panel'), bob!.shown('trip-card')];
+  bob!.do(() => bob!.press!('cat', 'Cat', null));
+  await start(COOP);
+  assert.deepEqual([bob!.pad(PAD.B), await state()], [true, ['held', true, true]], 'back to the list of friends');
+  assert.deepEqual([bob!.pad(PAD.B), await state()], [true, ['held', false, true]]);
+  bob!.window = true;
+  assert.deepEqual([bob!.pad(PAD.B), await state()], [false, ['held', false, true]], 'for the menu');
+  bob!.window = false;
+  assert.deepEqual([bob!.pad(PAD.Y), (await state())[0]], [true, 'declined']);
+
+  // A card with two buttons answers to B, after everything else.
+  hub.player('ann').matureOk = true;
+  bob!.do(() => bob!.press!('cat', 'Cat', null));
+  await start(ADULT);
+  await pass(100);
+  assert.match(bob!.text('trip-card'), /18 or older/);
+  assert.deepEqual([bob!.pad(PAD.B), await state()], [true, ['held', true, true]]);
+  assert.deepEqual([bob!.pad(PAD.B), await state()], [true, ['held', false, true]]);
+  bob!.window = true;
+  assert.deepEqual([bob!.pad(PAD.B), await state()], [false, ['held', false, true]]);
+  bob!.window = false;
+  assert.deepEqual([bob!.pad(PAD.B), await state()], [true, ['declined', false, false]]);
+}
+
 // ---------- After "Stay here" the keyboard is where it was
 
 {
@@ -1525,11 +1714,15 @@ for (const panel of [false, true]) {
   bob!.busy = false;
   await pass(2000);
   assert.ok(bob!.page.app.querySelector('.trip-card')!.contains(bob!.page.document.activeElement), 'now the next Tab reaches the button');
+  assert.ok(bob!.shown('trip-key'));
   bob!.busy = true;
   await pass(1000);
-  assert.equal(bob!.text('trip-seconds'), '3');
+  assert.match(bob!.text('trip-line'), /This waits until you close the window\./, 'and it says so');
+  assert.deepEqual([bob!.shown('trip-seconds'), bob!.shown('trip-key'), bob!.has('Stay here')], [false, false, true], 'Esc is for that window');
   bob!.busy = false;
-  await pass(2900);
+  await pass(100);
+  assert.deepEqual([bob!.text('trip-seconds'), bob!.shown('trip-key')], ['3', true]);
+  await pass(2800);
   assert.equal(bob!.launches.length, 0, 'three whole seconds start again');
   await pass(200);
   assert.equal(bob!.launches.length, 1);

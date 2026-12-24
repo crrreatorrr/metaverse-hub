@@ -347,7 +347,14 @@ namespace PartyTravel {
     for (var i = 0; i < roster.length; i++) if (live.indexOf(roster[i]) < 0) drop(call, seat.game, matchId, roster[i]);
   }
 
-  export var arrival = SocialCall.serve({ rpc: "party.arrival", flag: "social_party", scope: "game", limit: 40 }, function (call) {
+  /** Nobody waits for a player who came alone, so they need not wait for the switch either. */
+  function cameAlone(nk: nkruntime.Nakama, userId: string, sid: string): SocialCall.Json | null {
+    if (!SocialCall.isId(sid)) return null;
+    var seats = nk.sqlQuery("SELECT 1 AS seat FROM game.party_seat WHERE user_id = $1::uuid AND sid = $2::uuid", [userId, sid]);
+    return seats && !seats.length ? { arrival: null } : null;
+  }
+
+  export var arrival = SocialCall.serve({ rpc: "party.arrival", flag: "social_party", scope: "game", limit: 40, unread: cameAlone }, function (call) {
     var versions = call.body.versions === undefined ? {} : call.body.versions;
     if (!versions || typeof versions !== "object" || Object.prototype.toString.call(versions) === "[object Array]") throw SocialCall.refuse("bad_json");
     var seat: Arrival | null = null;

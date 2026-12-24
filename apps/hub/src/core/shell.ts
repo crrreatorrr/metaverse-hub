@@ -13,6 +13,7 @@ import {
   type RecoveryCodeResult,
   type RecoveryRedeemResult,
 } from '@metaverse/hub-sdk';
+import { createInventoryClient } from '@metaverse/hub-sdk/inventory';
 import { DefaultLoadingManager, DoubleSide, MathUtils, Matrix4, Ray, Timer, Vector3, type PerspectiveCamera } from 'three';
 import { afterRefusal, handOver, leaveAccount, leaveGuest, loginRefused, rememberGuest, resume, saidMature, storeMatureYes } from '../auth';
 import '@fontsource-variable/inter/wght.css';
@@ -23,6 +24,7 @@ import { connectPlaza, plazaRetryDelay, type Plaza, type PlazaStatus } from '../
 import { animIndex } from '../net/protocol';
 import { createRemoteWorld } from '../net/remoteWorld';
 import { createRemotes } from '../remotes';
+import { NO_ITEMS, createItemsCall, createItemsStore, readItemsAccess } from '../items-panel';
 import { createSims } from '../sims/sims';
 import { loadSims, saveSims } from '../sims/store';
 import { createOverheads } from '../overheads';
@@ -337,6 +339,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     onRemoteLine(senderId, parsed) {
       overheads.show(senderId, parsed);
     },
+    onBlocked: (userId) => overheads.hide(userId),
     // A trip that is about to start does not wait for the box to close.
     onEscape: () => social.answerTrip(),
   });
@@ -345,13 +348,17 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   // Other players: the shard's RemoteWorld (fed by net/plaza.ts) drawn by remotes.ts.
   const hudRoot = document.querySelector('#hud');
   const remoteWorld = createRemoteWorld();
+  // The shared inventory: the menu's Items page, and the titles under other players' names.
+  const items = createItemsStore(createInventoryClient({ call: createItemsCall(() => sessionPromise, plazaToken), now: Date.now }));
   const remotes = createRemotes(world.scene, remoteWorld, {
+    titleName: (id) => items.titleName(id),
     realm: definition.id,
     petCollision,
     hud: hudRoot instanceof HTMLElement ? hudRoot : document.body,
     setOrbitAvatars: (avatars) => world.setRemoteOrbit(avatars),
     viewport: () => ({ width: window.innerWidth, height: window.innerHeight }),
   });
+  items.onChange(() => remotes.refreshNames());
   let otherPetsHidden = false;
   try { otherPetsHidden = localStorage.getItem('hub:hide-other-pets') === '1'; } catch { /* Optional preference. */ }
   remotes.setPetsHidden(otherPetsHidden);
@@ -443,6 +450,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   }
 
   const menu = createMenu({
+    items,
     // The HUD's Account and "?" buttons are mouse targets; a controller reaches them here.
     // (The Relics count opens the Relics tab, which LB / RB already reach.)
     footer: [
@@ -553,6 +561,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     },
     saidMature() { matureOk = true; },
     busy: () => covered({ gate, guide, content, feedback, traveling }),
+    windowOpen: () => menu.open || chat.open || guide.helpOpen || accountPanel()?.hidden === false,
     // The controller moves the focus by script.
     clicked: () => focusFromPointer && !usingPad,
     clearScreen() {
@@ -568,7 +577,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     padFocus,
     usingPad: () => usingPad,
   });
-  /** Settles once the party is known, or after a second: the plaza then asks for the leader's instance. */
+  /** Settles once the party and the blocks are known, or after a second: the plaza then asks for the leader's instance, and the chat for its history. */
   let partyKnown: Promise<void> = Promise.resolve();
   const accountButton = document.querySelector<HTMLButtonElement>('#account-signout');
   accountButton?.addEventListener('click', () => social.close());
@@ -1681,6 +1690,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       showVerse(profile.verse ?? 0);
       showOwnedPets(profile.pets?.owned ?? null);
       adoptServerPet(profile.pets);
+      items.reset(readItemsAccess(profile));
       content.onInventory?.({
         items: profile.items ?? [],
         gates: profile.gates ?? [],
@@ -1839,6 +1849,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           );
           session.token = restored.token;
           session.userId = restored.userId;
+          items.reset(NO_ITEMS);
           // The last guest's yes ends with them, also when the profile below cannot be read.
           matureOk = false;
           rememberGuest(session.userId);
@@ -1850,6 +1861,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           showVerse(profile.verse ?? 0);
           showOwnedPets(profile.pets?.owned ?? null);
           adoptServerPet(profile.pets);
+          items.reset(readItemsAccess(profile));
           content.onInventory?.({
             items: profile.items ?? [],
             gates: profile.gates ?? [],

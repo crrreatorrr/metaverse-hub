@@ -2,7 +2,7 @@
 // and that Nakama's own friend, status and party calls are closed (docs/contracts/social-travel.md §4, §9).
 // The behaviour itself is tested on Postgres: server/test/pg/social.test.ts, party.test.ts, party_rpc.test.ts.
 import assert from 'node:assert/strict';
-import { loadModule, type LoadedModule } from './harness';
+import { loadModule, plain, type LoadedModule } from './harness';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -54,11 +54,18 @@ const BOTH = ['social_friends', 'social_party'];
       if (args[0] === away) throw new Error('the database is away');
       return [{ result: JSON.stringify({ state: 'on' }) }];
     });
+    let seat: () => object[] = () => [{ seat: 1 }];
+    mod.nk.onSql('FROM game.party_seat', () => seat());
     for (const [rpc, scope] of RPCS) {
       if (away === 'social_party' && rpc in FRIENDS && rpc !== 'social.beat') continue;
       const answer = mod.call<Answer>(rpc, scope === 'game' ? GAME : HUB, {});
       assert.equal(answer.error, 'rpc_failed', `${rpc} without ${away}`);
     }
+    // Whoever came to a game without a party does not wait for the switch. Unless nobody can tell.
+    seat = () => [];
+    assert.deepEqual(plain(mod.call('party.arrival', GAME, {})), { arrival: null });
+    seat = () => { throw new Error('the database is away'); };
+    assert.equal(mod.call<Answer>('party.arrival', GAME, {}).error, 'rpc_failed');
   }
 }
 

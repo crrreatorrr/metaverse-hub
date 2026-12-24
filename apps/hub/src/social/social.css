@@ -546,6 +546,11 @@ body.gated .party-bar {
   box-shadow: var(--px-gold-frame), inset 4px 4px 0 0 var(--blue-2);
 }
 
+/* It lies over the plaza's yes / no question, which comes first and has the keys. */
+#app:has(.guide-confirm:not([hidden])) > .trip-card {
+  visibility: hidden;
+}
+
 .trip-line {
   display: flex;
   align-items: center;
@@ -696,8 +701,16 @@ html[data-touch] #hud .chat.open.names .chat-line.from {
 }
 
 @media (max-height: 499px) {
+  /* The next step stands beside the head: under it is Jump. */
   html[data-touch] .party-bar {
     top: calc(var(--row-2) + 68px);
+    flex-direction: row-reverse;
+    align-items: center;
+  }
+
+  /* The keyboard leaves room for the field and little else. */
+  html[data-touch][data-keyboard="open"] .social-head {
+    display: none;
   }
 
   html[data-touch] .trip-card.guide-card {

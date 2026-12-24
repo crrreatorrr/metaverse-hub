@@ -7,14 +7,18 @@ const NOT_THERE = { not_found: 'That is not on your list any more.' };
 
 const row = (who: Someone, state: SocialFriend['state']): SocialFriend => ({ userId: who.userId, username: who.name, online: false, state });
 
+/** What the hub made of it: they may have asked as well. An older hub does not say, and then the list that is here counts. */
+const areFriends = (answer: { state?: SocialFriend['state'] } | undefined, asked: boolean): boolean => (answer?.state === undefined ? asked : answer.state === 0);
+const askedText = (friends: boolean, name: string): string => (friends ? `You and ${name} are friends now.` : `Request sent to ${name}.`);
+
 export function addByName(c: Screens, name: string, sent: () => void): void {
   const username = name.trim();
   if (!username) return;
-  const asked = c.people?.rows.some((one) => one.state === 2 && one.username === username);
+  const asked = c.people?.rows.some((one) => one.state === 2 && one.username === username) ?? false;
   c.act('add', async () => {
-    await c.social.friends.add({ username });
+    const answer = await c.social.friends.add({ username });
     sent();
-    return asked ? `You and ${username} are friends now.` : `Request sent to ${username}.`;
+    return askedText(areFriends(answer, asked), username);
   }, { not_found: 'No player has that name. Check the spelling.' });
 }
 
@@ -22,9 +26,9 @@ export function addByName(c: Screens, name: string, sent: () => void): void {
 export function befriend(c: Screens, who: Someone): void {
   const asked = c.people?.of(who.userId)?.state === 2;
   c.act(`add:${who.userId}`, async () => {
-    await c.social.friends.add({ userId: who.userId });
-    c.people?.put(who.userId, row(who, asked ? 0 : 1));
-    return asked ? `You and ${who.name} are friends now.` : `Request sent to ${who.name}.`;
+    const friends = areFriends(await c.social.friends.add({ userId: who.userId }), asked);
+    c.people?.put(who.userId, row(who, friends ? 0 : 1));
+    return askedText(friends, who.name);
   }, { not_found: 'This player is a guest. Guests cannot have friends yet.' });
 }
 

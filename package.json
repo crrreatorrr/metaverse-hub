@@ -22,6 +22,8 @@
     "vendor:sdk": "node scripts/vendor-sdk.mjs",
     "registry": "node scripts/build-registry.mjs --write && node scripts/build-sdk-iife.mjs --write",
     "registry:check": "node scripts/build-registry.mjs --check",
+    "items": "node scripts/build-items.mjs --write",
+    "items:check": "node scripts/build-items.mjs --check",
     "fetch:game": "node scripts/fetch-game-web.mjs",
     "fetch:games": "node scripts/fetch-game-web.mjs --all",
     "fetch:hpos10i": "node scripts/fetch-game-web.mjs hpos10i",

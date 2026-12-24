@@ -217,11 +217,11 @@ On the server, ask `GameRegistry`. Four questions sound alike:
 
 `sproto-shooter` is refused everywhere a session is involved: its reward rule is still in the database, so a session would grant a Relic that was closed on purpose. `vcoin` still opens sessions, as it always has.
 
-Some lists stay handwritten because they hold more than ids: Relic amounts, art and order, item rules, dialogue, ring placement and cabinet art. Types and tests make them fail when a game is missing. Two old lists are left as they were because nothing uses them: the `score_best_board` CHECK (its table is no longer written) and `loadout.ts` (not compiled).
+Some lists stay handwritten because they hold more than ids: Relic amounts, art and order, dialogue, ring placement and cabinet art. Types and tests make them fail when a game is missing. Items and the rules that grant them are in one file, `server/data/items.json` ([contracts/items-rewards.md](contracts/items-rewards.md)). One old list is left as it was because nothing uses it: the `score_best_board` CHECK (its table is no longer written).
 
 ### In the database
 
-`game.game_ref` (`id`, `wallet`) and `game.board_ref` (`id`) hold the ids the database accepts. Foreign keys, `game.claim_play_lease` and the two wallet functions check against them, so a new game with no Relic, Tickets or items needs **no migration**. Any other game needs one for its rules (step 4 below).
+`game.game_ref` (`id`, `wallet`) and `game.board_ref` (`id`) hold the ids the database accepts. Foreign keys, `game.claim_play_lease` and the two wallet functions check against them, so a new game with no Relic or Tickets needs **no migration**. Any other game needs one for its rules (step 4 below).
 
 - `0090_game_ref` fills both tables with every id the old lists accepted.
 - At each boot, after the migrations, the server adds ids its registry has and the tables lack, and turns a wallet on. It never deletes a row or turns a wallet off, so an older server that starts later removes nothing.
@@ -234,7 +234,7 @@ Some lists stay handwritten because they hold more than ids: Relic amounts, art 
 1. Append it to `registry/games.json`. Use an id and slug you can keep forever.
 2. Run `npm run registry`, and commit `registry/permanent.txt` with the other generated files.
 3. Add what is handwritten: a ring in `apps/hub/src/realms/plaza/config.ts` or cabinet art in the Bar, and dialogue. `npm run typecheck` and `npm test` name what is missing.
-4. If it grants a Relic, pays Tickets or grants items, write one migration with its rules in `game.event_rule` and `game.item_rule`. A new Relic also goes into both CHECKs in that migration (`relic_claim_known`, `relic_claim_pending_known`), into `RELIC_IDS` in the SDK, and into `RELIC_ORDER` and the Relic query in `hub_match.ts`. A unit test names the one that is missing. A game that calls `tickets.earn` also needs its reasons in the SDK mock (`MOCK_EARN_RULES` in `packages/hub-sdk/src/earnRules.ts`).
+4. If it grants a Relic or pays Tickets, write one migration with its rules in `game.event_rule`. If it grants items, or an item can be used in it, add them to `server/data/items.json` and run `npm run items`: no migration. A new Relic also goes into both CHECKs in that migration (`relic_claim_known`, `relic_claim_pending_known`), into `RELIC_IDS` in the SDK, and into `RELIC_ORDER` and the Relic query in `hub_match.ts`. A unit test names the one that is missing. A game that calls `tickets.earn` also needs its reasons in the SDK mock (`MOCK_EARN_RULES` in `packages/hub-sdk/src/earnRules.ts`).
 5. If it plays online, add its server code ([realtime.md](realtime.md#adding-a-games-server-code)).
 6. The plaza opens `https://play.<domain>/<slug>/`. Set `VITE_GAME_URL_<SLUG>` in the plaza's build only for a page somewhere else, or empty to show "Coming soon". Set `GAME_COOP_<SLUG>=1` on the server only if the game needs cross-origin isolation.
 7. Bump the SDK, because `GameId` gained an id. Re-vendor it into the new game first; the others can wait, since an older SDK ignores ids it does not know.
@@ -282,11 +282,10 @@ Portal pages are resolved in `apps/hub/src/games.ts`. Ring placement is in `apps
 
 `effects` is kept, not removed. `portal.enter` stores `HubEffects.resolve(game, relics, ranked)`
 (`server/modules/src/effects.ts`, compiled and live) on the game session, and `init` returns it.
-**Today it is always `{}`.** Effects come only from what a player has put in a slot, and nothing fills
-the slots: the M3 loadout (`server/modules/src/loadout.ts`, `equip_change`, docs/m3-server-prep.md)
-is not compiled. (Until 2026-12-23 this section said that `init` returns the effects of all owned
+**Today it is always `{}`.** They would come from the slots of the old M3 loadout (docs/m3-server-prep.md), which was never
+switched on and is gone since 0092. What a player wears now comes from `inventory.get` and `worn`
+([contracts/items-rewards.md](contracts/items-rewards.md)), and never fills `effects`. (Until 2026-12-23 this section said that `init` returns the effects of all owned
 Relics. The code does not do that.) Games should keep reading Relics from
 `relics` and owned items from `items`, and treat `effects` as an optional bonus that may be empty;
-no game may require a key in it. Wiring `loadout.ts` is a separate change (it needs its own
-migration and an SDK call); until then `effects` stays exactly as it is.
+no game may require a key in it.
 
