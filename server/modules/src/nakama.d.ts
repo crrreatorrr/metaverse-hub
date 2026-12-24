@@ -239,6 +239,18 @@ declare namespace nkruntime {
     registerBeforeUnlinkDevice(fn: BeforeHook): void;
     registerBeforeLinkEmail(fn: BeforeHook): void;
     registerBeforeUnlinkEmail(fn: BeforeHook): void;
+    registerBeforeLinkApple(fn: BeforeHook): void;
+    registerBeforeLinkFacebook(fn: BeforeHook): void;
+    registerBeforeLinkFacebookInstantGame(fn: BeforeHook): void;
+    registerBeforeLinkGameCenter(fn: BeforeHook): void;
+    registerBeforeLinkGoogle(fn: BeforeHook): void;
+    registerBeforeLinkSteam(fn: BeforeHook): void;
+    registerBeforeUnlinkApple(fn: BeforeHook): void;
+    registerBeforeUnlinkFacebook(fn: BeforeHook): void;
+    registerBeforeUnlinkFacebookInstantGame(fn: BeforeHook): void;
+    registerBeforeUnlinkGameCenter(fn: BeforeHook): void;
+    registerBeforeUnlinkGoogle(fn: BeforeHook): void;
+    registerBeforeUnlinkSteam(fn: BeforeHook): void;
     registerBeforeDeleteAccount(fn: BeforeAccountHook): void;
     registerBeforeUpdateAccount(fn: BeforeHook): void;
     registerAfterLinkEmail(fn: AfterHook): void;

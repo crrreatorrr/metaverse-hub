@@ -341,6 +341,22 @@ function world(except: string): string {
   assert.equal(count(pg, 'SELECT 1 FROM game.progress_import WHERE user_id = $1::uuid', [user]), 2);
 }
 
+// A game page from before a password reset notes nothing for the account.
+{
+  const user = addAccount(pg, 'imports_late');
+  const page = () => {
+    const ctx = gameCtx(user, 'nobu', openGameSession(pg, user, 'nobu'));
+    return { ...ctx, vars: { ...ctx.vars, auth_at: String(Math.floor(Date.now() / 1000)) } };
+  };
+  const decide = (ctx: ReturnType<typeof page>) => plainly(mod.call<Answer>('account.import_decide', ctx, { decision: 'imported' }));
+  const old = page();
+  resetPassword(user);
+  assert.equal(decide(old).error, 'unauthorized');
+  assert.equal(count(pg, 'SELECT 1 FROM game.progress_import WHERE user_id = $1::uuid', [user]), 0);
+  assert.deepEqual(decide(page()), { decision: 'imported', first: true });
+  assert.equal(decide(old).error, 'unauthorized', 'also when it is noted already');
+}
+
 // ---------------------------------------------------------------- the 18+ gate
 
 {
