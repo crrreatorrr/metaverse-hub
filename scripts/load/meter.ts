@@ -13,6 +13,13 @@ export const STOP = {
   minErrors: 5,
 } as const;
 
+/**
+ * Making an account and logging in: the hub hashes a password, which takes about half a second on purpose.
+ * Their errors count like all others, but their times stay out of the limit for all requests: while the bots
+ * join they would be the slowest 5% of every run.
+ */
+export const PASSWORDS: ReadonlySet<string> = new Set(['account.claim', 'log-in']);
+
 export interface Row { kind: string; answers: number; errors: number; p50: number; p95: number; p99: number }
 /**
  * `inside`: what running matches answered, and how often they stayed silent. Kept apart: there are many
@@ -134,14 +141,16 @@ export class Meter {
     return rows.sort((a, b) => b.answers + b.errors - (a.answers + a.errors));
   }
 
-  /** All requests of one phase together. */
+  /** All requests of one phase together. The times are without the passwords. */
   phaseRow(name: string): PhaseRow {
     const bucket = this.phases.get(name);
     if (!bucket) return { ...row(name, [], 0), lost: 0, inside: { answers: 0, silent: 0 } };
     const sum = (counts: Iterable<number>): number => [...counts].reduce((a, b) => a + b, 0);
+    const size = (lists: Map<string, number[]>): number => sum([...lists.values()].map((ms) => ms.length));
     return {
-      ...row(name, [...bucket.ms.values()].flat(), sum(bucket.errors.values())), lost: bucket.lost,
-      inside: { answers: sum([...bucket.worldMs.values()].map((ms) => ms.length)), silent: sum(bucket.silent.values()) },
+      ...row(name, [...bucket.ms].flatMap(([kind, ms]) => (PASSWORDS.has(kind) ? [] : ms)), sum(bucket.errors.values())),
+      answers: size(bucket.ms), lost: bucket.lost,
+      inside: { answers: size(bucket.worldMs), silent: sum(bucket.silent.values()) },
     };
   }
 

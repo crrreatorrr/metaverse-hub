@@ -7,7 +7,7 @@ import { NAKAMA_URL } from './require-target';
 import { botClient, guestDeviceId, pct } from './bots';
 import { Offered } from './features';
 import { FriendWatch } from './friend-watch';
-import { errorShare, Meter, PASS, STOP, verdict, type Ran, type Row } from './meter';
+import { errorShare, Meter, PASS, PASSWORDS, STOP, verdict, type Ran, type Row } from './meter';
 import { inPlace } from './places';
 import { buildPlan, OptionError, parseOptions, PART_NAME, PARTS, phaseAt, total, USAGE, type LoadOptions, type Part } from './plan';
 import { Player, reasonOf, Seen, Stop, type Field } from './player';
@@ -211,7 +211,9 @@ for (const { phase, row, there } of phases) {
 }
 
 /** Kinds of request that are too slow by themselves. Many quick ones, like the beats, can hide them in the limit for all. */
-const slow = meter.kinds().filter((r) => r.p95 >= PASS.p95Ms).map((r) => `${r.kind} (${r.answers} answers, 95% within ${Math.round(r.p95)} ms)`);
+const own = (r: Row): string => `${r.kind} (${r.answers} answers, 95% within ${Math.round(r.p95)} ms)`;
+const slow = meter.kinds().filter((r) => r.p95 >= PASS.p95Ms && !PASSWORDS.has(r.kind)).map(own);
+const passwords = meter.kinds().filter((r) => PASSWORDS.has(r.kind) && r.answers).map(own);
 
 /** What was wrong for the whole run with friends, parties and items, however few errors that makes. */
 function wrongFeatures(): string[] {
@@ -239,6 +241,7 @@ function conclude(rewards: string | null): boolean {
       if (!joining && !row.answers && !row.errors) console.log(`    ${name}: nobody sent a request in this time, only the connections and the matches were watched`);
     }
   }
+  if (passwords.length) console.log(`  Not in the time limit, because hashing a password takes about half a second on purpose: ${passwords.join(', ')}`);
   if (slow.length) console.log(`  Over ${PASS.p95Ms} ms by themselves, which the limit for all requests together can hide: ${slow.join(', ')}`);
   console.log(`  Ended after ${clock(lastedMs)}: ${stop.reason}.`);
   if (ownLateMs > 50) {

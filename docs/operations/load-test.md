@@ -58,6 +58,10 @@ What the bots do:
   back, wallet. About once a minute. After the wins they read their items twice, and now and then they put one on
   in the plaza. Some wins are sent twice, as a game does after a lost answer; they must count once.
 
+Making the accounts costs the server: it hashes two passwords for each bot, together about one second of one
+processor core. 300 players in 5 minutes keep one core busy while they join. If that alone brings a small
+server over its processor limit, use a longer `--ramp`. Real players make an account only once.
+
 ## While it runs
 
 Every 30 seconds it prints the players in place, answer times, errors, lost connections and how often a
@@ -106,12 +110,13 @@ which the players join counts too. A wrong reward counts against the target, whe
 
 | Passes when | Where |
 | --- | --- |
-| 95% of answers under 250 ms | `p95 ms` per part of the test |
+| 95% of answers under 250 ms, without the two that hash a password | `p95 ms` per part of the test |
 | errors and lost connections under 0.1% | `errors %` per part of the test |
 | all players in place | `in place` per part of the test |
 | running matches fail to answer less than 0.1% of the time | `silent` under `Inside running matches` |
 | no missing or double rewards | `Rewards` |
-| no missing or double items, no friend shown offline, and not every party trip failed | `Items`, `Friends`, `Parties` |
+| no missing or double items, and no friend missing or shown offline | `Items`, `Friends` |
+| if teams travelled as a party, at least one ended up in one room; each that did not is an error too | `Parties` |
 | processor under 70%, and none of the three stop rules above | only on the server; the report repeats the commands |
 
 - **`Features` says what the run had**, before the bots start and again in the result. In capitals:
@@ -119,7 +124,8 @@ which the players join counts too. A wrong reward counts against the target, whe
   this line first when you compare two runs. A run with a feature off says nothing about that feature.
 - The first table shows each kind of request. Use it to find what is slow; the limits apply to all
   requests together. There are many quick beats, so the result also names every kind that is over the limit
-  by itself, for example a slow `friends.list`. That alone does not fail the test.
+  by itself, for example a slow `friends.list`. That alone does not fail the test. `account.claim` and `log-in`
+  hash a password, which takes about half a second on purpose. They have their own line in the result.
 - `in place` counts the players who were in the plaza, a world, a match or a solo game. Short breaks between
   two games are fine. Whoever is away for more than a minute at a time does not count; in a short hold it is
   half of the hold, but at least 15 seconds. While players join, it counts who got in.

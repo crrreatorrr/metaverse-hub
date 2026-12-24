@@ -96,4 +96,16 @@ for (let i = 0; i < 4; i += 1) meter.silent('plaza ping', 'no answer within 5 s'
 assert.equal(meter.stopReason(), null);
 meter.silent('plaza ping', 'no answer within 5 s');
 assert.match(meter.stopReason()!, /matches stopped answering, silences over 1%: 5 of 5 in the last minute/);
+// Passwords are hashed, which is slow on purpose: a time that is no miss. Their errors are.
+meter.phase = 'accounts';
+for (let i = 0; i < 80; i += 1) meter.answer('save.put', 10);
+for (let i = 0; i < 10; i += 1) for (const kind of ['account.claim', 'log-in']) meter.answer(kind, 600);
+const accounts = meter.phaseRow('accounts');
+assert.deepEqual([accounts.answers, accounts.p99, misses(accounts)], [100, 10, []]);
+assert.equal(meter.kinds().find(({ kind }) => kind === 'log-in')!.p95, 600, 'their own line has it');
+meter.error('log-in', 'timeout');
+assert.match(misses(meter.phaseRow('accounts')).join(), /^0\.99% errors/);
+// Any other slow twentieth is a miss.
+for (let i = 0; i < 10; i += 1) meter.answer('friends.list', 600);
+assert.match(misses(meter.phaseRow('accounts')).join(), /up to 600 ms/);
 console.log('load meter ok');
