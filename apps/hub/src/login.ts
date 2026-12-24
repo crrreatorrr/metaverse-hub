@@ -6,7 +6,9 @@ import {
   PASSWORD_TEXT,
   SESSION_ENDED,
   USERNAME_RULE,
+  askedThisTab,
   chooseGuest,
+  guestHasAccount,
   guestThisTab,
   logIn,
   lookReadFrom,
@@ -192,6 +194,9 @@ function createGate(): Gate {
   const forgotNote = make('p', 'login-note');
   forgotNote.setAttribute('role', 'alert');
   error.before(forgot, forgotNote);
+  const goOn = make('button', 'login-guest');
+  goOn.type = 'button';
+  guestButton.before(goOn);
   const cardView = make('div', 'login-view login-card');
   cardView.hidden = true;
   formView.after(cardView);
@@ -203,6 +208,8 @@ function createGate(): Gate {
   let mode: Mode = 'signup';
   let open = true;
   let busy = false;
+  /** The name on "Continue as kenji". */
+  let offered = '';
   /** The log-in under way. */
   let attempt: AbortController | null = null;
   let entered = false;
@@ -285,6 +292,7 @@ function createGate(): Gate {
     forgot.disabled = next;
     // The way back to a game stays open: the hub may take 12 s to not answer.
     guestButton.disabled = next && !visitor;
+    goOn.disabled = next;
     for (const tab of tabs) tab.disabled = next;
     for (const input of Object.values(inputs)) input.readOnly = next;
   }
@@ -295,6 +303,10 @@ function createGate(): Gate {
     formView.hidden = false;
     actions.hidden = false;
     guestButton.textContent = visitor?.leave.label ?? 'Continue as guest';
+    // A guest has pressed "Sign up or log in", and this browser remembers an account: it opens with a tap, not by itself.
+    offered = !visitor && askedThisTab() ? rememberedUsername() : '';
+    goOn.hidden = !offered;
+    goOn.replaceChildren('Continue as ', make('strong', 'login-name', offered));
     loadView.hidden = true;
     cardView.hidden = true;
     foot.hidden = !plaza;
@@ -607,6 +619,13 @@ function createGate(): Gate {
     if (!busy && !entered) audio.play('ui_confirm');
     if (!busy) enter(chooseGuest(), 'Entering as a guest');
   });
+  goOn.addEventListener('click', () => {
+    if (busy || entered) return;
+    audio.play('ui_confirm');
+    // Another tab may have signed out or switched since: ask again, now with that name.
+    if (rememberedUsername() === offered) void openRemembered();
+    else showForm(mode);
+  });
   reload.addEventListener('click', () => {
     window.location.reload();
   });
@@ -620,11 +639,11 @@ function createGate(): Gate {
     // Said once, or not at all: another account may be the remembered one by now.
     const signedOut = takeSignedOutNotice();
     const ended = takeEndedLogin();
-    if (guestThisTab()) {
+    if (guestThisTab() && !guestHasAccount()) {
       enter({ kind: 'guest' }, 'Entering as a guest');
       return;
     }
-    const remembered = rememberedUsername();
+    const remembered = askedThisTab() ? '' : rememberedUsername();
     if (!remembered) {
       // Whoever has just signed out has an account. Their name does not stay on the form, also when the login was over by then.
       if (ended && !signedOut) inputs.username.value = ended;
@@ -632,6 +651,11 @@ function createGate(): Gate {
       showForm(notice ? 'login' : 'signup', notice);
       return;
     }
+    await openRemembered();
+  }
+
+  async function openRemembered(): Promise<void> {
+    const remembered = rememberedUsername();
     inputs.username.value = remembered;
     showLoading(`Welcome back, ${remembered}`, 'Signing you in…');
     try {

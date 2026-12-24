@@ -35,6 +35,8 @@ export function passwordFits(password: string): boolean {
 
 const STORE_KEY = 'hub:account';
 const GUEST_KEY = 'hub:guest';
+/** The value of `GUEST_KEY` between "Sign up or log in" and the next player. */
+const ASKED = 'asked';
 const REFRESH_MARGIN_S = 300;
 /** A sign-in, sign-up or refresh request with no answer by then counts as offline. */
 export const AUTH_TIMEOUT_MS = 12_000;
@@ -256,12 +258,27 @@ export function deviceGuest(): Promise<DeviceGuest> {
   return guestLogin;
 }
 
-export async function signUp(rawUsername: string, password: string, rawEmail: string, options: LogInOptions = {}): Promise<SignedIn> {
-  const username = normalizeUsername(rawUsername);
-  const email = rawEmail.trim().toLowerCase();
-  const { client, token: guestToken } = await deviceGuest();
-  stopIfLeft(options.left);
+let claiming: Promise<unknown> | null = null;
 
+/**
+ * A sign-up that the hub may have in hand. It turns this device's guest into the account and cannot be taken
+ * back, so a page that leaves waits until this browser has the login. Settles without an error. Null: none.
+ */
+export function claimUnderWay(): Promise<unknown> | null {
+  return claiming;
+}
+
+export async function signUp(rawUsername: string, password: string, rawEmail: string, options: LogInOptions = {}): Promise<SignedIn> {
+  const guest = await deviceGuest();
+  stopIfLeft(options.left);
+  const account = claim(guest, normalizeUsername(rawUsername), password, rawEmail.trim().toLowerCase(), options);
+  const done = () => { claiming = null; };
+  claiming = account.then(done, done);
+  return account;
+}
+
+/** Going back to the game does not stop this once the guest has become the account: the guest's Relics are there now. */
+async function claim({ client, token: guestToken }: DeviceGuest, username: string, password: string, email: string, options: LogInOptions): Promise<SignedIn> {
   let claimed = false;
   try {
     await client.rpc('account.claim', { username, email, password }, { token: guestToken });
@@ -273,7 +290,7 @@ export async function signUp(rawUsername: string, password: string, rawEmail: st
     if (code === 'username_taken') {
       // A retry after a claim whose log-in failed: the claim unlinked this device, so this is a
       // fresh guest and the name is the player's own account. The typed password opens it.
-      const own = await logInIfOwned(username, password, options);
+      const own = await logInIfOwned(username, password, username === claimedHere ? {} : options);
       if (own) return own;
       throw new AuthError('username', 'That username is taken.');
     }
@@ -286,9 +303,8 @@ export async function signUp(rawUsername: string, password: string, rawEmail: st
     if (code !== 'account_claimed') throw new AuthError('form', 'Could not create the account. Try again.');
   }
 
-  // The claim cannot be taken back, but this browser does not log in for somebody who has left.
-  stopIfLeft(options.left);
   if (!claimed) {
+    stopIfLeft(options.left);
     // This device's guest already has a password. The typed name and password may be that account
     // (or another the player owns); otherwise make a fresh account.
     const own = await logInIfOwned(username, password, options);
@@ -298,7 +314,7 @@ export async function signUp(rawUsername: string, password: string, rawEmail: st
     const session = await nakamaPost(`/v2/account/authenticate/email?${query}`, { email, password }, basicAuth(), options.left);
     return signedIn(session, username, options);
   }
-  return logIn(username, password, options);
+  return logIn(username, password);
 }
 
 /** Enough time left that nothing has to be renewed for a while. */
@@ -452,12 +468,59 @@ export function chooseGuest(): Guest {
   return { kind: 'guest' };
 }
 
-export function guestThisTab(): boolean {
+/** `GUEST_KEY` holds the guest's user id once the hub has said it, and '1' until then. */
+function guestMark(): string {
   try {
-    return sessionStorage.getItem(GUEST_KEY) === '1';
+    return sessionStorage.getItem(GUEST_KEY) ?? '';
   } catch {
-    return false;
+    return '';
   }
+}
+
+export function guestThisTab(): boolean {
+  const mark = guestMark();
+  return mark !== '' && mark !== ASKED;
+}
+
+/** The hub has said which guest this tab plays as. */
+export function rememberGuest(userId: string): void {
+  if (!guestThisTab()) return;
+  try {
+    sessionStorage.setItem(GUEST_KEY, userId);
+  } catch {
+    // Still a guest for this page load.
+  }
+}
+
+/**
+ * Another tab has made an account of this tab's guest, and this browser remembers it: the tab goes on as
+ * that account, with the guest's trip. A new log-in of the device would be a new, empty guest.
+ */
+export function guestHasAccount(userId = guestMark()): boolean {
+  const stored = readStored();
+  if (!stored || !userId || ownerOf(stored.token) !== userId) return false;
+  forgetGuest();
+  setOwners({ look: '', tab: userId });
+  return true;
+}
+
+/**
+ * "Sign up or log in" of the guest `userId`. Signing up turns this guest into the account: same player, same
+ * look. The page that loads next asks, also when the browser remembers somebody else.
+ */
+export function leaveGuest(userId: string): void {
+  if (guestHasAccount(userId)) return;
+  signOut(true, userId);
+  try {
+    sessionStorage.setItem(GUEST_KEY, ASKED);
+  } catch {
+    // Storage is blocked: nobody is remembered either, so the page asks anyway.
+  }
+}
+
+/** The player has pressed "Sign up or log in" in this tab, and nobody has entered since. */
+export function askedThisTab(): boolean {
+  return guestMark() === ASKED;
 }
 
 function forgetGuest(): void {

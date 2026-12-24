@@ -12,7 +12,9 @@ const REFRESH = 'session/refresh';
 const REFUSED: HubAnswer = { status: 401, body: { code: 16, message: 'Auth token invalid' } };
 
 const remembered = (tab: PlazaTab) => JSON.parse(tab.local.getItem('hub:account') ?? '{}') as { token?: string; username?: string };
-const expiry = (token: string): number => (JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString()) as { exp: number }).exp;
+const claims = (token: string) => JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString()) as { exp: number; uid: string };
+const expiry = (token: string): number => claims(token).exp;
+const playerOf = (token: string): string => claims(token).uid;
 /** Hours, not minutes: nothing renews this token by itself. */
 function lastsLong(tab: PlazaTab): void {
   assert.ok(expiry(remembered(tab).token!) - Date.now() / 1000 > 3_600);
@@ -391,7 +393,8 @@ for (const asks of ['the wallet or the socket', 'a portal']) for (const hash of 
     await assert.rejects(tab.plaza.token());
     await tab.settle();
     assert.equal(tab.pages, 2);
-    assert.equal(tab.session.getItem('hub:guest'), '1');
+    assert.ok(tab.text.includes('Entering as a guest'));
+    assert.ok(!tab.text.includes('ada'));
     assert.deepEqual(tab.alerts, []);
   });
 }
@@ -437,6 +440,230 @@ for (const ended of [false, true]) {
     assert.equal(tab.backend.tokens.at(-1), remembered(tab).token);
     assert.ok(tab.left?.startsWith(`${GAME}#t=`), 'the session opens with the new login');
   }
+}
+
+// ---------- The wallet and the pet store find out like a portal does
+
+const NOT_EXCHANGED = 'The exchange did not go through. Nothing was taken.';
+const NOT_BOUGHT = 'The purchase did not go through. Nothing was taken.';
+const SHELF: HubAnswer = { status: 200, body: { items: [], tickets: 70, buyingEnabled: true } };
+for (const [call, use, again, good] of [
+  ['verse.exchange', (tab: PlazaTab) => tab.plaza.exchange(), { ok: false, text: `${NOT_EXCHANGED} Try again.` }, { verse: 1, ticketsLeft: 0, verseCapLeft: 9 }],
+  ['pets.buy', (tab: PlazaTab) => tab.plaza.buy(), { ok: false, text: `${NOT_BOUGHT} Try again.` }, { tickets: 60, owned: ['pepe-bull'] }],
+] as const) {
+  for (const how of [REFUSED, { error: 'unauthorized' }]) {
+    // The login can be renewed. Nothing is spent by itself: the player presses once more.
+    const tab = await kenji();
+    const old = remembered(tab).token;
+    tab.backend.next(call, how, { status: 200, body: good });
+    assert.deepEqual(await use(tab), again, call);
+    assert.equal(tab.pages, 1);
+    assert.equal(tab.backend.count(call), 1);
+    assert.notEqual(remembered(tab).token, old);
+    assert.equal((await use(tab)).ok, true, call);
+    assert.equal(tab.backend.tokens.at(-1), remembered(tab).token, `${call}: the second try goes out with the new login`);
+  }
+  {
+    const tab = await kenji();
+    tab.backend.endLogins('kenji');
+    assert.equal((await use(tab)).ok, false);
+    await tab.settle();
+    assertEnded(tab, call);
+  }
+  {
+    // A guest has no login to renew: the page stays, and nothing says that the hub is silent.
+    const tab = new PlazaTab();
+    await tab.open();
+    await tab.press('Continue as guest');
+    await tab.plaza.ready();
+    tab.backend.next(call, REFUSED);
+    assert.deepEqual(await use(tab), { ok: false, text: call === 'pets.buy' ? 'Sign in again to buy.' : NOT_EXCHANGED });
+    assert.deepEqual([tab.pages, tab.backend.count(REFRESH)], [1, 0]);
+  }
+  {
+    // No answer is still no answer.
+    const tab = await kenji();
+    const refreshes = tab.backend.count(REFRESH);
+    tab.backend.next(call, 'offline');
+    assert.deepEqual(await use(tab), { ok: false, text: 'The hub server is not answering. Try again in a moment.' });
+    assert.equal(tab.backend.count(REFRESH), refreshes);
+  }
+}
+// The shelf and the balances are only read, so the plaza asks again by itself, once.
+for (const [call, read, good] of [
+  ['pets.store', async (tab: PlazaTab) => (await tab.plaza.shelf())?.tickets, SHELF],
+  ['tickets.balances', async (tab: PlazaTab) => (await tab.plaza.balances())?.verse, { status: 200, body: { tickets: {}, verse: 70 } }],
+] as const) {
+  for (const how of [REFUSED, { error: 'unauthorized' }]) {
+    const tab = await kenji();
+    const before = tab.backend.count(call);
+    tab.backend.next(call, how, good);
+    assert.equal(await read(tab), 70, call);
+    assert.equal(tab.backend.tokens.at(-1), remembered(tab).token);
+    tab.backend.next(call, how, how);
+    assert.equal(await read(tab), undefined, call);
+    assert.deepEqual([tab.backend.count(call) - before, tab.pages], [4, 1], call);
+    tab.backend.endLogins('kenji');
+    assert.equal(await read(tab), undefined, call);
+    await tab.settle();
+    assertEnded(tab, call);
+  }
+}
+
+// ---------- The 18+ answer goes with the player
+
+/** The player starts The People's Bitcoin from the plaza. */
+async function launchMature(tab: PlazaTab): Promise<void> {
+  tab.plaza.launch('peoples-bitcoin');
+  await tab.settle();
+}
+{
+  // The yes is stored, the ticket fails: the next try does not ask again.
+  const tab = await kenji();
+  tab.backend.next('portal.enter', 'offline');
+  await launchMature(tab);
+  assert.deepEqual([tab.plaza.asked, tab.backend.count('account.mature_set'), tab.left], [1, 1, null]);
+  await launchMature(tab);
+  assert.deepEqual([tab.plaza.asked, tab.backend.count('account.mature_set')], [1, 1]);
+  assert.match(tab.left ?? '', /\/peoples-bitcoin\/#t=/);
+}
+{
+  // The yes does not get through: asked again.
+  const tab = await kenji();
+  tab.backend.next('account.mature_set', 'offline');
+  await launchMature(tab);
+  await launchMature(tab);
+  assert.equal(tab.plaza.asked, 2);
+}
+{
+  // A guest says yes, then a recovery code brings another guest, whose profile cannot be read. Nobody knows of a yes from this one.
+  const tab = new PlazaTab();
+  await tab.open();
+  await tab.press('Continue as guest');
+  await tab.plaza.ready();
+  tab.backend.next('portal.enter', 'offline');
+  await launchMature(tab);
+  assert.equal(tab.plaza.asked, 1);
+  const other = tab.backend.account('ada');
+  const { token } = JSON.parse(await other.stored()) as { token: string };
+  tab.backend.next('recovery.redeem', { status: 200, body: { token, userId: other.userId } });
+  tab.backend.next('profile.get', 'offline');
+  await tab.pressInAccount('recovery-restore');
+  assert.equal(await tab.plaza.token(), token, tab.accountStatus);
+  assert.equal(tab.session.getItem('hub:guest'), other.userId, 'the tab knows which guest it is now');
+  await launchMature(tab);
+  assert.equal(tab.plaza.asked, 2, 'the new guest is asked');
+}
+
+// ---------- "Sign up or log in" of a guest, and an account in the same browser
+
+/** A guest in the open plaza, back from a game. */
+async function guest(): Promise<{ tab: PlazaTab; userId: string; token: string }> {
+  const tab = new PlazaTab();
+  await tab.open();
+  await tab.press('Continue as guest');
+  await tab.plaza.ready();
+  tab.session.setItem('hub:trip', 'the guest’s');
+  const token = await tab.plaza.token();
+  return { tab, userId: playerOf(token), token };
+}
+/** Another tab logs in as kenji: the browser remembers kenji, and this tab is still the guest's. */
+async function besideKenji(): Promise<{ tab: PlazaTab; userId: string; stored: string }> {
+  const { tab, userId } = await guest();
+  const stored = await tab.backend.account('kenji').stored();
+  tab.local.setItem('hub:account', stored);
+  return { tab, userId, stored };
+}
+/** Another tab signs this guest up as mika: the same player, now with a login. */
+async function signedUpElsewhere(): Promise<{ tab: PlazaTab; userId: string }> {
+  const { tab, userId, token } = await guest();
+  const ask = (path: string, body: Record<string, unknown>, authorization = '') => tab.backend.handle({ path, body, authorization });
+  await ask('/v2/rpc/account.claim', { username: 'mika', password: 'password1', email: 'mika@example.test' }, `Bearer ${token}`);
+  const login = (await ask('/v2/account/authenticate/email?create=false&username=mika', { password: 'password1' }))!.body as { token: string; refresh_token: string };
+  tab.local.setItem('hub:account', JSON.stringify({ token: login.token, refreshToken: login.refresh_token, username: 'mika' }));
+  return { tab, userId };
+}
+
+{
+  // Nobody is remembered: the form as it always was.
+  const { tab } = await guest();
+  await tab.pressInAccount('account-signout');
+  assert.deepEqual(tab.buttons.slice(-2), ['Create account', 'Continue as guest']);
+}
+{
+  // kenji is remembered. The guest asked to sign up or log in, so nobody enters as kenji without a tap.
+  const { tab, stored } = await besideKenji();
+  await tab.pressInAccount('account-signout');
+  assert.ok(tab.field('Backup email'), 'the form to sign up');
+  assert.deepEqual(tab.buttons.slice(-3), ['Create account', 'Continue as kenji', 'Continue as guest']);
+  assert.equal(tab.field('Username').value, '');
+  assert.equal(tab.local.getItem('hub:account'), stored);
+  await tab.choose('login');
+  assert.deepEqual(tab.buttons.slice(-3), ['Log in', 'Continue as kenji', 'Continue as guest'], 'also on the form to log in');
+  await tab.load();
+  assert.ok(tab.buttons.includes('Continue as kenji'), 'and when the page loads again');
+  await tab.press('Continue as kenji');
+  assert.ok(tab.text.includes('Welcome back, kenji'), tab.text);
+  await tab.open();
+  assert.ok(tab.text.includes('Welcome back, kenji'), 'from now on kenji enters without a tap');
+}
+{
+  // The guest signs up there: the same player, as "Sign up" promises, and not a new guest.
+  const { tab, userId } = await besideKenji();
+  await tab.pressInAccount('account-signout');
+  await tab.type('Username', 'mika');
+  await tab.type('Password', 'password1');
+  await tab.type('Backup email', 'mika@example.test');
+  await tab.press('Create account');
+  assert.ok(tab.text.includes(', mika'), tab.text);
+  assert.equal(playerOf(remembered(tab).token!), userId);
+}
+{
+  // "Continue as guest" after all: a guest beside kenji, also when the page loads again.
+  const { tab, stored } = await besideKenji();
+  await tab.pressInAccount('account-signout');
+  await tab.press('Continue as guest');
+  assert.ok(tab.text.includes('Entering as a guest'));
+  await tab.plaza.ready();
+  await tab.load();
+  assert.ok(tab.text.includes('Entering as a guest'), 'a tab that chose to be a guest stays one');
+  assert.equal(tab.local.getItem('hub:account'), stored);
+}
+for (const now of ['ada', 'nobody'] as const) {
+  // Before the tap another tab switches to ada or signs out. The button does what it says, or nothing.
+  const { tab } = await besideKenji();
+  await tab.pressInAccount('account-signout');
+  if (now === 'ada') tab.local.setItem('hub:account', await tab.backend.account('ada').stored());
+  else tab.local.removeItem('hub:account');
+  await tab.press('Continue as kenji');
+  assert.ok(tab.field('Username'), `${now}: still the form`);
+  assert.deepEqual(tab.buttons.filter((label) => /^Continue as/.test(label)), now === 'ada' ? ['Continue as ada', 'Continue as guest'] : ['Continue as guest']);
+}
+{
+  // kenji's login turns out to be over: the form says so, with the name.
+  const { tab } = await besideKenji();
+  await tab.pressInAccount('account-signout');
+  tab.backend.next('profile.get', REFUSED);
+  tab.backend.endLogins('kenji');
+  tab.local.setItem('hub:account', JSON.stringify({ ...JSON.parse(tab.local.getItem('hub:account')!) as object, token: 'e30.eyJleHAiOjF9.x' }));
+  await tab.press('Continue as kenji');
+  assert.deepEqual(tab.alerts, [ENDED]);
+  assert.equal(tab.field('Username').value, 'kenji');
+  assert.ok(!tab.buttons.includes('Continue as kenji'));
+}
+for (const how of ['"Sign up or log in"', 'the page loads again'] as const) {
+  // The remembered account is this very guest. The tab goes on as mika, with the trip, and the login stays.
+  const { tab, userId } = await signedUpElsewhere();
+  const guests = tab.backend.count('authenticate/device');
+  if (how === 'the page loads again') await tab.load();
+  else await tab.pressInAccount('account-signout');
+  assert.ok(tab.text.includes('Welcome back, mika'), `${how}: ${tab.text}`);
+  assert.equal(playerOf(remembered(tab).token!), userId, `${how}: the login is not deleted`);
+  assert.equal(tab.session.getItem('hub:guest'), null, how);
+  assert.equal(tab.session.getItem('hub:trip'), 'the guest’s', how);
+  await tab.plaza.ready();
+  assert.equal(tab.backend.count('authenticate/device'), guests, `${how}: no new guest`);
+  assert.equal(playerOf(await tab.plaza.token()), userId);
 }
 
 // ---------- One answer to "where do the games live"
