@@ -6,7 +6,7 @@ import { noSessionEquip, noSessionInventory } from './inventory';
 import { EMPTY_SAVE, encodeSave } from './save';
 import { NO_SESSION_EARN, createLiveHubSdk } from './live';
 import { createNakamaClient, LOCAL_NAKAMA } from './nakama';
-import { BOARD_ORDER } from './registry.gen';
+import { BOARD_ORDER } from './registry.gen.js';
 import { getOrCreateDeviceId, readNumber, writeNumber } from './storage';
 import { readTicketParam, stripTicketParam, verifyMockTicket, type TicketClaims } from './ticket';
 import {
@@ -280,6 +280,8 @@ function createMockHubSdk(env: HubSdkEnv): HubSdk {
     return openSession(claims);
   }
 
+  // 0.17.0: there is no hub behind this mock, so it has none of the new features. A game that wants
+  // them in a test uses `createMockHub` (`@metaverse/hub-sdk/mock`).
   return {
     async redeemTicket({ game: gameId }) {
       const game = canonicalGameId(gameId);
@@ -384,8 +386,6 @@ function createMockHubSdk(env: HubSdkEnv): HubSdk {
       return mockSessionInfo();
     },
 
-    // 0.17.0: there is no hub behind this mock, so it has none of the new features. A game that wants
-    // them in a test uses `createMockHub` (`@metaverse/hub-sdk/mock`).
     supports: () => false,
     sessionState: () => (active ? { status: 'live' } : { status: 'none' }),
     onSessionState: () => () => undefined,

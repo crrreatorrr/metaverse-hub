@@ -967,7 +967,7 @@ For a player who is **not** in the room, the room ends at once with `player_left
 
 **The page.** Besides the table above:
 
-- `versions` is `{ sim }`, taken from the same constant as the `sim` in HELLO. The mock does not compare it yet (§11), so the game's own test has to.
+- `versions` is `{ sim }`, taken from the same constant as the `sim` in HELLO. The mock of SDK 0.17.0 lets a page without it in (§11), so the game's own test has to look at it.
 - A join that the room refuses with `match_over` goes on to `runPartyArrival` as `match_ended`. The room ended before this page was in it, and it can still be found for 2 s. The page then asks again, and the hub makes another room or says `room_ended`. With `match_over` the seat would be given up for good. An `ACK` before any `START` stays `match_over`.
 - The 120 s to be ready can be shown from the moment both players are in the match's presences for the first time. Before that, or after a reload, the page does not know how much is left, and shows no number.
 
@@ -991,7 +991,7 @@ The adapter is `SprotoArena.partyRoom`. A match with `joinS` is the room of a pa
 
 **The page.** Besides the table above:
 
-- `versions` is `{ v }`, from the same constant as the `v` in HELLO. The mock does not compare it yet (§11).
+- `versions` is `{ v }`, from the same constant as the `v` in HELLO. The mock of SDK 0.17.0 lets a page without it in (§11), so the game's own test has to look at it.
 - A join that is refused with `match_over` goes on to `runPartyArrival` as `match_ended`, for the reason given in §7.2.
 - A `START` before the page's own HELLO is a duel that already runs. The guest plays on. The host leaves and reports `match_over`.
 - From the arrival to the start up to 240 s can pass, more than the page waits for a match with a code.
@@ -1103,12 +1103,14 @@ COPY modules/lua/social_hooks.lua /nakama/data/modules/social_hooks.lua
 | Today, in the game | Then |
 |---|---|
 | One-sided friends list | the player picks people to send hub requests to. Never automatic, because hub friends need consent. This has its own allowance of 50 per account, once, outside the hourly limit. The limit of 50 waiting requests still holds |
-| Ignore list | copied to hub blocks once, silently |
-| Private filter on / friends / off | the hub setting `dms` |
-| Private messages | stay in the game, and check hub friends and blocks |
+| Ignore list | **done:** copied to hub blocks, each person once, silently. After that the list is the hub's blocks, and who is ignored in this game only |
+| Private filter on / friends / off | stays in the game. The hub setting `dms` cannot take its place: it has no value for "everyone", it starts at `friends`, and only the plaza may set it |
+| Private messages | stay in the game. **Done:** they check hub blocks, both ways, and so do trade requests |
 | No reports | `social.report` |
 
 For that, `friends.ts` has server functions that `pb_world.ts` can call: `HubFriends.friendIds(nk, userId)` and `HubFriends.blockedIds(nk, userId)`, each kept for up to 30 s, and only until the player's friends or blocks change (the counts mark of §5.3), `HubFriends.askMoved(…)` (the allowance) and `HubFriends.report(…)`. No RPC takes the `moved` argument.
+
+`HubFriends.blockFor(server, me, others)` blocks many people with one call of Nakama and answers who did not fit into the 500. `friends.block` uses it too. It has no hourly limit of its own: the RPC and the game count before they call it, and the copy does not count. What the worlds do with it is in [pb-world.md](../games/pb-world.md#blocks-of-the-hub).
 
 ## 11. The mock
 
@@ -1118,7 +1120,7 @@ One `MockArea` in `packages/hub-sdk/src/mock/social.ts`, part of `createMockHub(
 - `hub.plaza(id).social` is a `HubSocial` of the plaza page. `player.befriend(other)` skips the request.
 - `party.v1` without `friends.v1` is no hub: as on the server, parties are then off as well.
 - Every adapter of §7 is on. A room is a match on `hub.realtime`: the one the game's test registered there under the server's match name, with the parameters of §7, or else a relay match.
-- The server's own versions are not known to the mock. The first page that asks sets them for the trip, and another page must have the same. Coop Battle's page must send both of its keys. For Sproto Fighter the mock does not know yet that `sim` is needed (§7.2), and for Sproto Duel not that `v` is (§7.4).
+- The server's own versions are not known to the mock. The first page that asks sets them for the trip, and another page must have the same. Coop Battle's page must send both of its keys. The mock of SDK 0.17.0 does not know that Sproto Fighter's page must send `sim` (§7.2), nor that Sproto Duel's must send `v` (§7.4). That is one word each in its list of rooms, for the next SDK release.
 - Pushes go through `hub.realtime`, with the codes and the exact contents of §4.5. A mock that sent a friendlier shape once hid that the SDK dropped every real invite push.
 - `advance(ms)` applies §5.4 and §5.5: away, new leader, dropped, invites and trips that end.
 - `await mockArrival({ game, size, state? })` seeds a party that has just travelled to `game` and answers `{ hub, page, others, travelId }`. The game's test runs the real SDK on `page.env`, then `runPartyArrival`. `others` are the pages of the other members. `state` is what the first page is told: `ready` (default), `wait` for the first 10 s, `solo`, or `ended`.
@@ -1189,6 +1191,7 @@ The load test adds beats at this rate before launch. With a second Nakama node, 
 10g. Without `social_friends`, `party.v1` is not listed and its RPCs answer `unsupported`. A flag that cannot be read answers `rpc_failed`. With `party_coop_battle` off during a trip, no room opens and a running one goes on.
 10g2. While `social_party` cannot be read, `party.arrival` answers a session without a seat `null` at once and one with a seat `room_failed`. When the seat cannot be read either, it answers `rpc_failed`.
 10h. 120 requests can be declined in an hour, 5 friends blocked from a game page. `friendIds` and `blockedIds` never keep a list that was read before a change.
+10i. Blocks in The People's Bitcoin's worlds: `server/test/games/pb_social.test.ts`, and on Postgres `server/test/pg/pb_social.test.ts` and `social_block_for.test.ts`.
 
 **Database** (`server/test/pg/party.test.ts`; the rig needs a stand-in for Nakama's `user_edge`)
 
