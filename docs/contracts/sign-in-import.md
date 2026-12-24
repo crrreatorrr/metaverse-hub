@@ -274,7 +274,7 @@ Sign in must work without a pointer. A game that can be played with a controller
 addEventListener('pageshow', (event) => { if (event.persisted) location.reload(); });
 ```
 
-Until then the SDK keeps the two apart: no call of the older page uses the other player's session, writes over it or removes it. A new `init`, as after the reload, takes the session that the tab holds for this game, or none.
+Until then the SDK keeps the two apart: no call of the older page uses the other player's session, writes over it or removes it. A newer session of the same player is not written over or removed either. A new `init`, as after the reload, takes the session that the tab holds for this game, or none.
 
 `signIn()` brings the player back to the same place. `exit()` still goes to the plaza.
 
