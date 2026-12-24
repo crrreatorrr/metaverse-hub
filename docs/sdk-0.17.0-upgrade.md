@@ -27,7 +27,7 @@ npm run vendor:sdk -- /absolute/path/to/the-game
 
 | Game | Update |
 |---|---|
-| HPOS10I | `tools/qa/originality_allow.txt`: of the 14 allowed lines with the id of The People's Bitcoin, six have moved and eight are gone. Two are new: the constant `SERVER_ONLY_GAME` in `dist/earnRules.js` and in `dist/hub-sdk.iife.js`. **Allow them only with the owner's yes** ([registry-sdk-touch.md §7.3](contracts/registry-sdk-touch.md#73-hpos10is-word-scan)) |
+| HPOS10I | `tools/qa/originality_allow.txt`: of the 14 allowed lines with the id of The People's Bitcoin, six have moved and eight are gone. The allowed line of the SDK's `README.md` about version 0.7.2 has moved too. Two are new: the constant `SERVER_ONLY_GAME` in `dist/earnRules.js` and in `dist/hub-sdk.iife.js`. **Allow them only with the owner's yes** ([registry-sdk-touch.md §7.3](contracts/registry-sdk-touch.md#73-hpos10is-word-scan)) |
 | NOBU | `tests/sdk-vendor.test.js`: version, source line of `VENDOR.md`, list of files, hash of the classic script |
 | The People's Bitcoin | `tests/sdk-hash.test.ts`: version and three hashes. `tests/shop-prices.test.ts`, "returns unknown_item when spending an item with no price row": rewrite it. The built-in mock refuses this game's Tickets and shop now, as the hub does |
 | Sproto Fighter | the version in `README.md` |
@@ -50,9 +50,11 @@ This is the one change in behaviour that a game's code can notice. A session can
 
 - Every one of these calls needs a `catch`. They could always reject, for example when the network is down, so most games have one.
 - **For a reward, ask `rewardWaits(error)`** in the `catch`. When it is true, the SDK keeps the reward and sends it later: say so, with `waitingText('Marina Anchor', error)`, and not that it failed. It is also true for a lost connection, which rejects with a plain `TypeError` without a `code`.
-- For an exchange or a purchase read `details.queued`. `SESSION_ENDED_TEXT` has a sentence for the player for each reason a session ended.
+- For an exchange or a purchase read `details.queued`. `SESSION_ENDED_TEXT` has the sentence for the player; §3 says which key.
 - `getTicketBalance` rejects with `session_closed` too. 0.16.1 answered 0 Tickets after the first such call.
-- A page that **loads** after the session is gone plays without a hub, as before: the calls resolve as in 0.16.1.
+- A page that **loads** after the login is gone plays without a hub, as before: `earnTickets` resolves with `no_session`, `reportEvent` with `{}`. Such an empty answer does not say why, so ask `sessionState()`, not `getSession()`, whether the player can earn ([sign-in-import.md §3.4](contracts/sign-in-import.md#34-rewards-and-spending-after-the-end)).
+- **Do not call the progress store's `release()` when `signed_out` comes while the page is open.** The progress stays with the account and goes up after the next sign-in. After `release()` it goes to the device, and an account that has already imported once never gets it. A page that loads after the sign-out (`atLoad`, §3) does call `release()`, as for every visit without a session: held progress is lost without it.
+- A direct `earnTickets` over the session's cap is still refused and not kept, also when the SDK had a waiting row with that key. A game with its own record keeps the key and the amount until a call has succeeded, and sends them again in the next session. That never pays twice.
 
 No game had an unhandled rejection in the trial. These are worth a small change, in the upgrade or later:
 
@@ -71,17 +73,37 @@ Each needs a feature of the hub. Ask `sdk.supports?.('<feature>')` after `init`,
 
 | For | Feature | Start with | Contract |
 |---|---|---|---|
-| Sign in from the game, say why a session ended | `identity.v1` | `signIn`, `beginHubVisit`, `onSessionState`, `SESSION_ENDED_TEXT`; a game with its own address code: see below | [sign-in-import.md §2 and §3](contracts/sign-in-import.md#2-sign-in-from-a-game) |
-| Add progress made before sign-in to the account | `import.v1` | the option `import` of `createProgressStore`, `importOffer()`, `IMPORT_TEXT` for the question and its two buttons | [sign-in-import.md §5](contracts/sign-in-import.md#5-importing-progress-made-before-sign-in) |
-| Items that work in several games, and what is worn | `items.v1` | `init().worn`, `usableHere`, `getInventory`, `equipItem`. Example: [SDK README, Items](../packages/hub-sdk/README.md#items) | [items-rewards.md §8 and §10](contracts/items-rewards.md#8-rules-for-every-game) |
+| Sign in from the game, say why a session ended | `identity.v1` | `signIn`, `beginHubVisit`, `onSessionState`, `SESSION_ENDED_TEXT`; see below | [sign-in-import.md §2 and §3](contracts/sign-in-import.md#2-sign-in-from-a-game) |
+| Add progress made before sign-in to the account | `import.v1` | the option `import` of `createProgressStore`, `importOffer()`, `IMPORT_TEXT` for the question, its three buttons and the result; see below | [sign-in-import.md §5](contracts/sign-in-import.md#5-importing-progress-made-before-sign-in) |
+| Items that work in several games, and what is worn | `items.v1` | `init().worn`, `usableHere`, `getInventory`, `equipItem`, `equipText`, `ITEM_TEXT`. Example: [SDK README, Items](../packages/hub-sdk/README.md#items) | [items-rewards.md §8 and §10](contracts/items-rewards.md#8-rules-for-every-game) |
 | Goals that give items | `rewards.v1` | `reportGoal`, `announceEarned` | [items-rewards.md §5.2](contracts/items-rewards.md#52-when-a-game-sends-a-reported-goal) |
 | Friends, parties, arriving together | `friends.v1`, `party.v1` | `socialFromSdk`, `runPartyArrival` | [social-travel.md §3](contracts/social-travel.md#3-the-sdk) |
 | Touch controls, safe areas, fullscreen, the Low graphics hint | none | `/touch`, or the classic script `dist/hub-touch.iife.js` | [SDK README, Touch](../packages/hub-sdk/README.md#touch-optional) |
 | Tests on a whole hub without a server | none | `createMockHub`, copied with `--with-mock` or `--with-mock-module` | [registry-sdk-touch.md §5](contracts/registry-sdk-touch.md#5-the-contract-mock) |
 
-`packages/hub-sdk/examples/sample-game` is a small game that uses most of it.
+`packages/hub-sdk/examples/sample-game` is a small game that uses most of it. On the mock, `hub.network('offline')` cuts the connection, `'lost_answer'` loses every answer and `'up'` brings it back; `createMockHub({ items })` adds catalog rows for a test. `hub.fail()` throws on a name the hub does not have.
 
-**Items, two traps.** `equipItem` can reject with `session_closed` a moment before `onSessionState` says so: go by the error code. An empty catalog is a failed read: keep the last good copy.
+**Sign-in:**
+
+- Show SIGN IN only when the SDK exports `beginHubVisit`: `HubSDK.beginHubVisit` in the classic script. It is not a method of `sdk`. Older copies do not have it, and `supports` says nothing before a visit.
+- The text for the end of a session is `SESSION_ENDED_TEXT[state.savesContinue ? 'saved' : state.atLoad ? 'loaded' : 'device']`. `atLoad` means that the session was already gone when the page loaded: this page shows the device's own progress, not the account's.
+- Test it on the mock: end the session, play on, sign in again, and everything is there. `examples/sample-game/game.test.ts`, `signedOutWhilePlaying`, does this.
+
+**The import question:**
+
+- It ignores input for its first half second. It opens without being asked for, and its answer cannot be undone.
+- "Ask me later" only closes it. After "Add it", show `IMPORT_TEXT[await offer.accept()]`.
+- A saved field that also means "already paid" is not imported.
+
+**Goals and items:**
+
+- An empty answer of `reportGoal` proves nothing. To find out whether the goal has just given the item, call `announceEarned` with the item's own id, but only when `init().items` is not empty. An item from before is in `init().items`.
+- No reward or goal goes out again by itself during a visit, except what `init` sent too soon. Make the same call again, with the same key, at the next save and at the browser's `online` event.
+- `equipItem` can reject with `session_closed` a moment before `onSessionState` says so: go by the error code. `equipText(result)` has the line for each refusal.
+- `getInventory()` never answers with something older than the last `equipItem` that the hub has confirmed. So a panel may read at any time and draw what it gets. While the hub does not answer a change, the read waits up to five seconds longer.
+- An empty catalog is a failed read: keep the last good copy.
+- The game's Items page lists the items this game gives, also those without a use there. A title is shown as text.
+- Looks and pets are drawn behind the player, enemies, shots and dangers.
 
 **A game with its own address code**, if it uses sign-in ([sign-in-import.md §2.4](contracts/sign-in-import.md#24-arrival)):
 
@@ -97,11 +119,11 @@ Each needs a feature of the hub. Ask `sdk.supports?.('<feature>')` after `init`,
 - Saves, progress, the session in this tab and rewards that wait in the browser. The storage keys are the same, so a player loses nothing on the day of the change, and a game can go back to 0.16.1 the same way.
 - A game opened without the hub plays on its own.
 
-Small differences that need no work are in the [changelog](../packages/hub-sdk/README.md), "Version 0.17.0": a portal ticket is not used when the browser says that another site sent it, a full Ticket cap no longer deletes a waiting reward, and the rest of the page address keeps its exact text. All nine games give the SDK the hub's right address (`hubUrl`), so tickets from the plaza are accepted. With a wrong one the game opens without the account and says nothing.
+Small differences that need no work are in the [changelog](../packages/hub-sdk/README.md), "Version 0.17.0": a portal ticket is not used when the browser says that another site sent it, a full Ticket cap no longer deletes a reward that `init` sends again, `submitScore` can answer the reason `guest` on HPOS10I's open board, and the rest of the page address keeps its exact text. All nine games give the SDK the hub's right address (`hubUrl`), so tickets from the plaza are accepted. With a wrong one the game opens without the account and says nothing.
 
 ## 5. Size
 
-The classic script grows from 267,527 to about 303,000 bytes, and from 62 to 73 KB gzipped. `createHubSdk` from `/core` grows from 14 to 17 KB gzipped. The game's `vendor/hub-sdk` folder grows from about 710 to 900 KB, with the mock 1.25 MB. The limits are in [registry-sdk-touch.md §7.4](contracts/registry-sdk-touch.md#74-size-limits).
+The classic script grows from 267,527 to about 306,000 bytes, and from 62 to 74 KB gzipped. `createHubSdk` from `/core` grows from 14 to 17 KB gzipped. The game's `vendor/hub-sdk` folder grows from about 710 to 915 KB, with the mock 1.26 MB. The limits are in [registry-sdk-touch.md §7.4](contracts/registry-sdk-touch.md#74-size-limits).
 
 ## 6. Before the pull request
 

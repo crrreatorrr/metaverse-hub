@@ -189,6 +189,37 @@ export function waitingText(name: string, error: unknown): string {
     : `The hub did not answer. Your ${name} is saved and will be sent again.`;
 }
 
+/** The words for an item in a game's own menu, and for a list that is not there yet. `failed`: only when there is no last copy to show. */
+export const ITEM_TEXT = Object.freeze({
+  worn: 'Worn',
+  owned: 'Owned',
+  locked: 'Locked',
+  loading: 'Loading your items…',
+  failed: 'Your items could not be loaded.',
+});
+
+/** What `equipItem` refuses with: the `reason` of an answer, or the `code` of an error. The plaza uses the same words, except for the end of the session: there a reload helps. */
+const REFUSED: Readonly<Record<string, string>> = {
+  not_owned: 'That item is not on this account, so nothing changed.',
+  bad_slot: 'That item cannot be worn there, so nothing changed.',
+  stale_seq: 'This was changed on another screen. Here is what is saved now.',
+  no_session: 'You are not connected to the hub, so nothing changed.',
+  session_closed: 'Your hub session has ended, so nothing changed. Sign in again.',
+  unsupported: 'The hub does not have items yet, so nothing changed.',
+  rate_limited: 'That was too many changes at once, so this one was not saved. Wait a minute.',
+};
+
+/**
+ * The line for what `equipItem` answered or rejected with, or an empty text when the change is saved. Anything it does
+ * not know, a lost connection above all, reads as "no answer": the hub may have saved the change.
+ */
+export function equipText(result: unknown): string {
+  const { ok, reason, code } = (result ?? {}) as { ok?: unknown; reason?: unknown; code?: unknown };
+  if (ok === true) return '';
+  const why = String(reason ?? code);
+  return Object.prototype.hasOwnProperty.call(REFUSED, why) ? REFUSED[why]! : 'The hub did not answer, so this change may not be saved.';
+}
+
 /** The items each SDK need not announce any more, by player: owned when the game started, or announced since. */
 const known = new WeakMap<object, Map<string, Set<string>>>();
 

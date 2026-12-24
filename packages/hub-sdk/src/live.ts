@@ -942,8 +942,15 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
    *
    * Returns the latest `retryAt` of this session's rows that were too early (`too_soon`), or 0.
    */
-  async function drain(game: GameId, midVisit = false): Promise<number> {
+  async function drain(game: GameId, midVisit = false): Promise<{ retryAt: number; gave: boolean }> {
     let retryAt = 0;
+    let gave = false;
+    /** The answer to a row, or the refusal of its Tickets, gave this account a Relic or an item. */
+    const note = (row: OutboxRecord, answer: unknown): void => {
+      const { granted, granted_items: items, relic_granted: relic } = (answer ?? {}) as Record<string, unknown>;
+      const given = typeof granted === 'string' || relic === true || (Array.isArray(items) && items.length > 0);
+      if (given && active && tokenUser(row.token) === tokenUser(active.token)) gave = true;
+    };
     await adoptLegacyWrites(box);
     let rows: OutboxRecord[];
     try {
@@ -972,8 +979,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       try {
         if (own) row = await rebind(queued);
         if (deadToken !== null && row.token === deadToken) continue;
-        if (own && session && row.token === session.token) await withToken(session, async () => transmit(await rebind(row), true));
-        else await transmit(row, true);
+        if (own && session && row.token === session.token) note(row, await withToken(session, async () => transmit(await rebind(row), true)));
+        else note(row, await transmit(row, true));
       } catch (error) {
         if (own && session && row.token === session.token && deadSession(error)) {
           deadToken = session.token;
@@ -984,13 +991,31 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
           continue;
         }
         if (error instanceof HubSdkError) {
+          note(row, error.details);
           if (error.code === 'timeout') timedOut = true;
           if (error.code === 'too_soon' && own && session && active === session && row.token === session.token) retryAt = Math.max(retryAt, error.retryAt ?? 0);
         }
         warnRow(`outbox row ${queued.key} failed`, error);
       }
     }
-    return retryAt;
+    // A hub that has stopped answering is not asked again now.
+    return { retryAt, gave: gave && !timedOut };
+  }
+
+  /**
+   * A waiting row has just given something, so what the profile said at the start is out of date: items, what
+   * comes with a Relic, gates. Without an answer the next `init` has it.
+   */
+  async function readAgain(): Promise<void> {
+    const session = active;
+    if (!session) return;
+    const profile = await client.rpc<{ relics?: unknown; items?: unknown; gates?: unknown }>('profile.get', {}, { token: session.token }).catch(() => null);
+    if (!profile || active !== session) return;
+    // Added to what is known, never taken away: a game's own test hub may answer with its first profile again.
+    session.relics = [...new Set([...session.relics, ...asRelics(profile.relics)])];
+    session.otherRelics = [...new Set([...(session.otherRelics ?? []), ...otherRelicIds(profile.relics)])];
+    readInventory(profile);
+    writeCached(session);
   }
 
   async function rememberAuth(game: GameId, auth: CustomAuthResult, ticket: string): Promise<number> {
@@ -1089,6 +1114,117 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     return kind === 'refused' ? null : ticket;
   }
 
+  /** The work of `init`: takes the ticket or this tab's session, then sends what waits. */
+  async function load(game: GameId): Promise<InitResult> {
+    const token = takeTicket(game);
+    let serverTime = 0;
+    shownItems = undefined;
+    shownGates = undefined;
+    clearResend();
+    lost = null;
+    endedGame = null;
+    let refused: unknown = null;
+    if (token) {
+      try {
+        serverTime = (await redeemCustom(game, token)).serverTime;
+      } catch (error) {
+        if (!resumesSession(game, token, error)) throw error;
+        refused = error;
+      }
+      if (!refused && !active) throw new HubSdkError('ticket_invalid', 'Redeem did not return a session');
+    }
+    if (!token || refused) {
+      const cached = readCached(game);
+      if (!cached) {
+        active = null;
+      } else {
+        type Profile = {
+          playerId?: string;
+          relics?: unknown;
+          ticketsCapLeft?: number;
+          serverTime?: number;
+          items?: unknown;
+          gates?: unknown;
+        };
+        const loadProfile = (sessionToken: string) => client.rpc<Profile>('profile.get', {}, { token: sessionToken });
+        let profile: Profile | null = null;
+        let dead = false;
+        let current = cached;
+        const retryProfile = async (): Promise<void> => {
+          try {
+            profile = await loadProfile(current.token);
+          } catch (retryError) {
+            dead = deadSession(retryError);
+          }
+        };
+        try {
+          profile = await loadProfile(current.token);
+        } catch (error) {
+          if (expiredToken(error) && current.refreshToken && client.sessionRefresh) {
+            // The 2 h access token lapsed (a tab restored after sleep) while the refresh
+            // token and the lease may still hold: refresh, keep it, and retry once.
+            const staleToken = current.token;
+            try {
+              const fresh = await refreshShared(current.refreshToken);
+              current.token = fresh.token;
+              current.refreshToken = fresh.refreshToken || current.refreshToken;
+              writeCached(current);
+              await retryProfile();
+            } catch (refreshError) {
+              // Another path may already have rotated the token: keep that session.
+              const newer = refreshRefused(refreshError) ? newerSession(game, staleToken) : null;
+              if (newer) {
+                current = newer;
+                await retryProfile();
+              } else {
+                dead = refreshRefused(refreshError);
+              }
+            }
+          } else {
+            dead = deadSession(error);
+          }
+        }
+        if (dead) {
+          // Run standalone until the hub sends a fresh ticket. Do not keep showing it as live.
+          resolved.session.removeItem(sessionKey(game));
+          active = null;
+          clearRenew();
+          live.end('signed_out', false);
+        } else if (profile) {
+          const loaded: Profile = profile;
+          current.relics = asRelics(loaded.relics);
+          current.otherRelics = otherRelicIds(loaded.relics);
+          readInventory(loaded);
+          if (loaded.playerId) current.playerId = loaded.playerId;
+          if (typeof loaded.ticketsCapLeft === 'number') current.ticketsCapLeft = loaded.ticketsCapLeft;
+          serverTime = clockMs(loaded.serverTime);
+          writeCached(current);
+          live.read(loaded);
+        } else {
+          // Offline or a server hiccup: the token may still be good. The next init retries.
+          active = current;
+        }
+      }
+    }
+    // The session the refused ticket fell back on is gone too: answer as the refusal did.
+    if (refused && !active) throw refused;
+    if (active) live.opened();
+    // The device's clock may be wrong: only the time between two hub answers counts.
+    const clockAhead = serverTime ? serverTime - resolved.now() : 0;
+    const { retryAt, gave } = await drain(game);
+    if (gave) await readAgain();
+    if (!active) {
+      // Signed out before this page loaded: play standalone, as after any session that is gone.
+      lost = null;
+      return standalone(serverTime);
+    }
+    if (retryAt) scheduleResend(active, retryAt - clockAhead - resolved.now());
+    const result = live.decorate(withInventory(profileOf(active, serverTime)));
+    const waiting = await waitingRewards(box, active);
+    if (waiting) result.waiting = waiting;
+    return result;
+  }
+
   return {
     async redeemTicket({ game: gameId }) {
       const game = canonicalGameId(gameId);
@@ -1101,113 +1237,12 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     async init(gameId) {
       const game = canonicalGameId(gameId);
       if (!game) throw new HubSdkError('bad_game', `Unknown game "${gameId}"`);
-      live.begin();
-      const token = takeTicket(game);
-      let serverTime = 0;
-      shownItems = undefined;
-      shownGates = undefined;
-      clearResend();
-      lost = null;
-      endedGame = null;
-      let refused: unknown = null;
-      if (token) {
-        try {
-          serverTime = (await redeemCustom(game, token)).serverTime;
-        } catch (error) {
-          if (!resumesSession(game, token, error)) throw error;
-          refused = error;
-        }
-        if (!refused && !active) throw new HubSdkError('ticket_invalid', 'Redeem did not return a session');
+      const loaded = live.begin();
+      try {
+        return await load(game);
+      } finally {
+        loaded();
       }
-      if (!token || refused) {
-        const cached = readCached(game);
-        if (!cached) {
-          active = null;
-        } else {
-          type Profile = {
-            playerId?: string;
-            relics?: unknown;
-            ticketsCapLeft?: number;
-            serverTime?: number;
-            items?: unknown;
-            gates?: unknown;
-          };
-          const loadProfile = (sessionToken: string) => client.rpc<Profile>('profile.get', {}, { token: sessionToken });
-          let profile: Profile | null = null;
-          let dead = false;
-          let current = cached;
-          const retryProfile = async (): Promise<void> => {
-            try {
-              profile = await loadProfile(current.token);
-            } catch (retryError) {
-              dead = deadSession(retryError);
-            }
-          };
-          try {
-            profile = await loadProfile(current.token);
-          } catch (error) {
-            if (expiredToken(error) && current.refreshToken && client.sessionRefresh) {
-              // The 2 h access token lapsed (a tab restored after sleep) while the refresh
-              // token and the lease may still hold: refresh, keep it, and retry once.
-              const staleToken = current.token;
-              try {
-                const fresh = await refreshShared(current.refreshToken);
-                current.token = fresh.token;
-                current.refreshToken = fresh.refreshToken || current.refreshToken;
-                writeCached(current);
-                await retryProfile();
-              } catch (refreshError) {
-                // Another path may already have rotated the token: keep that session.
-                const newer = refreshRefused(refreshError) ? newerSession(game, staleToken) : null;
-                if (newer) {
-                  current = newer;
-                  await retryProfile();
-                } else {
-                  dead = refreshRefused(refreshError);
-                }
-              }
-            } else {
-              dead = deadSession(error);
-            }
-          }
-          if (dead) {
-            // Run standalone until the hub sends a fresh ticket. Do not keep showing it as live.
-            resolved.session.removeItem(sessionKey(game));
-            active = null;
-            clearRenew();
-            live.end('signed_out', false);
-          } else if (profile) {
-            const loaded: Profile = profile;
-            current.relics = asRelics(loaded.relics);
-            current.otherRelics = otherRelicIds(loaded.relics);
-            readInventory(loaded);
-            if (loaded.playerId) current.playerId = loaded.playerId;
-            if (typeof loaded.ticketsCapLeft === 'number') current.ticketsCapLeft = loaded.ticketsCapLeft;
-            serverTime = clockMs(loaded.serverTime);
-            writeCached(current);
-            live.read(loaded);
-          } else {
-            // Offline or a server hiccup: the token may still be good. The next init retries.
-            active = current;
-          }
-        }
-      }
-      // The session the refused ticket fell back on is gone too: answer as the refusal did.
-      if (refused && !active) throw refused;
-      if (active) live.opened();
-      // The device's clock may be wrong: only the time between two hub answers counts.
-      const clockAhead = serverTime ? serverTime - resolved.now() : 0;
-      const retryAt = await drain(game);
-      if (!active) {
-        // Signed out before this page loaded: play standalone, as after any session that is gone.
-        lost = null;
-        return standalone(serverTime);
-      }
-      if (retryAt) scheduleResend(active, retryAt - clockAhead - resolved.now());
-      const result = live.decorate(withInventory(profileOf(active, serverTime)));
-      const waiting = await waitingRewards(box, active);
-      if (waiting) result.waiting = waiting;
-      return result;
     },
 
     async reportEvent(eventId, data, key, opts) {

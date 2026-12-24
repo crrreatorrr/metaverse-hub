@@ -2,8 +2,8 @@
 // against what the SDK then does: at the next visit the same key is sent again, or it is not.
 import assert from 'node:assert/strict';
 import { IDBFactory } from 'fake-indexeddb';
-import { createMockHub, type MockFailure } from '../src/entry/mock';
-import { HubSdkError, createHubSdk, rewardWaits, waitingText, type HubSdk } from '../src/index';
+import { createMockHub, type MockFailure, type MockHub, type MockHubOptions } from '../src/entry/mock';
+import { HubSdkError, createHubSdk, reportGoal, rewardWaits, waitingText, type GameId, type HubSdk, type InitResult } from '../src/index';
 import { resetOutboxHandle } from '../src/live';
 
 const realWarn = console.warn;
@@ -55,6 +55,141 @@ for (const [rpc, send] of Object.entries(CALLS)) {
     assert.equal(later.length, waits ? 1 : 0, `${at}: sent again at the next visit`);
     if (waits) assert.equal(later[0]!.body.key, 'reward', at);
   }
+}
+
+/** A browser with an empty outbox, on a new hub. */
+function fresh(options: MockHubOptions = {}): MockHub {
+  Object.defineProperty(globalThis, 'indexedDB', { value: new IDBFactory(), configurable: true });
+  resetOutboxHandle();
+  return createMockHub(options);
+}
+
+async function visit(hub: MockHub, game: GameId, player?: string): Promise<{ sdk: HubSdk; init: InitResult }> {
+  const sdk = createHubSdk(hub.page(game, { hash: await hub.enter(game, { player }) }).env);
+  return { sdk, init: await sdk.init(game) };
+}
+
+/** 200 Tickets: all that one session of HPOS10I can pay. */
+async function fill(sdk: HubSdk): Promise<void> {
+  for (let i = 0; i < 10; i += 1) await sdk.earnTickets(20, 'level_end', `fill-${i}`);
+}
+
+// The session's Ticket cap is full (sign-in-import.md §3.4). A direct call is refused and nothing is kept, so the
+// game's own record sends the key again. A row that waited is kept. Either way, or both at once, the key pays once.
+for (const lost of [false, true]) {
+  const hub = fresh();
+  const tickets = (): number => hub.player().tickets.hpos10i ?? 0;
+  const { sdk } = await visit(hub, 'hpos10i');
+  await fill(sdk);
+  assert.equal(tickets(), 200);
+  if (lost) hub.fail('tickets.earn', 'offline');
+  const error = await caught(sdk.earnTickets(15, 'level_end', 'over'));
+  assert.deepEqual([(error as { code?: string }).code, rewardWaits(error)], lost ? [undefined, true] : ['session_ticket_cap', false]);
+
+  const before = hub.calls('tickets.earn').length;
+  const next = await visit(hub, 'hpos10i');
+  const sentByTheSdk = hub.calls('tickets.earn').slice(before).map((call) => call.body.key);
+  assert.deepEqual(sentByTheSdk, lost ? ['over'] : [], 'only the row that got no answer went out by itself');
+  assert.equal(tickets(), lost ? 215 : 200);
+  await next.sdk.earnTickets(15, 'level_end', 'over');
+  await next.sdk.earnTickets(15, 'level_end', 'over');
+  await visit(hub, 'hpos10i');
+  assert.equal(tickets(), 215, 'the same key pays once');
+}
+
+// A row that waited and then met a full cap stays for the next session, also when the game sends the key as well.
+{
+  const hub = fresh();
+  const tab = hub.page('hpos10i', { hash: await hub.enter('hpos10i') });
+  const sdk = createHubSdk(tab.env);
+  await sdk.init('hpos10i');
+  hub.fail('tickets.earn', 'offline');
+  await caught(sdk.earnTickets(15, 'level_end', 'over'));
+  await fill(sdk);
+  const again = createHubSdk(tab.reload().env);
+  assert.equal((await again.init('hpos10i')).waiting, 1, 'refused at the cap, and kept');
+  // The game's record sends it too. That call is answered, so the SDK's row goes. The record is what is left.
+  const error = await caught(again.earnTickets(15, 'level_end', 'over'));
+  assert.equal(rewardWaits(error), false);
+  const next = await visit(hub, 'hpos10i');
+  assert.deepEqual([next.init.waiting, hub.player().tickets.hpos10i], [undefined, 200]);
+  await next.sdk.earnTickets(15, 'level_end', 'over');
+  await visit(hub, 'hpos10i');
+  assert.equal(hub.player().tickets.hpos10i, 215);
+}
+
+// What a waiting event gave is in `init().items` of the same page load, also when a cap refused its Tickets.
+for (const player of ['player-1', 'player-2']) {
+  const hub = fresh();
+  const { sdk, init } = await visit(hub, 'nobu');
+  assert.equal(init.items!.includes('pet_kennel_pup'), false);
+  hub.fail('session.event', 'offline');
+  assert.deepEqual(await reportGoal(sdk, init, 'nobu.kennel_complete'), []);
+  const next = await visit(hub, 'nobu', player);
+  assert.ok(hub.player().items.includes('pet_kennel_pup'), 'this page load delivered it');
+  assert.equal(next.init.items!.filter((id) => id === 'pet_kennel_pup').length, player === 'player-1' ? 1 : 0, `${player} opens the game next`);
+  if (player !== 'player-1') continue;
+  const sent = hub.calls('session.event').length;
+  assert.deepEqual(await reportGoal(next.sdk, next.init, 'nobu.kennel_complete'), []);
+  assert.equal(hub.calls('session.event').length, sent, 'so the goal is not sent again');
+}
+{
+  const others = Array.from({ length: 10 }, (_, i) => `boss-${i}`);
+  const hub = fresh({ storyBosses: [{ game: 'sproto', boss: 'test_boss', itemId: 'pet_scrapjaw' }, ...others.map((boss) => ({ game: 'sproto' as const, boss }))] });
+  const { sdk } = await visit(hub, 'sproto');
+  hub.fail('session.event', 'offline');
+  await caught(sdk.reportEvent('sproto.boss_defeated', { boss: 'test_boss', elapsed: 60 }, 'win'));
+  for (const boss of others) await sdk.reportEvent('sproto.boss_defeated', { boss, elapsed: 60 }, boss);
+  assert.equal(hub.player().tickets.sproto, 200);
+  // The next player on this device delivers it, and does not get it.
+  const theirs = await visit(hub, 'sproto', 'player-2');
+  assert.ok(hub.player().items.includes('pet_scrapjaw'), 'the cap took the Tickets, not the item');
+  assert.equal(theirs.init.items!.includes('pet_scrapjaw'), false);
+}
+{
+  const others = Array.from({ length: 10 }, (_, i) => `boss-${i}`);
+  const hub = fresh({ storyBosses: [{ game: 'sproto', boss: 'test_boss', itemId: 'pet_scrapjaw' }, ...others.map((boss) => ({ game: 'sproto' as const, boss }))] });
+  const tab = hub.page('sproto', { hash: await hub.enter('sproto') });
+  const sdk = createHubSdk(tab.env);
+  await sdk.init('sproto');
+  hub.fail('session.event', 'offline');
+  await caught(sdk.reportEvent('sproto.boss_defeated', { boss: 'test_boss', elapsed: 60 }, 'win'));
+  for (const boss of others) await sdk.reportEvent('sproto.boss_defeated', { boss, elapsed: 60 }, boss);
+  // The same session, so its cap is still full.
+  const init = await createHubSdk(tab.reload().env).init('sproto');
+  assert.ok(init.items!.includes('pet_scrapjaw'));
+}
+
+// A Relic that waited brings its items with it.
+{
+  const hub = fresh();
+  const { sdk } = await visit(hub, 'nobu');
+  hub.fail('session.event', 'offline');
+  await caught(sdk.reportEvent('nobu.boss_defeated', { boss: 'cone' }, 'cone'));
+  const { init } = await visit(hub, 'nobu');
+  assert.ok(init.relics.includes('cones_tip'));
+  assert.deepEqual(init.items!.filter((id) => ['pet_nobu', 'duel_staff_nobu'].includes(id)).sort(), ['duel_staff_nobu', 'pet_nobu']);
+  const reads = hub.calls('profile.get').length;
+  await visit(hub, 'nobu');
+  assert.equal(hub.calls('profile.get').length, reads + 1, 'read twice only when something was given');
+}
+
+// The hub goes away right after the delivery: `init` answers all the same, with the Relic, and the next one has the rest.
+{
+  const hub = fresh();
+  const { sdk } = await visit(hub, 'nobu');
+  hub.fail('session.event', 'offline');
+  await caught(sdk.reportEvent('nobu.boss_defeated', { boss: 'cone' }, 'cone'));
+  const page = hub.page('nobu', { hash: await hub.enter('nobu') });
+  const { rpc } = page.env.client!;
+  let delivered = false;
+  page.env.client!.rpc = async (id, body, opts) => {
+    if (delivered) throw new TypeError('Failed to fetch');
+    delivered = id === 'session.event';
+    return rpc(id, body, opts);
+  };
+  const init = await createHubSdk(page.env).init('nobu');
+  assert.deepEqual([init.playerId, init.relics.includes('cones_tip'), init.items!.includes('pet_nobu')], [hub.player().id, true, false]);
 }
 
 // After the end of the session was noticed, a reward is not even tried, and still waits. A purchase does not.

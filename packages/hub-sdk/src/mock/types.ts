@@ -1,6 +1,7 @@
 import type { HubSdkEnv } from '../env';
 import type { HubSdkError } from '../errors';
 import type { HubFeature } from '../features';
+import type { ItemDef } from '../inventory';
 import type { NakamaClient } from '../nakama';
 import type { MockRealtimeServer } from '../realtime/mock';
 import type { HubSocial } from '../social';
@@ -111,6 +112,8 @@ export interface MockHubCore {
   readonly realtime: MockRealtimeServer;
   /** From `MockHubOptions`. */
   readonly storyBosses: readonly MockStoryBoss[];
+  /** Every item of this hub, by id: the real catalog and the rows from `MockHubOptions.items`. */
+  readonly catalog: ReadonlyMap<string, ItemDef>;
   now(): number;
   /** Counted ids: `sid-1`, `party-2`. The same calls give the same ids. */
   nextId(kind: string): string;
@@ -139,6 +142,9 @@ export interface MockStoryBoss {
   itemId?: string;
 }
 
+/** A catalog row for a test. What is left out: a live look for everyone, with the id as its name. */
+export type MockItem = Pick<ItemDef, 'id' | 'uses'> & Partial<ItemDef>;
+
 export interface MockHubOptions {
   /**
    * Default: every feature. `[]` acts as a hub from before 0.17.0: no `features` field, no new functions.
@@ -154,6 +160,11 @@ export interface MockHubOptions {
    * and gives `pet_presidential_sproto`.
    */
   storyBosses?: readonly MockStoryBoss[];
+  /**
+   * Items the hub does not have, for cases no real item covers yet: a perk in your game, or an 18+ item with a use
+   * there. `player().give(id)` hands one over. An id that exists, or a slot the game does not have, is refused.
+   */
+  items?: readonly MockItem[];
   /** The account that `enter` and `page` use when none is named. */
   player?: { id?: string; name?: string; guest?: boolean; matureOk?: boolean };
   /**
@@ -172,6 +183,9 @@ export type MockFailure =
   | 'lost_answer'
   | 'session_closed'
   | { error: string; status?: number; [detail: string]: unknown };
+
+/** `offline`: no request leaves the page. `lost_answer`: the hub does the work, and every answer is lost. */
+export type MockNetwork = 'up' | 'offline' | 'lost_answer';
 
 export interface MockEnterOptions {
   /** Account id. Default: the hub's main player. */
@@ -231,9 +245,15 @@ export interface MockHub {
   plaza(playerId?: string): MockPlaza;
   /**
    * The next `times` calls to `rpc` (default 1; `*` is any) fail this way. With 0, what was planned for `rpc` so
-   * far is cancelled, whatever way it was to fail; `*` cancels everything.
+   * far is cancelled, whatever way it was to fail; `*` cancels everything. A name the mock hub does not have throws:
+   * the failure would never come, and the test would pass without testing it.
    */
   fail(rpc: string, how: MockFailure, times?: number): void;
+  /**
+   * The connection of every game page, until the next change. The plaza and `enter()` still reach the hub, so a test
+   * can change something meanwhile. Sockets stay open: `realtime.drop(userId)` cuts one. A planned failure waits.
+   */
+  network(state: MockNetwork): void;
   calls(rpc?: string): readonly { rpc: string; userId: string; body: Record<string, unknown> }[];
   now(): number;
   /** Moves the hub's clock: sessions end, members go away, invites expire. */

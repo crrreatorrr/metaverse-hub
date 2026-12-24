@@ -2,11 +2,45 @@ import { SERVER_ONLY_GAME } from '../earnRules';
 import { GOALS, type EquipResponse, type ItemDef, type ItemTarget, type Look, type OwnedItem, type WornRow } from '../inventory';
 import { isGameId, type GameId, type HubGateView, type RelicId } from '../types';
 import { requireHub, sessionIsOpen } from './core';
-import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, SLOTS, STARTERS, TARGET_NAMES, type ItemRule } from './items.gen';
+import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, SLOTS, STARTERS, TARGET_NAMES, type ItemRule } from './items.gen.js';
 import { refuse, sized } from './refuse';
-import type { MockArea, MockCtx, MockEvent, MockOwned } from './types';
+import type { MockArea, MockCtx, MockEvent, MockItem, MockOwned } from './types';
 
-const DEFS: ReadonlyMap<string, ItemDef> = new Map(CATALOG.map((def) => [def.id, def]));
+/** The hub's catalog with a test's own rows. A row the real hub could not have is a mistake in the test, so it throws. */
+export function catalogOf(added: readonly MockItem[] = []): ReadonlyMap<string, ItemDef> {
+  const all = new Map<string, ItemDef>(CATALOG.map((def) => [def.id, def]));
+  for (const row of added) {
+    if (!/^[a-z0-9_]{1,48}$/.test(row.id)) throw new Error(`"${row.id}" is no item id: use a to z, 0 to 9 and _`);
+    if (all.has(row.id)) throw new Error(`The hub already has an item "${row.id}"`);
+    if (row.status !== undefined && !['live', 'unreleased', 'retired'].includes(row.status)) throw new Error(`"${row.id}": there is no status "${row.status}"`);
+    for (const [target, use] of Object.entries(row.uses)) {
+      if (!use) continue;
+      if (target !== 'hub' && !isGameId(target)) throw new Error(`"${row.id}": there is no game "${target}"`);
+      // The plaza's pet has a picker of its own, not a slot of `loadout.equip`.
+      const slots = [...(SLOTS[target as ItemTarget] ?? []), ...(target === 'hub' && row.type === 'pet' ? ['pet'] : [])];
+      if (use.slot !== null && !slots.includes(use.slot)) throw new Error(`"${row.id}": ${target} has no slot "${use.slot}", only ${slots.join(', ') || 'none'}`);
+    }
+    all.set(row.id, {
+      name: row.id,
+      type: 'wearable',
+      sourceGame: 'hub',
+      howTo: '',
+      art: {},
+      maxQty: 1,
+      accountBound: true,
+      mature: false,
+      signedInOnly: false,
+      status: 'live',
+      sort: 100_000 + all.size,
+      ...(Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined)) as MockItem),
+    });
+  }
+  return all;
+}
+
+/** A page keeps the catalog by its version, so a test's own rows make another version. */
+const versionOf = ({ hub }: MockCtx): string => (hub.catalog.size === CATALOG.length ? CATALOG_VERSION : `${CATALOG_VERSION}+${hub.catalog.size - CATALOG.length}`);
+
 const DAY_MS = 86_400_000;
 /** Items one account can get in one UTC day from goals that a browser reports. */
 const REPORTED_A_DAY = 12;
@@ -57,7 +91,7 @@ function plazaPet(ctx: MockCtx): PlazaPet {
 
 /** May this answer hold the item? 18+ items wait for the account's yes, except in the game they come from. */
 function mayShow(ctx: MockCtx, id: string): boolean {
-  return ctx.player.matureOk || ctx.game === SERVER_ONLY_GAME || !DEFS.get(id)?.mature;
+  return ctx.player.matureOk || ctx.game === SERVER_ONLY_GAME || !ctx.hub.catalog.get(id)?.mature;
 }
 
 /** A stored row as an answer may show it. */
@@ -83,7 +117,7 @@ function shown(ctx: MockCtx): Look {
   };
   for (const slot of SLOTS[target] ?? []) {
     if (slot in own) show(slot, own[slot]);
-    else show(slot, PLAZA_ORDER.map((from) => plaza[from]).find((id) => id && DEFS.get(id)?.uses[target]?.slot === slot));
+    else show(slot, PLAZA_ORDER.map((from) => plaza[from]).find((id) => id && ctx.hub.catalog.get(id)?.uses[target]?.slot === slot));
   }
   show('title', plaza.title);
   if (target === 'hub') show('pet', plaza.pet);
@@ -95,9 +129,9 @@ function inventoryGet(ctx: MockCtx, body: Record<string, unknown>): object {
   return {
     ok: true,
     v: 1,
-    catalogVersion: CATALOG_VERSION,
+    catalogVersion: versionOf(ctx),
     matureOk: ctx.player.matureOk,
-    ...(body.catalogVersion === CATALOG_VERSION ? {} : { catalog: CATALOG, targetNames: TARGET_NAMES }),
+    ...(body.catalogVersion === versionOf(ctx) ? {} : { catalog: [...ctx.hub.catalog.values()], targetNames: TARGET_NAMES }),
     items: ownedItems(ctx.hub.owned(ctx.player.id)).filter(({ id }) => mayShow(ctx, id)),
     worn: {
       hub: visible(ctx, wornAt(ctx, 'hub')),
@@ -122,7 +156,7 @@ function equip(ctx: MockCtx, body: Record<string, unknown>): EquipResponse {
   const yes = (row: WornRow): EquipResponse => ({ ok: true, v: 1, ...visible(ctx, row) });
   const no = (reason: EquipResponse['reason']): EquipResponse => ({ ok: false, v: 1, ...visible(ctx, stored), reason });
   if (!SLOTS[target]?.includes(slot)) return no('bad_slot');
-  if (itemId !== null && DEFS.get(itemId)?.uses[target]?.slot !== slot) return no('bad_slot');
+  if (itemId !== null && ctx.hub.catalog.get(itemId)?.uses[target]?.slot !== slot) return no('bad_slot');
   if (ctx.session && !sessionIsOpen(ctx.session, ctx.now)) throw refuse('session_closed');
   const same = slot in stored.slots && stored.slots[slot] === itemId;
   if (seq < stored.seq || (seq === stored.seq && !same)) return no('stale_seq');
@@ -135,7 +169,7 @@ function equip(ctx: MockCtx, body: Record<string, unknown>): EquipResponse {
 
 /** The pets of `profile.get`. Never filtered: players own and see them today (items-rewards.md §2.5). */
 export function pets(ctx: MockCtx): { owned: string[]; active: string | null } {
-  const owned = ctx.player.items.filter((id) => DEFS.get(id)?.type === 'pet').sort();
+  const owned = ctx.player.items.filter((id) => ctx.hub.catalog.get(id)?.type === 'pet').sort();
   const { pet } = plazaPet(ctx);
   return { owned, active: pet !== null && owned.includes(pet) ? pet : null };
 }
@@ -156,7 +190,7 @@ export function setHubPet(ctx: MockCtx, body: Record<string, unknown>): object {
     updated_at: row.updated_at,
     ...(reason ? { reason } : {}),
   });
-  if (pet !== null && (DEFS.get(pet)?.type !== 'pet' || !ctx.player.items.includes(pet))) return answer(stored, 'not_owned');
+  if (pet !== null && (ctx.hub.catalog.get(pet)?.type !== 'pet' || !ctx.player.items.includes(pet))) return answer(stored, 'not_owned');
   if (seq === stored.seq && pet === stored.pet) return answer(stored);
   if (seq <= stored.seq) return answer(stored, 'stale_seq');
   const next: PlazaPet = { pet, seq, updated_at: new Date(ctx.now).toISOString() };
@@ -222,10 +256,6 @@ export const itemsArea: MockArea = {
   profile: (ctx) => (ctx.hub.has('items.v1') ? { worn: shown(ctx) } : {}),
   onEvent: grant,
 };
-
-export function knownItem(id: string): boolean {
-  return DEFS.has(id);
-}
 
 /** Everything this account owns, each id once: Relics, what they stand for, starters and granted items. */
 export function ownedItems(owned: MockOwned): OwnedItem[] {

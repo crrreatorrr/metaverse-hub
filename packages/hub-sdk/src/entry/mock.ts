@@ -9,6 +9,8 @@ export type {
   MockFailure,
   MockHub,
   MockHubOptions,
+  MockItem,
+  MockNetwork,
   MockPage,
   MockPageOptions,
   MockPlaza,

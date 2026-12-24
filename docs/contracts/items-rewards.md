@@ -510,6 +510,12 @@ A goal may also be sent after a save was imported. It can only give an account-b
 
 When the hub is older than this migration, step 3 answers with an empty list. The next visit uses a new key and gets the item.
 
+**An event that waited on the device** goes out inside `init()`. When it gave something, the SDK reads the profile once more, so `init().items`, `relics` and `gates` have it, also when a cap refused its Tickets. The game does not send the goal again. If that second read fails, the next `init()` has it.
+
+**An empty answer of `reportGoal` proves nothing.** It is also `[]` without a session, when the connection drops, on an older hub, and for an item that is already owned. To find out whether the goal has just given the item, call `announceEarned` with the item's own id, `announceEarned(sdk, init, show, ['pet_scrapjaw'])`: it asks the inventory, and shows the item when it is there and is new. For an item from before this page it shows nothing: that one is in `init().items`. Call it only when `init().items` is not empty. Every account has the starters, so an empty list means that the hub could not read what is owned, and an old item would look new.
+
+**Without a reload,** a goal that got no answer goes out again when the game calls `reportGoal` again: at the next save, and at the browser's `online` event ([sign-in-import.md §3.4](sign-in-import.md)).
+
 ### 5.4 Server hooks for the verified items
 
 **Duelist**, `sproto_duel.ts`, in `close()` after the wager is settled. Award the winner when all of this is true:
@@ -660,6 +666,8 @@ Example: Speed Trail and Scrapjaw are worn in the plaza, and the title is Duelis
 5. If the inventory is missing or slow, the game starts without it.
 6. The hub does not know which modes are competitive. The game passes `competitive` to `usableHere`.
 7. A game may read at any time, also while the player changes something, and draw what it gets. `getInventory()` never resolves with something older than the last `equipItem` that the hub has confirmed. It waits for the changes under way, asks the hub once, waits for the changes that began meanwhile, and puts their rows into the answer. For all changes together it waits at most five seconds, so with a hub that does not answer a read takes five seconds longer than one request. If the player changes during that time, it rejects with `no_session`.
+8. Looks and pets are drawn behind the player, enemies, shots and dangers.
+9. A game's Items page lists the items that this game gives, also those without a use there. A title is shown as text.
 
 The People's Bitcoin keeps its own bag, bank and gear. Nothing in them enters the shared inventory. Its ranked sessions keep Relic effects on, as today (`effects.ts`); a new shared item must not use that exception.
 
@@ -774,7 +782,26 @@ Types: `packages/hub-sdk/src/inventory.ts` (sub-path `./inventory`) and `src/typ
 | `reportGoal(sdk, init, goal, facts?)` | Does nothing when `init.items` already has the item. Does nothing with `godMode: true` in `facts`: that run does not count. Otherwise sends the event once per page load and resolves with the ids granted. **Never throws.** Without a session: `[]`. `facts` is what else the game knows, and goes out with the event data (§5.2) |
 | `announceEarned(sdk, init, show, granted?)` | "You earned X", once per item (§10.1) |
 | `earnedText(def, targetNames)` | the line on its own: "You earned Racing Stripes. Use it in HPOS10I, NOBU: Saviour Dog and Sproto Arcade." |
+| `equipText(result)` | The line for what `equipItem` answered or rejected with, and `''` when the change is saved. The same words as in the plaza, except for the end of the session. The table is below |
+| `ITEM_TEXT` | The words for a game's own menu: `worn`, `owned`, `locked`, `loading`, `failed`. `failed` is for a list that never loaded: a panel that has a last copy keeps it |
+| `readLook(value)` | A look that came from another player, slot to item id, with everything else dropped. It is what the player says, so it is for drawing only |
 | `usableHere(def, target, competitive)` | the use to apply, or null. A perk is null when `competitive` is true. A title is null in every game, because its only use is in the plaza: a game that draws name tags reads `init().worn.title` and takes the name from `defs` |
+
+**Every way `equipItem` says no.** A `reason` comes with `ok: false`; a code comes with a rejection. `equipText` knows all of them:
+
+| `reason` or code | Comes as | Text |
+|---|---|---|
+| `not_owned` | `reason` | "That item is not on this account, so nothing changed." |
+| `bad_slot` | `reason` | "That item cannot be worn there, so nothing changed." |
+| `stale_seq` | `reason` | "This was changed on another screen. Here is what is saved now." |
+| `no_session` | `reason`; a code when another player signed in on this page meanwhile | "You are not connected to the hub, so nothing changed." |
+| `session_closed` | code | "Your hub session has ended, so nothing changed. Sign in again." |
+| `unsupported` | code | "The hub does not have items yet, so nothing changed." |
+| `rate_limited` | code | "That was too many changes at once, so this one was not saved. Wait a minute." |
+| `bad_json`, `bad_target`, `wrong_game`, `not_hub_session` | code | A mistake in the game's call. Reads as the next row |
+| anything else, a lost connection above all | code or `TypeError` | "The hub did not answer, so this change may not be saved." |
+
+Every ending during the visit arrives as `session_closed`; `sessionState()` has the reason. A page that loaded after a sign-out has no session, so it gets `no_session`.
 
 | Goal | Event data | Item |
 |---|---|---|
@@ -820,6 +847,7 @@ The server names the features with `HubFeatures.add("items.v1")` and `HubFeature
 | Ticket cap on an event with an item | The refusal carries `granted_items`, and the item is owned |
 | `loadout.equip` | The checks of §9.2 |
 | Verified items | Only a test can hand them over: `hub.player().give(id)` |
+| A test's own rows | `createMockHub({ items: [{ id, uses, … }] })` ([registry-sdk-touch.md §5.2](registry-sdk-touch.md)) |
 
 Samples: `packages/hub-sdk/contract/items.json`. The standalone mode of `createHubSdk()` has no items: `supports('items.v1')` is false.
 

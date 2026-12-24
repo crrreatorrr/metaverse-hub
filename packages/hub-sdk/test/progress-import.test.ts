@@ -395,7 +395,8 @@ assert.equal(
   'Add progress from this device to kenji? 3 levels, 12 dogs. You can do this once for each game. If you choose Not mine, we will not ask again on this device.',
 );
 assert.ok(IMPORT_TEXT.question({ accountName: 'kenji', summary: [] }).startsWith('Add progress from this device to kenji? You can'));
-assert.deepEqual([IMPORT_TEXT.accept, IMPORT_TEXT.decline], ['Add it', 'Not mine']);
+assert.deepEqual([IMPORT_TEXT.accept, IMPORT_TEXT.decline, IMPORT_TEXT.later], ['Add it', 'Not mine', 'Ask me later']);
+for (const result of ['imported', 'pending', 'failed'] satisfies Awaited<ReturnType<ImportOffer['accept']>>[]) assert.ok(IMPORT_TEXT[result], result);
 
 // --- §5.1: a wrapper that hides the two calls would never ask. The console says so, once. ---
 {

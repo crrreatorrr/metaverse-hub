@@ -71,7 +71,7 @@ export type { HubVisitEnv, HubVisitStart, SignInOptions } from './visit';
 export { SESSION_ENDED_TEXT } from './sessionState';
 export type { HubSessionState, SessionEndReason } from './sessionState';
 export type { HubFeature } from './features';
-export { announceEarned, earnedText, reportGoal, usableHere, waitingText } from './inventory';
+export { ITEM_TEXT, announceEarned, earnedText, equipText, readLook, reportGoal, usableHere, waitingText } from './inventory';
 export type {
   EarnedItem,
   EquipInput,

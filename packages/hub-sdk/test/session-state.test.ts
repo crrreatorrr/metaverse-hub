@@ -162,7 +162,7 @@ for (const [reason, { happen, saves }] of Object.entries(ENDINGS)) {
     await happen(hub, tab);
     const sent = hub.calls('tickets.earn').length;
     const again = await reload(tab);
-    assert.deepEqual(again.sdk.sessionState!(), { status: 'ended', reason, savesContinue: saves });
+    assert.deepEqual(again.sdk.sessionState!(), { status: 'ended', reason, savesContinue: saves, ...(saves ? {} : { atLoad: true }) });
     assert.equal(hub.calls('tickets.earn').length, sent, `${reason}: the row is not sent on a session that is over`);
     assert.deepEqual(await rows(), ['r1']);
     if (saves) {
@@ -441,7 +441,7 @@ for (const wrongBy of [0, -3 * HOUR]) {
   const again = await reload(tab);
   assert.notEqual(again.init.playerId, 'player-1');
   assert.equal(again.sdk.getSession!(), null);
-  assert.deepEqual(again.sdk.sessionState!(), { status: 'ended', reason: 'closed', savesContinue: false });
+  assert.deepEqual(again.sdk.sessionState!(), { status: 'ended', reason: 'closed', savesContinue: false, atLoad: true });
   assert.deepEqual(await earn(again, 'r2'), { balance: 0, capped: false, ok: false, reason: 'no_session' });
   assert.deepEqual(await rows(), ['r1']);
   await enter(hub);
@@ -507,6 +507,102 @@ for (const wrongBy of [0, -3 * HOUR]) {
   await kept.sdk.init(GAME);
   assert.equal(kept.sdk.sessionState!().status, 'live');
   assert.deepEqual([tickets(hub), await rows()], [5, []]);
+}
+
+// Who is told what after a sign-out. A page that was open keeps the account's progress; one that loads later plays standalone.
+for (const waiting of [false, true]) {
+  const hub = newHub();
+  const kept = await enter(hub);
+  if (waiting) {
+    hub.fail('tickets.earn', 'offline');
+    await earn(kept, 'r1').catch(() => undefined);
+  }
+  await hub.plaza().rpc('account.sign_out');
+  const states: unknown[] = [];
+  const later = createHubSdk(envOf(kept.page.reload()));
+  later.onSessionState!((state) => states.push(state));
+  const me = await later.init(GAME);
+  assert.equal(later.getSession!(), null);
+  assert.notEqual(me.playerId, hub.player().id, 'the last player is not shown to the next one');
+  assert.deepEqual(states, [{ status: 'ended', reason: 'signed_out', savesContinue: false, atLoad: true }], `with a waiting reward: ${waiting}`);
+
+  await over(earn(kept, 'r2'), { queued: true, waiting: waiting ? 2 : 1 });
+  assert.deepEqual(kept.sdk.sessionState!(), { status: 'ended', reason: 'signed_out', savesContinue: false }, 'the open page');
+}
+
+// The page is open and has its session, however the last `init` went: a sign-out now is no sign-out before the page loaded.
+for (const how of ['a second init offline', 'a second init with a refused ticket', 'a ticket redeemed after a standalone start'] as const) {
+  const hub = newHub();
+  const page = hub.page(GAME, how.startsWith('a ticket') ? {} : { hash: await hub.enter(GAME) });
+  const env = envOf(page);
+  const sdk = createHubSdk(env);
+  await sdk.init(GAME);
+  if (how.startsWith('a ticket')) {
+    env.writeHash!(await hub.enter(GAME));
+    await sdk.redeemTicket!({ game: GAME });
+  } else {
+    env.writeHash!('#t=no-such-ticket');
+    if (how.endsWith('offline')) hub.network('offline');
+    await assert.rejects(sdk.init(GAME));
+    hub.network('up');
+  }
+  await sdk.writeSave!({ level: 1 });
+  await hub.plaza().rpc('account.sign_out');
+  await assert.rejects(sdk.earnTickets(5, 'level_end', 'late'));
+  await until(() => sdk.sessionState!().status === 'ended', how);
+  assert.deepEqual(sdk.sessionState!(), { status: 'ended', reason: 'signed_out', savesContinue: false }, how);
+}
+
+// Two `init` calls at once: the first one's end is not the end of the second.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  const env = envOf(tab.page.reload());
+  const { rpc } = env.client!;
+  let reads = 0;
+  env.client!.rpc = async (id, body, opts) => {
+    if (id === 'profile.get' && (reads += 1) === 2) {
+      await wait(30);
+      await hub.plaza().rpc('account.sign_out');
+    }
+    return rpc(id, body, opts);
+  };
+  const sdk = createHubSdk(env);
+  await Promise.all([sdk.init(GAME), sdk.init(GAME)]);
+  assert.deepEqual(sdk.sessionState!(), { status: 'ended', reason: 'signed_out', savesContinue: false, atLoad: true });
+}
+
+// The first waiting reward finds out that the login is over: still while the page loads.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.fail('tickets.earn', 'offline');
+  await earn(tab, 'r1').catch(() => undefined);
+  const env = envOf(tab.page.reload());
+  const { rpc } = env.client!;
+  env.client!.rpc = async (id, body, opts) => {
+    if (id === 'tickets.earn') await hub.plaza().rpc('account.sign_out');
+    return rpc(id, body, opts);
+  };
+  const states: unknown[] = [];
+  const sdk = createHubSdk(env);
+  sdk.onSessionState!((state) => states.push(state));
+  await sdk.init(GAME);
+  assert.equal(sdk.getSession!(), null);
+  assert.deepEqual(states.at(-1), { status: 'ended', reason: 'signed_out', savesContinue: false, atLoad: true });
+}
+
+// A session that is over but still saves is the account's page, however it began.
+for (const [reason, how] of [['superseded', (hub: MockHub) => hub.enter('nobu')], ['expired', async (hub: MockHub) => hub.advance(6 * HOUR)]] as const) {
+  const hub = newHub();
+  const tab = await enter(hub);
+  await how(hub);
+  const sdk = createHubSdk(envOf(tab.page.reload()));
+  await sdk.init(GAME);
+  assert.deepEqual(sdk.sessionState!(), { status: 'ended', reason, savesContinue: true });
+  await hub.plaza().rpc('account.sign_out');
+  await sdk.rpc!('profile.get');
+  assert.deepEqual(sdk.sessionState!(), { status: 'ended', reason: 'signed_out', savesContinue: false }, 'signed out later, with the page open');
 }
 
 assert.ok(SESSION_ENDED_TEXT.saved.includes('is saved') && SESSION_ENDED_TEXT.device.includes('on this device'));

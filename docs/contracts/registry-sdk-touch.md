@@ -237,7 +237,7 @@ await sdk.init('nobu');
 | Two mocks, or one after `reset()` | They share nothing: no player, no login, no waiting reward. A login from before is refused with 401 |
 | A Ticket cap that is hit | The refusal names that cap only, as on the server: `sessionCapLeft` or `dailyCapLeft` |
 
-`fail(rpc, how, times = 1)` makes the next calls fail. `*` means any RPC. `times` 0 cancels what was planned for that RPC, and with `*` everything.
+`fail(rpc, how, times = 1)` makes the next calls fail. `*` means any RPC. `times` 0 cancels what was planned for that RPC, and with `*` everything. A name the hub does not have, such as `equipItem` for `loadout.equip`, throws. A game's own functions, such as `racer.room_create`, are not in the mock, but a failure can be planned for them.
 
 | `how` | What happens |
 |---|---|
@@ -249,11 +249,23 @@ await sdk.init('nobu');
 
 `session_closed` and a refusal without `status` come from the hub's own code, so the login is checked first. A call with a bad login gets 401 and does not use up the planned failure.
 
+`network(state)` is one switch for the connection of all game pages, until the next change or `reset()`:
+
+| `state` | What happens |
+|---|---|
+| `up` | the normal state |
+| `offline` | no request leaves a game page |
+| `lost_answer` | the hub does the work, and every answer is lost |
+
+The plaza, its logins and `enter()` still reach the hub, so a test can change something meanwhile. A failure planned with `fail` waits until the network is up. Sockets stay open: `realtime.drop(userId)` cuts one. The switch does not send the browser's `online` event; a test does that itself.
+
 ### 5.2 Areas
 
 An area is one `MockArea` in `src/mock/<area>.ts`: `identity.ts`, `items.ts` and `social.ts`. `core.ts` holds the RPCs of today's hub that the SDK calls. An area adds its RPCs under the feature they belong to, its fields to `profile.get`, and its own state through `ctx.hub.state(area, make)`.
 
 `player.give(itemId)` hands over a Relic or an item as the hub's server would. It is the only way to get an item that only the server may grant.
+
+`createMockHub({ items: [{ id, uses, … }] })` adds catalog rows for a test, for example an 18+ item with a use in the game, or a perk where the real catalog has none. `id` and `uses` are required; the rest is filled in as a plain, live wearable of the hub. An id that is taken or not valid, and a game, slot or status that does not exist, throw. A test hands the item over with `give`.
 
 `createMockHub({ storyBosses: [{ game, boss, itemId }] })` adds story bosses that the mock does not know. One is missing in Sproto Duel, because its id is a real person's name (§7.3). On the hub it pays 20 Tickets and gives `pet_presidential_sproto`. Without the option, a win over it gives nothing in the mock: no Tickets and `granted_items: []`. A story boss added without `itemId` gives its Tickets only.
 

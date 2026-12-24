@@ -30,8 +30,8 @@ type LiveMembers = Required<
 
 export interface LiveFeatures {
   readonly members: LiveMembers;
-  /** A new `init` starts: forget what the last one learned. */
-  begin(): void;
+  /** A new `init` starts: forget what the last one learned. Call the answer when that `init` is through, in every case. */
+  begin(): () => void;
   /** Takes one `profile.get` answer. */
   read(profile: object): void;
   /** Adds the 0.17.0 fields to `init`'s answer. Nothing from an older server. */
@@ -72,6 +72,8 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
   let account: HubAccountView | undefined;
   let worn: Look | undefined;
   let state: HubSessionState = NONE;
+  /** `init` is on its way, so a session that turns out to be gone was gone when the page loaded. */
+  let loading = false;
   let leaseTimer: ReturnType<typeof setTimeout> | null = null;
   let asking: Promise<void> | null = null;
   /** Counts `init` calls. */
@@ -108,7 +110,7 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
 
   function end(reason: SessionEndReason, savesContinue: boolean): void {
     clearLease();
-    setState({ status: 'ended', reason, savesContinue });
+    setState({ status: 'ended', reason, savesContinue, ...(loading && !savesContinue ? { atLoad: true as const } : {}) });
   }
 
   /** At the 6 hour limit: ask the hub. Offline, the clock alone is enough to say it. */
@@ -294,6 +296,7 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     members,
     begin() {
       visit += 1;
+      loading = true;
       asking = null;
       askedAt = 0;
       features = null;
@@ -302,6 +305,11 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
       inventory.forget();
       clearLease();
       setState(NONE);
+      const mine = visit;
+      return () => {
+        // From here on an ending comes in the middle of a visit. A newer `init` is still on its way.
+        if (mine === visit) loading = false;
+      };
     },
     read,
     decorate(result) {

@@ -9,7 +9,7 @@ import { mock } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInThisContext } from 'node:vm';
 import { IDBFactory } from 'fake-indexeddb';
-import { announceEarned, earnedText, reportGoal, usableHere, type GoalEvent, type ItemDef, type OwnedItem } from '../src/entry/inventory';
+import { ITEM_TEXT, announceEarned, earnedText, equipText, readLook, reportGoal, usableHere, type GoalEvent, type ItemDef, type OwnedItem } from '../src/entry/inventory';
 import { createMockHub, type MockHub, type MockHubOptions } from '../src/entry/mock';
 import { HUB_FEATURES, type HubFeature } from '../src/features';
 import { HubSdkError, createHubSdk, type GameId, type HubSdk, type InitResult, type NakamaClient, type Worn } from '../src/index';
@@ -1461,6 +1461,36 @@ async function classicScript(): Promise<void> {
   resetOutboxHandle();
 }
 
+/** Every way `equipItem` can say no has its own words, and nothing else is told as a refusal of the hub. */
+async function refusedInWords(): Promise<void> {
+  const target: GameId = 'sproto-arcade';
+  const pet = { target, slot: 'pet', itemId: 'pet_scrapjaw' };
+  const hub = newHub();
+  const { sdk } = await enter(hub, target);
+  const words = async (input: Parameters<NonNullable<HubSdk['equipItem']>>[0] = pet): Promise<string> => equipText(await sdk.equipItem!(input).catch((error: unknown) => error));
+  assert.match(await words(), /not on this account/);
+  hub.player().give('pet_scrapjaw');
+  assert.equal(await words(), '', 'saved: nothing to say');
+  assert.match(await words({ ...pet, slot: 'vehicle' }), /cannot be worn there/);
+  hub.fail('loadout.equip', { error: 'rate_limited' });
+  assert.match(await words(), /too many changes/);
+  for (const how of ['offline', 'timeout', 'lost_answer', { error: 'maintenance' }, { error: 'rpc_failed', status: 500 }] as const) {
+    hub.fail('loadout.equip', how);
+    assert.equal(await words(), 'The hub did not answer, so this change may not be saved.', JSON.stringify(how));
+  }
+  await hub.enter('nobu');
+  assert.match(await words(), /session has ended/);
+
+  assert.match(equipText({ ok: false, reason: 'stale_seq' }), /changed on another screen/);
+  assert.match(equipText(await createHubSdk(hub.page(target).env).equipItem!(pet)), /not connected/);
+  const older = await enter(newHub({ features: [] }), target);
+  assert.match(equipText(await older.sdk.equipItem!(pet).catch((error: unknown) => error)), /does not have items yet/);
+  for (const odd of [undefined, null, 'no', {}, { ok: false }, { code: 'toString' }, new TypeError('Failed to fetch')]) assert.match(equipText(odd), /did not answer/);
+  assert.equal(new Set(Object.values(ITEM_TEXT)).size, 5);
+
+  assert.deepEqual(readLook({ pet: 'pet_scrapjaw', trail: null, 'Bad Slot': 'x', outfit: '<b>' }), { pet: 'pet_scrapjaw' });
+}
+
 await classicScript();
 await eachGoalGivesItsItemOnce();
 await twoCallsSendOnce();
@@ -1488,6 +1518,7 @@ await ownedOnce();
 await noItemReopensServerTickets();
 await doors();
 await catalogRows();
+await refusedInWords();
 perksAndLooks();
 resetOutboxHandle();
 delete (globalThis as { indexedDB?: unknown }).indexedDB;

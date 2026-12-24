@@ -195,7 +195,13 @@ The session is known to be over once `sessionState()` says `ended`. From then on
 
 `getTicketBalance` rejects with `session_closed` once the session is gone. 0.16.1 did so for the call that found out, and resolved with 0 Tickets after it. 0.17.0 often knows before any call, so the player would see 0 at once.
 
-A page that **loads** after the login is gone (`signed_out`) plays standalone: rewards answer `no_session` and are not stored, as in 0.16.1. What waited before stays for the player's next session.
+A page that **loads** after the login is gone (`signed_out`, `atLoad`) plays standalone, as in 0.16.1. Nothing is stored, and the answers differ: `earnTickets` gives `{ ok: false, reason: 'no_session' }`, `reportEvent` gives `{}` and `reportGoal` gives `[]`. An empty answer does not say why. What waited before stays for the player's next session.
+
+**"Can earn" is `sessionState()`, not `getSession()`,** because `getSession()` keeps answering while saves continue. `live`: a reward is paid now. `ended` without `atLoad`: it waits for the next session. `ended` with `atLoad`, or `none`: there is no reward.
+
+**When `signed_out` comes while the page is open, a game does not call the progress store's `release()`.** The progress stays with the account, marked unsynced, and goes up after the next sign-in. After `release()`, new progress would go to the device's own save, and an account that has already imported once would never get it.
+
+**With `atLoad`, it does call `release()`,** as for every visit that did not get a session. The store may still hold progress in memory for a login that will not come, and without `release()` that progress is gone when the page closes.
 
 **A game asks `rewardWaits(error)`** in the `catch` of `reportEvent` and `earnTickets`. It is true exactly when the SDK keeps the reward and sends it later, by the rule the outbox itself uses. Codes are not enough: a lost connection rejects with a plain `TypeError`, without `code` or `details`, and the reward still waits. `waitingText(name, error)` has the line for the player: sign in to receive it, or it will be sent again.
 
@@ -203,14 +209,20 @@ A purchase must not happen by itself days later. A game that says "will be sent 
 
 **Sending what waits.** `init` sends the rows only when the session is open. A refused row does not drop the session any more, because that would also stop the saves. The exception is an older hub (§3.1).
 
-| Answer to a waiting row | The SDK |
+| Answer to a waiting row that `init` sends | The SDK |
 |---|---|
 | `session_ticket_cap` on `tickets.earn` | Keeps the row for the player's next session, unless its amount alone is over the cap (200). Then it can never fit and is deleted |
 | `session_ticket_cap` or `daily_ticket_cap` on `session.event` | Deletes the row. The server stores that refusal under the key, so asking again cannot change it. The Relic or item is granted; only the Tickets are lost |
 | `too_soon` | Keeps it, and sends the waiting rows once more at the error's `retryAt`, counted on the hub's clock |
 | anything else | [registry-sdk-touch.md §4.2](registry-sdk-touch.md) |
 
+**A direct `earnTickets` that meets a full cap is not kept.** It rejects with `session_ticket_cap`, `rewardWaits(error)` is false, and the SDK drops the row, as in 0.16.1. A game that wants those Tickets keeps its own record and sends the **same key and amount** in the next session. That never pays twice, also when the SDK still has a row for that key.
+
 `init` answers `waiting` (absent when 0), so the game can say "2 rewards are waiting".
+
+**No reward is sent again by itself during a visit,** except a waiting row that `init` sent and that was `too_soon`. A game that wants a reward to go out without a reload makes the same call again, with the same key, at the next save and at the browser's `online` event, or after `retryAt`. For a goal it calls `reportGoal` again, which keeps its key.
+
+If such an `earnTickets` meets a full cap, it is a direct call: the SDK drops its row too. So the game keeps the key and the amount until a call has succeeded, and sends them again in the next session.
 
 **A game with a Ticket queue of its own gives way to the SDK.** The SDK keeps a waiting `tickets.earn` row under its key. If the game moves the same Tickets to a new key, both keys can be paid. So:
 
@@ -235,10 +247,13 @@ So NOBU changes `bankCarry()` before it takes 0.17.0, better sooner. Its other w
 
 Every game shows `SESSION_ENDED_TEXT` and a Sign in button that calls `signIn()`. The text names no Tickets or Relics, because not every game pays them.
 
-| Saves | Text |
-|---|---|
-| continue | "Your hub session has ended. Your progress is saved. Sign in again to keep earning rewards." |
-| stopped | "Your hub session has ended. Your progress is kept on this device until you sign in. Sign in again to keep earning rewards." |
+| `sessionState()` | Key | Text |
+|---|---|---|
+| `savesContinue: true` | `saved` | "Your hub session has ended. Your progress is saved. Sign in again to keep earning rewards." |
+| `savesContinue: false`, the page was open | `device` | "Your hub session has ended. Your progress is kept on this device until you sign in. Sign in again to keep earning rewards." |
+| `savesContinue: false`, `atLoad: true` | `loaded` | "You are signed out of the hub. Sign in to continue with your account's progress. What you do before that stays on this device." |
+
+So the key is `savesContinue ? 'saved' : atLoad ? 'loaded' : 'device'`. `atLoad` says that the session was already gone when the page loaded. Nobody knows who sits there now, so the page shows the device's own save and not the account's. A page that noticed the sign-out while it was open and is then reloaded has no session to lose: its state is `none`, and the game shows its normal Sign in button.
 
 `signIn()` brings the player back to the same place. `exit()` still goes to the plaza.
 
@@ -529,7 +544,23 @@ Types: `packages/hub-sdk/src/progressImport.ts`; `import` and `importOffer()` in
 
 > Add progress from this device to **kenji**? 3 levels, 12 dogs. You can do this once for each game. If you choose Not mine, we will not ask again on this device.
 
-Buttons: "Add it", "Not mine". Closing it stores nothing, and it comes back next visit. The words are in `IMPORT_TEXT` (`question(offer)`, `accept`, `decline`), so every game asks the same. The game draws the question, and puts it on the page as text, never as HTML: a player chose the account name. The SDK owns the rules. The account name is there because the computer may be shared.
+| Button | `IMPORT_TEXT` | Does |
+|---|---|---|
+| "Add it" | `accept` | `offer.accept()` |
+| "Not mine" | `decline` | `offer.decline()` |
+| "Ask me later" | `later` | Only closes the question. Nothing is stored, and it comes back next visit |
+
+**The question ignores input for its first half second.** It opens without being asked for, and its answer cannot be undone, so a key or a tap that was meant for the game must not answer it.
+
+After "Add it" the game shows `IMPORT_TEXT[await offer.accept()]`:
+
+| Answer | Text |
+|---|---|
+| `imported` | "Added to your account." |
+| `pending` | "Added on this device. The hub does not have all of it yet. The game tries again by itself." |
+| `failed` | "Nothing was added. Try again later." |
+
+The words are the same in every game. The game draws the question, and puts it on the page as text, never as HTML: a player chose the account name. The SDK owns the rules. The account name is there because the computer may be shared.
 
 ### 5.3 "Add it"
 
@@ -561,7 +592,7 @@ Anyone can edit what is on their device. Leave out everything that is worth some
 - Tickets, Verse, Relics, items, pets, equipment
 - currency, bank, XP and characters
 - board times and wins, and anything that would be posted as one
-- "already paid" and "claimed" marks, in both directions
+- "already paid" and "claimed" marks, in both directions. A saved field that is progress and also means "already paid" is such a mark: leave it out
 - unlocks that help in PvP or a wager
 
 Story progress, cosmetic medals and personal bests that are never posted are fine. A forged one fools only its owner, and a game session can already write any save it likes.
@@ -983,7 +1014,7 @@ SET LOCAL lock_timeout = DEFAULT;
 | `import.v1` | `account.import_get`, `account.import_decide`. Only `imported` exists |
 | Sign-in | `hub.signIn(url, { player?, cancel? })` plays the hub's card and gives the fragment to come back with |
 | Reset | As a hub with the flag off: `reset_status` answers `{ available: false }`, `reset_request` answers `reset_unavailable`, `reset_confirm` answers `reset_invalid`. The reset page is tested with the `memory` provider |
-| Sign-out | closes the session, sets the stamp, burns tickets |
+| Sign-out | closes the session, sets the stamp, burns tickets. `atLoad`: `await hub.plaza().rpc('account.sign_out')`, then `createHubSdk(page.reload().env)` |
 | `portal_mature_gate` | off, as at release |
 
 Samples in `packages/hub-sdk/contract/identity.json`, at least:

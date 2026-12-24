@@ -16,8 +16,8 @@ What changes without a change in the game:
 What a game can use:
 - **`supports(feature)`** says whether the hub has a feature. Ask it before you show a menu, never the version.
 - **Sign-in:** `signIn(gameId)`, `beginHubVisit(gameId)`, `init().account`, `sessionState()`, `onSessionState(listener)`, `SESSION_ENDED_TEXT`, `setMatureOk(ok)`.
-- **Progress made before sign-in:** the option `import` of `createProgressStore`, and `store.importOffer()`. `IMPORT_TEXT` has the question and its two buttons.
-- **Items:** `getInventory()`, `equipItem(input)`, `init().worn`, `usableHere`, `reportGoal`, `announceEarned` (also in `/inventory`). See [Items](#items).
+- **Progress made before sign-in:** the option `import` of `createProgressStore`, and `store.importOffer()`. `IMPORT_TEXT` has the question, its three buttons and the line for each result.
+- **Items:** `getInventory()`, `equipItem(input)`, `init().worn`, `usableHere`, `reportGoal`, `announceEarned`, `readLook`, and the words `equipText(result)` and `ITEM_TEXT` (also in `/inventory`). See [Items](#items).
 - **A reward that was refused:** `rewardWaits(error)` says whether the SDK keeps it and sends it later, and `waitingText(name, error)` has the words for the player.
 - **Friends, parties and travel:** `socialFromSdk(sdk)`, `createSocial`, `runPartyArrival` (also in `/social`).
 - **`rpc(id, body)`** calls the hub on this session. Never use it for rewards: it does not queue.
@@ -112,7 +112,7 @@ Version 0.5.0 added the realtime client (`createRealtime`, `realtimeFromSdk`), a
 
 ## Progress per account
 
-Progress belongs to the hub account that earned it, and follows that account to any device. Play outside a hub session keeps its own progress in the browser. Progress from one account never appears in another, and progress from play outside the hub never moves into an account.
+Progress belongs to the hub account that earned it, and follows that account to any device. Play outside a hub session keeps its own progress in the browser. Progress from one account never appears in another, and progress from play outside the hub moves into an account only when the player says yes to the import question (0.17.0).
 
 ```ts
 import { createProgressStore, hubVisitStarting, type ProgressModel } from '@metaverse/hub-sdk';
@@ -305,7 +305,7 @@ Guest accounts and recovery codes live in the hub, not in the game. The device i
 
 ## Scores
 
-`submitScore(boardId, value, meta)` always reaches the server when there is a game session; the server decides. It answers `{ accepted, posted?, value?, order?, reason? }`, where `reason` is `god_mode`, `server_board` or `unranked`. Errors throw `HubSdkError` with `session_closed`, `not_game_session`, `bad_board`, `bad_score`, `bad_variant`, `implausible_score` or `rate_limited`.
+`submitScore(boardId, value, meta)` always reaches the server when there is a game session; the server decides. It answers `{ accepted, posted?, value?, order?, reason? }`, where `reason` is `god_mode`, `server_board`, `unranked` or `guest` (0.17.0: HPOS10I's open board needs an account). Errors throw `HubSdkError` with `session_closed`, `not_game_session`, `bad_board`, `bad_score`, `bad_variant`, `implausible_score` or `rate_limited`.
 
 - `nobu_trial_time` is per layout: pass `meta.level` (`'1'`..`'3'` for Classic, `'1v2'`..`'3v2'` for the extended levels, `'4'`/`'6'`/`'5'` for Chapter 2) and an **integer number of milliseconds**. Floors are `NOBU_TRIAL_FLOOR_MS`: Classic 15000/15000/12000; layout 2 25700/26000/20600; Chapter 2 levels 4/6/5 24000/30000/21000. The ceiling is `NOBU_TRIAL_CEIL_MS` (30 min). NOBU trials count from unranked sessions. One submit per variant per 5 s. Existing numeric Classic levels remain valid.
 - `sproto_wins` and `meta` are server boards (`reason: 'server_board'`).
@@ -378,7 +378,9 @@ await sdk.init('nobu');
 ```
 
 - `createMockHub({ features: [] })` is an older hub. `hub.fail(rpc, …)` makes the next call fail, also with a lost answer.
-- `hub.fail(rpc, how, 0)` cancels what was planned for that call.
+- `hub.fail(rpc, how, 0)` cancels what was planned for that call. A name the hub does not have throws.
+- `hub.network('offline')` cuts the connection of every game page, `'lost_answer'` loses every answer, `'up'` brings it back.
+- `createMockHub({ items: [{ id, uses }] })` adds catalog rows for a test, such as an 18+ item or a perk.
 - The mock does not know one story boss of Sproto Duel. `createMockHub({ storyBosses })` adds it.
 - With classic scripts, load `dist/hub-mock.iife.js` after `dist/hub-sdk.iife.js`; the global is `HubSDKMock`.
 - It is for tests and local play. In the hub's repository, `node scripts/check-prod-bundle.mjs <folder>` finds it in a built game.
@@ -388,7 +390,7 @@ await sdk.init('nobu');
 An account's items work in several games (0.17.0). The hub knows which item can be used where; a game draws them. One whole example, for Sproto Open World:
 
 ```ts
-import { HubSdkError, announceEarned, createHubSdk, reportGoal, usableHere, type Inventory } from '@metaverse/hub-sdk';
+import { HubSdkError, ITEM_TEXT, announceEarned, createHubSdk, equipText, reportGoal, usableHere, type Inventory } from '@metaverse/hub-sdk';
 
 const GAME = 'sproto-open-world';
 const sdk = createHubSdk({ hubUrl, serverUrl: '', serverKey });
@@ -417,18 +419,18 @@ async function refreshPanel(): Promise<void> {
   const read = await sdk.getInventory!().catch(() => null);
   if (read?.defs.size) inventory = read;
   if (inventory) drawPanel(inventory);
-  else showRetry();
+  else showRetry(ITEM_TEXT.failed);
 }
 
 async function wear(slot: string, itemId: string | null): Promise<void> {
   try {
     const answer = await sdk.equipItem!({ target: GAME, slot, itemId });
-    if (!answer.ok) toast('That did not work. This is what you wear now.');
+    if (!answer.ok) toast(equipText(answer));
     await refreshPanel();
   } catch (error) {
     // The code can be there a moment before `onSessionState` says that the session is over.
     if (error instanceof HubSdkError && error.code === 'session_closed') showSignIn();
-    else toast('The hub did not answer. Try again.');
+    else toast(equipText(error));
   }
 }
 ```
