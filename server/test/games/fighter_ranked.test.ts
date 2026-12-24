@@ -444,7 +444,7 @@ assert.deepEqual(stop(60, 1000, 5, 25 * SECOND), { told: ['not_saved'], tries: 3
 // No result, no change: every way a duel ends without one.
 const NONE: [reason: string, op: number, end: (duel: Duel) => void][] = [
   ['both_left', OP.OUTCOME, (duel) => { duel.m.leave([duel.a, duel.b]); duel.m.ticks(202); }],
-  ['timeout', OP.OUTCOME, (duel) => { duel.m.match.tick += 18_010; duel.m.loop([]); }],
+  ['timeout', OP.OUTCOME, (duel) => { duel.m.match.tick += 18_010; duel.frames(3); }],
   ['desync', OP.CANCEL, (duel) => { report(duel, 0); }],
   ['input_mismatch', OP.CANCEL, (duel) => { duel.frames(60, { seat: 0, list: [[59, 1]] }); }],
   ['server_shutdown', OP.CANCEL, (duel) => { duel.m.terminate(10); }],
@@ -474,6 +474,101 @@ for (const [reason, op, end] of [...NONE, ['verified', OP.OUTCOME, (duel: Duel) 
   assert.equal(calls('fighter_ranked').length, 0);
 }
 
+// Both players are there and the fight stands still: the hub cannot see on which side, so no rating changes. Only a player
+// who is away for 10 s loses.
+{
+  type Still = { duel: Duel; send: (seat: 0 | 1, count?: number) => object; wait: (ticks: number, seats?: (0 | 1)[]) => number };
+  const still = (kind: string | null = 'rated', played = 30): Still => {
+    mod = server();
+    fight(null);
+    const duel = start(kind);
+    const sent = [0, 0];
+    const send = (seat: 0 | 1, count = 3) => {
+      sent[seat]! += count;
+      return { sender: seat ? duel.b : duel.a, opCode: OP.INPUTS, data: { start: sent[seat]! - count, masks: new Array<number>(count).fill(0) } };
+    };
+    if (played) duel.m.loop([send(0, played), send(1, played)]);
+    /** Runs until the duel is over, at most `ticks`, while these seats go on sending. Answers how long that was. */
+    const wait = (ticks: number, seats: (0 | 1)[] = []) => {
+      for (let t = 1; t <= ticks; t += 1) {
+        duel.m.loop(seats.map((seat) => send(seat)));
+        if (duel.state().phase === 'done') return t;
+      }
+      return 0;
+    };
+    return { duel, send, wait };
+  };
+  const ended = (duel: Duel, seat: number | null, frames: [number, number], label: string) => {
+    assert.deepEqual([duel.state().outcome?.reason, duel.state().outcome?.seat], ['stalled', seat], label);
+    const own = { state: 'unchanged', reason: 'no_result' };
+    assert.deepEqual(records(duel, OP.CANCEL), [[own], [own]], label);
+    assert.deepEqual([duel.told(OP.OUTCOME).flat().length, calls('fighter_ranked_record').length, calls('fighter_duel_record').length], [0, 0, 0], label);
+    assert.deepEqual(lines('info', 'ranked stalled'), [`sproto duel ${duel.id} ranked stalled frames=${frames.join(',')}`], label);
+    assert.equal(duel.m.ticks(60), false, `${label}: the match ends`);
+  };
+  for (const seat of [0, 1] as const) {
+    const other = seat ? 0 : 1;
+    // One stream goes on alone, and the other player waits.
+    {
+      const { duel, wait } = still();
+      assert.equal(wait(300, [seat]), 201, 'after 10 s');
+      ended(duel, other, seat ? [30, 633] : [633, 30], `seat ${seat} goes on alone`);
+    }
+    // One player drops out for 3 s and sends what is missing. The other one never left.
+    {
+      const { duel, wait } = still();
+      const own = seat ? duel.b : duel.a;
+      duel.m.leave([own]);
+      assert.equal(wait(60), 0);
+      duel.m.join([own], hub(own.userId));
+      assert.equal(wait(1, [seat]), 0);
+      assert.equal(wait(300), 140, '10 s after the last frame of the one who never left');
+      ended(duel, other, seat ? [30, 33] : [33, 30], `seat ${seat} drops out and comes back`);
+    }
+    // Away for 10 s is a defeat, also when the stream of the one who is there stopped earlier or never came.
+    for (const early of [0, 20, 199]) {
+      const { duel, wait } = still();
+      assert.equal(wait(early, [seat]), 0);
+      duel.m.leave([seat ? duel.b : duel.a]);
+      assert.equal(wait(300), 201, `away ${early} ticks later`);
+      assert.deepEqual([duel.state().outcome?.reason, duel.state().outcome?.winnerSeat], ['forfeit', other]);
+      assert.deepEqual(calls('game.fighter_ranked_record').map((call) => plain(call.args.slice(3, 5))), [[other ? B : A, 'forfeit']]);
+    }
+    // Every other duel stays as it was, a ranked one without a rating included.
+    for (const kind of [null, 'same_network']) {
+      const { duel, wait } = still(kind);
+      assert.equal(wait(300, [seat]), 201);
+      assert.deepEqual([duel.state().outcome?.reason, duel.state().outcome?.winnerSeat], ['forfeit', seat], String(kind));
+      assert.equal(calls('fighter_duel_record').length, 1);
+    }
+    // Who was behind is noted as for a report, when it was their stream that stopped.
+    for (const [hp, expected] of [[[700, 300], other], [[300, 700], seat]] as [[number, number], number][]) {
+      const { duel, wait } = still();
+      const [first, second] = seat ? [hp[1], hp[0]] : hp;
+      duel.health(first!, second!);
+      assert.equal(wait(300, [seat]), 201);
+      assert.equal(lines('info', 'ranked noted').length, expected === other ? 1 : 0);
+    }
+  }
+  // Both stop at once.
+  {
+    const { duel, wait } = still();
+    assert.equal(wait(300), 201);
+    ended(duel, null, [30, 30], 'both');
+  }
+  // Pages that need long to load: the first frame may come up to 30 s after START, and the fight goes on from there.
+  for (const seat of [0, 1] as const) {
+    const { duel, wait } = still('rated', 0);
+    assert.equal(wait(300), 0);
+    assert.equal(wait(40, [seat]), 0, 'the other one is still loading');
+    assert.equal(wait(300, [0, 1]), 0);
+    assert.equal(duel.state().simFrame, 900);
+    const late = still('rated', 0);
+    assert.equal(late.wait(700, [seat]), 601, 'nothing at all in 30 s');
+    assert.deepEqual([late.duel.state().outcome?.reason, late.duel.state().outcome?.seat], ['stalled', seat ? 0 : 1]);
+  }
+}
+
 // Not started: who was there is in the log, and no rating is touched.
 {
   mod = server();
@@ -484,6 +579,42 @@ for (const [reason, op, end] of [...NONE, ['verified', OP.OUTCOME, (duel: Duel) 
   assert.deepEqual(lines('info', 'ranked not started'), [`sproto duel ${duel.id} ranked not started reason=join_timeout ${A}:ready ${B}:here`]);
   assert.deepEqual(records(duel, OP.CANCEL).flat(), [{ state: 'unchanged', reason: 'no_result' }, { state: 'unchanged', reason: 'no_result' }]);
   assert.equal(calls('fighter_ranked').length, 0);
+}
+// One player, three tickets, three opponents at once: only the newest duel is played. Who waits in another one is told at once.
+for (const seat of [0, 1] as const) {
+  mod = server();
+  fight(null);
+  const others = [B, C, D];
+  const mine = queue(A);
+  const duels = others.map((other) => {
+    const pair: [string, Add][] = [[A, mine], [other, queue(other)]];
+    return { other, id: meet(seat ? pair.reverse() as [string, Add][] : pair).matchId! };
+  });
+  assert.equal(new Set(duels.map((duel) => duel.id)).size, 3);
+  const heard = (m: ReturnType<LoadedModule['driver']>, op: number) => m.dispatcher.broadcasts.filter((message) => message.opCode === op).map((message) => JSON.parse(String(message.data)) as Message);
+  const hello = (userId: string) => ({ sender: user(userId), opCode: OP.HELLO, data: { fighter: 'rivet', stage: 'ranch', sim } });
+  mod.logger.lines.length = 0;
+  for (const { other, id } of duels.slice(0, 2)) {
+    const m = mod.driver(id);
+    assert.ok(m.ticks(5));
+    assert.equal((m.state as State).phase, 'joining', 'nobody is there yet who could be told');
+    // Whoever comes, and also when both are ready.
+    m.join(other === B ? [user(other)] : [user(A), user(other)], hub(other));
+    m.loop(other === B ? [hello(other)] : [hello(A), hello(other)]);
+    assert.deepEqual(heard(m, OP.CANCEL), [{ status: 'cancelled', reason: 'other_duel', seat, record: { state: 'unchanged', reason: 'no_result' } }]);
+    assert.equal(heard(m, OP.START).length, 0);
+    assert.equal(m.ticks(60), false);
+  }
+  assert.equal(lines('info', 'ranked not started reason=other_duel').length, 2);
+  const newest = mod.driver(duels[2]!.id);
+  newest.join([user(A), user(D)], hub(A));
+  newest.loop([hello(A), hello(D)]);
+  assert.equal(heard(newest, OP.START).length, 2, 'the newest one is played');
+  // A duel that has started stays, whatever comes after it.
+  assert.ok(meet([[A, mine], [B, queue(B)]]).matchId);
+  assert.ok(newest.ticks(20));
+  assert.equal((newest.state as State).phase, 'playing');
+  assert.equal(calls('fighter_ranked_record').length, 0);
 }
 // The rating cannot be read before the fight: no duel, rather than one whose stakes nobody was told.
 {

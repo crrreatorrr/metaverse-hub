@@ -362,7 +362,7 @@ namespace SprotoDuel {
   export var MAX_INPUT_MASK = 8191;
 
   /** Frames of `seat`'s stream the server holds: the client resends from here. */
-  function heldFrames(state: DuelState, seat: number): number {
+  export function heldFrames(state: DuelState, seat: number): number {
     return state.inputBase + state.inputs[seat].length;
   }
 
@@ -390,6 +390,11 @@ namespace SprotoDuel {
   /** A seat's stream advanced within STALL, or it has sent every frame the server takes (then it waits for the other). */
   function streamAlive(state: DuelState, seat: number, tick: number): boolean {
     return tick - state.streamTick[seat] <= STALL || heldFrames(state, seat) >= INPUT_CAP;
+  }
+
+  /** For a rated duel: this seat's stream stands still. A page that still loads may take as long as for joining. */
+  function standsStill(state: DuelState, seat: number, tick: number): boolean {
+    return !streamAlive(state, seat, tick) && (heldFrames(state, seat) > 0 || tick - state.startedTick > JOIN_TIMEOUT);
   }
 
   /** Keep a seat's reported input-log checks ([frame, hash], at most 4) for comparison after the next step. */
@@ -552,6 +557,8 @@ namespace SprotoDuel {
         }
       }
       if (state.phase === "joining") {
+        var elsewhere = state.ranked ? FighterRanked.elsewhere(nk, String(ctx.matchId), state) : -1;
+        if (elsewhere >= 0) { cancel(nk, logger, dispatcher, ctx, tick, state, "other_duel", elsewhere); return { state: state }; }
         if (state.hello[state.players[0]] && state.hello[state.players[1]] && state.present[state.players[0]] && state.present[state.players[1]]) {
           // Before any stake: a fighter another game's Relic unlocks needs that Relic on the account.
           for (var p = 0; p < 2; p++) {
@@ -622,13 +629,19 @@ namespace SprotoDuel {
         state.ackDue[k] = false;
       }
       var gone: number[] = [];
+      var rated = FighterRanked.rated(state);
       for (var g = 0; g < 2; g++) {
         var left = state.leftTick[state.players[g]];
-        var stalled = !streamAlive(state, g, tick) && streamAlive(state, 1 - g, tick);
+        var stalled = !rated && !streamAlive(state, g, tick) && streamAlive(state, 1 - g, tick);
         if ((left !== undefined && tick - left > RECONNECT) || stalled) gone.push(g);
       }
       if (gone.length === 2) { close(nk, logger, dispatcher, ctx, tick, state, null, "both_left"); return { state: state }; }
       if (gone.length === 1) { close(nk, logger, dispatcher, ctx, tick, state, 1 - gone[0], "forfeit"); return { state: state }; }
+      if (rated && presences(state).length === 2) {
+        // Both are here and the fight stands still. The hub cannot see on which side the trouble is, so no rating changes.
+        var still = [0, 1].filter(function (seat) { return standsStill(state, seat, tick); });
+        if (still.length) { cancel(nk, logger, dispatcher, ctx, tick, state, "stalled", still.length === 1 ? still[0] : null); return { state: state }; }
+      }
       if (tick - state.startedTick > MAX_PLAY) close(nk, logger, dispatcher, ctx, tick, state, null, "timeout");
       return { state: state };
     },

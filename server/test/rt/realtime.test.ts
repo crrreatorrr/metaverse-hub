@@ -310,9 +310,9 @@ await test('sproto fighter: ranked players meet each other and nobody else', asy
     ({ query, minCount: 2, maxCount: 2, stringProperties: { game: 'sproto-fighter', wager, sim, rematch: 'none' } });
   const refused = (code: string) => (e: unknown) => e instanceof HubSdkError && (e.code === code || e.message.includes(code));
   /** Joins the pair's match with both, says HELLO, and returns what each was told first. */
-  const sit = async (matchId: string) => {
+  const sit = async (matchId: string, other = rb) => {
     const mail: MatchData[][] = [[], []];
-    const seats = [await ra.joinMatch({ matchId }), await rb.joinMatch({ matchId })];
+    const seats = [await ra.joinMatch({ matchId }), await other.joinMatch({ matchId })];
     seats.forEach((match, i) => {
       match.onMessage((msg) => mail[i]!.push(msg));
       match.send(1, { fighter: sprotoSim.PLAYABLE_FIGHTERS[i]!, stage: 'ranch', sim });
@@ -332,13 +332,17 @@ await test('sproto fighter: ranked players meet each other and nobody else', asy
     await assert.rejects(ra.addMatchmaker({ ...ticket('ranked'), stringProperties: { game: 'sproto-fighter-ranked', wager: 'ranked', sim } }), refused('wrong_scope'));
     assert.deepEqual([(await check(a, '203.0.113.7')).open, (await check(b, '198.51.100.20')).open], [true, true]);
 
-    // One ranked player, one quick player whose query takes anybody of this game, one wager: nobody fits.
+    // One ranked player, one quick player whose queries take anybody of this game, one wager: nobody fits. To Nakama a tab
+    // or a line end is no space: what stands around it is one value.
     await ra.addMatchmaker(ticket('ranked'));
-    const quick = await rc.addMatchmaker(ticket('0', '+properties.game:sproto-fighter'));
+    const wide = ['+properties.game:sproto-fighter', ...['\t', '\n'].map((gap) => `+properties.wager:ranked x${gap}+properties.game:sproto-fighter`)];
+    const quick = [];
+    for (const query of wide) quick.push(await rc.addMatchmaker({ ...ticket('0'), query }));
     await sleep(20_000); // the matchmaker runs every 15 s
-    await rc.removeMatchmaker(quick.ticket);
-    await rd.addMatchmaker(ticket('1'));
+    for (const { ticket: id } of quick) await rc.removeMatchmaker(id);
+    const wager = await rd.addMatchmaker(ticket('1'));
     await sleep(17_000);
+    await rd.removeMatchmaker(wager.ticket);
     assert.deepEqual([ra, rc, rd].map((rt) => matched.get(rt)), [[], [], []]);
     await rb.addMatchmaker(ticket('ranked'));
     const matchId = await until('a ranked duel', () => matched.get(ra)![0], 45_000);
@@ -360,6 +364,41 @@ await test('sproto fighter: ranked players meet each other and nobody else', asy
     const [mine, theirs] = [await check(a, '203.0.113.7'), await check(b, '198.51.100.20')];
     assert.deepEqual([mine.rating, mine.duels, theirs.rating, theirs.duels], [1016, 1, 984, 1]);
     assert.deepEqual([rc, rd].map((rt) => matched.get(rt)), [[], []]);
+
+    // Two tickets of one player and two opponents: both pairs get a match, and the newer one is played.
+    await sleep(3000);
+    for (const [who, address] of [[a, '203.0.113.7'], [b, '198.51.100.20'], [d, '192.0.2.30']] as const) assert.equal((await check(who, address)).open, true);
+    for (const rt of [ra, ra, rb, rd]) await rt.addMatchmaker(ticket('ranked'));
+    await until('two duels', () => matched.get(ra)!.length === 4 && matched.get(rb)!.length === 3 && matched.get(rd)!.length === 1, 45_000);
+    const pairs = [[rb, matched.get(rb)![2]!], [rd, matched.get(rd)![0]!]] as const;
+    assert.deepEqual(new Set(pairs.map(([, id]) => id)), new Set(matched.get(ra)!.slice(2)));
+    const first = await Promise.all(pairs.map(async ([rt, id]) => {
+      const heard: MatchData[] = [];
+      const match = await rt.joinMatch({ matchId: id });
+      match.onMessage((msg) => heard.push(msg));
+      await sleep(1000);
+      return { rt, id, match, told: heard.map((m) => ({ op: m.opCode, body: m.json<{ reason?: string; record?: unknown }>() })) };
+    }));
+    const [over, open] = [first.filter((duel) => duel.told.length), first.filter((duel) => !duel.told.length)];
+    assert.deepEqual(over.map((duel) => duel.told.map(({ op, body }) => [op, body.reason, body.record])), [[[7, 'other_duel', { state: 'unchanged', reason: 'no_result' }]]]);
+    assert.equal(open.length, 1);
+
+    // In that duel one stream goes on alone while the other player waits: nobody gains or loses.
+    const rated = await sit(open[0]!.id, open[0]!.rt);
+    assert.deepEqual(rated.ranked.map((own) => (own as { rated: boolean }).rated), [true, true]);
+    const started = Date.now();
+    for (let frame = 0; !rated.mail[0]!.some((m) => m.opCode === 6 || m.opCode === 7) && Date.now() - started < 20_000; frame += 6) {
+      rated.seats[0]!.send(8, { start: frame, masks: [0, 0, 0, 0, 0, 0] });
+      if (frame < 60) rated.seats[1]!.send(8, { start: frame, masks: [0, 0, 0, 0, 0, 0] });
+      await sleep(100);
+    }
+    for (const box of rated.mail) {
+      const end = box.find((m) => m.opCode === 6 || m.opCode === 7)!;
+      assert.deepEqual([end.opCode, end.json<{ reason: string }>().reason, end.json<{ record: unknown }>().record], [7, 'stalled', { state: 'unchanged', reason: 'no_result' }]);
+    }
+    assert.ok(Date.now() - started > 9000, 'not before 10 s');
+    const still = await check(a, '203.0.113.7');
+    assert.deepEqual([still.rating, still.duels], [1016, 1]);
   } finally {
     for (const rt of [ra, rb, rc, rd, rs]) rt.disconnect();
     await flag('off');

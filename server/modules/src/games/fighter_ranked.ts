@@ -28,6 +28,8 @@ namespace FighterRanked {
   export var CHECK_S = 15 * 60;
   /** How long the hub remembers a ticket. Longer than a page waits in the queue. */
   var TICKET_S = 24 * 60 * 60;
+  /** How long the hub remembers which ranked duel of a player is the newest. Longer than a duel waits to start. */
+  var NEWEST_S = 5 * 60;
   var CHECKS_PER_MINUTE = 30;
   /** A rating that the database did not take is written again every second, for this long. */
   export var RETRY_S = 30;
@@ -191,7 +193,26 @@ namespace FighterRanked {
     });
     var waited = [0, 1].map(function (seat) { return Math.round((Date.now() - tickets[seat].at) / 1000); });
     logger.info("sproto duel created " + id + " ranked " + (unrated || "rated") + " waited_s=" + waited.join(","));
+    for (var p = 0; p < 2; p++) nk.localcachePut(newestKey(players[p]), id, NEWEST_S);
     return id;
+  }
+
+  /** Where the id of the player's newest ranked duel is kept. */
+  function newestKey(userId: string): string {
+    return "fighter:ranked:newest:" + userId;
+  }
+
+  /**
+   * A player has one ranked duel to start at a time, the newest one, however many tickets they had. This one still
+   * waits for its players: the seat that has a newer one, or -1. It is said when somebody is there to hear it.
+   */
+  export function elsewhere(nk: nkruntime.Nakama, matchId: string, state: SprotoDuel.DuelState): number {
+    if (!state.present[state.players[0]] && !state.present[state.players[1]]) return -1;
+    for (var seat = 0; seat < 2; seat++) {
+      var newest = nk.localcacheGet(newestKey(state.players[seat]));
+      if (typeof newest === "string" && newest !== matchId) return seat;
+    }
+    return -1;
   }
 
   // ---- in the match, for a ranked duel
@@ -312,11 +333,15 @@ namespace FighterRanked {
     return both({ state: "unchanged", reason: "not_saved" });
   }
 
+  /** The cancels of a running fight that name a seat: whose page reported it, or whose stream stopped first. */
+  var NAMES_SEAT = ["desync", "input_mismatch", "stalled"];
+
   /** A ranked duel is cancelled: no rating changes. Some of these are logged. Never throws. */
   export function cancelled(nk: nkruntime.Nakama, logger: nkruntime.Logger, matchId: string, state: SprotoDuel.DuelState, reason: string, seat: number | null): Rating {
     try {
       if (state.startedTick < 0) noteNoStart(logger, matchId, state, reason);
-      else if (rated(state) && seat !== null && (reason === "desync" || reason === "input_mismatch") && behind(state, seat)) noteBehind(nk, logger, matchId, state, reason, seat);
+      if (reason === "stalled") logger.info("sproto duel " + matchId + " ranked stalled frames=" + SprotoDuel.heldFrames(state, 0) + "," + SprotoDuel.heldFrames(state, 1));
+      if (rated(state) && seat !== null && NAMES_SEAT.indexOf(reason) >= 0 && behind(state, seat)) noteBehind(nk, logger, matchId, state, reason, seat);
     } catch (e) {
       logger.warn("sproto duel " + matchId + " ranked note failed " + String(e));
     }

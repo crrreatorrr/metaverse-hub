@@ -52,15 +52,15 @@ namespace HubRt {
    * game. A query that already has the exact `+properties.game:<target>` term stays as sent (trimmed); '*'
    * or an empty query becomes that term; anything else gets the term in front.
    * The term counts as the first one, or anywhere in a query of plain characters: a quoted or escaped text is one
-   * value to Nakama, whatever stands in it, and only a space, a tab or a line end separates terms.
+   * value to Nakama, whatever stands in it. Only a space ends a term; a tab or a line end is part of the value.
    */
   function scopedQuery(query: unknown, target: string): string {
     if (!/^[a-z0-9-]+$/.test(target)) throw new Error("bad_game");
     var required = "+properties.game:" + target;
     var raw = typeof query === "string" ? query.trim() : "";
     if (raw === "" || raw === "*") return required;
-    var terms = raw.split(/[ \t\r\n]+/);
-    var plain = /^[A-Za-z0-9_.:+\-*<>= \t\r\n]*$/.test(raw);
+    var terms = raw.split(/ +/);
+    var plain = /^[A-Za-z0-9_.:+\-*<>= ]*$/.test(raw);
     if (terms[0] === required || (plain && terms.indexOf(required) > 0)) return raw;
     return required + " " + raw;
   }

@@ -72,7 +72,7 @@ the winner takes the 20-Ticket pot. Tickets have no real-money value.
 | Server simulation reaches a KO | Winner paid the pot (`verified`) |
 | Double KO | Both refunded (`draw`) |
 | A player leaves and doesn't return within 10 s | Opponent paid (`forfeit`) |
-| A player's input stream stalls 10 s while the other's continues | Opponent paid (`forfeit`) |
+| A player's input stream stalls 10 s while the other's continues | Opponent paid (`forfeit`). In a rated duel nobody loses: `CANCEL` `stalled` ([Ranked](#when-the-fight-stands-still)) |
 | A player sends more than 240 messages in a second, or more than 64 in one tick (a flood that would push the opponent's inputs out of Nakama's match queue) | Kicked; opponent paid (`forfeit`), or `CANCEL` `flood` before START |
 | A player's reported input log differs from the server's | `CANCEL` `input_mismatch`, refund |
 | A client reports a desync | `CANCEL` `desync`, refund |
@@ -248,6 +248,10 @@ a queue of its own. It moves no Tickets and gives no items, the Duelist title in
 Every other ticket passes as it did before. The hub makes sure that its query asks for its own game, so it finds
 no ranked ticket.
 
+A player has one ranked duel to start at a time, the newest one. If several tickets of one player are matched, each
+older duel that has not started ends with `CANCEL` `other_duel` as soon as somebody joins it. `seat` is the player
+with the newer duel. The other player asks and queues again.
+
 ### Rating
 
 - Everybody starts at 1000. Elo with K 32, in whole points: the winner gets what the loser gives. A draw
@@ -258,12 +262,27 @@ no ranked ticket.
   compared in memory only, as a hash, and are not stored, logged or sent to anybody.
 - `verified`, `draw`, `time_up` and `forfeit` count. A cancelled duel, `both_left` and `timeout` change nothing.
   Some cancelled duels leave a note in the log; the note changes no rating.
+- A `forfeit` is a player who was away for more than 10 s, or who was removed for too many messages.
 - Quick, room, wager and rematch duels never change a rating.
 
 `game.fighter_ranked_record` is the only writer. In one transaction it writes the duel's row with its points
 (`game.fighter_duel.points`: what the first player gained and the second one lost, null without a rating), both
 rows of `game.fighter_rating`, and the list. It locks both players in the order of their ids. The first call for
 a match id counts; a repeat answers what that one did.
+
+### When the fight stands still
+
+Each page waits when it hears nothing from the other one, and then it has no new frames for the hub either. So the
+hub sees that a stream stopped, but not on which side the trouble is. In a rated duel a stopped stream is therefore
+no defeat:
+
+- Both players are in the match, and a stream has added no frame for 10 s: `CANCEL` `stalled`, and no rating changes.
+  `seat` is the player whose stream stopped, or null when both did. The log line `ranked stalled` has the number of
+  frames of both.
+- While one player is away, only that counts: back within 10 s the duel goes on, after that it is a `forfeit`.
+- A page that is still loading has 30 s from `START` to its first frame.
+
+All other duels, also a ranked one between two players in one network, keep the rule in [Outcomes](#outcomes).
 
 ### Messages
 
@@ -295,7 +314,8 @@ with `leaderboard.top {boardId: "fighter_rating"}`; only the server writes it. A
 duel a player leaves the list. The rating stays, and the next rated duel puts them back. `fighter.ranked_check`
 removes them, at most once an hour (`game.maint_sweep`, name `fighter_ranked`).
 
-When an account is deleted, its rating and its place in the list are deleted. The duels stay, as above.
+When an account is deleted, its rating and its place in the list are deleted. The duels stay, as above. A rated duel
+that is still running then writes the rating once more; the second clean-up, a day later, removes it.
 
 ## Relic fighters
 
