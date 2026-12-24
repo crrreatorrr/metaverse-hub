@@ -302,6 +302,70 @@ for (const how of ['leaves', 'accepts another invite'] as const) {
   assert.equal(party(ben)!.travel, null);
 }
 
+// Someone who was in the room and is out of the party cannot come back to it, so nothing offers that, also when they are
+// in the party again. A "Rejoin" would end the game they play now, and then the room would refuse them.
+for (const out of ['kicked', 'left'] as const) {
+  const { ids, id } = trip(3);
+  const [ann, ben, cat] = ids as [string, string, string];
+  const sids = [ben, cat].map((one) => ok<{ sessionId: string }>(enter(one, id)).sessionId);
+  const { matchId } = ok<{ arrival: Arrival }>(arrive(ben, sids[0]!)).arrival;
+  ok(arrive(cat, sids[1]!));
+  for (const [n, one] of [ben, cat].entries()) ok(page(pg, one, COOP, sids[n]!, 'party.arrived', { travelId: id, ok: true }));
+  assert.deepEqual(seats(party(ann)), { [ann]: 'held', [ben]: 'joined', [cat]: 'joined' });
+  if (out === 'kicked') ok(set(ann, { kick: ben }));
+  else ok(plaza(pg, ben, 'party.leave'));
+  // Whoever is still in the room plays on, and comes back after a lost connection.
+  assert.equal(arrive(ben, sids[0]!).arrival!.matchId, matchId, out);
+  makeFriends(pg, ann, ben);
+  ok(plaza(pg, ann, 'party.invite', { userId: ben }));
+  const [invite] = ok<{ invites: { inviteId: string }[] }>(plaza(pg, ben, 'party.get')).invites;
+  ok(plaza(pg, ben, 'party.respond', { inviteId: invite!.inviteId, accept: true }));
+  assert.equal(seats(party(ben))[ben], 'failed:removed', out);
+  assert.equal(plaza<Refused>(pg, ben, 'party.stay', { travelId: id }).error, 'not_on_travel', out);
+  const now = openGameSession(pg, ben, 'nobu');
+  assert.equal(enter(ben, id, { confirm: true }).error, 'not_on_travel', out);
+  assert.deepEqual(openSessions(ben), [now], out);
+  // The trip is called off and its room runs on: only for the one who is still on it.
+  ok(travel(ann, { cancel: true, game: undefined }));
+  assert.deepEqual([party(ben)!.travel, party(cat)!.travel?.travelId], [null, id], out);
+  // On a new trip they have a seat like everyone else.
+  const next = ok<{ party: PartyView }>(travel(ann)).party.travel!.travelId;
+  assert.equal(enter(ben, next, { confirm: true }).error, undefined, out);
+}
+
+// A room that does not confirm that someone is out would still let them in. It is told again until it does, or is over.
+for (const [n, fails] of [() => { throw new Error('the match is busy'); }, () => ''].entries()) {
+  const { ids, id } = trip(3);
+  const [ann, ben, cat] = ids as [string, string, string];
+  const sids = [ann, ben].map((one) => ok<{ sessionId: string }>(enter(one, id)).sessionId);
+  const { matchId } = ok<{ arrival: Arrival }>(arrive(ben, sids[1]!)).arrival;
+  const come = () => plain(pg.mod.driver(matchId!).join([presence(ben, 'x', `s-${ben.slice(0, 6)}`)], { userId: ben, vars: { scope: 'game', game: COOP, sid: sids[1]! } })[0]!).accept;
+  const tell = nk as unknown as { matchSignal(id: string, data: string): string };
+  const real = tell.matchSignal;
+  let asked = 0;
+  tell.matchSignal = () => { asked += 1; return fails(); };
+  const due = () => pg.run('SELECT user_id::text AS id FROM game.party_seat WHERE travel_id = $1::uuid AND drop_due', [id]).map((one) => one.id);
+  /** A beat after the last look at the time rules has run out. */
+  const later = (who: string) => { for (const key of [...nk.localcache.keys()]) if (key.startsWith('soc:swept:')) nk.localcache.delete(key); newMinute(pg); ok(plaza(pg, who, 'social.beat')); };
+  ok(set(ann, { kick: ben }));
+  assert.deepEqual([asked, due()], [1, [ben]]);
+  later(cat);
+  assert.deepEqual([asked, due()], [2, [ben]]);
+  if (n === 0) {
+    tell.matchSignal = real;
+    later(cat);
+    assert.deepEqual([due(), come()], [[], false]);
+    const signals = nk.signals.length;
+    later(cat);
+    assert.equal(nk.signals.length, signals, 'once it is confirmed, nobody asks again');
+  } else {
+    nk.matches.get(matchId!)!.ended = true;
+    later(cat);
+    assert.deepEqual(due(), []);
+    tell.matchSignal = real;
+  }
+}
+
 // After the hub has started again, no page has sent a beat. A long run is not closed without a question.
 {
   const { ids, id } = trip(2);
@@ -370,6 +434,43 @@ for (const how of ['leaves', 'accepts another invite'] as const) {
   assert.deepEqual([arrive(ids[0]!, sid).arrival!.state, arrive(ids[0]!, sid).arrival!.room], ['solo', 'none']);
 }
 
+// Coop Battle's switch goes off while friends are on their way: no new room opens, and a room that runs goes on. The
+// leader decides, as at the start of the trip. A switch that cannot be read is no answer: the page asks again.
+{
+  socialOn(pg);
+  const flag = (sql: string) => {
+    pg.run(`UPDATE game.server_flags SET ${sql} WHERE key = 'party_coop_battle'`);
+    nk.localcache.delete('flag:party_coop_battle');
+  };
+  const [early, late] = [trip(2), trip(2)];
+  const [one, two] = early.ids.map((who) => [who, ok<{ sessionId: string }>(enter(who, early.id)).sessionId] as const);
+  const [three] = late.ids.map((who) => [who, ok<{ sessionId: string }>(enter(who, late.id)).sessionId] as const);
+  const { matchId } = ok<{ arrival: Arrival }>(arrive(...one!)).arrival;
+  flag("state = 'off'");
+  const rooms = nk.matches.size;
+  assert.equal(arrive(...two!).arrival!.matchId, matchId);
+  assert.equal(arrive(...three!, { versions: {} }).arrival!.state, 'solo');
+  assert.equal(nk.matches.size, rooms);
+  flag(`state = 'allowlist', allowlist = '{${late.ids[1]}}'`);
+  assert.equal(arrive(...three!).arrival!.state, 'solo', 'on for the friend, off for the leader');
+  flag(`state = 'allowlist', allowlist = '{${late.ids[0]}}'`);
+  const db = nk as unknown as { sqlQuery(sql: string, args?: unknown[]): unknown };
+  const real = db.sqlQuery;
+  db.sqlQuery = (sql, args) => {
+    if (args?.[0] === 'party_coop_battle') throw new Error('the database is away');
+    return real(sql, args);
+  };
+  assert.equal(arrive(...three!).error, 'rpc_failed');
+  // Nor does a trip start as one in which everyone plays alone.
+  const next = people(2);
+  makeParty(pg, next);
+  assert.equal(travel(next[0]!).error, 'rpc_failed');
+  db.sqlQuery = real;
+  assert.equal(arrive(...three!).arrival!.state, 'ready');
+  flag("state = 'on', allowlist = '{}'");
+  assert.equal(ok<{ party: PartyView }>(travel(next[0]!)).party.travel!.room, 'private');
+}
+
 // An account that is deleted in a trip: gone from the party, the seat and the room, and safe to repeat.
 {
   socialOn(pg);
@@ -384,6 +485,29 @@ for (const how of ['leaves', 'accepts another invite'] as const) {
   assert.equal(party(ben)!.leaderId, ben);
   assert.deepEqual(nk.signals.filter((one) => one.matchId === matchId).map((one) => one.data), [`drop:${ann}`]);
   for (const table of ['party_member', 'party_seat', 'social_prefs']) assert.equal(pg.run(`SELECT 1 AS x FROM game.${table} WHERE user_id = $1::uuid`, [ann]).length, 0, table);
+}
+
+// The party part of a deletion fails. The note stays until the hourly run has done it, so nobody stays in a party
+// after their account is gone.
+{
+  const { ids } = trip(2);
+  const [ann, ben] = ids as [string, string];
+  const left = () => [
+    pg.run('SELECT (erased_at IS NOT NULL)::text AS done FROM game.account_erase WHERE user_id = $1::uuid', [ben]).map((one) => one.done),
+    pg.run('SELECT 1 AS x FROM game.party_member WHERE user_id = $1::uuid', [ben]).length,
+  ];
+  let away = true;
+  nk.onSql((sql) => away && sql.includes('game.social_erase('), () => { throw new Error('the database is away'); });
+  pg.mod.before('registerBeforeDeleteAccount', hubCtx(ben), {});
+  pg.run('DELETE FROM users WHERE id = $1::uuid', [ben]);
+  const after = pg.mod.registered.other.get('registerAfterDeleteAccount') as (ctx: unknown, logger: unknown, nk: unknown) => void;
+  after(pg.mod.ctx(hubCtx(ben)), pg.mod.logger, nk);
+  assert.deepEqual(left(), [['false'], 1]);
+  away = false;
+  pg.run("UPDATE game.maint_sweep SET ran_at = now() - interval '61 minutes' WHERE name = 'account_erase'");
+  pg.run("UPDATE game.account_erase SET asked_at = now() - interval '2 minutes' WHERE user_id = $1::uuid", [ben]);
+  ok(plaza(pg, ann, 'portal.enter', { game: 'nobu' }));
+  assert.deepEqual(left(), [['true'], 0]);
 }
 
 // Nobody loses a party because the hub was away: a boot counts as a sign of life.

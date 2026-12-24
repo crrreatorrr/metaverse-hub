@@ -2,7 +2,7 @@
 //
 // Every change is one SQL function of migration 0093, which takes the locks. Each answers whom to tell
 // (`notify`) and which rooms lost someone (`drops`); settle() does both after the commit.
-HubFeatures.add("party.v1", "social_party");
+HubFeatures.add("party.v1", "social_party", "social_friends");
 
 namespace HubParty {
   var PARTY_MAX = 6;
@@ -97,6 +97,7 @@ namespace HubParty {
     var silent = nk.sqlQuery("SELECT user_id::text AS id FROM game.party_member WHERE party_id = $1::uuid AND seen_at < now() - interval '30 minutes'", [partyId]) || [];
     var here: string[] = [];
     for (var i = 0; i < silent.length; i++) if (nk.streamCount({ mode: 0, subject: String(silent[i].id) }) > 0) here.push(String(silent[i].id));
+    PartyTravel.dropAgain(at, partyId);
     settle(at, SocialCall.sql(nk, "SELECT game.party_sweep($1::uuid, $2::uuid[])::text AS result", [partyId, SocialCall.uuids(here)]) || {});
     nk.localcachePut("soc:swept:" + partyId, "1", SWEEP_EVERY_S);
   }
