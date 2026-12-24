@@ -131,7 +131,7 @@ Small differences that need no work are in the [changelog](../packages/hub-sdk/R
 
 ## 5. Size
 
-The classic script grows from 267,527 to about 308,000 bytes, and from 62 to 75 KB gzipped. `createHubSdk` from `/core` grows from 14 to 18 KB gzipped. The game's `vendor/hub-sdk` folder grows from about 710 to 920 KB, with the mock to 1.28 MB. The limits are in [registry-sdk-touch.md §7.4](contracts/registry-sdk-touch.md#74-size-limits).
+The classic script grows from 267,527 to about 307,000 bytes, and from 62 to 74 KB gzipped. `createHubSdk` from `/core` grows from 14 to 18 KB gzipped. The game's `vendor/hub-sdk` folder grows from about 710 to 920 KB, with the mock to 1.28 MB. The limits are in [registry-sdk-touch.md §7.4](contracts/registry-sdk-touch.md#74-size-limits).
 
 ## 6. Before the pull request
 
