@@ -92,7 +92,7 @@ npm run typecheck
 npm run lint
 npm test            # hub-sdk (incl. realtime client + mock), capsule collider, hub net layer, Nakama module unit tests
 npm run test:dup    # relic duplication tests against docker compose Nakama
-npm run test:rt     # realtime (plaza, chat, matchmaker scope, NOBU boards) against docker compose Nakama
+npm run test:rt     # realtime (plaza, chat, matchmaker scope, NOBU boards, Sproto Arcade co-op) against docker compose Nakama
 npm run vendor:sdk -- <game-repo>   # build and vendor @metaverse/hub-sdk into a game repo
 npm run build       # sdk, Nakama module, plaza, then a check that the bundle has no debug globals (needs VITE_NAKAMA_SERVER_KEY)
 npm run pack:sdk    # tarball of the released SDK that a game repo can npm install
