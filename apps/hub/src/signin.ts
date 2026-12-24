@@ -106,8 +106,12 @@ export function startSignIn(gate: Gate, { game, state }: SignInRequest, page: st
       gate.card({
         ribbon: 'Sign in',
         title: 'Your account was created',
-        text: `You are not logged in yet. Next time, log in as ${username} with the password you just typed.`,
+        text: `You are not logged in yet. Next time, log in as ${username} with the password you signed up with.`,
         buttons: [{ label: back.label, main: true, run: go }],
+      });
+      // The log-in may still come. Once this browser has it, there is nothing to tell.
+      void claim?.then(() => {
+        if (leave && rememberedUsername() === username) go();
       });
     };
     // A sign-up that the hub may have in hand is finished first. Without its login this browser would come back as a new, empty guest.

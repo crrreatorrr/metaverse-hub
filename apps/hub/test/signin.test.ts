@@ -13,7 +13,7 @@ const PB = 'https://play.hub.test/peoples-bitcoin/';
 const PB_SIGN_IN = `#signin=peoples-bitcoin&state=${STATE}`;
 const NOTE = "Creating an account keeps a guest's Relics and Verse. Logging in to another account does not.";
 const SILENT = 'The hub server is not answering. Try again in a moment.';
-const MADE = 'Your account was created, but the log-in did not go through. Try again. It opens with this username and password.';
+const MADE = 'Your account was created, but the log-in did not go through. Try again. It opens with the username and password you signed up with.';
 
 /** A tab whose browser remembers kenji. */
 async function kenji(backend: HubBackend = createHubBackend(), leftS?: number): Promise<{ tab: Tab; userId: string }> {
@@ -480,6 +480,7 @@ for (const way of ['button', 'browser'] as const) {
 for (const way of ['button', 'browser'] as const) {
   const goBack = (tab: Tab, label: string) => (way === 'button' ? tab.press(label) : tab.back());
   const LOG_IN = 'authenticate/email?create=false';
+  const tick = () => new Promise((next) => { setImmediate(next); });
   const signUpMika = async (): Promise<Tab> => {
     const tab = new Tab();
     await tab.open(SIGN_IN);
@@ -491,7 +492,7 @@ for (const way of ['button', 'browser'] as const) {
   const assertTold = (tab: Tab, name: string): void => {
     assert.equal(tab.left, null, name);
     assert.equal(tab.focused, 'Your account was created', `${name}: read out`);
-    assert.ok(tab.text.includes('You are not logged in yet. Next time, log in as mika with the password you just typed.'), tab.text);
+    assert.ok(tab.text.includes('You are not logged in yet. Next time, log in as mika with the password you signed up with.'), tab.text);
     assert.deepEqual(tab.buttons, ['Back to NOBU'], name);
   };
   for (const again of ['button', 'browser'] as const) {
@@ -502,7 +503,7 @@ for (const way of ['button', 'browser'] as const) {
     await tab.press('Create account');
     assert.deepEqual(tab.alerts, [MADE]);
     const short = tab.root.all().find((node) => node.id === 'login-error')!.all().find((node) => node.className === 'login-short');
-    assert.equal(short?.textContent, 'Account created. Log in with this name and password.', 'two lines on a small phone');
+    assert.equal(short?.textContent, 'Account created. Use the password you signed up with.', 'two lines on a small phone');
     assert.deepEqual(tab.buttons, ['Create account', 'Back to NOBU without signing in']);
     await goBack(tab, 'Back to NOBU without signing in');
     assertTold(tab, name);
@@ -511,6 +512,27 @@ for (const way of ['button', 'browser'] as const) {
     // The page answers the browser's Back once. The second one is the browser's own, to the game's old address.
     assert.equal(tab.left, name === 'browser, then browser' ? `${GAME}?room=ABCD` : CANCELLED, name);
     assert.equal(tab.backend.count('portal.enter'), 0);
+  }
+  // Other words are in the form by the time of Back, or the hub has just turned them down. What the player reads is still true.
+  const NO = { status: 401, body: { code: 16, message: 'Invalid credentials.' } };
+  for (const [name, mode, how, typed, said] of [
+    ['another password, refused', 'login', null, { Password: 'password2' }, 'Wrong username or password.'],
+    ['another password, hub away', 'signup', 'offline', { Password: 'password2' }, MADE],
+    ['another name, hub away', 'login', 'offline', { Username: 'somebody', Password: 'password2' }, SILENT],
+    ['refused right after the claim', 'signup', null, null, MADE],
+  ] as const) {
+    const tab = await signUpMika();
+    tab.backend.next(LOG_IN, typed ? 'offline' : NO);
+    await tab.press('Create account');
+    if (typed) {
+      await tab.choose(mode);
+      for (const [field, value] of Object.entries(typed)) await tab.type(field, value);
+      if (how) tab.backend.next(mode === 'signup' ? 'authenticate/device' : LOG_IN, how);
+      await tab.press(mode === 'signup' ? 'Create account' : 'Log in');
+    }
+    assert.deepEqual(tab.alerts, [said], name);
+    await goBack(tab, 'Back to NOBU without signing in');
+    assertTold(tab, `${way}, ${name}`);
   }
   for (const [held, how] of [['account.claim', 'offline'], ['account.claim', 'silent'], [LOG_IN, 'offline']] as const) {
     // Back while it is under way: the page waits for the hub first, for at most 12 s, and then says it.
@@ -544,6 +566,27 @@ for (const way of ['button', 'browser'] as const) {
     await tab.settle();
   }
   {
+    // The 12 s are over, and then the log-in works while the player reads. There is nothing left to tell, so the page goes on.
+    const tab = await signUpMika();
+    const release = tab.backend.hold('account.claim');
+    const answer = tab.backend.hold(LOG_IN);
+    tab.tap('Create account');
+    while (!tab.backend.holding) await tick();
+    if (way === 'button') tab.tap('Back to NOBU without signing in');
+    else void tab.back();
+    // The page's clock runs slower from here: the log-in's own 12 s last longer than those of the way back.
+    const { setTimeout: quick } = globalThis;
+    Object.assign(globalThis, { setTimeout: (run: () => void, ms = 0) => quick(run, ms * 50) });
+    release();
+    while (!tab.text.includes('Your account was created')) await tick();
+    Object.assign(globalThis, { setTimeout: quick });
+    answer();
+    await tab.settle();
+    assert.equal(tab.left, CANCELLED, `${way}: ${tab.text}`);
+    await tab.open(SIGN_IN);
+    assert.equal(tab.buttons[0], 'Continue to NOBU as mika', `${way}: the next visit`);
+  }
+  {
     // The second try logs in to it. From then on there is nothing to tell.
     const tab = await signUpMika();
     tab.backend.next(LOG_IN, 'offline');
@@ -556,6 +599,22 @@ for (const way of ['button', 'browser'] as const) {
     await tab.open(SIGN_IN);
     assert.equal(tab.buttons[0], 'Continue to NOBU as mika', `${way}: the next visit`);
   }
+}
+{
+  // The message stands at the end of the form, over the button. A window that is too low for both scrolls to them.
+  const tab = new Tab();
+  await tab.open(SIGN_IN);
+  const form = tab.root.all().find((node) => node.id === 'login-form-view')!;
+  form.scrollHeight = 700;
+  await tab.type('Username', 'mika');
+  await tab.press('Create account');
+  assert.equal(form.scrollTop, 0, 'a word that is missing has its own field, which gets the focus');
+  await tab.type('Password', 'password1');
+  await tab.type('Backup email', 'mika@example.test');
+  tab.backend.next('authenticate/email?create=false', 'offline');
+  await tab.press('Create account');
+  assert.deepEqual(tab.alerts, [MADE]);
+  assert.equal(form.scrollTop, 700);
 }
 {
   // Back while the login is being renewed, before the first card and after a tap.

@@ -304,6 +304,11 @@ function createGate(): Gate {
     guestButton.textContent = visitor?.leave.label ?? (unopenedAccount() ? 'Continue as a new guest' : 'Continue as guest');
   }
 
+  /** Nobody can go on as a guest from a game's form, or should once the guest of this page has become an account. */
+  function withoutGuest(message: string): string {
+    return (visitor || unopenedAccount()) && message === OFFLINE ? SERVER_SILENT_TEXT : message;
+  }
+
   function showForm(next: Mode, message = '', { good = false, short }: Pick<PlazaLogin, 'good' | 'short'> = {}): void {
     setMode(next);
     root.dataset.view = 'form';
@@ -506,6 +511,7 @@ function createGate(): Gate {
     }
     audio.play('ui_confirm');
     setBusy(true);
+    const before = unopenedAccount();
     const { signal: left } = (attempt = new AbortController());
     try {
       const account = mode === 'signup'
@@ -524,11 +530,13 @@ function createGate(): Gate {
         inputs[failure.field].focus();
       } else {
         const made = unopenedAccount();
-        const wrong = failure instanceof AuthError && (failure.status === 401 || failure.status === 404);
+        // Not when this very press has made the account: these words are its own.
+        const wrong = made === before && failure instanceof AuthError && (failure.status === 401 || failure.status === 404);
         // The sign-up went through, and only the log-in after it is missing.
         if (made === normalizeUsername(inputs.username.value) && !wrong) say(error, ACCOUNT_MADE.long, ACCOUNT_MADE.short);
-        // Nobody can go on as a guest from here, or should.
-        else error.textContent = (visitor || made) && message === OFFLINE ? SERVER_SILENT_TEXT : message;
+        else error.textContent = withoutGuest(message);
+        // The message and the button under it are the end of the form. In a low window they are below the edge.
+        formView.scrollTop = formView.scrollHeight;
       }
     } finally {
       attempt = null;
@@ -680,7 +688,7 @@ function createGate(): Gate {
       }
       showForm('login', SESSION_ENDED);
     } catch (failure) {
-      showForm('login', failure instanceof Error ? failure.message : '');
+      showForm('login', failure instanceof Error ? withoutGuest(failure.message) : '');
     }
   }
 

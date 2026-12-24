@@ -535,7 +535,7 @@ for (const how of ['ada logged in there', 'kenji signed out there'] as const) {
   await tab.press('Create account');
   assert.equal(tab.local.getItem('hub:account'), null, 'the log-in after the claim failed');
   // The account is there, and a guest would start with nothing: the form says both.
-  const MADE = 'Your account was created, but the log-in did not go through. Try again. It opens with this username and password.';
+  const MADE = 'Your account was created, but the log-in did not go through. Try again. It opens with the username and password you signed up with.';
   assert.deepEqual(tab.alerts, [MADE]);
   assert.deepEqual(tab.buttons, ['Create account', 'Continue as a new guest']);
   // As long as the hub stays away, whichever request finds out, and on both forms.
@@ -569,6 +569,22 @@ for (const how of ['ada logged in there', 'kenji signed out there'] as const) {
   assert.ok(tab.text.includes(', mika'), tab.text);
   assert.equal(tab.plazaDownloads, downloads, 'nobody was here before: the plaza behind the form is the right one');
   assert.equal(tab.session.getItem('hub:trip'), 'the guest’s', 'the trip of the guest who became mika');
+}
+{
+  // The same, and this browser remembers kenji, whose login has to be renewed first. The hub is still away: a guest would be a new one.
+  const tab = await mailHub();
+  tab.local.setItem('hub:account', await tab.backend.account('kenji').stored(60));
+  tab.session.setItem('hub:guest', 'asked');
+  await tab.open();
+  await tab.type('Username', 'mika');
+  await tab.type('Backup email', 'mika@example.test');
+  await tab.type('Password', 'password1');
+  tab.backend.next('authenticate/email?create=false', 'offline');
+  await tab.press('Create account');
+  tab.backend.next('session/refresh', 'offline');
+  await tab.press('Continue as kenji');
+  assert.deepEqual(tab.alerts, ['The hub server is not answering. Try again in a moment.']);
+  assert.deepEqual(tab.buttons, ['Forgot password?', 'Log in', 'Continue as kenji', 'Continue as a new guest']);
 }
 {
   // Tab 1 went to a game as kenji, tab 2 switched the browser to ada, tab 1 comes back. Then the other way round.
