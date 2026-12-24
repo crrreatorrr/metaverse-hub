@@ -12,7 +12,7 @@ export interface LiveLink {
   resolved: ResolvedEnv;
   /** Is there a hub session? */
   active(): boolean;
-  /** Did the login of this visit end? The page then has a player, but no session to ask with. */
+  /** Did the login of this page's player end? The page then has a player, but no session to ask with. */
   lost(): boolean;
   /** The id of that session. It stays the same when the login is renewed. */
   sid(): string | null;
@@ -53,10 +53,6 @@ export interface LiveFeatures {
   explain(): Promise<boolean>;
   /** Did the hub say this session can no longer earn? Its rows then wait for the next session. */
   isOver(): boolean;
-  /** Would an ending that comes now be `atLoad`: `init` is on its way, and this page has not had that session? */
-  atLoad(): boolean;
-  /** The session that this `init` has found is not one that the page had: until it is through, an ending is `atLoad`. */
-  neverHad(): void;
   /** The page is leaving the hub session. */
   stop(): void;
 }
@@ -78,10 +74,6 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
   let account: HubAccountView | undefined;
   let worn: Look | undefined;
   let state: HubSessionState = NONE;
-  /** `init` is on its way, so a session that turns out to be gone was gone when the page loaded. */
-  let loading = false;
-  /** This page has had a session, so one that a later `init` finds gone was not gone when the page loaded. */
-  let had = false;
   let leaseTimer: ReturnType<typeof setTimeout> | null = null;
   let asking: { of: string; answer: Promise<void> } | null = null;
   /** Counts `init` calls. */
@@ -120,7 +112,8 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
 
   function end(reason: SessionEndReason, savesContinue: boolean): void {
     clearLease();
-    setState({ status: 'ended', reason, savesContinue, ...(loading && !savesContinue ? { atLoad: true as const } : {}) });
+    // Saves have stopped and nothing is kept for the player: the session was over before this page had it.
+    setState({ status: 'ended', reason, savesContinue, ...(!savesContinue && !link.lost() ? { atLoad: true as const } : {}) });
   }
 
   /** At the 6 hour limit: ask the hub. Offline, the clock alone is enough to say it. */
@@ -300,12 +293,12 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
 
     async equipItem(input) {
       if (!link.active() && !link.lost()) return noSessionEquip(input);
-      const asked = here();
+      const sid = link.sid();
       try {
         return await need('items.v1', () => inventory.equip(input));
       } finally {
         // An `init` that gets no answer must not show the look from before this.
-        if (asked === here()) worn = undefined;
+        if (sid === link.sid()) worn = undefined;
         if (kept) kept.worn = undefined;
       }
     },
@@ -340,17 +333,12 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     members,
     begin() {
       visit += 1;
-      if (!loading && (link.active() || link.lost())) had = true;
-      loading = !had;
       kept = { sid: link.sid(), state, features, account, worn };
       forget();
       const mine = visit;
       return () => {
-        // From here on an ending comes in the middle of a visit. A newer `init` is still on its way.
-        if (mine !== visit) return;
-        loading = false;
-        // The new ticket was refused or got no answer. The page keeps the session it had.
-        if (link.active()) opened();
+        // The new ticket was refused or got no answer: the page keeps the session it had. Not when a newer `init` is on its way.
+        if (mine === visit && link.active()) opened();
       };
     },
     forget,
@@ -362,10 +350,6 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
       return result;
     },
     opened,
-    atLoad: () => loading,
-    neverHad() {
-      loading = true;
-    },
     end,
     look,
     async closed() {
@@ -378,7 +362,6 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     isOver: () => state.status === 'ended',
     stop() {
       visit += 1;
-      loading = false;
       clearLease();
       watchPage(false);
       setState(NONE);

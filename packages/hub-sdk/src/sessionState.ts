@@ -14,8 +14,8 @@ export type HubSessionState =
   /**
    * `savesContinue`: cloud saves still work, only earning stopped. False for `signed_out`, and for `closed`
    * when a hub older than 0.17.0 refused a waiting reward during `init`: the game then runs standalone.
-   * `atLoad`: the session was gone before `init` was through, so this page plays standalone, and what the player
-   * does now is not the account's. Absent when this page had the session that ended.
+   * `atLoad`: the session was gone before `init` was through, and this page was not that player's before. It plays
+   * standalone, and what the player does now is not the account's.
    */
   | { status: 'ended'; reason: SessionEndReason; savesContinue: boolean; atLoad?: true };
 

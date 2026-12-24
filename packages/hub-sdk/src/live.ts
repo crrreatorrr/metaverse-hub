@@ -785,8 +785,13 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
   function loseSession(session: LiveSession): void {
     dropActive();
     ended = session;
-    // Over before this page loaded: it plays standalone. A page that had its session keeps rewards for the player.
-    lost = live.atLoad() ? null : session;
+    // Rewards are kept only for the player whose page it is. Otherwise it was over before this page had it: standalone.
+    lost = session.playerId === owner ? session : null;
+  }
+
+  /** The page has this session now: it is this player's page. */
+  function settle(): void {
+    if (active) owner = active.playerId;
   }
 
   /**
@@ -818,6 +823,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
    * under this player, for their next session.
    */
   let lost: LiveSession | null = null;
+  /** Whose page it is: the player of the last session that an `init` was through with, or that a ticket has opened since. */
+  let owner: string | null = null;
   /** The session that ended, also before this page loaded, until `exit()` has taken the player back to the hub. */
   let ended: LiveSession | null = null;
   const beforeExit = new Set<() => void>();
@@ -1157,6 +1164,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       ticketsCapLeft,
       ticket,
     }, true);
+    // On a new page only when `init` is through: until then this session, too, can be over before the page had it.
+    if (owner !== null) owner = playerId;
     if (seen) live.read(seen);
     if (active) live.opened();
     return serverTime;
@@ -1215,8 +1224,6 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     shownItems = undefined;
     shownGates = undefined;
     const before = lost;
-    /** Who has played on this page until now. */
-    const player = (active ?? lost ?? ended)?.playerId;
     lost = null;
     ended = null;
     let refused: unknown = null;
@@ -1251,8 +1258,6 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         let profile: Profile | null = null;
         let dead = false;
         let current = cached;
-        // Another player's, from the tab. If it is over, that was before this page had it: nothing earned here is theirs.
-        if (player && player !== current.playerId) live.neverHad();
         /** Another call was faster: a ticket opened a new session, or an `init` found this one gone. That counts. */
         const replaced = (): boolean => active !== current && readCached(game)?.sid !== current.sid;
         /**
@@ -1347,7 +1352,9 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       if (!game) throw new HubSdkError('bad_game', `Unknown game "${gameId}"`);
       const ticket = takeTicket(game);
       if (!ticket) throw new HubSdkError('ticket_invalid', 'Missing ticket');
-      return redeemCustom(game, ticket);
+      const answer = await redeemCustom(game, ticket);
+      settle();
+      return answer;
     },
 
     async init(gameId) {
@@ -1358,6 +1365,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       try {
         return await load(game);
       } finally {
+        settle();
         loaded();
         sendAgain();
       }

@@ -102,7 +102,10 @@ export interface InitResult {
   features?: string[];
   /** Who is signed in (0.17.0). Absent from an older server and standalone. */
   account?: HubAccountView;
-  /** Slot to item id: what this player wears here (0.17.0). Absent from an older server and standalone. */
+  /**
+   * Slot to item id: what this player wears here (0.17.0). Absent from an older server and standalone, and when
+   * `init` gets no answer after an `equipItem`.
+   */
   worn?: Look;
   /** Rewards from earlier play that still wait on this device for this player and game (0.17.0). Absent when there are none. */
   waiting?: number;
