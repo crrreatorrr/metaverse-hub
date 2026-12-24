@@ -10,6 +10,8 @@ the winner takes the 20-Ticket pot. Tickets have no real-money value.
 | --- | --- |
 | `server/modules/src/sproto_duel.ts` | `sproto_duel` match handler and the matchmaker hook |
 | `server/modules/src/schema.ts` (`0010_sproto_fighter_wagers`) | Escrow table `game.sproto_wager` and its SQL functions |
+| `server/modules/src/games/fighter_rooms.ts` | Private rooms: `fighter.room_create`, `fighter.room_join`, and what the match does while a room waits |
+| `server/modules/src/games/fighter_records.ts` (`0095_fighter_duel`) | Record table `game.fighter_duel`, its one writer, and `fighter.record` |
 | `server/modules/vendor/sproto-sim.js` | The game's simulation, generated in the game repo |
 | `server/modules/append-vendor.mjs` | Appends vendor files to `build/index.js` after `tsc` |
 | `server/modules/src/sproto_sim.d.ts`, `sproto_nakama.d.ts` | Declarations for the above and for Nakama match APIs |
@@ -100,6 +102,105 @@ Wagers are open to any signed-in non-guest. A guest on either seat is refused wi
 | --- | --- |
 | Wagered matches per pair of players per UTC day | 5 |
 | Net Tickets won from wagers per player per UTC day | 200 |
+
+## Rooms
+
+Two friends can play without the matchmaker: one makes a room and passes on its code of six characters.
+A room is a `sproto_duel` match like any other, with the same messages. It never carries a wager.
+
+| RPC | Answer |
+| --- | --- |
+| `fighter.room_create {sim}` | `{code, matchId}`. The caller has the first seat |
+| `fighter.room_join {code, sim}` | `{matchId}`. The caller has the second seat. Small letters, spaces and dashes in the code are fine |
+
+Both need the hub login or a Sproto Fighter game session. Guests may use them. Refusals:
+
+| Error | When |
+| --- | --- |
+| `room_not_found` | No room has this code: it is wrong, used or older than 10 minutes, or the room is gone |
+| `room_full` | Somebody else used the code and is on the way in |
+| `version_mismatch` | `sim` is not the server's simulation |
+| `maintenance` | A deploy is under way. `retryAt` says when to try again |
+| `rate_limited` | More than 5 rooms in a minute, or 8 codes in 10 seconds, or this account's room is just being made |
+| `busy`, `room_code_busy`, `room_failed` | All 12 rooms of the server are in use, or the room could not be made. A room the caller already has stays, except after `room_code_busy` or `room_failed` while all 12 were in use |
+| `unauthorized`, `wrong_scope`, `bad_json` | Not signed in, a session of another game, not a request |
+
+An account has one waiting room. A new one ends the one before, and takes its place when all 12 are in use.
+
+1. The creator joins the match by its id and shows the code. The page sends `HELLO` only when its player
+   is ready. Until the start, a later `HELLO` replaces the one before. The fight can start at any moment
+   after it: there is no message that takes it back.
+2. The friend calls `fighter.room_join` and joins the match. The match id alone lets nobody in
+   (`not_a_player`). The place is kept for 30 s, counted anew each time the friend calls
+   `fighter.room_join`, and no time limit ends the room meanwhile. If the friend does not arrive, the
+   place is free again and the code still works. The code ends when the friend is in, or when the room ends.
+3. Each page sees the other player come and go in the match's presences.
+4. The fight starts with `START` when both are there and have sent `HELLO` since they last joined. From
+   then on it is a duel like any other. Its record says `room`; a rematch from the matchmaker is a `quick`
+   duel.
+
+A room that has not started ends with `CANCEL {reason}`:
+
+| Reason | When |
+| --- | --- |
+| `join_timeout` | No friend after 10 minutes, or not both ready 120 s after the friend arrived |
+| `room_closed` | The creator made another room, or nobody was in the room for 120 s |
+| `player_left` | A player was taken off the list and is not in the room (`drop`, below) |
+| `maintenance` | A deploy began while the room had no second player. The code is refused then, and the deploy would wait for the room. A room with both players goes on |
+| `sim_mismatch`, `bad_fighter`, `fighter_locked`, `flood`, `server_error`, `server_shutdown` | As in every duel |
+
+Somebody who leaves before the start may come back, also after a reload. The page needs the match id for
+that, because the code has ended. **A join before the start takes the player's `HELLO` back**, after a lost
+connection too: the page sends it again if its player was ready, or when they press Ready again.
+
+**For the server.** A match is a room when its parameters have `joinS`. Without it, a duel waits 30 s for
+its players, as ever, and `matchSignal` returns what it was sent.
+
+| Parameter | Meaning |
+| --- | --- |
+| `players` | One player for a room with a code, or both |
+| `joinS` | Seconds two players have to be ready. They count from the friend's arrival, or from the beginning when the match was made with both |
+| `waitS`, `code` | Only for a room with a code: how long it waits for the friend, and the code to release |
+
+| Signal | Effect in a room |
+| --- | --- |
+| `admit:<user>` | Gives the second seat to this account. `{"ok":true}`, or `{"ok":false,"error":"room_full"}` or `"room_closed"` |
+| `drop:<user>` | Takes a player off the list. Before the start the room ends: at once, or when they leave if they are in it. After the start it changes nothing. Always `{"ok":true}` ([social-travel.md §7](contracts/social-travel.md)) |
+| `end:<user>` | Ends the waiting room that this player made. `{"ok":false,"error":"not_waiting"}` in a fight, and for anybody else |
+
+Codes and slots are rows in Nakama storage, collection `sproto_fighter`, which no client can read. They
+work as Sproto Racer's do. A slot is free again when its match is gone, so a restart needs no clean-up.
+While an account's room is being made, a row `making` of that account keeps a second one from being made.
+
+## Records
+
+`game.fighter_duel` has one row for every duel that ended with a winner or a draw: the match id, both
+players, the winner (null for a draw), the reason, the mode, both fighters, the frames played and the
+time. The reasons are `verified`, `draw`, `time_up` and `forfeit`. A cancelled duel, `both_left` and
+`timeout` have no result and no row. Rematches count like any other duel.
+
+The match writes the row with `game.fighter_duel_record` when it closes a duel. That is the last thing it
+does, after the wager, `OUTCOME` and the Duelist title: a slow database delays the row and nothing else.
+So a page that asks for the record in the moment `OUTCOME` arrives may get the list without that duel.
+The function is the only writer of the table, and the first call for a match id is the one that counts.
+If the write fails, one line `record not written` is logged as an error, and nothing else changes.
+
+`fighter.record` answers with the caller's own record. It takes no account id, so nobody can read
+somebody else's. It works on the hub login and on a Sproto Fighter game session, for guests too.
+
+```json
+{ "wins": 12, "losses": 9, "draws": 1, "last": [
+  { "result": "win", "reason": "verified", "mode": "quick", "opponent": "bea", "fighter": "rivet",
+    "opponentFighter": "vela", "seconds": 42, "at": 1700000000000 } ] }
+```
+
+- `last` holds at most 10 duels, newest first. `result` is `win`, `loss` or `draw`. `mode` is `quick`,
+  `room` or `wager`. `at` is in milliseconds. `seconds` is fight time at 60 frames a second.
+- `opponent` is their account name now, or an empty string when that account was deleted.
+- Refusals: `unauthorized`, `wrong_scope`, and `rate_limited` after 30 reads in a minute.
+
+Rows stay when an account is deleted, like `win_record`
+([sign-in-import.md §4.10](contracts/sign-in-import.md)). They hold account ids and no names.
 
 ## Relic fighters
 

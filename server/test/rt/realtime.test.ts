@@ -276,6 +276,89 @@ await test('sproto duel: a Relic fighter needs its Relic on the account', async 
   }
 });
 
+await test('sproto fighter: a room with a code, from create to the record', async () => {
+  const [a, b, c] = await Promise.all([guest(), guest(), guest()]);
+  const [ra, ra2, rb, rc] = [socket(a.token), socket(a.token), socket(b.token), socket(c.token)];
+  await Promise.all([ra.connect(), ra2.connect(), rb.connect(), rc.connect()]);
+  const sim = SPROTO_PIN.simVersion;
+  const room = async (guest: { token: string }, name: 'create' | 'join', code?: string) =>
+    (await call(`fighter.room_${name}`, { sim, code }, guest.token)).body as { code?: string; matchId?: string; error?: string };
+  const sit = async (rt: HubRealtime, matchId: string) => {
+    const mail: MatchData[] = [];
+    const match = await rt.joinMatch({ matchId });
+    match.onMessage((msg) => mail.push(msg));
+    const first = () => until('START or CANCEL', () => mail.find((m) => m.opCode === 2 || m.opCode === 7));
+    return { match, mail, first, hello: (fighter: string) => match.send(1, { fighter, stage: 'ranch', sim }) };
+  };
+  try {
+    // A new room of the same account ends the one before, and tells whoever is in it.
+    const before = await room(a, 'create');
+    const old = await sit(ra, before.matchId!);
+    const made = await room(a, 'create');
+    assert.match(made.code ?? '', /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{6}$/, JSON.stringify(made));
+    assert.equal((await old.first()).json<{ reason: string }>().reason, 'room_closed');
+    assert.equal((await room(b, 'join', before.code)).error, 'room_not_found');
+
+    const page = await sit(ra, made.matchId!);
+    page.hello(sprotoSim.PLAYABLE_FIGHTERS[0]!);
+    await assert.rejects(rb.joinMatch({ matchId: made.matchId! }), /not_a_player/, 'the match id is no invitation');
+    assert.equal((await room(b, 'join', ` ${made.code!.toLowerCase()} `)).matchId, made.matchId);
+    assert.equal((await room(c, 'join', made.code)).error, 'room_full');
+    const friend = await sit(rb, made.matchId!);
+    await until('the friend in the presences of the creator', () => page.match.presences.some((p) => p.userId === b.userId));
+    assert.equal((await room(c, 'join', made.code)).error, 'room_not_found', 'the code ends when the friend is in');
+    await assert.rejects(rc.joinMatch({ matchId: made.matchId! }), /not_a_player/);
+
+    // The creator's page is loaded again: it was ready, the new one is not, so the friend alone starts nothing.
+    const host = await sit(ra2, made.matchId!);
+    friend.hello(sprotoSim.PLAYABLE_FIGHTERS[1]!);
+    await sleep(1000);
+    assert.deepEqual([...page.mail, ...host.mail, ...friend.mail].map((m) => m.opCode), []);
+    host.hello(sprotoSim.PLAYABLE_FIGHTERS[0]!);
+    const [startA, startB] = [await host.first(), await friend.first()];
+    assert.deepEqual([startA.opCode, startB.opCode], [2, 2], JSON.stringify(startA.json()));
+    const { seat, names } = startA.json<{ seat: number; names: string[] }>();
+    assert.equal(seat, 0, 'the creator has the first seat');
+
+    // The friend leaves for good: a loss, and both have it in their record.
+    const masks = new Array<number>(120).fill(0);
+    for (const side of [host, friend]) side.match.send(8, { start: 0, masks });
+    await until('the frames at the hub', () => host.mail.some((m) => m.opCode === 9 && m.json<{ have: number }>().have === 120));
+    rb.disconnect();
+    const outcome = (await until('OUTCOME', () => host.mail.find((m) => m.opCode === 6), 20_000)).json<{ reason: string; winnerSeat: number }>();
+    assert.deepEqual([outcome.reason, outcome.winnerSeat], ['forfeit', 0]);
+    interface FighterRecord { wins: number; losses: number; draws: number; last: { result: string; mode: string; opponent: string; at: number }[] }
+    // The record is written after OUTCOME, so the first answer may not have it yet.
+    const record = async (who: { token: string }) => {
+      let got = (await call('fighter.record', {}, who.token)).body as unknown as FighterRecord;
+      for (let i = 0; i < 20 && !got.last.length; i += 1) {
+        await sleep(200);
+        got = (await call('fighter.record', {}, who.token)).body as unknown as FighterRecord;
+      }
+      return got;
+    };
+    const [mine, theirs] = [await record(a), await record(b)];
+    assert.deepEqual([mine.wins, mine.losses, mine.draws, theirs.wins, theirs.losses, theirs.draws], [1, 0, 0, 0, 1, 0]);
+    assert.deepEqual(mine.last.map((line) => [line.result, line.mode, line.opponent]), [['win', 'room', names[1]]]);
+    assert.ok(names[1], 'the friend has a name');
+    assert.ok(Math.abs(mine.last[0]!.at - Date.now()) < 120_000);
+
+    // Several requests at once leave the account with one room.
+    const burst = await Promise.all([1, 2, 3, 4].map(() => room(c, 'create')));
+    const rooms = burst.filter((answer) => answer.code);
+    assert.ok(rooms.length >= 1, JSON.stringify(burst));
+    assert.ok(burst.every((answer) => answer.code || answer.error === 'rate_limited'), JSON.stringify(burst));
+    const open: string[] = [];
+    for (const answer of rooms) if ((await room(b, 'join', answer.code)).matchId) open.push(answer.matchId!);
+    assert.equal(open.length, 1, JSON.stringify(burst));
+  } finally {
+    ra.disconnect();
+    ra2.disconnect();
+    rb.disconnect();
+    rc.disconnect();
+  }
+});
+
 await test('NOBU score from an unranked session shows in leaderboard.top (ms); god mode posts nothing', async () => {
   const session = await login('nobu');
   const value = 15000 + Math.floor(Math.random() * 1000);

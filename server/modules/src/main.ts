@@ -616,6 +616,12 @@ function InitModule(
   initializer.registerRpc("coop.golden", rpcCoopGolden);
   // <<< game: sproto-coop-battle
   // ----
+  // >>> game: sproto-fighter registrations
+  initializer.registerRpc("fighter.record", rpcFighterRecord);
+  initializer.registerRpc("fighter.room_create", rpcFighterRoomCreate);
+  initializer.registerRpc("fighter.room_join", rpcFighterRoomJoin);
+  // <<< game: sproto-fighter
+  // ----
   // >>> game: sproto-racer registrations
   initializer.registerMatch("sproto_racer", { matchInit: sprotoRacerInit, matchJoinAttempt: sprotoRacerJoinAttempt, matchJoin: sprotoRacerJoin, matchLeave: sprotoRacerLeave, matchLoop: sprotoRacerLoop, matchTerminate: sprotoRacerTerminate, matchSignal: sprotoRacerSignal });
   initializer.registerRpc("racer.version", rpcRacerVersion);
