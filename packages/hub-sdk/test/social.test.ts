@@ -703,12 +703,14 @@ async function timePasses(): Promise<void> {
 async function olderHub(): Promise<void> {
   const hub = createMockHub({ features: [] });
   const { social } = await open(await enter(hub, 'player-1', 'nobu'), 'nobu');
+  const opened = hub.calls().length;
   assert.deepEqual(await runPartyArrival(social, game()), { result: 'none' });
+  assert.deepEqual(hub.calls().slice(opened).map(({ rpc }) => rpc), ['party.arrival']);
   assert.equal(await codeOf(social.friends.list()), 'unsupported');
   assert.equal(await codeOf(social.party.get()), 'unsupported');
   social.start();
   await settle();
-  assert.deepEqual(hub.calls().map(({ rpc }) => rpc).filter((rpc) => /^(friends|social|party)\./.test(rpc)), ['party.arrival'], 'one question about a trip, and nothing else');
+  assert.deepEqual(hub.calls().slice(opened).map(({ rpc }) => rpc), ['party.arrival', 'profile.get'], 'one question about a trip, and the list is read once more');
   assert.equal(socialFromSdk(createHubSdk(hub.page('nobu').env)), null, 'no session, no friends');
 
   // `init` lost its profile, so the SDK knows of no feature. One more read, and the party still meets.
@@ -737,11 +739,11 @@ async function arrivalsForAGamesTests(): Promise<void> {
 /** Every row of §3.2, from a hub that answers by a script. */
 async function arrivalRules(): Promise<void> {
   const base: PartyArrival = { travelId: 't1', game: COOP, room: 'private', state: 'ready', matchId: 'm1', leaderId: 'ann', seats: [], options: {} };
-  /** `silence`: a request that nobody ever answers. */
-  type Answer = PartyArrival | null | Error | 'silence';
+  /** `silence`: a request that nobody ever answers. A number: seconds until the hub answers with `base`. */
+  type Answer = PartyArrival | null | Error | 'silence' | number;
   const never = new Promise<never>(() => undefined);
-  /** The last answer repeats. */
-  async function play(answers: Answer[], joins: (Error | null | 'silence')[] = [null], ms = 100 * SECOND, lost = false, listed?: boolean) {
+  /** The last answer repeats. `listed`: whether the page's own list has parties, or an error or silence when it cannot be read. */
+  async function play(answers: Answer[], joins: (Error | null | 'silence')[] = [null], ms = 100 * SECOND, lost = false, listed?: boolean | Error | 'silence') {
     const clock = handClock();
     const reports: unknown[] = [];
     let asked = 0;
@@ -756,9 +758,15 @@ async function arrivalRules(): Promise<void> {
         const answer = answers[Math.min(asked++, answers.length - 1)]!;
         if (answer instanceof Error) throw answer;
         if (answer === 'silence') return never;
-        return { arrival: answer } as T;
+        if (typeof answer === 'number') await new Promise<void>((done) => void clock.set(done, answer * SECOND));
+        return { arrival: typeof answer === 'number' ? base : answer } as T;
       },
-      ...(listed === undefined ? {} : { supports: () => listed }),
+      ...(listed === undefined ? {} : {
+        supports() {
+          if (listed instanceof Error) throw listed;
+          return listed === 'silence' ? never : listed;
+        },
+      }),
     });
     let doneAt = -1;
     const work = runPartyArrival(social, {
@@ -802,10 +810,38 @@ async function arrivalRules(): Promise<void> {
   // The page's list has no parties: the hub could not read the switch when the page loaded. The others are waiting, so the hub is asked.
   run = await play([refused('rpc_failed', 500), refused('rpc_failed', 500), base], [null], undefined, false, false);
   assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'joined' }, [ok], 4]);
-  // Whoever came alone does not wait, and neither does anybody while parties are switched off.
-  for (const answer of [null, refused('unsupported'), refused('rpc_failed', 404)]) {
+  // When the hub answers, whoever came alone does not wait, and neither does anybody while parties are switched off.
+  // A refusal that names no trip says nothing about a party either.
+  for (const answer of [null, refused('unsupported'), refused('rpc_failed', 404), refused('session_closed'), refused('wrong_scope')]) {
     run = await play([answer], [null], undefined, false, false);
-    assert.deepEqual([run.result, run.asked, run.reports, run.seconds], [{ result: 'none' }, 1, [], 0]);
+    assert.deepEqual([run.result, run.asked, run.reports, run.seconds], [{ result: 'none' }, 1, [], 0], String(answer));
+  }
+  // When it does not answer, a page without parties in its list gives up after three tries, and says nothing about a room.
+  for (const answer of [new TypeError('Failed to fetch'), refused('rpc_failed', 503), refused('timeout')]) {
+    run = await play([answer], [null], undefined, false, false);
+    assert.deepEqual([run.result, run.asked, run.reports, run.seconds], [{ result: 'none' }, 3, [], 4], answer.message);
+  }
+  run = await play(['silence'], [null], undefined, false, false);
+  assert.deepEqual([run.result, run.asked, run.reports, run.seconds], [{ result: 'none' }, 1, [], 6]);
+  run = await play([new TypeError('Failed to fetch'), 'silence'], [null], undefined, false, false);
+  assert.deepEqual([run.result, run.asked, run.reports, run.seconds], [{ result: 'none' }, 2, [], 6]);
+  run = await play([5], [null], undefined, false, false);
+  assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'joined' }, [ok], 5], 'a slow answer still counts');
+  // Two refusals only go to a player with a seat. They wait like any other, or read that the page is out of date.
+  run = await play([refused('version_mismatch')], [null], undefined, false, false);
+  assert.deepEqual([run.result, run.asked], [{ result: 'failed', code: 'version_mismatch' }, 1]);
+  run = await play([refused('room_failed'), ...Array.from({ length: 4 }, () => new TypeError('Failed to fetch')), base], [null], undefined, false, false);
+  assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'joined' }, [ok], 10]);
+  run = await play([wait, new TypeError('Failed to fetch')], [null], undefined, false, false);
+  assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'failed', code: 'room_failed' }, [no('room_failed')], 30]);
+  // With parties in the list, or while nobody can read the list, the party may be waiting: the whole 30 s.
+  for (const list of [true, refused('rpc_failed', 503), 'silence'] as const) {
+    run = await play([new TypeError('Failed to fetch')], [null], undefined, false, list);
+    assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'failed', code: 'room_failed' }, [], 30], String(list));
+    run = await play([12], [null], undefined, false, list);
+    assert.deepEqual([run.result, run.asked, run.reports, run.seconds], [{ result: 'joined' }, 1, [ok], 12], String(list));
+    run = await play([refused('session_closed')], [null], undefined, false, list);
+    assert.deepEqual([run.result, run.asked], [{ result: 'failed', code: 'session_closed' }, 1], String(list));
   }
   run = await play([wait]);
   assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'failed', code: 'room_failed' }, [no('room_failed')], 30]);

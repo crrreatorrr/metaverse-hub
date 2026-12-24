@@ -94,7 +94,9 @@ Types: `packages/hub-sdk/src/social.ts`, sub-path `@metaverse/hub-sdk/social`.
 | error `room_failed`, `unsupported` from the hub, a retryable one (`HubSdkError.retryable`), or no answer at all | asks again after 2 s |
 | error `version_mismatch` | result `failed`. The page shows "This page is out of date. Reload." |
 | any other error | result `failed` with its code |
+| no answer for 6 s, or an error other than `version_mismatch` and `room_failed`, on a page without parties in its list | see below: result `none` |
 
+- A page whose own list has no `party.v1` gives up sooner, because nearly everybody there came alone. When the hub cannot be reached, it tries three times, or waits 6 s for an answer, and the result is `none`. A refusal such as `session_closed` is `none` at once. So a player who never had a party reads nothing about a party's room. It stops counting when an answer shows that there is a trip: any answer that names one, `version_mismatch` and `room_failed`, which the hub only sends after it has found the seat. While nobody can read the list, the rules above stay as they are.
 - Asking again stops 30 s after the first call, also when a call gets no answer at all: the result is `failed` with `room_failed`. It reports `arrived(room_failed)` when an answer named the trip.
 - `adapter.join` has 60 s, as long as a room waits for its players. Then the seat is given back with `arrived(timeout)`, and the result is `failed` with `timeout`.
 - The player waits at most 2 s for `party.arrived` to be answered. If the report is lost, the seat stays `entered`, which harms nothing.
@@ -1091,7 +1093,7 @@ It does not copy: calls per minute, a game's gates, `maintenance`, `drop` messag
 | Game on SDK 0.16.1, new hub | works as now. No beats: friends see the game while it holds a socket |
 | Solo game on 0.16.1 | friends see "offline". The party place lasts through 2 hours of play. The lead moves after 150 s |
 | Party travel to such a game | its adapter flag is off, so the kind is `none`: everyone opens the game, and nobody was promised a shared room |
-| New game, old hub | no `party.v1`: `arrival()` is null after one more `profile.get`. No friends or party call is made |
+| New game, old hub | one `party.arrival`, which the old hub does not know, so `arrival()` is null. No other friends or party call is made. `start()`, or any other method, reads `profile.get` once more and finds no friends |
 | `portal.enter` without `travel` | unchanged |
 | A plaza page from before the release | sends no `travel` and shows no party. The member's seat lapses at `enter_by` |
 
