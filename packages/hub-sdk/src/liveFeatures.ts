@@ -337,8 +337,10 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
       forget();
       const mine = visit;
       return () => {
-        // The new ticket was refused or got no answer: the page keeps the session it had. Not when a newer `init` is on its way.
-        if (mine === visit && link.active()) opened();
+        // The new ticket was refused or got no answer: the page keeps what it had. Not when a newer `init` is on its way.
+        if (mine !== visit) return;
+        if (link.active()) opened();
+        else if (link.lost() && state.status === 'none') end('signed_out', false);
       };
     },
     forget,

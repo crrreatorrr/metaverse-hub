@@ -587,9 +587,17 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     if (tabIsOf(session)) resolved.session.removeItem(sessionKey(session.game));
   }
 
+  /** The page goes on with this session. Another player's is on trial until `settle`: the owner's stays in `lost`. */
+  function take(session: LiveSession): void {
+    const before = lost ?? active;
+    lost = before?.playerId === owner && session.playerId !== owner ? before : null;
+    active = session;
+    ended = null;
+  }
+
   /** `opened`: the tab is this session's, whatever it had before. Otherwise only when it keeps no other one. */
   function writeCached(session: LiveSession, opened = false): void {
-    active = session;
+    take(session);
     if (opened || tabIsOf(session)) {
       for (const game of GAME_IDS) resolved.session.removeItem(sessionKey(game));
       try {
@@ -599,8 +607,6 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       }
       unstored = resolved.session.getItem(sessionKey(session.game)) === null;
     }
-    lost = null;
-    ended = null;
     scheduleRenew(session);
   }
 
@@ -789,9 +795,11 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     lost = session.playerId === owner ? session : null;
   }
 
-  /** The page has this session now: it is this player's page. */
-  function settle(): void {
-    if (active) owner = active.playerId;
+  /** An `init` or a ticket is through with this player's session: from now on it is their page. */
+  function settle(playerId: string): void {
+    if (active?.playerId !== playerId) return;
+    owner = playerId;
+    lost = null;
   }
 
   /**
@@ -820,10 +828,11 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
    * The session whose login ended mid-visit (0.13.0): its refresh was refused, or the hub said the
    * player signed out (0.17.0). Saves then reject instead of resolving as a standalone no-op, so a
    * progress store does not report a write that never happened as synced. Rewards are still stored
-   * under this player, for their next session.
+   * under this player, for their next session. Beside `active` it is the player whose page it still is, while an
+   * `init` with another player's session is on its way: so it goes first for what the game earns and saves.
    */
   let lost: LiveSession | null = null;
-  /** Whose page it is: the player of the last session that an `init` was through with, or that a ticket has opened since. */
+  /** Whose page it is: the player of the last session that an `init` or `redeemTicket` was through with. */
   let owner: string | null = null;
   /** The session that ended, also before this page loaded, until `exit()` has taken the player back to the hub. */
   let ended: LiveSession | null = null;
@@ -979,9 +988,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
 
   /** The live session for a save call, or null standalone. A session that ended mid-visit throws. */
   function saveSession(): LiveSession | null {
-    if (active) return active;
     if (lost) throw sessionEnded();
-    return null;
+    return active;
   }
 
   function warnRow(what: string, error: unknown): void {
@@ -1164,8 +1172,6 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       ticketsCapLeft,
       ticket,
     }, true);
-    // On a new page only when `init` is through: until then this session, too, can be over before the page had it.
-    if (owner !== null) owner = playerId;
     if (seen) live.read(seen);
     if (active) live.opened();
     return serverTime;
@@ -1223,9 +1229,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     let serverTime = 0;
     shownItems = undefined;
     shownGates = undefined;
-    const before = lost;
-    lost = null;
-    ended = null;
+    // Until the hub has answered, rewards go on waiting for the player whose sign-out was noticed before this `init`.
+    if (lost?.game !== game) lost = ended = null;
     let refused: unknown = null;
     if (token) {
       try {
@@ -1241,10 +1246,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       if (!cached) {
         active = null;
         // The sign-out was noticed before this `init`. It is still that player's page.
-        if (before?.game === game) {
-          loseSession(before);
-          live.end('signed_out', false);
-        }
+        if (lost) live.end('signed_out', false);
       } else {
         type Profile = {
           playerId?: string;
@@ -1325,7 +1327,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         } else {
           // Offline or a server hiccup: the token may still be good. The next init retries.
           leaveOther();
-          active = current;
+          take(current);
           scheduleRenew(current);
         }
       }
@@ -1353,7 +1355,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       const ticket = takeTicket(game);
       if (!ticket) throw new HubSdkError('ticket_invalid', 'Missing ticket');
       const answer = await redeemCustom(game, ticket);
-      settle();
+      if (active?.token === answer.token) settle(active.playerId);
       return answer;
     },
 
@@ -1363,9 +1365,10 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       const loaded = live.begin();
       const sendAgain = holdResend();
       try {
-        return await load(game);
+        const result = await load(game);
+        settle(result.playerId);
+        return result;
       } finally {
-        settle();
         loaded();
         sendAgain();
       }
@@ -1376,7 +1379,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       if (!data || typeof data !== 'object' || Array.isArray(data)) {
         throw new HubSdkError('bad_event', 'Event data must be an object');
       }
-      const session = active ?? lost;
+      const session = lost ?? active;
       if (!session) return {};
       const body: Record<string, unknown> = { eventId, data };
       if (opts?.godMode === true) body.godMode = true;
@@ -1404,7 +1407,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       if (!isBoardId(boardId)) throw new HubSdkError('bad_board', `Unknown board "${boardId}"`);
       if (!Number.isFinite(value) || value < 0) throw new HubSdkError('bad_score', 'Score must be a non-negative number');
       // The server owns eligibility (ranked gate, god mode, bounds), so unranked sessions post too.
-      if (!active) return;
+      if (!active || lost) return;
       const godMode = (meta as { godMode?: unknown } | undefined)?.godMode === true;
       return authed(active, (token) => client.rpc<ScoreResult>('score.submit', { boardId, value, meta: meta ?? {}, godMode }, { token }));
     },
@@ -1485,7 +1488,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       if (!key) throw new HubSdkError('bad_key', 'Idempotency key is required');
       if (!Number.isFinite(amount) || amount <= 0) throw new HubSdkError('bad_amount', 'Ticket amount must be positive');
       if (!reason) throw new HubSdkError('bad_reason', 'A reason is required');
-      const session = active ?? lost;
+      const session = lost ?? active;
       if (!session) return { ...NO_SESSION_EARN };
       const body: Record<string, unknown> = { amount: Math.floor(amount), reason };
       // Only a true flag is sent, so an ordinary earn has the same body as from an older SDK.
@@ -1498,7 +1501,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       if (!Number.isFinite(tickets) || tickets <= 0) {
         throw new HubSdkError('bad_amount', 'Exchange amount must be positive');
       }
-      const session = active ?? lost;
+      const session = lost ?? active;
       if (!session) return { verse: 0, ticketsLeft: 0, balance: 0, receiptId: 'noop', verseCapLeft: 0 };
       return sendOnce(session, 'tickets.exchange', key, { tickets: Math.floor(tickets) }) as Promise<ExchangeResult>;
     },
@@ -1510,7 +1513,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         throw new HubSdkError('bad_amount', 'Quantity must be a positive integer');
       }
       const packsOut = Math.floor(packs);
-      const session = active ?? lost;
+      const session = lost ?? active;
       if (!session) return { shop_id: shopId, item_id: itemId, packs: packsOut, units: packsOut, spent: 0, balance: 0 };
       return sendOnce(session, 'tickets.spend', key, {
         game: session.game,
@@ -1527,7 +1530,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         throw new HubSdkError('bad_amount', 'Quantity must be a positive integer');
       }
       const packsOut = Math.floor(packs);
-      const session = active ?? lost;
+      const session = lost ?? active;
       if (!session) return { shop_id: shopId, item_id: itemId, packs: packsOut, units: packsOut, credited: 0, balance: 0 };
       return sendOnce(session, 'tickets.sell', key, {
         game: session.game,
@@ -1539,7 +1542,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
 
     async getTicketBalance() {
       // 0 would read as "all Tickets spent". Without any session it stays 0, as before.
-      if (!active && lost) throw sessionEnded();
+      if (lost) throw sessionEnded();
       if (!active) return { balance: 0, sessionCapLeft: 0, dailyCapLeft: 0, serverTime: 0 };
       const session = active;
       const body = await authed(session, (token) => client.rpc<TicketBalanceResult>('tickets.balance', { game: session.game }, { token }));
