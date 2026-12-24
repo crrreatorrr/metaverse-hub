@@ -13,7 +13,7 @@ import { bytesToBase64Url } from '../ticket';
 import { canonicalGameId, isRelicId, type GameId, type SaveResult } from '../types';
 import { coreRpcs, type CoreHost } from './core';
 import { identityArea } from './identity';
-import { itemsArea, knownItem, ownedItems } from './items';
+import { bossesOf, catalogOf, itemsArea, ownedItems } from './items';
 import { refuse, sized } from './refuse';
 import { makeFriends, socialArea } from './social';
 import type {
@@ -24,6 +24,7 @@ import type {
   MockHub,
   MockHubCore,
   MockHubOptions,
+  MockNetwork,
   MockOwned,
   MockPage,
   MockPageOptions,
@@ -88,6 +89,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
   const features: readonly HubFeature[] = options.features ?? HUB_FEATURES;
   const clock = options.now ?? (() => Date.now());
   const areas: readonly MockArea[] = [identityArea, itemsArea, socialArea];
+  const catalog = catalogOf(options.items);
   const mainId = options.player?.id ?? 'player-1';
   const scripts = globalThis as { HubSDK?: { HubSdkError?: typeof HubSdkError } };
   const SdkError = options.HubSdkError ?? scripts.HubSDK?.HubSdkError ?? HubSdkError;
@@ -103,6 +105,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
   let states = new Map<string, unknown>();
   let devices = new Map<string, Device>();
   let failures: { rpc: string; how: MockFailure; left: number }[] = [];
+  let network: MockNetwork = 'up';
   let log: { rpc: string; userId: string; body: Record<string, unknown> }[] = [];
   let realtime = newRealtime();
 
@@ -149,7 +152,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
           if (!owned.relics.has(itemId)) owned.relics.set(itemId, now());
           return;
         }
-        if (!knownItem(itemId)) throw new Error(`The hub has no item "${itemId}"`);
+        if (!catalog.has(itemId)) throw new Error(`The hub has no item "${itemId}"`);
         if (!player.items.includes(itemId)) owned.items.set(itemId, { qty: 1, at: now(), from: 'event' });
       },
       befriend(other) {
@@ -182,10 +185,13 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     get realtime() {
       return realtime;
     },
+    storyBosses: bossesOf(options.storyBosses, catalog),
+    catalog,
     now,
     nextId,
-    has: (feature) => features.includes(feature),
-    isOff: (feature) => features.length > 0 && !features.includes(feature) && areas.some((area) => area.switched?.includes(feature)),
+    // Parties need the heartbeat of friends, and are off without them.
+    has: (feature) => features.includes(feature) && (feature !== 'party.v1' || features.includes('friends.v1')),
+    isOff: (feature) => features.length > 0 && !core.has(feature) && areas.some((area) => area.switched?.includes(feature)),
     // The main player is there from the start: others can find them before a test has named them.
     find: (id) => (id === mainId ? account(id) : accounts.get(id))?.player ?? null,
     owned: (id) => account(id).owned,
@@ -253,13 +259,17 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     },
     profile(ctx) {
       if (!features.length) return {};
-      const extra: Record<string, unknown> = { features: [...features] };
+      const extra: Record<string, unknown> = { features: features.filter(core.has) };
       for (const area of areas) Object.assign(extra, area.profile?.(ctx));
       return extra;
     },
     grant: (ctx, event) => areas.flatMap((area) => area.onEvent?.(ctx, event) ?? []),
   };
   const base = coreRpcs(host);
+
+  /** The names a failure can be planned for: the functions of all features, on or off, and the three logins. */
+  const names = new Set(['*', 'authenticateDevice', 'authenticateCustom', 'sessionRefresh', ...Object.keys(base), ...areas.flatMap((area) => Object.values(area.rpcs).flatMap((rpcs) => Object.keys(rpcs ?? {})))]);
+  const groups = new Set([...names].map((name) => name.split('.')[0]!));
 
   const switchedOff: MockRpc = () => {
     throw refuse('unsupported', 'This is switched off');
@@ -300,9 +310,9 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
   }
 
   /** One request, refused with the error class of the SDK copy that asked. */
-  async function request<T>(rpc: string, userId: string, body: Record<string, unknown>, run: () => T, admit?: () => void): Promise<T> {
+  async function request<T>(rpc: string, userId: string, body: Record<string, unknown>, run: () => T, admit?: () => void, scope: MockScope = 'game'): Promise<T> {
     try {
-      return await answer(rpc, userId, body, run, admit);
+      return await answer(rpc, userId, body, run, admit, scope);
     } catch (error) {
       if (SdkError === HubSdkError || !(error instanceof HubSdkError)) throw error;
       throw new SdkError(error.code, error.message, error.status, error.capLeft, error.sessionCapLeft, error.dailyCapLeft, error.details);
@@ -310,9 +320,9 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
   }
 
   /** The pretend network: a request takes a moment, and may fail as planned. */
-  async function answer<T>(rpc: string, userId: string, body: Record<string, unknown>, run: () => T, admit?: () => void): Promise<T> {
+  async function answer<T>(rpc: string, userId: string, body: Record<string, unknown>, run: () => T, admit: (() => void) | undefined, scope: MockScope): Promise<T> {
     log.push({ rpc, userId, body: copy(body) });
-    const how = takeFailure(rpc, admit);
+    const how = network !== 'up' && scope === 'game' ? network : takeFailure(rpc, admit);
     await Promise.resolve();
     if (how === 'timeout') throw timeoutError('Hub request', 15_000);
     if (how === 'offline') throw new TypeError('Failed to fetch');
@@ -349,7 +359,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
         const userId = `guest-${deviceId}`;
         if (!accounts.has(userId)) account(userId, { guest: true, name: userId });
         return { ...issue(userId, null), userId };
-      });
+      }, undefined, 'hub');
     },
 
     async authenticateCustom(id, _create, vars) {
@@ -372,7 +382,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
         const token = check(known);
         if (!token) throw unauthenticated();
         return issue(token.userId, sessions.find((s) => s.sid === token.sid) ?? null);
-      });
+      }, undefined, known?.scope);
     },
 
     async rpc<T>(id: string, body: object, opts?: { token?: string }): Promise<T> {
@@ -388,7 +398,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
         const token = owner();
         return dispatch(id, context(token.userId, sessions.find((s) => s.sid === token.sid) ?? null), wire) as T;
       };
-      return request(id, known?.userId ?? '', wire, run, owner);
+      return request(id, known?.userId ?? '', wire, run, owner, known?.scope);
     },
   };
 
@@ -406,7 +416,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
       player,
       rpc,
       get social() {
-        return (social ??= createSocial({ rpc, supports: (feature) => features.includes(feature) }));
+        return (social ??= createSocial({ rpc, supports: core.has }));
       },
     };
   }
@@ -448,6 +458,8 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     };
   }
 
+  const lowHint = (graphics?: 'high' | 'low'): string => (graphics === 'low' ? '&g=low' : '');
+
   const hub: MockHub = {
     client,
     get realtime() {
@@ -465,7 +477,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
       }
       if (opts.confirm) body.confirm = true;
       const { ticket } = await plaza(opts.player).rpc<{ ticket: string }>('portal.enter', body);
-      return `#t=${ticket}`;
+      return `#t=${ticket}${lowHint(opts.graphics)}`;
     },
 
     async signIn(url, opts = {}) {
@@ -473,13 +485,21 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
       const game = canonicalGameId(params.get('signin') ?? '');
       const state = params.get('state') ?? '';
       if (!game || !/^[A-Za-z0-9_-]{43}$/.test(state)) throw new Error(`The hub opens the plaza for "${url}": that is no sign-in request`);
-      if (opts.cancel) return `#signin=cancelled&state=${state}`;
+      const rest = `&state=${state}${lowHint(opts.graphics)}`;
+      if (opts.cancel) return `#signin=cancelled${rest}`;
       const { ticket } = await plaza(opts.player).rpc<{ ticket: string }>('portal.enter', { game, ranked: false });
-      return `#t=${ticket}&state=${state}`;
+      return `#t=${ticket}${rest}`;
     },
 
     fail(rpc, how, times = 1) {
-      failures.push({ rpc, how, left: times });
+      // A game's own functions, such as `racer.room_create`, are not in the mock, and `sdk.rpc` can call them all the same.
+      const group = /^([a-z]\w*)\.[a-z]/.exec(rpc)?.[1];
+      if (!names.has(rpc) && (!group || groups.has(group))) throw new Error(`The mock hub has no function "${rpc}", so that failure would never come. Use the hub's name, such as "loadout.equip", or "*"`);
+      if (times > 0) failures.push({ rpc, how, left: times });
+      else failures = failures.filter((planned) => rpc !== '*' && planned.rpc !== rpc);
+    },
+    network(state) {
+      network = state;
     },
     calls: (rpc) => log.filter((call) => rpc === undefined || call.rpc === rpc),
     now,
@@ -499,6 +519,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
       states = new Map();
       devices = new Map();
       failures = [];
+      network = 'up';
       log = [];
       realtime = newRealtime();
     },

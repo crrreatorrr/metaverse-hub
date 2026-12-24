@@ -9,7 +9,7 @@ const U2 = '22222222-2222-4222-8222-222222222222';
 const SID = '33333333-3333-4333-8333-333333333333';
 
 interface FeaturesNs {
-  add(name: string, flag?: string): void;
+  add(name: string, ...flags: string[]): void;
   list(nk: unknown, userId: string, logger: unknown): string[];
 }
 interface Row { state: string; allowlist?: string[] }
@@ -45,6 +45,12 @@ const list = (mod: LoadedModule, features: FeaturesNs, user = U1) => plain(featu
   features.add('norow.v1', 't_missing');
   assert.deepEqual(list(mod, features, U1), [...before, 'open.v1']);
   assert.deepEqual(list(mod, features, U2), [...before, 'open.v1', 'some.v1']);
+  // With two flags both have to be on, in whichever order they stand.
+  features.add('both.v1', 't_open', 't_some');
+  features.add('turned.v1', 't_some', 't_open');
+  features.add('half.v1', 't_open', 't_shut');
+  assert.deepEqual(list(mod, features, U1), [...before, 'open.v1']);
+  assert.deepEqual(list(mod, features, U2), [...before, 'open.v1', 'some.v1', 'both.v1', 'turned.v1']);
 }
 
 // A flag that cannot be read counts as off, and the rest of the list still works.
@@ -65,7 +71,10 @@ const list = (mod: LoadedModule, features: FeaturesNs, user = U1) => plain(featu
   assert.throws(() => features.add('once.v1', 't_flag'), /once\.v1/);
   assert.throws(() => features.add('No Version'), /No Version/);
   // An area that names its flag before that line has run passes undefined. That must not mean "no flag".
-  for (const flag of [undefined, '', 'Not A Key']) assert.throws(() => features.add('unset.v1', flag as string), /flag.*unset\.v1/);
+  for (const flag of [undefined, '', 'Not A Key']) {
+    assert.throws(() => features.add('unset.v1', flag as string), /flag.*unset\.v1/);
+    assert.throws(() => features.add('unset.v1', 't_flag', flag as string), /flag.*unset\.v1/);
+  }
 }
 
 // profile.get carries the list, for a hub session and a game session, and for its own caller.

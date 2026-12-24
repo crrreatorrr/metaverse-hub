@@ -1,6 +1,7 @@
 import type { HubSdkEnv } from '../env';
 import type { HubSdkError } from '../errors';
 import type { HubFeature } from '../features';
+import type { ItemDef } from '../inventory';
 import type { NakamaClient } from '../nakama';
 import type { MockRealtimeServer } from '../realtime/mock';
 import type { HubSocial } from '../social';
@@ -109,6 +110,10 @@ export interface MockArea {
 /** The parts of the fake server the areas share. */
 export interface MockHubCore {
   readonly realtime: MockRealtimeServer;
+  /** From `MockHubOptions`. */
+  readonly storyBosses: readonly MockStoryBoss[];
+  /** Every item of this hub, by id: the real catalog and the rows from `MockHubOptions.items`. */
+  readonly catalog: ReadonlyMap<string, ItemDef>;
   now(): number;
   /** Counted ids: `sid-1`, `party-2`. The same calls give the same ids. */
   nextId(kind: string): string;
@@ -130,6 +135,16 @@ export interface MockHubCore {
   state<T>(area: string, make: () => T): T;
 }
 
+export interface MockStoryBoss {
+  game: GameId;
+  boss: string;
+  /** What the win gives besides its Tickets. */
+  itemId?: string;
+}
+
+/** A catalog row for a test. What is left out: a live look for everyone, with the id as its name. */
+export type MockItem = Pick<ItemDef, 'id' | 'uses'> & Partial<ItemDef>;
+
 export interface MockHubOptions {
   /**
    * Default: every feature. `[]` acts as a hub from before 0.17.0: no `features` field, no new functions.
@@ -139,6 +154,17 @@ export interface MockHubOptions {
   features?: HubFeature[];
   /** Default: `Date.now`. */
   now?: () => number;
+  /**
+   * Story bosses of Sproto Duel and Sproto Fighter that this mock does not know. One is missing in Duel: its id is
+   * the name of a real person, and HPOS10I's copy of the SDK must not have such names. On the hub it pays 20 Tickets
+   * and gives `pet_presidential_sproto`.
+   */
+  storyBosses?: readonly MockStoryBoss[];
+  /**
+   * Items the hub does not have, for cases no real item covers yet: a perk in your game, or an 18+ item with a use
+   * there. `player().give(id)` hands one over. An id that exists, or a slot the game does not have, is refused.
+   */
+  items?: readonly MockItem[];
   /** The account that `enter` and `page` use when none is named. */
   player?: { id?: string; name?: string; guest?: boolean; matureOk?: boolean };
   /**
@@ -158,6 +184,9 @@ export type MockFailure =
   | 'session_closed'
   | { error: string; status?: number; [detail: string]: unknown };
 
+/** `offline`: no request leaves the page. `lost_answer`: the hub does the work, and every answer is lost. */
+export type MockNetwork = 'up' | 'offline' | 'lost_answer';
+
 export interface MockEnterOptions {
   /** Account id. Default: the hub's main player. */
   player?: string;
@@ -166,6 +195,8 @@ export interface MockEnterOptions {
   travel?: string;
   /** Leave another open game for this trip. */
   confirm?: boolean;
+  /** The plaza's own setting. In `low` it adds `g=low`, which `graphicsHint` reads. */
+  graphics?: 'high' | 'low';
 }
 
 export interface MockPageOptions {
@@ -212,10 +243,19 @@ export interface MockHub {
    * Plays the hub's sign-in screen. `url` is where `signIn()` sent the page. Returns the fragment
    * the hub sends the player back with. `player` signs in as that account; `cancel` presses Back.
    */
-  signIn(url: string, opts?: { player?: string; cancel?: boolean }): Promise<string>;
+  signIn(url: string, opts?: { player?: string; cancel?: boolean; graphics?: 'high' | 'low' }): Promise<string>;
   plaza(playerId?: string): MockPlaza;
-  /** The next `times` calls to `rpc` (default 1; `*` is any) fail this way. */
+  /**
+   * The next `times` calls to `rpc` (default 1; `*` is any) fail this way. With 0, what was planned for `rpc` so
+   * far is cancelled, whatever way it was to fail; `*` cancels everything. A name the mock hub does not have throws:
+   * the failure would never come, and the test would pass without testing it.
+   */
   fail(rpc: string, how: MockFailure, times?: number): void;
+  /**
+   * The connection of every game page, until the next change. The plaza and `enter()` still reach the hub, so a test
+   * can change something meanwhile. Sockets stay open: `realtime.drop(userId)` cuts one. A planned failure waits.
+   */
+  network(state: MockNetwork): void;
   calls(rpc?: string): readonly { rpc: string; userId: string; body: Record<string, unknown> }[];
   now(): number;
   /** Moves the hub's clock: sessions end, members go away, invites expire. */

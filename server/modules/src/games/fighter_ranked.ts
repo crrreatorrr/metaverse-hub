@@ -448,6 +448,59 @@ HubSchema.register({
            (SELECT duels FROM game.fighter_rating WHERE user_id = p_b)));
      END;
      $fn$`,
+    // 0093's function (0091's, the loadout, and friends and parties) with one line more. A server that is rolled back
+    // to an older release deletes an account with this function only. A test compares them: a change in an earlier one
+    // has to come here too. The rating goes before the list, the order in which a duel writes them.
+    `CREATE OR REPLACE FUNCTION game.account_erase_run(p_user uuid)
+RETURNS boolean LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF EXISTS (SELECT 1 FROM users WHERE id = p_user) THEN RETURN false; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('portal:' || p_user::text, 0));
+  PERFORM game.social_erase(p_user);
+  PERFORM pg_advisory_xact_lock(hashtextextended('event:' || p_user::text, 0));
+  PERFORM pg_advisory_xact_lock(hashtextextended('economy:' || p_user::text, 0));
+  UPDATE game.game_session SET state = 'closed' WHERE user_id = p_user AND state = 'open';
+  DELETE FROM game.account_identity WHERE user_id = p_user;
+  DELETE FROM game.progress_import WHERE user_id = p_user;
+  DELETE FROM game.account_mail WHERE user_id = p_user;
+  DELETE FROM game.recovery_code WHERE user_id = p_user;
+  DELETE FROM game.auth_ticket WHERE user_id = p_user;
+  DELETE FROM game.portal_attempt WHERE user_id = p_user;
+  DELETE FROM game.play_lease WHERE user_id = p_user;
+  DELETE FROM game.godmode_user WHERE user_id = p_user;
+  DELETE FROM game.fault_arm WHERE user_id = p_user;
+  DELETE FROM game.chat_mute WHERE user_id = p_user;
+  DELETE FROM game.loadout WHERE user_id = p_user;
+  DELETE FROM game.item_owned WHERE user_id = p_user;
+  DELETE FROM game.item_owned_pending WHERE user_id = p_user;
+  DELETE FROM game.relic_claim_pending WHERE user_id = p_user;
+  DELETE FROM game.score_best WHERE user_id = p_user;
+  DELETE FROM game.fighter_rating WHERE user_id = p_user;
+  DELETE FROM game.ranked_score WHERE user_id = p_user;
+  DELETE FROM game.chat_report WHERE target = p_user;
+  -- The channel of a direct chat is made of both players' ids, also in a report about the other one.
+  UPDATE game.chat_report SET reporter = NULLIF(reporter, p_user),
+    channel_id = CASE WHEN strpos(channel_id, p_user::text) > 0 THEN '' ELSE channel_id END
+  WHERE reporter = p_user OR strpos(channel_id, p_user::text) > 0;
+  DELETE FROM game.feedback_image WHERE feedback_id IN (SELECT id FROM game.feedback WHERE user_id = p_user);
+  -- The history of a report has no id, only the name it was sent under. So before that name goes.
+  UPDATE game.feedback_event e SET by_name = 'Deleted player' FROM game.feedback f
+  WHERE f.id = e.feedback_id AND f.user_id = p_user AND e.by_name = f.username;
+  UPDATE game.feedback SET username = 'Deleted player', meta = '{}'::jsonb, has_image = false WHERE user_id = p_user;
+  -- Rows of the server, not of the player: Nakama leaves them.
+  DELETE FROM storage WHERE user_id = '00000000-0000-0000-0000-000000000000'
+    AND ((collection = 'coop_verified_progress' AND key = p_user::text)
+      OR (collection = 'sproto_sa_rl' AND key = 'sproto:sa:u:' || p_user::text)
+      OR (collection = 'sproto_coop' AND key LIKE 'ckpt:%' AND jsonb_exists(value->'names', p_user::text)));
+  -- Once more in a day: a Coop battle that is still running saves the names of its players again.
+  DELETE FROM game.account_erase WHERE user_id = p_user AND erased_at < now() - interval '1 day';
+  IF NOT FOUND THEN
+    INSERT INTO game.account_erase AS e (user_id, erased_at) VALUES (p_user, now())
+    ON CONFLICT (user_id) DO UPDATE SET erased_at = COALESCE(e.erased_at, now());
+  END IF;
+  RETURN true;
+END;
+$fn$`,
     "SET LOCAL lock_timeout = DEFAULT",
   ],
 });

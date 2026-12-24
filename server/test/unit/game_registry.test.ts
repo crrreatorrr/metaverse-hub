@@ -285,7 +285,7 @@ const sorted = (ids: readonly string[]) => [...ids].sort();
   const online = live.flatMap((game) => game.online ?? []);
   assert.deepEqual([...mod.registered.matches.keys()].filter((name) => name !== 'hub').sort(), online.map((entry) => entry.match).sort());
   const rpcs = online.flatMap((entry) => [entry.create, entry.join, entry.resume].filter((name) => name !== undefined));
-  assert.deepEqual([...mod.registered.rpcs.keys()].filter((name) => /[._](create|join|resume)$/.test(name) && !/^(hub|recovery)\./.test(name)).sort(), rpcs.sort());
+  assert.deepEqual([...mod.registered.rpcs.keys()].filter((name) => /[._](create|join|resume)$/.test(name) && !/^(hub|recovery|party)\./.test(name)).sort(), rpcs.sort());
 
   // These three run on the hub's shared RPCs alone and have never had a HubGames.register.
   const listed = plain((mod.global.HubGames as { list(): string[] }).list());

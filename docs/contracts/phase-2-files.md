@@ -56,13 +56,13 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 |---|---|---|
 | `src/live.ts`, `liveFeatures.ts`, `visit.ts`, `sessionState.ts`, `progress.ts`, `progressImport.ts`, `ticket.ts`, `storage.ts`, `env.ts`, `features.ts` | `hub-identity` | `hub-inventory`: what `getInventory` and `equipItem` do in `liveFeatures.ts` once a login has ended or another one has started, and `lost` and `live.forget()` in `live.ts` for them |
 | `src/index.ts`, `src/entry/core.ts`, `src/entry/progress.ts` | `hub-identity` | `hub-inventory`: `announceEarned`, `earnedText`, `EarnedItem` and `Worn` in `src/index.ts`, for the games that load the classic script |
-| `src/mock/hub.ts`, `core.ts`, `refuse.ts`, `types.ts`, `src/entry/mock.ts`, `contract/core.json`, `test/contract.test.ts`, `examples/sample-game/` | `hub-identity` | `hub-inventory`, `hub-social`: their own seeding call in `contract.test.ts`, their own steps in the sample game |
+| `src/mock/hub.ts`, `core.ts`, `refuse.ts`, `types.ts`, `src/entry/mock.ts`, `contract/core.json`, `test/contract.test.ts`, `examples/sample-game/` | `hub-identity` | `hub-inventory`, `hub-social`: their own seeding call in `contract.test.ts`, their own steps in the sample game. The releasing session: the part of 0.16.1 in `src/entry/mock.ts` is now `src/entry/mock-realtime.ts` |
 | `src/mock/identity.ts`, `contract/identity.json`, `test/{visit,session-state,progress-import}.test.ts` | `hub-identity` | |
 | `src/inventory.ts`, `src/entry/inventory.ts`, `src/mock/items*.ts`, `contract/items.json`, `test/inventory.test.ts`, `src/earnRules.ts` | `hub-inventory` | |
 | `src/social.ts`, `src/entry/social.ts`, `src/realtime/friends.ts`, `src/mock/social.ts`, `contract/social.json`, `test/social.test.ts` | `hub-social` | |
 | the rest of `src/realtime/` | `hub-social` | |
 | `src/touch/`, `src/entry/touch.ts`, `test/touch.test.ts`, `scripts/build-touch-iife.mjs` | `hub-touch` | |
-| `package.json` (`version`), `RELEASED.json`, `README.md`, `scripts/{vendor-sdk,build-sdk-iife,check-sdk-size,check-prod-bundle,sdk-release.test}.mjs`, `games.local.json` | the session that releases 0.17.0 (step 7) | `hub-touch`: its section of the README |
+| `package.json` (`version`), `RELEASED.json`, `README.md`, `scripts/{vendor-sdk,vendor-sdk.test,build-sdk-iife,check-sdk-size,check-prod-bundle,sdk-release.test}.mjs`, `src/entry/mock-realtime.ts`, `contract/core-0.16.json`, `test/{compat-0.16,outbox-0.16}.test.ts`, `test/old-sdk.ts`, `docs/sdk-0.17.0-upgrade.md` | the session that releases 0.17.0 (step 7) | `hub-touch`: its section of the README |
 | `package.json` (`exports`) | `hub-identity` | `hub-touch`: the `./touch` entry, which merges first. `./inventory` and `./social` are already there |
 | `test/entries.test.ts` | `hub-identity` | `hub-touch`: its touch checks, which merge first |
 | `src/registry.gen.ts` | generated from `registry/games.json` | |
@@ -108,7 +108,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | File | Owner | Others |
 |---|---|---|
 | `package.json` in the root, the `test` line | `hub-identity`, once: it replaces the list of `apps/hub/test` files with a runner that reads the folder, as `server/test/unit/run.ts` does | Nobody edits this line. It is one line, so two additions always conflict. Tests in `server/test/unit`, `games` and `pg` are found by folder too |
-| `package.json` in the root, `test:contracts` | | The SDK tests of all areas are already in it |
+| `package.json` in the root, `test:contracts` | the session that releases 0.17.0 | The SDK tests of all areas are already in it |
 | `package.json` in the root, `test:rt` | `hub-social`: also runs `server/test/rt/party.test.ts`. Today it runs one file by name | |
 | `server/test/dup/suite.ts` (it calls each file by hand) | `hub-identity`: the call of `dup/identity.ts` | `hub-inventory`: the call of `dup/inventory.ts`, right after `runPets` |
 | `server/test/dup/migrations.ts` | `hub-identity`: splits `POST_PB_TABLES` into one name per line and adds `progress_import` | `hub-inventory`: its own changes. `hub-social`: adds `party_travel`. Both new tables have a `game_id` column, and `test:dup` fails in CI until they are in this list |
@@ -119,6 +119,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | `server/test/dup/identity.ts`, `server/test/pg/identity*.ts` | `hub-identity` | `hub-social` and `hub-inventory`: their own tables in the list of `pg/identity_erase.test.ts`, and their own boot steps in `LATER_STEPS` of `pg/identity_upgrade.test.ts`. `hub-social`: the friend and direct chat in `dup/identity.ts`, which its hooks close to a session |
 | `server/test/pg/samples.test.ts`, `apps/hub/test/support/open-plaza.ts` | `hub-identity` | `hub-social` and `hub-inventory`: their own area in `AREAS`, and a stand-in for each of their names that the shell uses |
 | `server/test/unit/harness.ts` | `hub-identity`: fakes for `sessionLogout`, `sessionDisconnect`, `streamUserList`, `base64UrlDecode`, `secureRandomBytes`, `base16Encode`, and for social's `friendsAdd`, `friendsDelete`, `friendsBlock`, `streamCount`, all in its first small pull request | `hub-social` tells the owner, before that pull request, what its four must answer. Later changes go to the owner as a request |
+| `server/test/unit/game_registry.test.ts` | `hub-registry` | `hub-social`: `party` in the list of prefixes that are no game's, because `party.join` is no game's room |
 | `server/test/dup/{accounts,standalone}.ts` | `hub-identity`: `auth_at` in the four exact comparisons, and unlinking an email is now `account_claimed` | `hub-social`: the one `GET /v2/account` in each reads the database instead, because its new hook refuses that call |
 | `deploy/Caddyfile`, `deploy/systemd/metaverse-mail.service`, `scripts/mail-worker.mjs`, `scripts/mail/` | `hub-identity` | |
 | `deploy/scripts/list-deleted-accounts.sh`, `deploy/scripts/restore-postgres.sh`, `docs/operations/live-state-and-restore.md` | `hub-identity`, with the test in `scripts/restore-postgres.test.mjs`. The last three had no owner; the orchestrator said yes | |

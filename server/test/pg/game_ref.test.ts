@@ -29,7 +29,7 @@ const chain = (...steps: Transform[]): Transform => (source) => steps.reduce((te
 
 const SYNC_CALL = 'GameRef.sync(nk, logger);';
 /** Boot steps that need a later migration. */
-const LATER_STEPS: string[] = ['HubInventory.sync(nk, logger);'];
+const LATER_STEPS: string[] = ['HubInventory.sync(nk, logger);', 'SocialPresence.booted(nk);'];
 /** Boards that a later migration brought. The registry of an earlier release does not have them. */
 const LATER_BOARDS = ['fighter_rating'];
 const withLater = (ids: { games: string[]; boards: string[] }) => ({ ...ids, boards: [...ids.boards, ...LATER_BOARDS].sort() });
@@ -343,7 +343,11 @@ pg.audit();
 {
   const again = freshPg('game_ref_replay');
   // Without server_flags: 0062 stamps its flag's updated_at each time it runs.
-  const all = () => ({ ledger: ledger(again), catalog: catalog(again), rows: { ...rowsOf(again), server_flags: null }, refs: refs(again) });
+  const all = () => {
+    // Every boot writes this row: when the hub started.
+    again.run("DELETE FROM game.maint_sweep WHERE name = 'social_boot'");
+    return { ledger: ledger(again), catalog: catalog(again), rows: { ...rowsOf(again), server_flags: null }, refs: refs(again) };
+  };
   const before = all();
   assert.deepEqual(before.refs, withLater(SHIPPED));
   again.run("DELETE FROM game.schema_migrations WHERE split_part(id, '_', 1)::int >= 59");

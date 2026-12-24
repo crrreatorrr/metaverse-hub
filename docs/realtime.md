@@ -11,7 +11,7 @@ The hub runs one Nakama OSS node. Realtime pieces are authoritative matches (one
 | Realtime RPCs | hub: `hub.join`, `hub.presence`, `hub.champions`, `chat.report`. Sproto Duel: `sproto.room_create`, `sproto.room_join`, `sproto.online_count`, `sproto.standalone_session`. Sproto Arcade: `arcade.coop_create`, `arcade.coop_join`, `arcade.coop_quick`. Coop Battle: `coop.version`, `coop.room_create`, `coop.room_join`, `coop.queue_cancel`, `coop.resume`, `coop.metrics`, `coop.golden`. Sproto Fighter: `fighter.record`, `fighter.room_create`, `fighter.room_join`, `fighter.ranked_check`. Racer: `racer.version`, `racer.room_create`, `racer.room_join`, `racer.online_count`, `racer.metrics`. PB: `pb.worlds`, `pb.bench`. New ids are prefixed by their owner. `InitModule` in `server/modules/src/main.ts` has the full list, with the economy, save, board, pet and feedback RPCs. |
 | Migrations | One shared sequence. Take the next free number in [migration-allocations.md](migration-allocations.md). |
 
-## SDK (`@metaverse/hub-sdk` 0.16.1)
+## SDK (`@metaverse/hub-sdk` 0.17.0)
 
 Games use `realtimeFromSdk(sdk)` after `init(game)`. It returns `null` standalone, so the game stays offline. See `packages/hub-sdk/README.md` § Realtime for the API (`joinMatch`, `joinViaRpc`, `addMatchmaker`, `joinChat`, `rpc`, reconnect semantics) and `createMockRealtimeServer` for unit tests. Game-specific transports (Sproto's flat `send`, PB's `rt.send(op, data)`) are adapters in the game repo over `MatchHandle`.
 
@@ -178,4 +178,4 @@ Rooms are `hub.<shard>` from `hub.join`. `HubChat` (RT before-hooks) enforces: r
 
 ## Not built yet (stretch)
 
-The mid avatar tier and a name-label atlas, a shard switcher, friends / `/block` / `/w` whispers in the UI (the server already checks blocks for DMs; the SDK's `friends` rejects with `not_implemented`), `chat.mute` RPC with `HUB_MODERATORS`, the 14-day history purge, binary deltas.
+The mid avatar tier and a name-label atlas, a shard switcher, `/w` whispers and every other direct chat (closed on the server; friends, blocks and parties are built and switched off, see [social.md](social.md)), `chat.mute` RPC with `HUB_MODERATORS`, the 14-day history purge, binary deltas.

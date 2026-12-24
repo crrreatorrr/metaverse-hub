@@ -78,12 +78,13 @@ const eraseLines = (): string[] => JSON.parse(pg.run("SELECT to_json(string_to_a
 const eraseOf0091 = eraseLines();
 const mod = pg.reload();
 {
-  // 0092 replaces it, because a rollback to 0091 has nothing else that knows the loadout. One line more, and no other
-  // difference: when 0091 changes, this says that 0092 has to follow.
-  const mine = '  DELETE FROM game.loadout WHERE user_id = p_user;';
-  assert.equal(eraseOf0091.includes(mine), false);
-  assert.equal(eraseLines().filter((line) => line === mine).length, 1);
-  assert.deepEqual(eraseLines().filter((line) => line !== mine), eraseOf0091);
+  // 0092 replaces it, because a rollback to 0091 has nothing else that knows the loadout, 0093 once more for
+  // friends and parties, and 0096 for Sproto Fighter's rating. One line more each, and no other difference: when 0091
+  // changes, this says that all of them have to follow.
+  const mine = ['  DELETE FROM game.fighter_rating WHERE user_id = p_user;', '  DELETE FROM game.loadout WHERE user_id = p_user;', '  PERFORM game.social_erase(p_user);'];
+  assert.deepEqual(eraseOf0091.filter((line) => mine.includes(line)), []);
+  assert.deepEqual(eraseLines().filter((line) => mine.includes(line)).sort(), mine);
+  assert.deepEqual(eraseLines().filter((line) => !mine.includes(line)), eraseOf0091);
 }
 assert.deepEqual(errors(mod), []);
 assert.equal(pg.run("SELECT count(*) AS n FROM game.schema_migrations WHERE id = '0092_hub_inventory' AND NOT breaks_older")[0]!.n, '1');

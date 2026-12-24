@@ -71,7 +71,7 @@ export type { HubVisitEnv, HubVisitStart, SignInOptions } from './visit';
 export { SESSION_ENDED_TEXT } from './sessionState';
 export type { HubSessionState, SessionEndReason } from './sessionState';
 export type { HubFeature } from './features';
-export { announceEarned, earnedText, reportGoal, usableHere } from './inventory';
+export { ITEM_TEXT, announceEarned, earnedText, equipText, readLook, reportGoal, usableHere, waitingText } from './inventory';
 export type {
   EarnedItem,
   EquipInput,
@@ -87,7 +87,7 @@ export type {
   Worn,
   WornRow,
 } from './inventory';
-export { createSocial, runPartyArrival, socialFromSdk } from './social';
+export { createSocial, isMissing, runPartyArrival, socialFromSdk } from './social';
 export type {
   HubParty,
   HubSocial,
@@ -112,7 +112,7 @@ export type {
 } from './social';
 export { HubSdkError } from './errors';
 export type { HubSdkErrorDetails } from './errors';
-export { HUB_OUTBOX_DB, HUB_OUTBOX_DB_SCOPED } from './live';
+export { HUB_OUTBOX_DB, HUB_OUTBOX_DB_SCOPED, rewardWaits } from './live';
 export {
   DEFAULT_REQUEST_TIMEOUT_MS,
   LOCAL_NAKAMA,
