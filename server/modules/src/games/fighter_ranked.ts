@@ -204,11 +204,11 @@ namespace FighterRanked {
 
   /**
    * A player has one ranked duel to start at a time, the newest one, however many tickets they had. This one still
-   * waits for its players: the seat that has a newer one, or -1. It is said when somebody is there to hear it.
+   * waits for its players: the seat that has a newer one, or -1. It counts from when the opponent is there to hear it.
    */
   export function elsewhere(nk: nkruntime.Nakama, matchId: string, state: SprotoDuel.DuelState): number {
-    if (!state.present[state.players[0]] && !state.present[state.players[1]]) return -1;
     for (var seat = 0; seat < 2; seat++) {
+      if (!state.present[state.players[1 - seat]]) continue;
       var newest = nk.localcacheGet(newestKey(state.players[seat]));
       if (typeof newest === "string" && newest !== matchId) return seat;
     }

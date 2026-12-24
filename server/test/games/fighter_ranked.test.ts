@@ -598,9 +598,14 @@ for (const seat of [0, 1] as const) {
     const m = mod.driver(id);
     assert.ok(m.ticks(5));
     assert.equal((m.state as State).phase, 'joining', 'nobody is there yet who could be told');
-    // Whoever comes, and also when both are ready.
-    m.join(other === B ? [user(other)] : [user(A), user(other)], hub(other));
-    m.loop(other === B ? [hello(other)] : [hello(A), hello(other)]);
+    if (other === C) {
+      m.join([user(A)], hub(A));
+      m.loop([hello(A)]);
+      assert.ok(m.ticks(20));
+      assert.equal((m.state as State).phase, 'joining', 'the opponent is to hear it');
+    }
+    m.join([user(other)], hub(other));
+    m.loop([hello(other)]);
     assert.deepEqual(heard(m, OP.CANCEL), [{ status: 'cancelled', reason: 'other_duel', seat, record: { state: 'unchanged', reason: 'no_result' } }]);
     assert.equal(heard(m, OP.START).length, 0);
     assert.equal(m.ticks(60), false);

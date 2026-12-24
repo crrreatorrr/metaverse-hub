@@ -249,8 +249,8 @@ Every other ticket passes as it did before. The hub makes sure that its query as
 no ranked ticket.
 
 A player has one ranked duel to start at a time, the newest one. If several tickets of one player are matched, each
-older duel that has not started ends with `CANCEL` `other_duel` as soon as somebody joins it. `seat` is the player
-with the newer duel. The other player asks and queues again.
+older duel that has not started ends with `CANCEL` `other_duel` as soon as the opponent joins it. `seat` is the
+player with the newer duel. The opponent asks and queues again.
 
 ### Rating
 
