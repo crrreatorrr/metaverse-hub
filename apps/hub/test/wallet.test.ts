@@ -182,6 +182,8 @@ import { createMenu } from './menu';
 const nothing = () => undefined;
 globalThis.makeMenu = (wallet) => createMenu({
   look: () => ({ character: 'king', name: '', staff: 'none', aura: 'none' }), sims: () => ({ list: [], speed: 1 }), simAct: () => '', moveStick: () => 'left',
+  // The Items tab asks for its store. A hub without items: it stays hidden.
+  items: { access: { supported: false }, onChange: nothing },
   games: [], deployablePets: [], hiddenRelics: () => [], onOpen: nothing, onClose: nothing, lastGame: nothing, invertLook: nothing, otherPetsHidden: nothing, activePet: nothing, ...wallet,
 });`));
   await tab.open();

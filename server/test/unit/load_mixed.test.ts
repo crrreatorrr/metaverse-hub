@@ -54,13 +54,21 @@ const cases: Record<string, () => Promise<void>> = {
     assert.match(out, /target: only 2 of 6 players were in place \(missing: 4 of 4 in The People's Bitcoin\)/, out);
     assert.equal(code, 1);
   },
-  'matches let players in and then send nothing': async () => {
-    const { code, out } = await run({ mute: true }, '--plaza 3 --pb 3 --coop 0 --ramp 1 --hold 30');
-    assert.match(out, /6 players: NOT PASSED/, out);
-    assert.match(out, /only 0 of 6 players were in place/, out);
+  // One kind of match in each run: the load stops at the fifth silence, whoever was silent first.
+  'the plaza lets players in and then sends nothing': async () => {
+    const { code, out } = await run({ mute: true }, '--plaza 3 --pb 0 --coop 0 --ramp 1 --hold 30');
+    assert.match(out, /3 players: NOT PASSED/, out);
+    assert.match(out, /only 0 of 3 players were in place/, out);
     assert.match(out, /\d x plaza ping: no answer within 5 s/, out);
+    assert.match(out, /Load stops: matches stopped answering/, `it does not wait for the end of the plan\n${out}`);
+    assert.equal(code, 1);
+  },
+  "The People's Bitcoin lets players in and then sends nothing": async () => {
+    const { code, out } = await run({ mute: true }, '--plaza 0 --pb 3 --coop 0 --ramp 1 --hold 30');
+    assert.match(out, /3 players: NOT PASSED/, out);
+    assert.match(out, /only 0 of 3 players were in place/, out);
     assert.match(out, /\d x The People's Bitcoin pictures: none for 5 s/, out);
-    assert.match(out, /Load stops: matches stopped answering/, 'it does not wait for the end of the plan');
+    assert.match(out, /Load stops: matches stopped answering/, `it does not wait for the end of the plan\n${out}`);
     assert.equal(code, 1);
   },
   'a boss falls and the payment fails': async () => {
