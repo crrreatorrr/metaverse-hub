@@ -14,6 +14,9 @@
 // With the flag check_duel on, the match also keeps a record (sproto_arena_record.ts) and hands it to the check
 // (docs/contracts/result-checks.md) when the pages agree or a result is disputed. A replay that confirms a winner
 // gives the title, and the board win of a disputed duel (`confirmed` below).
+//
+// Two friends of a party get a room of their own (`partyRoom` below, docs/contracts/social-travel.md §7.4): a match
+// with the parameter `joinS`. Without it `state.party` is null, and nothing here is different.
 
 namespace SprotoArena {
   export var GAME_ID = "sproto";
@@ -148,6 +151,20 @@ namespace SprotoArena {
     outcome: Outcome | null;
     doneTick: number;
     seed: number;
+    /** The room of a party. Null in every other match. */
+    party: PartyRoom | null;
+  }
+
+  /** What a party's room knows more, until the duel starts. */
+  export interface PartyRoom {
+    /** Ticks the two have to be there, and then to be ready. */
+    joinTicks: number;
+    /** Tick from which joinTicks count: the room's first, then the one at which the second of them was there for the first time. */
+    since: number;
+    /** Who has been here. */
+    came: { [userId: string]: boolean };
+    /** Who was dropped while in the room: it ends when one of them leaves. */
+    dropped: { [userId: string]: boolean };
   }
 
   function isObj(x: unknown): x is { [k: string]: unknown } {
@@ -617,6 +634,7 @@ namespace SprotoArena {
       var isPrivate = String(params["private"] || "0") === "1";
       // Private rooms and rematches already chose each other, so they skip ACCEPT.
       var skipAccept = isPrivate || String(params["rematch"] || "") === "1";
+      var joinTicks = (Number(params["joinS"]) || 0) * TICK_RATE;
       var state: State = {
         players: players.slice(0, 2),
         names: names,
@@ -652,6 +670,7 @@ namespace SprotoArena {
         outcome: null,
         doneTick: -1,
         seed: Math.floor(Math.random() * 2147483647),
+        party: joinTicks > 0 ? { joinTicks: joinTicks, since: 0, came: {}, dropped: {} } : null,
       };
       return { state: state, tickRate: TICK_RATE, label: label(state) };
     },
@@ -686,7 +705,7 @@ namespace SprotoArena {
         state.pairedTick = tick;
         state.names[uid] = HubMatch.cleanName(presence.username, 32);
       }
-      if (state.present[uid] && state.present[uid]!.sessionId !== presence.sessionId && state.phase === "joining") {
+      if (!state.party && state.present[uid] && state.present[uid]!.sessionId !== presence.sessionId && state.phase === "joining") {
         return { state: state, accept: false, rejectMessage: "already_joined" };
       }
       // The joiner's game session id (ctx.vars are the joining user's here): Tickets need it open.
@@ -703,6 +722,7 @@ namespace SprotoArena {
         var seat = state.players.indexOf(p.userId);
         if (seat < 0) continue;
         var back = state.leftTick[p.userId] !== undefined;
+        if (state.party && arrived(d, state, p, tick)) back = true;
         if (state.pendingJoin) delete state.pendingJoin[p.userId];
         state.present[p.userId] = p;
         delete state.leftTick[p.userId];
@@ -733,6 +753,9 @@ namespace SprotoArena {
         if (state.phase === "accept") {
           // Leaving the accept window is a decline: the stayer can re-queue.
           endAccept(ctx, logger, nk, d, tick, state, "declined", seat);
+        } else if (state.phase === "joining" && state.party && !state.party.dropped[p.userId]) {
+          // Their place in a party's room stays theirs, and they are free to play somewhere else.
+          SprotoMm.clearLive(nk, p.userId, ctx.matchId || "");
         } else if (state.phase === "joining") {
           // Before START: whoever is still here is told, and the match closes.
           cancel(ctx, nk, d, tick, state, "opponent_left", seat);
@@ -784,6 +807,8 @@ namespace SprotoArena {
         var uid = m.sender.userId;
         var seat = state.players.indexOf(uid);
         if (seat < 0) continue;
+        // In a party's room a new socket has taken the place of the old one, which may still have something on the way.
+        if (state.party && (!state.present[uid] || state.present[uid]!.sessionId !== m.sender.sessionId)) continue;
         if (recorder && m.opCode === OP_PIECE) {
           if (seat === state.hostSeat && ++pieces <= SprotoRecord.MAX_PIECES_PER_TICK) SprotoRecord.piece(recorder, tick - state.startedTick, nk, m.data);
           continue;
@@ -916,6 +941,8 @@ namespace SprotoArena {
           d.matchLabelUpdate(label(state));
         } else if (state.phase === "accept") {
           if (tick - state.createdTick > ACCEPT_S * T) endAccept(ctx, logger, nk, d, tick, state, "accept_timeout", null);
+        } else if (state.party) {
+          if (tick - state.party.since > state.party.joinTicks) cancel(ctx, nk, d, tick, state, "join_timeout");
         } else {
           var alone = state.isPrivate && state.players.length < 2;
           var limit = alone ? ROOM_TIMEOUT_S : JOIN_TIMEOUT_S;
@@ -954,10 +981,91 @@ namespace SprotoArena {
       return { state: state };
     },
 
-    matchSignal: function (_ctx, _logger, _nk, _d, _tick, state, data) {
-      return { state: state, data: data };
+    matchSignal: function (ctx, _logger, nk, d, tick, state, data) {
+      return { state: state, data: state.party ? hear(ctx, nk, d, tick, state, data) : data };
     },
   };
+
+  // ---------------------------------------------------------------- the room of a party
+
+  /** How long two friends have to be in their room, and then how long both have to be ready. */
+  export var PARTY_JOIN_S = 120;
+
+  /**
+   * The room of a party's trip, for its two travellers and nobody else. The match has no code and stands in no list, and
+   * both seats are taken from the start. Its duel is one like any other, and counts as one from a room with a code does.
+   */
+  export var partyRoom: PartyTravel.RoomAdapter = {
+    game: GAME_ID,
+    room: "private",
+    min: 2,
+    seats: 2,
+    // No migration adds a row for it. A missing row is off, and the owner's INSERT turns it on (docs/social.md).
+    flag: "party_duel",
+    // The pin that HELLO carries: a page with another one would cancel the duel for both.
+    versions: function () {
+      return { v: NET_VERSION };
+    },
+    member: function () {
+      return "";
+    },
+    check: function (_ctx, _logger, nk, options) {
+      if (Object.keys(options || {}).length) return "bad_options";
+      return Maint.on(nk) ? "maintenance" : "";
+    },
+    // The first seat is for the player who started the trip, as in a room with a code for the one who made it.
+    open: function (_ctx, logger, nk, req) {
+      var players = req.roster[1] === req.leaderId ? [req.roster[1], req.roster[0]] : req.roster;
+      var matchId = nk.matchCreate(MATCH_NAME, {
+        players: JSON.stringify(players), names: JSON.stringify(req.names), v: NET_VERSION, private: "1", code: "", joinS: String(PARTY_JOIN_S),
+      });
+      logger.info("sproto_arena party room " + matchId);
+      return matchId;
+    },
+    // A match that is no party's room sends the signal back, and that is not a yes.
+    drop: function (nk, _logger, matchId, userId) {
+      try {
+        var answer = parse(nk.matchSignal(matchId, "drop:" + userId));
+        return isObj(answer) && answer["ok"] === true;
+      } catch (_e) {
+        return false;
+      }
+    },
+  };
+
+  /**
+   * A player's socket comes into a party's room. True when it takes over from one that is still here: that one goes.
+   * HELLO means "ready" and can be minutes old, so a page that comes before the start has to say it itself.
+   */
+  function arrived(d: nkruntime.MatchDispatcher, state: State, presence: nkruntime.Presence, tick: number): boolean {
+    var uid = presence.userId;
+    var party = state.party!;
+    if (state.phase === "joining") delete state.hello[uid];
+    if (!party.came[uid]) {
+      party.came[uid] = true;
+      // The time to be ready starts once, when both have been here.
+      if (party.came[state.players[1 - state.players.indexOf(uid)]]) party.since = tick;
+    }
+    var old = state.present[uid];
+    if (!old || old.sessionId === presence.sessionId) return false;
+    d.matchKick([old]);
+    return true;
+  }
+
+  /**
+   * `drop:<user>`: this friend is not coming, or no longer belongs to the party. Before the start that ends the room: at
+   * once, or when they leave if they are in it. In the duel nothing changes.
+   */
+  function hear(ctx: nkruntime.Context, nk: nkruntime.Nakama, d: nkruntime.MatchDispatcher, tick: number, state: State, data: string): string {
+    if (data.indexOf("drop:") !== 0) return JSON.stringify({ ok: false, error: "unknown_signal" });
+    var uid = data.slice(5);
+    var seat = state.players.indexOf(uid);
+    if (seat >= 0 && state.phase === "joining") {
+      if (state.present[uid]) state.party!.dropped[uid] = true;
+      else cancel(ctx, nk, d, tick, state, "opponent_left", seat);
+    }
+    return JSON.stringify({ ok: true });
+  }
 
   /**
    * Matchmaker: two "sproto" tickets of the same protocol version, different users.
@@ -1081,6 +1189,7 @@ function rpcSprotoStandaloneSession(ctx: nkruntime.Context, logger: nkruntime.Lo
 }
 
 HubGames.register({ game: SprotoArena.GAME_ID, matchmaker: SprotoArena.onMatched });
+PartyTravel.registerRoom(SprotoArena.partyRoom);
 HubChecks.setTitle(SprotoArena.GAME_ID, { itemId: SprotoArena.TITLE.itemId, eventId: SprotoArena.TITLE.eventId, to: "winner", inventory: SprotoArena.confirmed });
 
 HubSchema.register({

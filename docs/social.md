@@ -12,6 +12,8 @@ button for it.
 | `social_party` | parties and trips. Only works while `social_friends` is on too |
 | `party_coop_battle` | one shared Coop Battle room for a party. Off: everyone plays their own run |
 | `party_fighter` | one Sproto Fighter duel for two friends of a party. Off: the game opens for everyone, each on their own. Has no row yet, which is off: see [Running it](#running-it) |
+| `party_racer` | one Sproto Racer room for two to six friends of a party. Everybody who comes along also needs `racer_online`. Off: the game opens for everyone, each on their own. Has no row yet either |
+| `party_duel` | one Sproto Duel match for two friends of a party. Off: the game opens for everyone, each on their own. Has no row yet either |
 | `party_peoples_bitcoin` | one world of The People's Bitcoin for up to six friends of a party. Off: the game opens for everyone, and each picks a world. Has no row yet either |
 
 A player needs an account with an email. A guest can block and report, nothing else.
@@ -103,9 +105,6 @@ INSERT INTO game.server_flags (key, state) VALUES ('party_fighter', 'on')
 ON CONFLICT (key) DO UPDATE SET state = 'on', updated_at = now();
 ```
 
-The People's Bitcoin's world is switched on in the same way, with `party_peoples_bitcoin` in place of `party_fighter`, once
-its page calls `runPartyArrival`.
-
 With `'off'` in both places the same line turns it off. For those two accounts first, only the leader counts here too:
 
 ```sql
@@ -114,6 +113,17 @@ SELECT 'party_fighter', 'allowlist', array_agg(id) FROM users WHERE username IN 
 HAVING count(*) > 0
 ON CONFLICT (key) DO UPDATE SET state = 'allowlist', allowlist = EXCLUDED.allowlist, updated_at = now();
 ```
+
+Sproto Racer's room is switched on in the same way, with `party_racer` in place of `party_fighter`, once its page calls
+`runPartyArrival`. There the leader is not enough: `racer_online` has to be on for everybody who comes along
+([games/sproto-racer-online.md](games/sproto-racer-online.md#turning-it-on)). A friend it is off for cannot be taken on
+the trip, and sees in the party that the game is not open to them.
+
+Sproto Duel's room is switched on in the same way, with `party_duel` in place of `party_fighter`, once its page calls
+`runPartyArrival`.
+
+The People's Bitcoin's world is switched on in the same way, with `party_peoples_bitcoin` in place of `party_fighter`, once
+its page calls `runPartyArrival`.
 
 **For a few testers first.** Everyone who should meet has to be in the list, for both `social_` switches.
 For `party_coop_battle` only the leader of a party counts. Write each login name in small letters, as it is
@@ -143,8 +153,9 @@ UPDATE game.server_flags SET state = 'off', updated_at = now() WHERE key = 'soci
 - Friends, blocks and parties stay in the database. When it was off for more than 30 minutes, a party falls
   apart with the first member who is back: the others count as gone.
 - Rooms that run go on. A page that is still on its way to one tries for 30 seconds and shows its normal menu.
-- `party_coop_battle`, `party_fighter` and `party_peoples_bitcoin` can each go off alone, at any time. No new room
-  opens and everyone plays their own run. A room that runs goes on, and whoever is on the way to it still gets in.
+- `party_coop_battle`, `party_fighter`, `party_racer`, `party_duel` and `party_peoples_bitcoin` can each go off alone, at
+  any time. No new room opens and everyone plays their own run. A room that runs goes on, and whoever is on the way to it
+  still gets in.
 
 **Reports.** `social.report` writes to `game.chat_report`, where chat reports go too. Nobody is told about a
 new one. Somebody has to look:
