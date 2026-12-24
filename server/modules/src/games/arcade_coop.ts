@@ -26,6 +26,9 @@
 // game version, which they name as `sim` in HELLO, is written down while it runs. A clear that counts is stored
 // when the match closes, long after its OUTCOME, and the check worker plays it again. The format is the game's:
 // docs/COOP-CHECK.md in its repository. No message depends on it.
+//
+// A party's trip has a room of its own for its two travellers (`partyRoom` below, docs/contracts/social-travel.md §7.3).
+// It is a room with a `roster` among its parameters. Without one `state.party` is null, and nothing here is different.
 namespace ArcadeCoop {
   export var MATCH_NAME = "sproto_arcade_coop";
   export var GAME_ID = "sproto-arcade";
@@ -36,6 +39,8 @@ namespace ArcadeCoop {
   export var GRACE_S = 15;
   export var LOBBY_TIMEOUT_S = 600;
   export var LOAD_TIMEOUT_S = 120;
+  /** How long a party's room waits for its two travellers, and once more from the moment both have been there. */
+  export var JOIN_S = 120;
   export var MAX_DESYNCS = 3;
   /** OP_SEAT_DROP's tick is at least this far past the latest relayed input. */
   export var DROP_LEAD_TICKS = 10;
@@ -115,6 +120,21 @@ namespace ArcadeCoop {
     data: { [part: string]: string };
   }
 
+  /** What a room of a party's trip knows more than any other. */
+  export interface Party {
+    /** Who may come in. Whoever is dropped is taken off it. Empty: nobody. */
+    roster: string[];
+    joinTicks: number;
+    /** Tick the current wait began. */
+    since: number;
+    /** Who was there first, "" before that. */
+    first: string;
+    /** The other one has been there as well. */
+    both: boolean;
+    /** Why the room was called off, "" while it was not. */
+    ended: string;
+  }
+
   export interface State {
     code: string;
     quick: boolean;
@@ -138,6 +158,8 @@ namespace ArcadeCoop {
     lastInputTick: number;
     settled: boolean;
     endTick: number;
+    /** null: a room with a code, or a quick one. */
+    party: Party | null;
   }
 
   function seatsOf(state: State): Seat[] {
@@ -198,7 +220,7 @@ namespace ArcadeCoop {
       v: PROTOCOL,
       quick: state.quick ? 1 : 0,
       level: state.level,
-      open: state.phase === "lobby" && n < SEATS ? 1 : 0,
+      open: state.phase === "lobby" && n < SEATS && !state.party ? 1 : 0,
       players: n,
       sim: state.sim || undefined,
     });
@@ -578,6 +600,7 @@ namespace ArcadeCoop {
     state.phase = "done";
     state.settled = true;
     state.endTick = tick;
+    if (state.party) state.party.ended = reason;
     releaseCode(nk, state.code);
   }
 
@@ -586,6 +609,45 @@ namespace ArcadeCoop {
     state.phase = "done";
     state.settled = true;
     state.endTick = tick;
+  }
+
+  // ----- the room of a party's trip -----
+
+  /** Parameters are strings. A list that cannot be read lets nobody in. */
+  function partyOf(params: { [key: string]: unknown }): Party | null {
+    if (!params || params.roster === undefined) return null;
+    var roster: string[] = [];
+    try {
+      var list = JSON.parse(String(params.roster)) as unknown;
+      if (Object.prototype.toString.call(list) === "[object Array]") roster = (list as unknown[]).map(String);
+    } catch (_e) {
+      roster = [];
+    }
+    var joinS = Number(params.joinS);
+    return { roster: roster, joinTicks: (joinS > 0 ? joinS : JOIN_S) * TICK_RATE, since: 0, first: "", both: false, ended: "" };
+  }
+
+  /** The second of the two is there for the first time: from now on both have the whole time to get started. */
+  function partyArrived(state: State, userId: string, tick: number): void {
+    var party = state.party;
+    if (!party || party.both) return;
+    if (!party.first) party.first = userId;
+    else if (party.first !== userId) {
+      party.both = true;
+      party.since = tick;
+    }
+  }
+
+  /**
+   * An account that is not on the trip any more. Before the start that ends the room, whether the account is in it or
+   * not: a run starts by itself as soon as both are there, and nobody else can take the place. A run goes on as it is.
+   */
+  function partyDrop(nk: nkruntime.Nakama, dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, userId: string): void {
+    var party = state.party as Party;
+    var left = party.roster.filter(function (id) { return id !== userId; });
+    if (left.length === party.roster.length) return;
+    party.roster = left;
+    if (state.phase === "lobby") cancel(nk, dispatcher, tick, state, "peer_left");
   }
 
   // ----- match handlers -----
@@ -612,8 +674,9 @@ namespace ArcadeCoop {
       lastInputTick: -1,
       settled: false,
       endTick: -1,
+      party: partyOf(params),
     };
-    logger.info("arcade coop up level " + String(level) + (state.code ? " code " + state.code : " quick"));
+    logger.info("arcade coop up level " + String(level) + (state.code ? " code " + state.code : state.party ? " party" : " quick"));
     return { state: state, tickRate: TICK_RATE, label: labelOf(state) };
   }
 
@@ -628,6 +691,7 @@ namespace ArcadeCoop {
       mine.sid = String(vars["sid"]);
       return { state: state, accept: true };
     }
+    if (state.party && state.party.roster.indexOf(presence.userId) < 0) return { state: state, accept: false, rejectMessage: "not_in_roster" };
     if (state.phase !== "lobby") return { state: state, accept: false, rejectMessage: "started" };
     for (var i = 0; i < SEATS; i++) {
       if (!state.seats[i]) {
@@ -655,14 +719,22 @@ namespace ArcadeCoop {
     return { state: state, accept: false, rejectMessage: "full" };
   }
 
-  export function matchJoin(ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, dispatcher: nkruntime.MatchDispatcher, _tick: number, state: State, joined: nkruntime.Presence[]): { state: State } {
+  export function matchJoin(ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, joined: nkruntime.Presence[]): { state: State } {
     for (var i = 0; i < joined.length; i++) {
       var pr = joined[i];
       var seat = pr ? seatOfUser(state, pr.userId) : null;
       if (!seat) continue;
-      if (seat.present && seat.presence && seat.presence.sessionId !== pr.sessionId) dispatcher.matchKick([seat.presence]);
+      var replaced = seat.present && !!seat.presence && seat.presence.sessionId !== pr.sessionId;
+      if (replaced) dispatcher.matchKick([seat.presence as nkruntime.Presence]);
       recordBreak(ctx.matchId || "", seat.seat);
       var back = seat.hello && !seat.present;
+      if (state.party) {
+        partyArrived(state, pr.userId, tick);
+        // The trip leads a reloaded page back here, and sometimes before its old connection is gone. It needs START, and
+        // the partner waits until it has loaded. A page that only lost its connection says READY again on LOBBY.
+        if (state.phase === "loading" || state.phase === "play") back = back || replaced;
+        if (back) seat.ready = false;
+      }
       seat.presence = pr;
       seat.present = true;
       seat.awayTick = -1;
@@ -681,6 +753,8 @@ namespace ArcadeCoop {
       }
     }
     send(dispatcher, OP.LOBBY, lobbyBody(state), livePresences(state));
+    // Called off between the answer to these pages and their arrival: they have not heard it yet.
+    if (state.party && state.party.ended) send(dispatcher, OP.CANCEL, { reason: state.party.ended }, joined);
     relabel(dispatcher, state);
     return { state: state };
   }
@@ -939,7 +1013,8 @@ namespace ArcadeCoop {
       }
     }
     var anyone = livePresences(state).length > 0;
-    if (state.phase === "lobby" && tick - state.createdTick >= LOBBY_TIMEOUT_S * TICK_RATE) cancel(nk, dispatcher, tick, state, "lobby_timeout");
+    var waited = tick - (state.party ? state.party.since : state.createdTick);
+    if (state.phase === "lobby" && waited >= (state.party ? state.party.joinTicks : LOBBY_TIMEOUT_S * TICK_RATE)) cancel(nk, dispatcher, tick, state, "lobby_timeout");
     if (state.phase === "loading" && tick - state.phaseTick >= LOAD_TIMEOUT_S * TICK_RATE) cancel(nk, dispatcher, tick, state, "load_timeout");
     if (state.phase === "play") {
       var live = 0;
@@ -949,7 +1024,8 @@ namespace ArcadeCoop {
         state.endTick = tick;
       }
     }
-    if (state.phase === "lobby" && !anyone && tick - state.createdTick > 30 * TICK_RATE) cancel(nk, dispatcher, tick, state, "empty");
+    // A party's room is there for its whole time: its travellers may come later, or be back after a reload.
+    if (state.phase === "lobby" && !state.party && !anyone && tick - state.createdTick > 30 * TICK_RATE) cancel(nk, dispatcher, tick, state, "empty");
     if (state.phase === "done") {
       releaseCode(nk, state.code);
       // A short tail so the last OUTCOME/CANCEL frames leave before the match closes.
@@ -968,8 +1044,12 @@ namespace ArcadeCoop {
     return { state: state };
   }
 
-  export function matchSignal(_ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, _dispatcher: nkruntime.MatchDispatcher, _tick: number, state: State, data: string): { state: State; data: string } {
+  export function matchSignal(_ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama, dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, data: string): { state: State; data: string } {
     if (data === "status") return { state: state, data: JSON.stringify({ phase: state.phase, level: state.level, seats: seatsOf(state).length, desyncs: state.desyncs }) };
+    if (state.party && data.indexOf("drop:") === 0) {
+      partyDrop(nk, dispatcher, tick, state, data.substring(5));
+      return { state: state, data: "{\"ok\":true}" };
+    }
     return { state: state, data: "" };
   }
 
@@ -1085,6 +1165,45 @@ namespace ArcadeCoop {
     return JSON.stringify({ match_id: matchId });
   }
 
+  /**
+   * The room of a party's trip, for its two travellers and nobody else. It has no code, and no quick search finds it.
+   * What a run in it counts for is the same as in a room with a code.
+   */
+  export var partyRoom: PartyTravel.RoomAdapter = {
+    game: GAME_ID,
+    room: "private",
+    min: 2,
+    seats: SEATS,
+    // No migration adds a row for it. A missing row is off, and the owner's INSERT turns it on (docs/social.md).
+    flag: "party_arcade",
+    // What HELLO has to say. The game's own version (`sim`) is only known to its pages, so nothing here can compare it.
+    versions: function () {
+      return { v: String(PROTOCOL) };
+    },
+    member: function () {
+      return "";
+    },
+    check: function (_ctx, _logger, nk, options) {
+      for (var key in options) if (key !== "level") return "bad_options";
+      if (options && options.level !== undefined && !levelOf(options)) return "bad_options";
+      return Maint.on(nk) ? "maintenance" : "";
+    },
+    open: function (_ctx, logger, nk, req) {
+      var level = levelOf(req.options) || 1;
+      var matchId = nk.matchCreate(MATCH_NAME, { code: "", level: String(level), quick: "0", roster: JSON.stringify(req.roster), joinS: String(JOIN_S) });
+      logger.info("arcade coop party room level " + String(level) + " " + matchId);
+      return matchId;
+    },
+    drop: function (nk, _logger, matchId, userId) {
+      try {
+        var answer = parse(nk.matchSignal(matchId, "drop:" + userId), 256);
+        return !!answer && answer.ok === true;
+      } catch (_e) {
+        return false;
+      }
+    },
+  };
+
   export var handler = {
     matchInit: matchInit,
     matchJoinAttempt: matchJoinAttempt,
@@ -1096,6 +1215,7 @@ namespace ArcadeCoop {
   };
 }
 
+PartyTravel.registerRoom(ArcadeCoop.partyRoom);
 HubChecks.setTitle(ArcadeCoop.GAME_ID, { itemId: "arcade_player_two_title", eventId: "srv.arcade.coop_cleared", to: "both", inventory: HubInventory });
 
 // Nakama resolves these names from InitModule. They stay top-level functions.

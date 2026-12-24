@@ -2,7 +2,7 @@
 //
 // arcade_coop_pin.json holds everything the match and its three RPCs did in the scenes below: the parameters a room is
 // made with, every message and who got it, every kick, label, log line, storage row and database call in order, and the
-// answers to joins, signals and RPCs. It was recorded with the module of commit d0a1bfbd, before a party could travel
+// answers to joins, signals and RPCs. It was recorded with the module of commit d0a1bfbd, from before a party could travel
 // into a room (docs/contracts/social-travel.md §7.3). A room that is not a party's must keep doing exactly that. What a
 // whole match sends, up to its reward, is in arcade_coop_before.json as well.
 //
@@ -73,10 +73,25 @@ class Run {
       knock: (n: number, ctx: Parameters<MatchDriver['joinAttempt']>[1] = GAME(n)) => this.note(`knock ${n} = ${JSON.stringify(plain(m.joinAttempt(P(n), ctx)))}`),
       leave: (n: number, socket = 'a') => { this.note(`leave ${n}${socket}`); m.leave([P(n, socket)]); },
       loop: (...messages: ReturnType<typeof say>[]) => { this.note('loop'); m.loop(messages); },
-      ticks: (count: number) => { this.note(`${count} loops`); if (!m.ticks(count)) this.note('over'); },
+      ticks: (count: number) => this.ticks(m, count),
       /** Whatever a server could send. None of these means anything to a room that is not a party's. */
       signals: () => { for (const data of ['status', '', `drop:${uid(1)}`, `drop:${uid(2)}`, `drop:${uid(9)}`, `admit:${uid(3)}`, `end:${uid(1)}`]) this.note(`signal ${data} = ${JSON.stringify(m.signal(data))}`); },
     };
+  }
+
+  /** Loops without a message. Notes in which of them something happened; the same again and again is one line. */
+  private ticks(m: MatchDriver, count: number): void {
+    this.note(`${count} loops`);
+    let last = { from: 0, to: 0, what: '' };
+    for (let n = 1; n <= count; n += 1) {
+      const before = this.events.length;
+      const goesOn = m.ticks(1);
+      const what = this.events.splice(before);
+      if (what.length && what.join() === last.what && last.to === n - 1) this.events[this.events.length - 1] = `  in loop ${last.from} to ${n}`;
+      else if (what.length) this.events.push(...what, `  in loop ${n}`);
+      last = { from: what.join() === last.what && last.to === n - 1 ? last.from : n, to: n, what: what.join() };
+      if (!goesOn) { this.note(`over in loop ${n}`); return; }
+    }
   }
 
   code(level = 3) { return this.rpc<{ match_id: string; code: string }>('arcade.coop_create', GAME(1), { level, pilot: 'sproto' }); }
