@@ -150,7 +150,7 @@
       "online": { "match": "sproto_arcade_coop", "create": "arcade.coop_create", "join": "arcade.coop_join" },
       "touch": "none",
       "sdkMin": "0.16.1",
-      "trust": "reported",
+      "trust": "verified",
       "wallet": true,
       "relic": "breakwater_coin",
       "boards": [],

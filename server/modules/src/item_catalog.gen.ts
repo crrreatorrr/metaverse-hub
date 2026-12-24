@@ -34,7 +34,7 @@ namespace ItemCatalog {
   }
 
   /** The first 16 hex digits of the sha256 of ITEMS and TARGET_NAMES. */
-  export var VERSION = "29f7f278fa3cb6a3";
+  export var VERSION = "25e681400e817a9e";
 
   /** What can be worn where. */
   export var SLOTS: { [target: string]: string[] } = {"hub":["title","trail","outfit","held"],"hpos10i":["feet","pet"],"nobu":["raft","trail"],"sproto":["staff_look","bolt"],"sproto-fighter":["nameplate"],"sproto-arcade":["vehicle","pet"],"sproto-coop-battle":["weapon","outfit","pet"],"sproto-open-world":["trail","outfit","pet"],"sproto-racer":["trail","passenger","decal"]};
@@ -61,6 +61,7 @@ namespace ItemCatalog {
     {"id":"fighter_duelist_title","name":"Duelist","type":"title","sourceGame":"sproto-fighter","howTo":"Win an online duel in Sproto Fighter.","art":{},"uses":{"hub":{"slot":"title","kind":"look","text":"Shown with your name in the plaza, and in games that draw titles."}},"maxQty":1,"accountBound":true,"mature":false,"status":"live","sort":260,"signedInOnly":true},
     {"id":"duel_spellbreaker_title","name":"Spellbreaker","type":"title","sourceGame":"sproto","howTo":"","art":{},"uses":{"hub":{"slot":"title","kind":"look","text":"Shown with your name in the plaza, and in games that draw titles."}},"maxQty":1,"accountBound":true,"mature":false,"status":"unreleased","sort":265,"signedInOnly":true},
     {"id":"arc_the_remote","name":"The Remote","type":"trophy","sourceGame":"sproto-arcade","howTo":"Finish the campaign in Sproto Arcade.","art":{},"uses":{"hub":{"slot":"held","kind":"look","text":"Hold it in the plaza."},"sproto":{"slot":"bolt","kind":"look","text":"Your bolts look like TV static."}},"maxQty":1,"accountBound":true,"mature":false,"status":"live","sort":270,"signedInOnly":false},
+    {"id":"arcade_player_two_title","name":"Player Two","type":"title","sourceGame":"sproto-arcade","howTo":"","art":{},"uses":{"hub":{"slot":"title","kind":"look","text":"Shown with your name in the plaza, and in games that draw titles."}},"maxQty":1,"accountBound":true,"mature":false,"status":"unreleased","sort":275,"signedInOnly":true},
     {"id":"pet_starter","name":"Spark","type":"pet","sourceGame":"hub","howTo":"Everyone has it.","art":{"model":"/world/v2/pets/pet_starter.glb"},"uses":{"hub":{"slot":"pet","kind":"look","text":"Follows you."}},"maxQty":1,"accountBound":true,"mature":false,"status":"live","sort":300,"signedInOnly":false},
     {"id":"pet_gorilla","name":"Gorilla","type":"pet","sourceGame":"hub","howTo":"Everyone has it.","art":{"model":"/world/v2/pets/pet_gorilla.glb"},"uses":{"hub":{"slot":"pet","kind":"look","text":"Follows you."}},"maxQty":1,"accountBound":true,"mature":false,"status":"live","sort":310,"signedInOnly":false},
     {"id":"pet_condor","name":"Condor","type":"pet","sourceGame":"hub","howTo":"Everyone has it.","art":{"model":"/world/v2/pets/pet_condor.glb"},"uses":{"hub":{"slot":"pet","kind":"look","text":"Follows you."}},"maxQty":1,"accountBound":true,"mature":false,"status":"live","sort":320,"signedInOnly":false},
@@ -169,5 +170,6 @@ namespace ItemCatalog {
     {"game":"sproto-racer","event":"srv.racer.race_won","match":{"online":true},"itemId":"racer_racing_stripes","trust":"verified","requires":[],"qty":1,"dayLimit":null,"held":false},
     {"game":"sproto-fighter","event":"srv.fighter.duel_won","match":{"online":true},"itemId":"fighter_duelist_title","trust":"verified","requires":[],"qty":1,"dayLimit":null,"held":false},
     {"game":"sproto","event":"srv.sproto.duel_won","match":{"checked":true},"itemId":"duel_spellbreaker_title","trust":"verified","requires":[],"qty":1,"dayLimit":null,"held":false},
+    {"game":"sproto-arcade","event":"srv.arcade.coop_cleared","match":{"checked":true},"itemId":"arcade_player_two_title","trust":"verified","requires":[],"qty":1,"dayLimit":null,"held":false},
   ];
 }

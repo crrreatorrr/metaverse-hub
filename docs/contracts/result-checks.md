@@ -6,8 +6,8 @@ After an online match the hub can play it again from the inputs it recorded, and
 |---|---|
 | The queue: `server/modules/src/checks.ts`, migration 0094 | Built. Its three flags are off |
 | The check worker, a program next to Nakama: `scripts/check-worker.mjs` | Built. Not started anywhere: that is the owner's decision ([deploy/README.md, "Checking results"](../../deploy/README.md#checking-results)) |
-| Sproto Duel's records and its title: `server/modules/src/games/sproto_arena.ts` ([The record](../games/sproto-arena.md#the-record)) | Built |
-| Sproto Arcade's records and its title | Not built |
+| Sproto Duel's records and its title: `server/modules/src/games/sproto_arena.ts` ([The record](../games/sproto-arena.md#the-record)) | Built. Off with `check_duel` |
+| Sproto Arcade: the records of its co-op rooms (§2.1) and its title, Player Two | Built. Off with `check_arcade` |
 
 Checking stands in nobody's way. What a match pays at its end it pays at once, as before. With the flags off, or with the worker stopped, every game is as it was.
 
@@ -54,6 +54,20 @@ HubChecks.add(nk, logger, {
 - A match whose version has no check file yet takes no place among the 1,000. For those there are limits of their own, counted when the worker answers `no_file`: 10 per account, in either seat, and 200 per game. One more becomes `unchecked` at once, without its record. Matches of a version that has its file are never affected.
 - `HubChecks.wanted(nk, logger, game, players)` answers whether a match of these two would be stored, for a match that wants to know before it keeps a record.
 
+### 2.1 Sproto Arcade
+
+`server/modules/src/games/arcade_coop.ts` writes down a co-op room while it runs. The record is format 1 of the game: `docs/COOP-CHECK.md` in its repository says what is in it and what the check file answers.
+
+- **Which rooms:** both pages named the same game version in HELLO (`sim`, 16 hex digits), and `HubChecks.wanted` says yes at START. An older page names none, and its room is not written down.
+- **Where:** in the memory of the match's own script engine, not in the match state. It is gone when the match closes, however it ends. No message to the players depends on it: with the flag on they get what they get with it off.
+- **What is stored:** a clear that counts, with at least one seat that can earn the title. Once, when the match closes: up to 2 seconds after both players have their OUTCOME. Everything else is forgotten: a wipe, a match that was called off, reports that do not agree, a clear with nobody but idle players.
+- **`title`:** in a clear that counts, the seats the hub pays: not one that was dropped, and not one that was idle. The title does not hang on the Tickets themselves. A seat whose Tickets were refused, by a daily limit or because its game session was closed, can still earn it.
+- **`rejoined`** is also true when a frame is missing from a seat that stayed, up to its clear.
+- **Too long:** a record that must pass 64 KB is given up while the match still runs, and the match goes on. If it ends with a clear that would have been stored, the log says `result check: sproto-arcade <match> not recorded: record of more than 65536 characters, cleared on tick <n>`, so these can be counted. The game's scripted clears need about 3.8 characters a tick, so that is a match of a little under 5 minutes.
+- **Cost,** measured with a scripted clear of 227 seconds in Nakama's script engine (goja, the version in 3.41.0) on an Apple computer: about 0.06 s of processor time a match, so 4% of one core for 150 matches at once, and 0.25 MB of memory for each.
+
+`arcade.coop_quick` takes `sim` too. A page that sends it only gets a room of the same version: the room has it in its label. A page without it takes any room, as before.
+
 ## 3. The worker's two calls
 
 HTTP `POST /v2/rpc/<name>?unwrap=true` with a JSON body and no user, like the mail worker's. The HTTP key goes in a header, `Authorization: Basic base64(<key>:)`, because addresses are logged. A call with a user is refused, and Caddy answers 404 for `/v2/rpc/check.*` on both hosts: the worker talks to Nakama on the same machine.
@@ -99,7 +113,10 @@ HubChecks.setTitle("sproto-arcade", {
 });
 ```
 
-**A game without a title gives nothing.** Sproto Duel's is Spellbreaker, `duel_spellbreaker_title`. Its `inventory` is its own: before the title it does what a disputed match is still owed ([The record](../games/sproto-arena.md#the-record)).
+**A game without a title gives nothing.** Both of today's are `unreleased` in the catalog: they can be given, and the Items page does not promise them ([items-rewards.md, Appendix A](items-rewards.md#appendix-a-the-rest-of-the-catalog)).
+
+- Sproto Arcade's is `arcade_player_two_title`, "Player Two", for both.
+- Sproto Duel's is `duel_spellbreaker_title`, "Spellbreaker", for the winner. Its `inventory` is its own: before the title it does what a disputed match is still owed ([The record](../games/sproto-arena.md#the-record)).
 
 - Flag `check_pays` is read for the account that would get the title. Off: the match is only counted, and turning the flag on later gives nothing for it.
 - A guest (`mayWin` false) wins no item.
@@ -123,4 +140,4 @@ SELECT count(*), min(created_at) FROM game.result_check WHERE state IN ('waiting
 
 A deleted account: `HubChecks.erase` clears its column in every row, and the row stays for the other player ([sign-in-import.md §4.10](sign-in-import.md#410-deleting-an-account)).
 
-Tests: `server/test/pg/result_checks.test.ts`, `server/test/pg/result_checks_items.test.ts` (with the real inventory), `server/test/pg/duel_records.test.ts` (Sproto Duel), `server/test/pg/identity_erase.test.ts`, `scripts/check-worker.test.mjs` and `scripts/caddy-headers.test.mjs`.
+Tests: `server/test/pg/result_checks.test.ts`, `server/test/pg/result_checks_items.test.ts` (with the real inventory), `server/test/pg/duel_records.test.ts` (Sproto Duel), `server/test/pg/identity_erase.test.ts`, `server/test/games/arcade_coop_records.test.ts`, `server/test/rt/arcade_checks.test.ts` (sockets on a real Nakama; with a checkout of the game also its real pages and its check file), `scripts/check-worker.test.mjs` and `scripts/caddy-headers.test.mjs`.

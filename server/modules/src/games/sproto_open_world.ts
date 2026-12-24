@@ -3,7 +3,7 @@
 // Plaza ring in front of the Bar, beside Sproto Racer. Browser action RPG: staff and magic, quests, bosses.
 // No Relic, no client Ticket earn, no leaderboard and no client events. It uses only the portal
 // ticket (game session), the generic save.get / save.put, session.close, the play lease, presence
-// and feedback. It registers no RPC or match of its own.
+// and feedback. The rooms where its players see each other are in open_world_room.ts, off by default.
 //
 // 0077 widens every game-id check a session, ticket or lease for this game hits: game_session,
 // auth_ticket, play_lease.surface and game.claim_play_lease (0074). game_beaten and the Relic
