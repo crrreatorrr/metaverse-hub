@@ -347,6 +347,17 @@ for (const how of ['init', 'redeemTicket'] as const) {
   assert.deepEqual([await arrive(back), back.address()], ['mika', '/nobu/?room=ABCD#level=%33'], how);
 }
 
+// Sproto Coop Battle takes the ticket out of the address itself and gives it to the SDK from memory, until the
+// SDK's first write. A sign-in brings more to take out than the ticket, so the SDK writes twice.
+for (const extra of ['', '&state=unknown', '&signin=cancelled']) {
+  const hub = createMockHub();
+  let kept = `${await hub.enter(GAME)}${extra}`;
+  const { visit: _visit, ...env } = hub.page(GAME).env;
+  const sdk = createHubSdk({ ...env, readHash: () => kept, writeHash: () => { kept = ''; } });
+  await sdk.init(GAME);
+  assert.equal(sdk.getSession!()?.playerId, 'player-1', extra);
+}
+
 // The player's own session goes on, in another tab and in the tab the link opened in.
 {
   const hub = createMockHub();

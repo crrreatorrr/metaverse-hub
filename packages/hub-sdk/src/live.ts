@@ -1069,9 +1069,11 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
    * way to redeem a ticket asks `beginHubVisit` first, whether or not the game has.
    */
   function takeTicket(game: GameId): string | null {
+    // Read first: a game's own `readHash` may give the ticket only until the first write (Sproto Coop Battle's).
+    const arrived = readTicketParam(resolved.readHash());
     const { kind } = beginHubVisit(game, visitEnvOf(env, resolved));
     const hash = resolved.readHash();
-    const ticket = readTicketParam(hash);
+    const ticket = readTicketParam(hash) ?? arrived;
     if (ticket !== null) resolved.writeHash(stripTicketParam(hash));
     return kind === 'refused' ? null : ticket;
   }
@@ -1364,6 +1366,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     },
 
     async getTicketBalance() {
+      // 0 would read as "all Tickets spent". Without any session it stays 0, as before.
+      if (!active && lost) throw sessionEnded();
       if (!active) return { balance: 0, sessionCapLeft: 0, dailyCapLeft: 0, serverTime: 0 };
       const session = active;
       const body = await authed(session, (token) => client.rpc<TicketBalanceResult>('tickets.balance', { game: session.game }, { token }));

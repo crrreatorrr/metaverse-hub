@@ -39,6 +39,23 @@ function assertEnded(tab: PlazaTab, name = ''): void {
   assert.equal(tab.local.getItem('hub:account'), null, name);
 }
 
+/** What the plaza leaves for the next page when kenji's login is over. */
+function noteEnded(tab: PlazaTab): void {
+  tab.session.setItem('hub:session-ended', JSON.stringify({ userId: tab.backend.account('kenji').userId, username: 'kenji' }));
+}
+
+/** The form of a browser that knows nobody: no name, no sentence. */
+function assertNobody(tab: PlazaTab, name: string): void {
+  assert.deepEqual(tab.alerts, [], name);
+  assert.equal(tab.field('Username').value, '', name);
+  assert.ok(tab.field('Backup email'), `${name}: the form to sign up`);
+}
+
+function signOutElsewhere(tab: PlazaTab): void {
+  tab.signOutInAnotherTab(tab.backend.account('kenji').userId);
+  assert.equal(tab.local.getItem('hub:account'), null);
+}
+
 /** Kenji in the open plaza. */
 async function kenji(hash = ''): Promise<PlazaTab> {
   const tab = new PlazaTab();
@@ -157,7 +174,7 @@ for (const hash of ['', '#from=nobu']) {
   const ada = await tab.backend.account('ada').stored();
   tab.backend.endLogins('kenji');
   await tab.enter();
-  tab.session.setItem('hub:session-ended', 'kenji');
+  noteEnded(tab);
   tab.local.setItem('hub:account', ada);
   await tab.load();
   assert.ok(tab.text.includes('Welcome back, ada'));
@@ -247,6 +264,8 @@ for (const ended of [false, true]) {
     await tab.enter();
     assertEnded(tab);
   } else {
+    await tab.settle();
+    assert.equal(tab.session.getItem('hub:session-ended'), null);
     assert.notEqual(remembered(tab).token, old);
     const refreshes = tab.backend.count(REFRESH);
     await tab.enter();
@@ -254,6 +273,39 @@ for (const ended of [false, true]) {
     assert.equal(tab.backend.count(REFRESH), refreshes);
     assert.ok(tab.left?.startsWith(`${GAME}#t=`));
   }
+}
+
+for (const next of ['loads the page again', 'signs out in another tab and loads the page again']) {
+  // The same slow answer: the login is over. The player does not try again.
+  const tab = await kenji();
+  tab.backend.endLogins('kenji');
+  const answer = tab.backend.hold(REFRESH);
+  await tab.plaza.enter();
+  answer();
+  await tab.settle();
+  assert.equal(tab.pages, 1);
+  if (next !== 'loads the page again') signOutElsewhere(tab);
+  await tab.load();
+  if (next === 'loads the page again') assertEnded(tab, next);
+  else assertNobody(tab, next);
+}
+
+for (const asks of ['the plaza by itself', 'a portal']) {
+  // Kenji has signed out in another tab, and this one stayed open. It ends without saying who was here.
+  const tab = await kenji();
+  const { token } = remembered(tab);
+  signOutElsewhere(tab);
+  if (asks === 'a portal') {
+    tab.backend.endLogins('kenji');
+    await tab.enter();
+  } else {
+    await lastMinutes(token!, async () => {
+      await assert.rejects(tab.plaza.token());
+      await tab.settle();
+    });
+  }
+  assert.equal(tab.pages, 2, asks);
+  assertNobody(tab, asks);
 }
 
 for (const ended of [false, true]) {
@@ -346,7 +398,8 @@ for (const asks of ['the wallet or the socket', 'a portal']) for (const hash of 
 {
   // "Sign out" in those minutes finds out as well. The player asked to be signed out: that is what the page says, without their name.
   const tab = new PlazaTab();
-  tab.session.setItem('hub:session-ended', 'kenji');
+  noteEnded(tab);
+  tab.local.setItem('hub:look-owner', tab.backend.account('kenji').userId);
   tab.session.setItem('hub:signed-out-here', '1');
   await tab.open();
   assert.deepEqual(tab.alerts, ['You are signed out here. Close any open game tabs on this computer.']);

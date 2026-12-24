@@ -106,7 +106,7 @@ for (const [reason, { happen, saves }] of Object.entries(ENDINGS)) {
       assert.deepEqual((await tab.sdk.writeSave!({ level: 4 })).data, { level: 4 }, reason);
       assert.deepEqual((await tab.sdk.loadSave!()).data, { level: 4 });
     } else {
-      for (const call of [() => tab.sdk.writeSave!({ level: 4 }), () => tab.sdk.loadSave!(), () => tab.sdk.rpc!('profile.get')]) assert.equal((await refusal(call())).code, 'session_closed');
+      for (const call of [() => tab.sdk.writeSave!({ level: 4 }), () => tab.sdk.loadSave!(), () => tab.sdk.rpc!('profile.get'), () => tab.sdk.getTicketBalance()]) assert.equal((await refusal(call())).code, 'session_closed');
       assert.equal(hub.player().save(GAME).data, null);
     }
 
