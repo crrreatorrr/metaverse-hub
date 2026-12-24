@@ -1,6 +1,6 @@
 {
   "package": "@metaverse/hub-sdk",
-  "version": "0.17.0",
+  "version": "0.17.1-dev",
   "entry": "src/index.ts",
   "format": "iife",
   "global": "HubSDK",
@@ -30,7 +30,7 @@
     "src/mock/core.ts": "980f6e70b154a5df1284ed52ad0c2fc28216e5a64dddcd13a408f0c646aced8a",
     "src/mock/hub.ts": "174c7f1a552eea5232709156e681e25d7848ea75906366e9f7bbcd05237bc90c",
     "src/mock/identity.ts": "02ddb6098520683d092d89fa3dc274699e4618bd7045b42e50895fcf13251554",
-    "src/mock/items.gen.ts": "62ccb35014abc05c3fff90b3517a8a050cce33606ca536ab0157b1e3b5e51de8",
+    "src/mock/items.gen.ts": "66cfbc4cc169ca9afe977340b491922e9aba2e0d219c4789fa48c88441156029",
     "src/mock/items.ts": "504113b8e4b51355e6377c43b044a40e71dc5222597db9c078fbf68922ba55e2",
     "src/mock/refuse.ts": "7ae0696c69483072fe17bebde1f980e062ea7c63ca93baa201c879fa6732d77a",
     "src/mock/social.ts": "1fc68a3dafbe7b6a44ddf3859fe51c3aca41a64bf7eb7221781fbe77ef373c16",
@@ -66,5 +66,5 @@
     "src/types.ts": "26d168174c0d5946629739136155ad88df74fbd3c70f838c8dba491211e81aef",
     "src/visit.ts": "0a0f847a7fd14723ba12b6e7404dbada245ebaaabaf9e5407c78d3c7fe340f21"
   },
-  "iifeSha256": "e00f8d989115b9421e9d7ebdd24869c24bd06a110c6425fea3603baf6a0949da"
+  "iifeSha256": "b8eb6e44bfcfd42e313ef463b82e42f4696dc1990efadc27a967acf6da04c895"
 }

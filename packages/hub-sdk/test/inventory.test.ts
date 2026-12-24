@@ -1549,14 +1549,14 @@ async function doors(): Promise<void> {
 }
 
 async function catalogRows(): Promise<void> {
-  assert.equal(CATALOG.length, 66);
+  assert.equal(CATALOG.length, 68);
   const ids = CATALOG.map((def) => def.id);
-  assert.equal(new Set(ids).size, 66);
-  assert.equal(new Set(CATALOG.map((def) => def.sort)).size, 66);
+  assert.equal(new Set(ids).size, 68);
+  assert.equal(new Set(CATALOG.map((def) => def.sort)).size, 68);
   for (const id of [...STARTERS, ...Object.values(FROM_RELIC).flat(), ...ITEM_RULES.map((rule) => rule.itemId)]) assert.ok(ids.includes(id), id);
   assert.equal(Object.values(FROM_RELIC).flat().length, 30);
   assert.equal(ITEM_RULES.some((rule) => rule.itemId === PRESIDENT.itemId), false, 'left out');
-  assert.equal(ITEM_RULES.length, 16, "eight of today's nine (one is left out, see PRESIDENT), five new goals and three for servers");
+  assert.equal(ITEM_RULES.length, 18, "eight of today's nine (one is left out, see PRESIDENT), five new goals and five for servers");
   for (const def of CATALOG) {
     assert.match(def.id, /^[a-z][a-z0-9_]{1,47}$/);
     assert.ok(def.name.length >= 1 && def.name.length <= 40, def.id);
@@ -1565,7 +1565,7 @@ async function catalogRows(): Promise<void> {
   }
 
   // Guests cannot win what a match on the hub's server gives. The Gavel comes from a quest, which they can finish.
-  assert.deepEqual(CATALOG.filter((def) => def.signedInOnly).map((def) => def.id), ['racer_racing_stripes', 'fighter_duelist_title']);
+  assert.deepEqual(CATALOG.filter((def) => def.signedInOnly).map((def) => def.id), ['racer_racing_stripes', 'fighter_duelist_title', 'duel_spellbreaker_title', 'arcade_player_two_title']);
   // A retired Relic takes what comes only with it along. What is not on sale yet is not out.
   assert.deepEqual(CATALOG.filter((def) => def.status === 'retired').map((def) => def.id), ['dragon_scale', 'pet_soldier', 'duel_staff_shooter']);
   for (const id of ['pet_hopium_sproto', 'pet_coom_sproto']) assert.equal(CATALOG.find((def) => def.id === id)!.status, 'unreleased', id);

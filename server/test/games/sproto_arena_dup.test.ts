@@ -52,8 +52,8 @@ function spies(mod: LoadedModule): Economy {
   const earns: unknown[][] = [];
   const wins: unknown[][] = [];
   const payRows: unknown[][] = [];
-  mod.nk.onSql('game.sproto_pvp_result', (args) => {
-    payRows.push(args);
+  mod.nk.onSql('game.sproto_pvp_result', (_args, sql) => {
+    if (sql.includes('INSERT')) payRows.push([sql]);
     return [{ paid: true }];
   });
   mod.nk.onSql('game.earn_tickets', (args) => {
