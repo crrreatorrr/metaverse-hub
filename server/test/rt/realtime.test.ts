@@ -472,6 +472,35 @@ await test('racer: a quick-race pair is given a public room', async () => {
   rb.disconnect();
 });
 
+await test('racer: with the flag turned off, an open room takes nobody new, and its own player can still come back', async () => {
+  const ada = await login('sproto-racer');
+  const bea = await login('sproto-racer');
+  const created = await call('racer.room_create', { game: 'sproto-racer', ...racerVersions, courseId: 'track02', mode: 'race' }, ada.gameToken);
+  const matchId = String(created.body.matchId);
+  const ra = socket(ada.gameToken);
+  const again = socket(ada.gameToken);
+  const rb = socket(bea.gameToken);
+  await Promise.all([ra.connect(), again.connect(), rb.connect()]);
+  const sit = async (rt: HubRealtime) => {
+    const mail: MatchData[] = [];
+    const match = await rt.joinMatch({ matchId });
+    match.onMessage((msg) => mail.push(msg));
+    match.send(RACER_OP.HELLO, racerHello());
+    await until('welcome', () => mail.some((msg) => msg.opCode === RACER_OP.WELCOME));
+  };
+  await sit(ra);
+  const invited = await call('racer.room_join', { game: 'sproto-racer', code: created.body.code, ...racerVersions }, bea.gameToken);
+  assert.equal(invited.body.matchId, matchId, JSON.stringify(invited.body));
+  psql(`DELETE FROM game.server_flags WHERE key = 'racer_online'`);
+  await sleep(6500); // each node keeps a flag for 5 s
+  assert.equal((await call('racer.room_join', { game: 'sproto-racer', code: created.body.code, ...racerVersions }, bea.gameToken)).body.error, 'online_off');
+  await assert.rejects(rb.joinMatch({ matchId }), /online_off/, 'an invitation from before does not open the door either');
+  await sit(again);
+  ra.disconnect();
+  again.disconnect();
+  rb.disconnect();
+});
+
 // Leave the flags table as it was found: the duplication suite checks the seeded rows exactly.
 psql(`DELETE FROM game.server_flags WHERE key = 'racer_online'`);
 

@@ -19,10 +19,16 @@
 // - Names come from the hub account (HubMatch.cleanName), not from the client's HELLO.
 // - A private room admits its host and the accounts that used the code (racer.room_join signals
 //   "admit:<uid>"). Its label is never open and never carries the code.
-// - Nobody new joins once the race is set up. An account that holds a seat may always come back;
-//   while it is away the AI drives its kart.
+// - Nobody joins while the racer_online flag is off for them, by code or by match id.
+// - Nobody new joins once the race is set up. An account that holds a seat may always come back,
+//   also with the flag off; while it is away the AI drives its kart.
+// - What an account owns (its Relics) is read from the database when it joins the lobby and handed
+//   to the host, which checks the car and driver against it. The client's word is never asked.
 // - A quick-race room keeps a place for each matched account for 15 s and does not start on
 //   READY until that many players are in. It starts regardless 45 s after its first player.
+// - After the finish the group may race again: the first player who asks makes one new match with
+//   the same settings, and the others are told where it is. Each race is a match of its own, so
+//   whatever is given once per match id is given once per race.
 // - A lobby nobody is in, a lobby that never starts, a race everybody left and a race nobody
 //   finishes within 15 minutes all close.
 // - A room holds one of twelve storage slots from before it is created until it closes, so the
@@ -227,15 +233,29 @@ namespace RacerMatch {
     /** `present` as a list, rebuilt when it changes. */
     everyone: nkruntime.Presence[] | null;
     names: { [userId: string]: string };
+    /** The name of the player who asked to race again first, or "". */
+    rematchBy: string;
     /** Places kept for accounts that are on their way (an accepted join, a matched ticket), by the loop the hold ends on. */
     joining: { [userId: string]: number };
-    /** Private rooms: accounts that used the code. */
+    /** Private rooms: accounts that used the code, and in a rematch the group that raced before. */
     admitted: { [userId: string]: number };
+    /** The Relics each account owned when it joined the lobby, as the database had them. */
+    relics: { [userId: string]: string[] };
+    /** Requests to race again, by account. */
+    asks: { [userId: string]: number };
     loops: number;
     /** Loops in a row with nobody present. */
     emptyLoops: number;
     /** The loop a public lobby first had a player in, or 0. */
     lobbySince: number;
+    /** The loop a forced start was first due, or 0. */
+    startDue: number;
+    /** The loop the next match was made on, or 0. */
+    nextLoop: number;
+    /** The room code the next match took over, or "". */
+    nextCode: string;
+    /** What does not name the next match yet, because the write failed: the node slot (or -1) and the room code (or ""). */
+    unbound: { slot: number; code: string };
     /** The loop the race finished on, or 0. */
     finishedLoop: number;
     /** Messages with nobody to send them to, or from a socket that is not the account's current one. */
@@ -278,6 +298,12 @@ namespace RacerMatch {
     /** Set by matchTerminate. Every later loop only cleans up and returns null. */
     terminated: boolean;
     cleaned: boolean;
+    /** Seconds the lobby waits for people who are missing before it starts with those who are ready, or 0 (no such rule). */
+    waitS: number;
+    /** Racing again after the finish: "", "open", "started" or "closed". */
+    rematch: string;
+    /** The match the group races in next, or "". */
+    nextMatchId: string;
   }
 
   function fail(code: string, message: string): string {
@@ -325,6 +351,12 @@ namespace RacerMatch {
     return n;
   }
 
+  function idsOf(presences: nkruntime.Presence[]): string[] {
+    var ids: string[] = [];
+    for (var i = 0; i < presences.length; i++) ids.push(presences[i].userId);
+    return ids;
+  }
+
   function everyone(room: Room): nkruntime.Presence[] {
     if (room.everyone) return room.everyone;
     var to: nkruntime.Presence[] = [];
@@ -351,18 +383,25 @@ namespace RacerMatch {
     room.d.broadcastMessage(op, RacerProto.payloadOf(data), to, null, true);
   }
 
-  function makeRoom(sim: RacerSimApi, state: State, seed: number, minPlayers: number): Room {
+  function makeRoom(sim: RacerSimApi, state: State, seed: number, roster: string[]): Room {
     var room: Room = {
       host: null as unknown as RacerMatchHost,
       d: null,
       present: {},
       everyone: null,
       names: {},
+      rematchBy: "",
       joining: {},
       admitted: {},
+      relics: {},
+      asks: {},
       loops: 0,
       emptyLoops: 0,
       lobbySince: 0,
+      startDue: 0,
+      nextLoop: 0,
+      nextCode: "",
+      unbound: { slot: -1, code: "" },
       finishedLoop: 0,
       dropped: 0,
       hostErrors: 0,
@@ -379,7 +418,10 @@ namespace RacerMatch {
       laps: state.laps,
       seatCount: RacerProto.SEATS,
       maxHumans: state.maxHumans,
-      minPlayers: minPlayers,
+      // A matched group races together: READY starts the race only once that many are in. A group that
+      // races again waits for its own people, not for as many heads (`waitS` ends the wait).
+      minPlayers: Math.max(1, roster.length),
+      expected: state.waitS ? roster : [],
       allowLateJoin: false,
       send: function (playerId: string, op: number, data: Uint8Array | string): void {
         sendTo(room, playerId, op, data);
@@ -412,6 +454,9 @@ namespace RacerMatch {
       endReason: "",
       terminated: false,
       cleaned: false,
+      waitS: 0,
+      rematch: "",
+      nextMatchId: "",
     };
   }
 
@@ -475,15 +520,21 @@ namespace RacerMatch {
    * nothing and answers bad_hello, so no name the hub did not write can reach the lobby.
    */
   function helloOf(nk: nkruntime.Nakama, room: Room, userId: string, data: string | ArrayBuffer | null): Uint8Array | string {
+    var hello = jsonOf(nk, data);
+    if (!hello) return new Uint8Array(0);
+    hello["name"] = room.names[userId] || "Racer";
+    return JSON.stringify(hello);
+  }
+
+  /** The object in a small JSON message, or null. */
+  function jsonOf(nk: nkruntime.Nakama, data: string | ArrayBuffer | null): { [key: string]: unknown } | null {
     var bytes = RacerProto.bytesOf(data);
-    if (!bytes.length || bytes.length > RacerProto.MAX_JSON) return new Uint8Array(0);
+    if (!bytes.length || bytes.length > RacerProto.MAX_JSON) return null;
     try {
       var parsed = JSON.parse(nk.binaryToString(data as ArrayBuffer)) as unknown;
-      if (!isObj(parsed)) return new Uint8Array(0);
-      parsed["name"] = room.names[userId] || "Racer";
-      return JSON.stringify(parsed);
+      return isObj(parsed) ? parsed : null;
     } catch (e) {
-      return new Uint8Array(0);
+      return null;
     }
   }
 
@@ -541,6 +592,25 @@ namespace RacerMatch {
     return out;
   }
 
+  /** Someone is in the lobby and everyone who is has pressed READY. */
+  function allReady(room: Room): boolean {
+    var here = room.host.lobby();
+    for (var i = 0; i < here.length; i++) if (!here[i].ready) return false;
+    return here.length > 0;
+  }
+
+  /**
+   * Starts without whoever is missing, but not over the head of somebody who was let in and whose
+   * HELLO is still on its way: the host takes nobody after the start. Never holds back for longer
+   * than START_GRACE_S, whoever else comes in meanwhile.
+   */
+  function forceStart(room: Room): void {
+    if (!room.startDue) room.startDue = room.loops;
+    var coming = count(room.present) + count(room.joining) > room.host.lobby().length;
+    if (coming && room.loops - room.startDue < RacerProto.START_GRACE_S * RacerProto.TICK_RATE) return;
+    room.host.start();
+  }
+
   /** The timers the host does not have. Returns the reason the match should end, or "". */
   function clocks(state: State, room: Room, logger: nkruntime.Logger, matchId: string): string {
     var rate = RacerProto.TICK_RATE;
@@ -553,11 +623,16 @@ namespace RacerMatch {
       if (room.emptyLoops > RacerProto.EMPTY_LOBBY_S * rate) return "empty";
       if (room.loops > RacerProto.LOBBY_MAX_S * rate) return "lobby_timeout";
       // Looked at twice a second: the lobby list is a fresh array each time.
-      if (!state.privateRoom && room.loops % 30 === 0) {
+      if (room.loops % 30 !== 0) return "";
+      // With everyone expected here, READY starts it (minPlayers). This is for when someone is missing.
+      var due = state.waitS > 0 && room.loops > state.waitS * rate && allReady(room);
+      if (!state.privateRoom) {
         if (!room.host.lobby().length) room.lobbySince = 0;
         else if (!room.lobbySince) room.lobbySince = room.loops;
-        else if (room.loops - room.lobbySince >= RacerProto.PUBLIC_START_S * rate) room.host.start();
+        else if (room.loops - room.lobbySince >= RacerProto.PUBLIC_START_S * rate) due = true;
       }
+      if (due) forceStart(room);
+      else room.startDue = 0;
       return "";
     }
     if (phase === "finished") {
@@ -566,7 +641,8 @@ namespace RacerMatch {
         var results = room.host.results;
         logger.info("sproto_racer finished " + matchId + " tick " + (results ? results.tick : -1) + " hash " + (results ? results.hash : ""));
       }
-      if (room.loops - room.finishedLoop > RacerProto.LINGER_S * rate) return "finished";
+      // Longer while somebody is here: they may want to race again.
+      if (room.loops - room.finishedLoop > (count(room.present) ? RacerProto.REMATCH_S : RacerProto.LINGER_S) * rate) return "finished";
       return "";
     }
     if (room.emptyLoops > RacerProto.ABANDON_S * rate) return "abandoned";
@@ -575,7 +651,7 @@ namespace RacerMatch {
     return "";
   }
 
-  /** The matched accounts a quick-race room was made for: distinct uuids, at most a full room. */
+  /** The accounts a room was made for (a matched group, or one that races again): distinct uuids, at most a full room. */
   function rosterOf(raw: unknown): string[] {
     var out: string[] = [];
     if (typeof raw !== "string" || !raw) return out;
@@ -593,6 +669,173 @@ namespace RacerMatch {
     return out;
   }
 
+  /** What is left of `seconds` that began on loop `since`, in whole seconds. */
+  function secondsLeft(room: Room, seconds: number, since: number): number {
+    return Math.max(0, Math.ceil(seconds - (room.loops - since) / RacerProto.TICK_RATE));
+  }
+
+  /**
+   * What a player is told about racing again: that they can, where the next race is, or why there is none.
+   * `waitS` is how long the offer stands, or how long the next match still waits for the group.
+   */
+  function rematchView(state: State, room: Room): { [key: string]: unknown } {
+    if (state.rematch === "started") {
+      return { phase: "started", waitS: secondsLeft(room, RacerProto.REMATCH_WAIT_S, room.nextLoop), matchId: state.nextMatchId, name: room.rematchBy };
+    }
+    return { phase: "open", waitS: secondsLeft(room, RacerProto.REMATCH_S, room.finishedLoop) };
+  }
+
+  function tellRematch(room: Room, userId: string, body: { [key: string]: unknown }): void {
+    var text = JSON.stringify(body);
+    if (userId) sendTo(room, userId, RacerProto.OP_REMATCH_STATE, text);
+    else if (everyone(room).length) sendAll(room, RacerProto.OP_REMATCH_STATE, text);
+  }
+
+  /**
+   * The node slot and the room code get the next match's name, each by itself. What the database does
+   * not take stays in `unbound`, and rematchClock tries it again while this room is open. Until then
+   * the row names this match, so nobody else can take it.
+   */
+  function bindNext(logger: nkruntime.Logger, nk: nkruntime.Nakama, state: State, room: Room): void {
+    var left = room.unbound;
+    try {
+      RacerRooms.bindSlot(nk, left.slot, state.nextMatchId);
+      left.slot = -1;
+    } catch (e) {
+      logger.error("sproto_racer rematch slot " + state.nextMatchId + " " + String(e).slice(0, 200));
+    }
+    try {
+      if (left.code) RacerRooms.bindCode(nk, left.code, state.nextMatchId, Date.now() + RacerProto.CODE_TTL_S * 1000);
+      left.code = "";
+    } catch (e) {
+      logger.error("sproto_racer rematch code " + state.nextMatchId + " " + String(e).slice(0, 200));
+    }
+  }
+
+  /** The next match closed while this room is still open (nobody stayed in it): the offer stands again, and everyone is told. */
+  function reopen(nk: nkruntime.Nakama, state: State, room: Room): void {
+    if (state.rematch !== "started" || nk.matchGet(state.nextMatchId)) return;
+    state.rematch = "open";
+    state.nextMatchId = "";
+    // A slot that was never passed on is still this room's. The code is looked up again when it is needed.
+    state.slot = room.unbound.slot;
+    room.unbound = { slot: -1, code: "" };
+    tellRematch(room, "", rematchView(state, room));
+  }
+
+  /** The next match gave the slot and the code back when it closed. This room takes both again, to pass them on once more. */
+  function takeBack(logger: nkruntime.Logger, nk: nkruntime.Nakama, matchId: string, state: State, room: Room): boolean {
+    try {
+      if (room.nextCode && !state.code) {
+        var holder = RacerRooms.lookupCode(nk, room.nextCode);
+        if (holder ? holder !== matchId : !RacerRooms.reserveCode(nk, room.nextCode)) return false;
+        RacerRooms.bindCode(nk, room.nextCode, matchId, Date.now() + RacerProto.CODE_TTL_S * 1000);
+        state.code = room.nextCode;
+      }
+      if (state.slot < 0) {
+        var slot = RacerRooms.claimSlot(nk);
+        if (slot < 0) return false;
+        RacerRooms.bindSlot(nk, slot, matchId);
+        state.slot = slot;
+      }
+      return true;
+    } catch (e) {
+      logger.error("sproto_racer rematch take back " + matchId + " " + String(e).slice(0, 200));
+      return false;
+    }
+  }
+
+  /** After the timers, on every loop: the offer opens with the finish and ends with the match. */
+  function rematchClock(logger: nkruntime.Logger, nk: nkruntime.Nakama, state: State, room: Room, over: string): void {
+    if (!room.finishedLoop) return;
+    if (!state.rematch) {
+      state.rematch = "open";
+      tellRematch(room, "", rematchView(state, room));
+    }
+    if (room.loops % RacerProto.TICK_RATE === 0) {
+      reopen(nk, state, room);
+      if (state.rematch === "started") bindNext(logger, nk, state, room);
+    }
+    if (over && state.rematch === "open") {
+      state.rematch = "closed";
+      tellRematch(room, "", { phase: "closed", waitS: 0, reason: "timeout" });
+    }
+  }
+
+  /** A request is `{"yes":true}`. The host counts every other message; these it never sees, so they are counted here. */
+  function mayAsk(nk: nkruntime.Nakama, room: Room, userId: string, data: string | ArrayBuffer | null): boolean {
+    room.asks[userId] = (room.asks[userId] || 0) + 1;
+    if (room.asks[userId] > RacerProto.REMATCH_ASKS) return false;
+    var body = jsonOf(nk, data);
+    return !!body && body["yes"] === true;
+  }
+
+  /**
+   * A player wants to race again. The first one who asks makes the next match; everyone after is
+   * told the same match id. The flag and the deploy drain stop it as they stop any new room. The
+   * node slot and the room code move to the new match, so closing this one frees neither.
+   */
+  function rematchAsked(logger: nkruntime.Logger, nk: nkruntime.Nakama, matchId: string, state: State, room: Room, userId: string): void {
+    if (!state.rematch || !ownsSeat(room, userId)) {
+      room.dropped += 1;
+      return;
+    }
+    reopen(nk, state, room);
+    if (state.rematch !== "open") {
+      tellRematch(room, userId, rematchView(state, room));
+      return;
+    }
+    var no = !Flags.on(nk, RacerProto.FLAG, userId, logger) ? "online_off" : Maint.on(nk) ? "maintenance" : "";
+    if (no) {
+      tellRematch(room, userId, { phase: "closed", waitS: 0, reason: no });
+      return;
+    }
+    // Places are kept for those still here. Anyone who had a seat may come, here or not.
+    var here: string[] = [];
+    var group: string[] = [];
+    var seats = room.host.seats;
+    for (var i = 0; i < seats.length; i++) {
+      var owner = seats[i].owner;
+      if (!owner) continue;
+      group.push(owner);
+      if (room.present[owner]) here.push(owner);
+    }
+    if (room.nextLoop && !takeBack(logger, nk, matchId, state, room)) {
+      tellRematch(room, userId, { phase: "closed", waitS: 0, reason: "room_failed" });
+      return;
+    }
+    var next = "";
+    try {
+      next = nk.matchCreate(RacerProto.MATCH_NAME, {
+        private: state.privateRoom ? "1" : "0",
+        code: state.code,
+        host: state.host,
+        courseId: state.courseId,
+        maxSeats: String(state.maxHumans),
+        slot: String(state.slot),
+        roster: JSON.stringify(here),
+        rematch: JSON.stringify(group),
+        waitS: String(RacerProto.REMATCH_WAIT_S),
+      });
+    } catch (e) {
+      logger.error("sproto_racer rematch " + matchId + " " + String(e).slice(0, 200));
+      tellRematch(room, userId, { phase: "closed", waitS: 0, reason: "room_failed" });
+      return;
+    }
+    state.rematch = "started";
+    state.nextMatchId = next;
+    room.rematchBy = room.names[userId] || "Racer";
+    room.nextLoop = room.loops;
+    room.nextCode = state.code;
+    room.unbound = { slot: state.slot, code: state.code };
+    state.slot = -1;
+    state.code = "";
+    // The race goes ahead whether or not the database takes this at once.
+    bindNext(logger, nk, state, room);
+    logger.info("sproto_racer rematch " + next + " from " + matchId);
+    tellRematch(room, "", rematchView(state, room));
+  }
+
   export var handler: nkruntime.MatchHandler<State> = {
     matchInit: function (ctx, logger, nk, params) {
       var state = blank();
@@ -604,6 +847,9 @@ namespace RacerMatch {
       var slot = parseInt(String(params["slot"]), 10);
       state.slot = slot >= 0 && slot < RacerProto.MAX_ROOMS ? slot : -1;
       var roster = rosterOf(params["roster"]);
+      var group = rosterOf(params["rematch"]);
+      var waitS = parseInt(String(params["waitS"]), 10);
+      state.waitS = waitS > 0 ? Math.min(waitS, RacerProto.LOBBY_MAX_S) : 0;
       var mismatch = RacerProto.verifyRuntime();
       var sim = RacerProto.api();
       if (mismatch || !sim) {
@@ -612,9 +858,9 @@ namespace RacerMatch {
       } else {
         state.courseId = RacerProto.knownCourse(params["courseId"]) ? (params["courseId"] as string) : RacerProto.randomCourse(nk);
         try {
-          // A matched group races together: READY starts the race only once that many are in.
-          var made = makeRoom(sim, state, RacerProto.serverSeed(nk), roster.length > 1 ? roster.length : 1);
+          var made = makeRoom(sim, state, RacerProto.serverSeed(nk), roster);
           for (var r = 0; r < roster.length; r++) made.joining[roster[r]] = RacerProto.ROSTER_HOLD_S * RacerProto.TICK_RATE;
+          for (var g = 0; g < group.length; g++) made.admitted[group[g]] = 1;
           roomBag()[matchId] = made;
         } catch (e) {
           state.broken = "host_failed";
@@ -626,7 +872,7 @@ namespace RacerMatch {
       return { state: state, tickRate: RacerProto.TICK_RATE, label: state.label };
     },
 
-    matchJoinAttempt: function (ctx, _logger, _nk, d, _tick, state, presence, metadata) {
+    matchJoinAttempt: function (ctx, logger, nk, d, _tick, state, presence, metadata) {
       if (!presence || !presence.userId || !presence.sessionId) return { state: state, accept: false, rejectMessage: "malformed" };
       if (!gameSession(ctx)) return { state: state, accept: false, rejectMessage: "wrong_scope" };
       if (state.broken) return { state: state, accept: false, rejectMessage: "version" };
@@ -636,6 +882,7 @@ namespace RacerMatch {
       // An account that is here, or that holds a seat, may always come back (also to a finished race).
       if (room.present[userId] || ownsSeat(room, userId)) return { state: state, accept: true };
       if (room.host.phase !== "lobby") return { state: state, accept: false, rejectMessage: "race_started" };
+      if (!Flags.on(nk, RacerProto.FLAG, userId, logger)) return { state: state, accept: false, rejectMessage: "online_off" };
       var wrong = isObj(metadata) ? versionError(metadata) : "";
       if (wrong) return { state: state, accept: false, rejectMessage: wrong };
       if (state.privateRoom && userId !== state.host && !room.admitted[userId]) {
@@ -649,10 +896,13 @@ namespace RacerMatch {
       return { state: state, accept: true };
     },
 
-    matchJoin: function (ctx, _logger, _nk, d, _tick, state, presences) {
+    matchJoin: function (ctx, logger, nk, d, _tick, state, presences) {
       var room = roomBag()[ctx.matchId || ""];
       if (!room) return { state: state };
       room.d = d;
+      // The car and driver are chosen in the lobby, so that is when it matters what an account owns.
+      // Null when the read failed: then what an earlier join read still stands.
+      var owned = room.host.phase === "lobby" ? HubMatch.lookupRelics(nk, logger, idsOf(presences)) : null;
       for (var i = 0; i < presences.length; i++) {
         var presence = presences[i];
         var userId = presence.userId;
@@ -672,7 +922,10 @@ namespace RacerMatch {
         // The host counts joins per account and needs as many leaves. A takeover swaps the socket
         // only: the kicked socket's leave is skipped below, so joining the host again would leave
         // a phantom player (RACE-ON-001). The new socket's HELLO brings WELCOME and the keyframe.
-        if (!old) room.host.join(userId, { name: room.names[userId] });
+        if (owned) room.relics[userId] = owned[userId] || [];
+        if (!old || owned) room.host.join(userId, { name: room.names[userId], relics: room.relics[userId] || [] });
+        // The join above also brought a takeover's Relics up to date. The account still counts once.
+        if (old && owned) room.host.leave(userId);
       }
       refresh(d, state, room);
       return { state: state };
@@ -715,13 +968,20 @@ namespace RacerMatch {
             room.dropped += 1;
             continue;
           }
+          if (message.opCode === RacerProto.OP_REMATCH) {
+            if (mayAsk(nk, room, sender.userId, message.data)) rematchAsked(logger, nk, matchId, state, room, sender.userId);
+            else room.dropped += 1;
+            continue;
+          }
           var data = message.opCode === RacerProto.OP_HELLO ? helloOf(nk, room, sender.userId, message.data) : RacerProto.bytesOf(message.data);
           // A player back after the finish gets RESULT with the welcome back: the vendored host
           // sends it (match-host.js, Sproto-Racer bd45b0f), so the shell no longer does.
-          room.host.receive(sender.userId, message.opCode, data);
+          var taken = room.host.receive(sender.userId, message.opCode, data);
+          if (taken && message.opCode === RacerProto.OP_HELLO && state.rematch) tellRematch(room, sender.userId, rematchView(state, room));
         }
         room.host.tick();
         var over = clocks(state, room, logger, matchId);
+        rematchClock(logger, nk, state, room, over);
         if (over) {
           if (over !== "finished") logger.info("sproto_racer closed " + matchId + " " + over);
           endMatch(d, state, room, over);
@@ -871,7 +1131,7 @@ namespace RacerMatch {
       maxSeats: RacerProto.MAX_HUMANS,
       laps: RacerProto.LAPS,
       courses: RacerProto.courseIds(),
-      // Whether this account may open a new room or queue. A room that exists is not affected.
+      // Whether this account may open, find or join a room. A race it already has a seat in is not affected.
       enabled: Flags.on(nk, RacerProto.FLAG, ctx.userId || "", logger),
     });
   }
@@ -919,7 +1179,7 @@ namespace RacerMatch {
     return JSON.stringify({ matchId: matchId, code: code, version: RacerProto.NET_VERSION, simVersion: RacerProto.SIM_VERSION, maxSeats: maxSeats });
   }
 
-  export function rpcRoomJoin(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  export function rpcRoomJoin(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     var denied = gate(ctx);
     if (denied) return denied;
     var userId = ctx.userId || "";
@@ -927,6 +1187,7 @@ namespace RacerMatch {
     if (!req) return fail("bad_json", "Bad request");
     var wrong = versionError(req);
     if (wrong) return fail(wrong, "Version mismatch");
+    if (!Flags.on(nk, RacerProto.FLAG, userId, logger)) return fail("online_off", "Online races are off");
     if (!RacerRooms.rateAllow(nk, userId, "lookup")) return fail("rate_limited", "Too many lookups");
     var code = RacerProto.normalizeCode(req["code"]);
     if (!code) return fail("room_not_found", "Room not found");
