@@ -659,7 +659,7 @@ Example: Speed Trail and Scrapjaw are worn in the plaza, and the title is Duelis
 4. A game never writes a shared item into its own save as owned. It asks the hub on each visit.
 5. If the inventory is missing or slow, the game starts without it.
 6. The hub does not know which modes are competitive. The game passes `competitive` to `usableHere`.
-7. A game may read at any time, also while the player changes something, and draw what it gets. `getInventory()` never resolves with something older than the player's last `equipItem`: it waits for the changes under way and asks the hub again when one began meanwhile. It asks at most three times. If the player is still changing things then, the answer has every change that the hub has already confirmed.
+7. A game may read at any time, also while the player changes something, and draw what it gets. `getInventory()` never resolves with something older than the last `equipItem` that the hub has confirmed. It waits for the changes under way, asks the hub once, waits for the changes that began meanwhile, and puts their rows into the answer. For all changes together it waits at most five seconds, so with a hub that does not answer a read takes five seconds longer than one request. If the player changes during that time, it rejects with `no_session`.
 
 The People's Bitcoin keeps its own bag, bank and gear. Nothing in them enters the shared inventory. Its ranked sessions keep Relic effects on, as today (`effects.ts`); a new shared item must not use that exception.
 

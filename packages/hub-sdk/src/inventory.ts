@@ -295,8 +295,8 @@ export interface InventoryClientOptions {
   session?(): string | null;
 }
 
-/** A read asks at most this often. A player who goes on changing things does not keep it waiting for ever. */
-const READ_ROUNDS = 3;
+/** A read waits at most this long for the changes under way. */
+const READ_WAIT_MS = 5_000;
 
 /** `inventory.get` and `loadout.equip`. Keeps the catalog, so it is sent once per version. */
 export function createInventoryClient(options: InventoryClientOptions): InventoryClient {
@@ -319,7 +319,8 @@ export function createInventoryClient(options: InventoryClientOptions): Inventor
 
   /**
    * Holds the player who makes a call. What waits asks again before it sends, in the same step: the session can
-   * change without `forget`. Without a session the answer is yes, because the call itself then says what is wrong.
+   * change without `forget`. Without a session the answer is yes, because the call itself then says what is wrong,
+   * unless another player has called since.
    */
   function caller(): () => boolean {
     const mine = visit;
@@ -331,7 +332,7 @@ export function createInventoryClient(options: InventoryClientOptions): Inventor
     }
     return () => {
       const now = sessionNow();
-      return mine === visit && (now === null || now === asked);
+      return mine === visit && (now === null ? asked === null || asked === holder : now === asked);
     };
   }
 
@@ -342,27 +343,35 @@ export function createInventoryClient(options: InventoryClientOptions): Inventor
     stored.set(row.target, { target: row.target, slots: { ...row.slots }, seq: row.seq, updatedAt: row.updatedAt });
   }
 
-  /** The row itself, or a newer one that another answer has brought. */
-  function newest(row: WornRow): WornRow {
-    const known = stored.get(row.target);
-    return known && known.seq > row.seq ? { ...known, slots: { ...known.slots } } : row;
-  }
-
-  /** Puts the newer rows into an answer, and what they change about the look. */
+  /**
+   * Puts the rows that are known to be newer into an answer, and what they change about the look. In a game this
+   * can only be the game's own row: the look there also depends on the plaza's, which only the hub works out.
+   */
   function upToDate(answer: Inventory): Inventory {
     const { hub, game, games } = answer.worn;
-    const before = game ?? hub;
-    const own = newest(before);
+    const own = game ?? hub;
+    /** An 18+ item that the hub leaves out of this answer (§2.5). In a session of an 18+ game it leaves none out. */
+    const hidden = (itemId: string | null): boolean => !answer.matureOk && answer.defs.get(itemId ?? '')?.mature === true && !answer.items.some(({ id }) => id === itemId);
+    const newer = (row: WornRow): WornRow | undefined => {
+      const known = stored.get(row.target);
+      return known && known.seq > row.seq ? known : undefined;
+    };
+    const visible = (row: WornRow): WornRow => ({ ...row, slots: Object.fromEntries(Object.entries(row.slots).filter(([, itemId]) => !hidden(itemId))) });
+    const renewed = (row: WornRow): WornRow => {
+      const known = newer(row);
+      return known ? visible(known) : row;
+    };
+
     const shown = { ...answer.shown };
-    for (const [slot, itemId] of Object.entries(own.slots)) {
-      if (itemId === before.slots[slot]) continue;
-      if (itemId === null) delete shown[slot];
+    for (const [slot, itemId] of Object.entries(newer(own)?.slots ?? {})) {
+      if (itemId === own.slots[slot]) continue;
+      if (itemId === null || hidden(itemId)) delete shown[slot];
       else shown[slot] = itemId;
     }
-    const worn: Worn = { hub: newest(hub), game: game && own };
+    const worn: Worn = game ? { hub, game: renewed(game) } : { hub: renewed(hub), game };
     if (games) {
       const added = [...stored.values()].filter((row) => row.target !== 'hub' && row.seq > 0 && !games.some(({ target }) => target === row.target));
-      worn.games = [...games, ...added].map(newest);
+      worn.games = [...games.map(renewed), ...added.map(visible)];
     }
     return { ...answer, worn, shown };
   }
@@ -393,19 +402,29 @@ export function createInventoryClient(options: InventoryClientOptions): Inventor
   }
 
   /**
-   * Every change puts a new promise into `queue`. The same one before the question and after the answer says that
-   * no change was under way meanwhile. Otherwise the answer may be from before it, and the hub is asked again.
+   * Waits for the changes under way and asks the hub once. A change that begins meanwhile may be missing from the
+   * answer, so its own answer is waited for too: it has the whole new row.
    */
   async function get(): Promise<Inventory> {
     const same = caller();
-    for (let round = 1; ; round += 1) {
-      const last = round === READ_ROUNDS;
-      const changes = queue;
-      await changes;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const enough = new Promise<void>((done) => { timer = setTimeout(done, READ_WAIT_MS); });
+    /** Every change puts a new promise into `queue`: the same one afterwards says that none began meanwhile. */
+    const quiet = async (): Promise<void> => {
+      let changes: Promise<unknown>;
+      do {
+        changes = queue;
+        await Promise.race([changes, enough]);
+      } while (changes !== queue);
       if (!same()) throw overForThem();
-      if (changes !== queue && !last) continue;
+    };
+    try {
+      await quiet();
       const answer = await read(same);
-      if (changes === queue || last) return upToDate(answer);
+      await quiet();
+      return upToDate(answer);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

@@ -13,7 +13,7 @@ import { announceEarned, earnedText, reportGoal, usableHere, type GoalEvent, typ
 import { createMockHub, type MockHub, type MockHubOptions } from '../src/entry/mock';
 import { HUB_FEATURES, type HubFeature } from '../src/features';
 import { HubSdkError, createHubSdk, type GameId, type HubSdk, type InitResult, type NakamaClient, type Worn } from '../src/index';
-import { GOALS, createInventoryClient } from '../src/inventory';
+import { GOALS, createInventoryClient, type Inventory } from '../src/inventory';
 import { resetOutboxHandle } from '../src/live';
 import { itemsArea } from '../src/mock/items';
 import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, STARTERS, TARGET_NAMES } from '../src/mock/items.gen';
@@ -562,7 +562,7 @@ async function readDuringChanges(): Promise<void> {
       const { shown, worn } = await sdk.getInventory!();
       return [shown, worn.game!.slots];
     };
-    return { hub, hold, look, wear: (itemId: string | null, slot = 'raft') => sdk.equipItem!({ target: 'nobu', slot, itemId }), reads: () => hub.calls('inventory.get').length };
+    return { hub, sdk, hold, look, wear: (itemId: string | null, slot = 'raft') => sdk.equipItem!({ target: 'nobu', slot, itemId }), reads: () => hub.calls('inventory.get').length };
   };
   const TRAIL = { trail: 'hpos_speed_trail' };
 
@@ -583,10 +583,10 @@ async function readDuringChanges(): Promise<void> {
     letChange();
     assert.deepEqual(await reading, [{ ...TRAIL, raft: STRIPES }, { raft: STRIPES }], `${first} answers first`);
     assert.equal((await change).ok, true);
-    assert.equal(reads(), 3, 'it asked once more');
+    assert.equal(reads(), 2, 'one question is enough');
   }
 
-  // The read comes while the change is on its way: one question is enough.
+  // The read comes while the change is on its way, and another change begins meanwhile: one question is enough.
   {
     const { hold, look, wear, reads } = await open();
     await look();
@@ -596,9 +596,15 @@ async function readDuringChanges(): Promise<void> {
     const reading = look();
     await settle();
     assert.equal(reads(), 1);
+    const letNext = hold('loadout.equip');
+    const next = wear(STRIPES);
     letGo();
-    assert.deepEqual([await reading, reads()], [[{}, { trail: null }], 2]);
     await change;
+    await settle();
+    assert.equal(reads(), 1, 'it waits for the second change too');
+    letNext();
+    assert.deepEqual([await reading, reads()], [[{ raft: STRIPES }, { trail: null, raft: STRIPES }], 2]);
+    await next;
   }
 
   // The first change of a page reads the hub's time itself. Neither waits for the other for ever.
@@ -621,7 +627,7 @@ async function readDuringChanges(): Promise<void> {
     await Promise.all(changes);
   }
 
-  // A change that is refused, or that gets no answer, changes nothing and does not stop the read.
+  // A change that is refused, or that never reaches the hub, changes nothing and does not stop the read.
   {
     const { hub, hold, look, wear } = await open();
     await wear(STRIPES);
@@ -637,40 +643,222 @@ async function readDuringChanges(): Promise<void> {
     }
   }
 
-  // A hub that always answers with what was stored before the change, and a player who never stops changing things.
+  // The hub always answers with what was stored before, and the player never stops changing things. The read ends
+  // all the same, with the newest change that has an answer.
   for (const where of ['a game', 'the plaza'] as const) {
     const target = where === 'a game' ? 'nobu' : 'hub';
-    let seq = 1;
-    let asked = 0;
-    let more = false;
-    const changes: Promise<unknown>[] = [];
+    let [seq, asked, more] = [1, 0, false];
     const row = (of: string, slots: Record<string, string | null>, at: number) => ({ target: of, slots, seq: at, updatedAt: 0 });
     const client = createInventoryClient({
       now: () => 0,
       async call<T>(id: string, body: object): Promise<T> {
+        await settle();
         if (id === 'loadout.equip') {
-          const change = body as { target: string; slot: string; itemId: string | null };
+          const change = body as { target: 'hub' | 'nobu' | 'sproto'; itemId: string | null };
           seq += 1;
+          if (more) wear(change.target);
           return { ok: true, v: 1, ...row(change.target, change.target === 'sproto' ? { bolt: change.itemId } : { title: 'old', trail: null, held: change.itemId }, seq) } as T;
         }
         asked += 1;
-        if (more) for (const [to, slot] of [[target, 'held'], ...(where === 'the plaza' ? [['sproto', 'bolt']] : [])] as ['hub' | 'sproto', string][]) changes.push(client.equip({ target: to, slot, itemId: `item_${asked}` }));
-        await settle();
         const old = row(target, { title: 'old', trail: 'old' }, 1);
         const worn = where === 'a game' ? { hub: row('hub', {}, 0), game: old } : { hub: old, game: null, games: [row('nobu', { raft: 'kept' }, 1)] };
         return { ok: true, v: 1, catalogVersion: 'a', catalog: [], items: [], worn, shown: { title: 'old', trail: 'old', pet: 'pet_starter' }, serverTime: 0 } as T;
       },
     });
+    let last = 0;
+    const wear = (to: 'hub' | 'nobu' | 'sproto'): void => {
+      last += 1;
+      const mine = last;
+      void client.equip({ target: to, slot: to === 'sproto' ? 'bolt' : 'held', itemId: `item_${mine}` }).then(() => done.set(to, mine));
+    };
+    const done = new Map<string, number>();
     // The page knows the hub's time, so only `get` asks from here on.
     await client.get();
-    [asked, more] = [0, true];
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      [asked, more] = [0, true];
+      wear(target);
+      if (where === 'the plaza') wear('sproto');
+      let got: Inventory | null = null;
+      let then = new Map<string, number>();
+      const reading = client.get().then((answer) => { [got, then] = [answer, new Map(done)]; });
+      for (let i = 0; i < 10; i += 1) await settle();
+      assert.equal(got, null, 'it still waits');
+      mock.timers.tick(5_000);
+      await reading;
+      more = false;
+      const { shown, worn } = got!;
+      const held = `item_${then.get(target)}`;
+      assert.equal(asked, 1);
+      assert.ok(then.get(target)! > 2, `${where}: the player went on`);
+      assert.deepEqual(shown, { title: 'old', pet: 'pet_starter', held }, `${where}: with the newest change that has an answer`);
+      assert.deepEqual((worn.game ?? worn.hub).slots, { title: 'old', trail: null, held });
+      if (where === 'the plaza') assert.deepEqual(worn.games!.map(({ target: of, slots }) => [of, slots]), [['nobu', { raft: 'kept' }], ['sproto', { bolt: `item_${then.get('sproto')}` }]]);
+      for (let i = 0; i < 4; i += 1) await settle();
+    } finally {
+      mock.timers.reset();
+    }
+  }
+
+  // A change that gets no answer for long: the read does not wait for its timeout, and says what the hub has.
+  {
+    const { hold, look, wear, reads } = await open();
+    await wear(STRIPES);
+    const before = reads();
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const letGo = hold('loadout.equip');
+      const change = wear(ANCHOR);
+      let answer: unknown[] | null = null;
+      const reading = look().then((got) => { answer = got; });
+      await settle();
+      mock.timers.tick(4_999);
+      await settle();
+      assert.equal(answer, null, 'it waits for the change');
+      const letRead = hold('inventory.get');
+      mock.timers.tick(1);
+      await settle();
+      const next = wear(null, 'trail');
+      letRead();
+      await reading;
+      // This hub had done the work at once, so the anchor is already there. The next change has not gone out yet.
+      assert.deepEqual(answer, [{ ...TRAIL, raft: ANCHOR }, { raft: ANCHOR }]);
+      assert.equal(reads(), before + 1);
+      letGo();
+      await Promise.all([change, next]);
+    } finally {
+      mock.timers.reset();
+    }
+  }
+
+  // The change reached the hub and its answer got lost. The read ends with what the hub said; the next one knows more.
+  {
+    const { hub, hold, look, wear } = await open();
+    await look();
+    const letGo = hold('inventory.get');
+    const reading = look();
+    await settle();
+    hub.fail('loadout.equip', 'lost_answer');
+    await assert.rejects(wear(ANCHOR));
+    letGo();
+    assert.deepEqual([await reading, await look()], [[TRAIL, {}], [{ ...TRAIL, raft: ANCHOR }, { raft: ANCHOR }]]);
+  }
+
+  // Ann's read has its answer and still waits for her change, when Bob signs in: it does not end with her items.
+  {
+    const hub = newHub();
+    hub.player('ann').give(STRIPES);
+    hub.player('bob');
+    const { env } = hub.page('nobu', { hash: await hub.enter('nobu', { player: 'ann' }) });
+    const { client, hold } = slowClient(env.client!);
+    const sdk = createHubSdk({ ...env, client });
+    await sdk.init('nobu');
+    await sdk.getInventory!();
+    const letRead = hold('inventory.get');
+    const reading = assert.rejects(sdk.getInventory!(), isCode('no_session'));
+    await settle();
+    const letGo = hold('loadout.equip');
+    const change = sdk.equipItem!({ target: 'nobu', slot: 'raft', itemId: STRIPES });
+    letRead();
+    await settle();
+    env.writeHash!(await hub.enter('nobu', { player: 'bob' }));
+    await sdk.redeemTicket!({ game: 'nobu' });
+    letGo();
+    await reading;
+    assert.equal((await change).ok, true, 'it went out for Ann, before Bob came');
+  }
+
+  // Two reads overlap, and another device changes the plaza look in between. In a game only the hub can say what
+  // that look does there, so the late answer stays as it came: its rows and its look fit together.
+  {
+    const { hub, sdk, hold } = await open();
+    const letGo = hold('inventory.get');
+    const late = sdk.getInventory!();
+    await settle();
+    await hub.plaza().rpc('loadout.equip', { v: 1, target: 'hub', slot: 'trail', itemId: null, seq: NOW + 5 });
+    const next = await sdk.getInventory!();
+    letGo();
+    const first = await late;
+    assert.deepEqual([next.shown, next.worn.hub.slots], [{}, { trail: null }]);
+    assert.deepEqual([first.shown, first.worn.hub.slots], [TRAIL, TRAIL]);
+  }
+
+  // The account takes its yes to 18+ things back while the read is on its way. The remembered row had such an item.
+  // Where the hub still lists the item, as in an 18+ game, it stays.
+  for (const listed of [false, true]) {
+    const defs = [{ id: 'adult', mature: true }, { id: 'fine', mature: false }];
+    let seq = 1;
+    let change: Promise<unknown> | undefined;
+    const client = createInventoryClient({
+      now: () => 0,
+      async call<T>(id: string): Promise<T> {
+        seq += 1;
+        const row = { target: 'hub', slots: { held: 'adult', trail: 'fine' }, seq, updatedAt: 0 };
+        if (id === 'loadout.equip') return { ok: true, v: 1, ...row } as T;
+        change = client.equip({ target: 'hub', slot: 'held', itemId: 'adult' });
+        await settle();
+        const worn = { hub: { ...row, slots: { held: 'before' }, seq: 1 }, game: null, games: [] };
+        return { ok: true, v: 1, catalogVersion: 'a', catalog: defs, matureOk: false, items: listed ? [{ id: 'adult' }] : [], worn, shown: { held: 'before' }, serverTime: 0 } as T;
+      },
+    });
     const { shown, worn } = await client.get();
-    more = false;
-    assert.equal(asked, 3, 'it does not ask for ever');
-    assert.deepEqual(shown, { title: 'old', pet: 'pet_starter', held: 'item_3' }, `${where}: with the newest change that has an answer`);
-    assert.deepEqual((worn.game ?? worn.hub).slots, { title: 'old', trail: null, held: 'item_3' });
-    if (where === 'the plaza') assert.deepEqual(worn.games!.map(({ target: of, slots }) => [of, slots]), [['nobu', { raft: 'kept' }], ['sproto', { bolt: 'item_3' }]]);
-    await Promise.all(changes);
+    const slots = listed ? { held: 'adult', trail: 'fine' } : { trail: 'fine' };
+    assert.deepEqual([shown, worn.hub.slots], [slots, slots]);
+    await change;
+  }
+
+  // Ann's read is on its way, Bob signs in and reads, and his session ends. Then Ann's answer comes, and after it Bob's.
+  for (const enter of ['init', 'redeemTicket'] as const) {
+    for (const leave of ['exit', 'the login ends'] as const) {
+      const hub = newHub();
+      hub.player('ann').give(STRIPES);
+      hub.player('bob').give(ANCHOR);
+      const { env } = hub.page('nobu', { hash: await hub.enter('nobu', { player: 'ann' }) });
+      const { client, hold } = slowClient(env.client!);
+      const sdk = createHubSdk({ ...env, client });
+      await sdk.init('nobu');
+      await sdk.equipItem!({ target: 'nobu', slot: 'raft', itemId: STRIPES });
+      const letAnn = hold('inventory.get');
+      let ann = sdk.getInventory!();
+      ann.catch(() => undefined);
+      await settle();
+      env.writeHash!(await hub.enter('nobu', { player: 'bob' }));
+      if (enter === 'init') {
+        // Ann's session is still in use while Bob's `init` is under way, so this read is hers too, and of the same visit.
+        letAnn();
+        const login = hold('login');
+        const init = sdk.init('nobu');
+        await settle();
+        const letLate = hold('inventory.get');
+        ann = sdk.getInventory!();
+        ann.catch(() => undefined);
+        await settle();
+        login();
+        await init;
+        await bobReads(letLate);
+      } else {
+        await sdk.redeemTicket!({ game: 'nobu' });
+        await bobReads(letAnn);
+      }
+      async function bobReads(letFirst: () => void): Promise<void> {
+        const what = `${enter}, then ${leave}`;
+        assert.equal(sdk.getSession!()?.playerId, 'bob', what);
+        const letBob = hold('inventory.get');
+        const bob = sdk.getInventory!();
+        await settle();
+        if (leave === 'exit') sdk.exit('return');
+        else {
+          await hub.plaza('bob').rpc('account.sign_out');
+          await assert.rejects(sdk.earnTickets(5, 'level_end', 'k'), isCode('session_closed'));
+        }
+        assert.equal(sdk.getSession!(), null, what);
+        letFirst();
+        await assert.rejects(ann, isCode('no_session'), what);
+        letBob();
+        const { shown, worn } = await bob;
+        assert.deepEqual([shown, worn.game!.slots], [{}, {}], `${what}: nothing of Ann's`);
+      }
+    }
   }
 
   // What one player wears is never put into the next one's answer, also without a new `init`.
