@@ -146,8 +146,15 @@ friend or a party that went wrong counts for the number of players at which it h
 - `UNCLEAR` means it could not be decided, for example because the server never answered, or because a coop
   boss fell and no receipt came. It does not pass either. For Coop Battle, compare with what the server paid:
   `SELECT canonical_boss, tickets, created_at FROM game.coop_receipt WHERE user_id = '<account>'`.
-- `WARNING: this computer was too busy` means the times are not the server's. Use a faster computer, or run
-  the script on two with half the players each.
+- `WARNING: this computer was too busy` names the parts of the test in which this computer stood still for
+  moments, and for how long. Answers that came in such a moment were seen too late. It never makes a part pass:
+  - `this computer is not the reason`: the answers are over the limit also without all that time. The server, or the
+    way to it, is too slow.
+  - `Its slow answers can come from that`: this run does not show whether the server is too slow. Repeat it.
+  - Errors that came within 10 seconds after it stood still for a second or more can come from this computer too.
+    `Errors` says what they were: a refused request (`HTTP 500`) is the server's.
+
+  Use a faster computer, or run the script on two with half the players each.
 - Many errors with `HTTP 403` or `HTTP 429` at once can come from Cloudflare, if the test server sits
   behind it: all bots share one address. The hub's own limits are per player, and the bots stay under them.
 - The last line, `MIXED_REPORT`, holds the same numbers for a script. The exit code is 0 only when passed.

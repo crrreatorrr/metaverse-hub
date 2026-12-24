@@ -25,6 +25,8 @@ export interface Faults {
   unfriendly?: boolean;
   /** So long takes each log-in. */
   slowLogInMs?: number;
+  /** So late comes every answer. */
+  slowMs?: number;
   /** An item that was won is not in the inventory, or is there twice. */
   items?: 'lost' | 'double';
   /** No push arrives, as on a bad connection. Then only the beats tell. */
@@ -107,6 +109,13 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
     let room = rooms.get(id);
     if (!room) rooms.set(id, (room = { id, seats: new Map(), startedAt: 0, paid: false, over: false, tick: 0 }));
     return room;
+  };
+  /** The lowest free one, as on the real hub. With one that somebody still has, a bot takes the other's moves for its own. */
+  const freeSlot = (room: Room): number => {
+    const taken = new Set([...room.seats.values()].map(({ slot }) => slot));
+    let slot = 0;
+    while (taken.has(slot)) slot += 1;
+    return slot;
   };
   const pay = (uid: string, game: string, amount: number): void => {
     const own = wallets.get(uid) ?? new Map<string, number>();
@@ -312,7 +321,8 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
       if (hung) return;
       const url = new URL(req.url!, 'http://x');
       const body = JSON.parse(text || '{}') as Body & { id?: string; token?: string };
-      const answer = (value: unknown): void => void res.setHeader('content-type', 'application/json').end(JSON.stringify(value));
+      const send = (value: unknown): void => void res.setHeader('content-type', 'application/json').end(JSON.stringify(value));
+      const answer = (value: unknown): void => void (faults.slowMs ? setTimeout(send, faults.slowMs, value) : send(value));
       if (url.pathname.endsWith('/authenticate/device')) {
         if (!devices.has(body.id!)) devices.set(body.id!, randomUUID());
         answer(tokenOf(devices.get(body.id!)!));
@@ -417,7 +427,7 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
         const room = roomOf(id);
         if (faults.refused && trips.has(id.slice('coop.'.length)) && room.seats.size) return send({ cid: e.cid, error: { code: 5, message: 'room_closed' } });
         const seat: Seat = {
-          pinged: 0, uid, slot: room.seats.size, pose: null, told: '', ready: false,
+          pinged: 0, uid, slot: freeSlot(room), pose: null, told: '', ready: false,
           send: (op, body) => send({ match_data: { match_id: id, op_code: String(op), data: Buffer.from(JSON.stringify(body)).toString('base64') } }),
         };
         room.seats.set(sock, seat);
