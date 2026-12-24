@@ -1,11 +1,12 @@
 // Friends, parties and travelling together on the live stack (docs/contracts/social-travel.md §13, tests
 // 1, 3, 25 and 26). Run it like realtime.test.ts:
 //   docker compose -f server/docker-compose.yml up --build -d && npm run test:rt
-// Real accounts, real sockets through the SDK, real Coop Battle and Sproto Fighter rooms. It kills the server
-// once, in the middle of two trips. The four switches are on only while it runs. With a word after the file name, only
-// the tests with that word in their name run.
+// Real accounts, real sockets through the SDK, real Coop Battle, Sproto Fighter and Sproto Racer rooms. It kills the
+// server once, in the middle of two trips. The switches are on only while it runs. With a word after the file name,
+// only the tests with that word in their name run.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import { createRealtime, HubSdkError, type HubRealtime, type MatchData, type MatchHandle } from '../../../packages/hub-sdk/src/index.ts';
 import { createSocial, runPartyArrival, type HubSocial, type PartyArrivalResult, type PartyView } from '../../../packages/hub-sdk/src/social.ts';
 import { BASE, call, compose, guest, openGame, psql, redeemPortalTicket, sleep, sqlId, waitReady } from '../dup/harness.ts';
@@ -17,9 +18,19 @@ const OP = { hello: 1, welcome: 2, ready: 3, start: 4 };
 const FIGHTER = 'sproto-fighter';
 const SIM = /SPROTO_SIM_VERSION\s*=\s*['"]([0-9a-f]+)['"]/.exec(readFileSync(new URL('../../modules/vendor/sproto-sim.js', import.meta.url), 'utf8'))![1]!;
 const DUEL = { hello: 1, start: 2, inputs: 8, outcome: 6, cancel: 7, ack: 9 };
+const RACER = 'sproto-racer';
+const RACER_PIN = JSON.parse(readFileSync(new URL('../../modules/vendor/racer-sim.pin.json', import.meta.url), 'utf8')) as { netVersion: string; simVersion: string };
+const RACER_VERSIONS = { version: RACER_PIN.netVersion, simVersion: RACER_PIN.simVersion };
+/** The cars and drivers that the race server knows. */
+const GARAGE = (() => {
+  const context = vm.createContext({});
+  vm.runInContext(readFileSync(new URL('../../modules/vendor/racer-sim.js', import.meta.url), 'utf8'), context);
+  return vm.runInContext('RacerSim.contentManifest()', context) as { cars: { id: string }[]; drivers: string[] };
+})();
+const RACE = { hello: 1, welcome: 2, ready: 3, start: 4, seat: 18, error: 19 };
 const FLAGS = ['social_friends', 'social_party', 'party_coop_battle'];
-/** Has no row until an owner adds it, and that is off. */
-const FIGHTER_FLAG = 'party_fighter';
+/** These have no row until an owner adds it, and that is off. Racer's room also needs the switch of online races. */
+const OWNERS_FLAGS = ['party_fighter', 'party_racer', 'racer_online'];
 
 let failures = 0;
 async function test(name: string, fn: () => Promise<void>): Promise<void> {
@@ -153,6 +164,19 @@ const arriveInFighter = (page: Page): Promise<PartyArrivalResult> => runPartyArr
 });
 const readyToFight = (page: Page, fighter: string): void => page.match!.send(DUEL.hello, { fighter, stage: 'ranch', sim: SIM });
 
+/** And for Sproto Racer: the page says hello as soon as it is in the room, and its player presses Ready there. */
+const arriveInRacer = (page: Page): Promise<PartyArrivalResult> => runPartyArrival(page.social, {
+  versions: RACER_VERSIONS,
+  join: async ({ matchId }) => {
+    page.matchId = matchId;
+    page.match = await page.rt.joinMatch({ matchId });
+    page.match.onMessage((message) => page.mail.push(message));
+    page.match.send(RACE.hello, { v: RACER_PIN.netVersion, sim: RACER_PIN.simVersion, car: GARAGE.cars[0]!.id, driver: GARAGE.drivers[0]! });
+  },
+});
+const readyToRace = (page: Page): void => page.match!.send(RACE.ready, { ready: true });
+const got = (page: Page, op: number): number => page.mail.filter((message) => message.opCode === op).length;
+
 const heard = (page: Page, op: number): Promise<MatchData> => until(`message ${op}`, () => page.mail.find((message) => message.opCode === op));
 const seats = (party: PartyView | null): Record<string, string> =>
   Object.fromEntries((party?.travel?.seats ?? []).map((seat) => [seat.userId, seat.code ? `${seat.state}:${seat.code}` : seat.state]));
@@ -160,14 +184,14 @@ const openSessions = (who: Player): string[] => psql(`SELECT session_id FROM gam
 const same = (value: string, ...players: Player[]): Record<string, string> => Object.fromEntries(players.map((one) => [one.id, value]));
 
 await waitReady();
-const before = psql(`SELECT string_agg(key || '=' || state, ' ' ORDER BY key) FROM game.server_flags WHERE key IN ('${[...FLAGS, FIGHTER_FLAG].join("','")}')`);
+const before = psql(`SELECT string_agg(key || '=' || state, ' ' ORDER BY key) FROM game.server_flags WHERE key IN ('${[...FLAGS, ...OWNERS_FLAGS].join("','")}')`);
 psql(`UPDATE game.server_flags SET state = 'on' WHERE key IN ('${FLAGS.join("','")}')`);
-psql(`INSERT INTO game.server_flags (key, state) VALUES ('${FIGHTER_FLAG}', 'on') ON CONFLICT (key) DO UPDATE SET state = 'on', updated_at = now()`);
+psql(`INSERT INTO game.server_flags (key, state) VALUES ${OWNERS_FLAGS.map((key) => `('${key}', 'on')`).join(', ')} ON CONFLICT (key) DO UPDATE SET state = 'on', updated_at = now()`);
 // A node keeps a flag for five seconds.
 await sleep(5_500);
 
 try {
-  await test("the three flags came switched off, and Sproto Fighter's has no row", async () => {
+  await test("the three flags came switched off, and Sproto Fighter's and Sproto Racer's have no row", async () => {
     assert.equal(before, 'party_coop_battle=off social_friends=off social_party=off');
   });
 
@@ -411,6 +435,112 @@ try {
     assert.equal(await cancelled(second.page), 'player_left');
   });
 
+  // Sproto Racer's version of test 25.
+  await test('two friends travel into one Sproto Racer room and race; nobody else gets in', async () => {
+    const [ann, ben] = (await Promise.all(['ann', 'ben'].map(player))) as [Player, Player];
+    const [cat, dan] = (await Promise.all(['cat', 'dan'].map(player))) as [Player, Player];
+    await together(ann, ben);
+    const party = (await ann.social.party.travel(RACER)).travel!;
+    assert.equal(party.room, 'private');
+    const pages = await Promise.all([ann, ben].map(async (one) => pageOf(one, await enter(one, party.travelId, undefined, RACER), RACER))) as [Page, Page];
+    assert.deepEqual(await Promise.all(pages.map(arriveInRacer)), [{ result: 'joined' }, { result: 'joined' }]);
+    const room = pages[0].matchId!;
+    assert.equal(pages[1].matchId, room, 'one room for both');
+    assert.deepEqual(seats(await ann.social.party.get()), same('joined', ann, ben));
+    const welcome = (await heard(pages[0], RACE.welcome)).json<{ phase: string }>();
+    assert.equal(welcome.phase, 'lobby');
+
+    // Someone else with the room's id, from a game page and from the plaza.
+    const strangers = await Promise.all([cat, dan].map(async (one) => load(one, (await openGame(one.token, RACER)).gameToken, '')));
+    assert.equal(await codeOf(strangers[0]!.rt.joinMatch({ matchId: room })), 'match_rejected:not_admitted');
+    assert.equal(await codeOf(cat.rt.joinMatch({ matchId: room })), 'match_rejected:wrong_scope');
+    // The two look for a quick race meanwhile. The room is not in the search, and the queue gives them one of their own.
+    await sleep(1_500); // a label is searchable about a second after it changes
+    assert.deepEqual(await strangers[0]!.rt.listMatches({ query: '+label.kind:sproto_racer +label.open:T' }), []);
+    const queue = async ({ rt }: Page): Promise<string> => {
+      const found = new Promise<string>((done) => { rt.onMatchmakerMatched(({ matchId }) => done(matchId ?? '')); });
+      await rt.addMatchmaker({
+        query: `+properties.game:${RACER} +properties.version:${RACER_PIN.netVersion} +properties.simVersion:${RACER_PIN.simVersion} +properties.mode:race`,
+        minCount: 2, maxCount: 2, stringProperties: { game: RACER, mode: 'race', ...RACER_VERSIONS },
+      });
+      return found;
+    };
+    const quick = await Promise.all(strangers.map(queue));
+    assert.ok(quick[0] && quick[0] === quick[1] && quick[0] !== room);
+
+    // Ben is ready, and his page loads again. The new one is in the same room, and he presses Ready anew.
+    readyToRace(pages[1]);
+    await sleep(500); // the room has to have heard it
+    pages[1].rt.disconnect();
+    const again = await load(ben, pages[1].token, pages[1].sid);
+    assert.deepEqual(await arriveInRacer(again), { result: 'joined' });
+    assert.equal(again.matchId, room);
+    readyToRace(pages[0]);
+    await sleep(2_000);
+    assert.deepEqual([pages[0], again].map((page) => got(page, RACE.start)), [0, 0], 'no start without him');
+    readyToRace(again);
+    const starts = (await Promise.all([pages[0], again].map((page) => heard(page, RACE.start)))).map((message) => message.json<{ you: number; race: { seats: { kind: string; name: string }[] } }>());
+    // The host gives the karts in the order of the lobby, and Ben came anew.
+    assert.deepEqual(starts.map(({ you, race }) => [you, race.seats[you]!.name]), [[0, ann.name], [1, ben.name]]);
+    assert.deepEqual(starts[0]!.race.seats.map((seat) => seat.kind), ['remote', 'remote', 'ai', 'ai', 'ai', 'ai']);
+
+    // Ben's connection is gone in the race. The page loads again, and he is back in his kart.
+    again.rt.disconnect();
+    assert.deepEqual([...(await heard(pages[0], RACE.seat)).data.slice(0, 2)], [1, 0], 'the computer drives for him');
+    const back = await load(ben, again.token, again.sid);
+    assert.deepEqual(await arriveInRacer(back), { result: 'joined' });
+    assert.equal(back.matchId, room);
+    const inRace = (await heard(back, RACE.welcome)).json<{ phase: string; you: number }>();
+    assert.deepEqual([inRace.you, ['countdown', 'race'].includes(inRace.phase)], [1, true], inRace.phase);
+
+    // Ben leaves the party in the race. The hub tells the room, and he races on.
+    await ben.social.party.leave();
+    const before = back.mail.length;
+    await sleep(1_500);
+    assert.ok(back.mail.length > before, 'he still gets the race');
+    assert.deepEqual([pages[0], back].map((page) => got(page, RACE.error)), [0, 0]);
+    // His kart is his until the race ends, also when his page loads once more. From the plaza no way leads there.
+    back.rt.disconnect();
+    const last = await load(ben, back.token, back.sid);
+    assert.deepEqual([await arriveInRacer(last), last.matchId], [{ result: 'joined' }, room]);
+    assert.equal(await codeOf(enter(ben, party.travelId, true, RACER)), 'not_on_travel');
+    assert.equal(await codeOf(strangers[1]!.rt.joinMatch({ matchId: room })), 'match_rejected:race_started');
+  });
+
+  await test('Sproto Racer: who is dropped in the room stays and is waited for; who never comes is not', async () => {
+    const [ann, ben, cat, dan] = (await Promise.all(['ann', 'ben', 'cat', 'dan'].map(player))) as [Player, Player, Player, Player];
+    const go = async (leader: Player, friend: Player): Promise<{ id: string; page: Page }> => {
+      await together(leader, friend);
+      const id = (await leader.social.party.travel(RACER)).travel!.travelId;
+      const page = await pageOf(leader, await enter(leader, id, undefined, RACER), RACER);
+      assert.deepEqual(await arriveInRacer(page), { result: 'joined' });
+      await heard(page, RACE.welcome);
+      readyToRace(page);
+      return { id, page };
+    };
+    const karts = async (page: Page): Promise<string[]> => (await heard(page, RACE.start)).json<{ race: { seats: { kind: string; name: string }[] } }>().race.seats.filter((seat) => seat.kind === 'remote').map((seat) => seat.name);
+
+    // Kicked while both are in the lobby. He keeps his place, and the start waits for him.
+    const first = await go(ann, ben);
+    const bens = await pageOf(ben, await enter(ben, first.id, undefined, RACER), RACER);
+    assert.deepEqual(await arriveInRacer(bens), { result: 'joined' });
+    await heard(bens, RACE.welcome);
+    await ann.social.party.kick(ben.id);
+    await sleep(2_000);
+    assert.deepEqual([got(first.page, RACE.start), got(bens, RACE.error)], [0, 0], 'nobody is put out, and nobody starts without him');
+    readyToRace(bens);
+    assert.deepEqual((await karts(first.page)).sort(), [ann.name, ben.name].sort());
+
+    // "Stay here", while the leader waits in the room. She races at once, and the door is closed for him.
+    const second = await go(cat, dan);
+    await sleep(2_000);
+    assert.equal(got(second.page, RACE.start), 0, 'she waits for him');
+    const door = (await load(dan, (await openGame(dan.token, RACER)).gameToken, '')).rt;
+    await dan.social.party.stay(second.id);
+    assert.match(await codeOf(door.joinMatch({ matchId: second.page.matchId! })), /^match_rejected:(not_admitted|race_started)$/);
+    assert.deepEqual(await karts(second.page), [cat.name]);
+  });
+
   // Test 26, in the middle of two trips.
   await test('the server crashes during two trips: both parties are still there and get going again', async () => {
     const [ann, ben, cat, dan, eli, fay] = (await Promise.all(['ann', 'ben', 'cat', 'dan', 'eli', 'fay'].map(player))) as [Player, Player, Player, Player, Player, Player];
@@ -466,7 +596,7 @@ try {
 } finally {
   for (const rt of open) rt.disconnect();
   psql(`UPDATE game.server_flags SET state = 'off' WHERE key IN ('${FLAGS.join("','")}')`);
-  psql(`DELETE FROM game.server_flags WHERE key = '${FIGHTER_FLAG}'`);
+  psql(`DELETE FROM game.server_flags WHERE key IN ('${OWNERS_FLAGS.join("','")}')`);
 }
 
 /** One message on a bare socket, as any program could send it. Returns what came back for it. */

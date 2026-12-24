@@ -19,6 +19,9 @@
 // - Names come from the hub account (HubMatch.cleanName), not from the client's HELLO.
 // - A private room admits its host and the accounts that used the code (racer.room_join signals
 //   "admit:<uid>"). Its label is never open and never carries the code.
+// - The room of a party's trip (partyRoom, docs/contracts/social-travel.md §7.3) is a private room without a
+//   code. Its roster gets in and nobody else, also when they race again. It waits for them, and "drop:<uid>"
+//   takes somebody off it.
 // - Nobody joins while the racer_online flag is off for them, by code or by match id.
 // - Nobody new joins once the race is set up. An account that holds a seat may always come back,
 //   also with the flag off; while it is away the AI drives its kart.
@@ -224,6 +227,14 @@ namespace RacerRooms {
 }
 
 namespace RacerMatch {
+  /** What the room of a party's trip keeps besides. Who may come in at all is `admitted`, as in every private room. */
+  interface Trip {
+    /** The accounts the lobby still waits for. */
+    awaited: { [userId: string]: number };
+    /** The accounts with a place in the lobby. The host's own list has no ids. */
+    placed: { [userId: string]: number };
+  }
+
   /** Everything a match keeps besides its state. One per match VM, made in matchInit. */
   interface Room {
     host: RacerMatchHost;
@@ -238,8 +249,10 @@ namespace RacerMatch {
     rematchBy: string;
     /** Places kept for accounts that are on their way (an accepted join, a matched ticket), by the loop the hold ends on. */
     joining: { [userId: string]: number };
-    /** Private rooms: accounts that used the code, and in a rematch the group that raced before. */
+    /** Private rooms: accounts that used the code, in a rematch the group that raced before, and in a party's room its roster. */
     admitted: { [userId: string]: number };
+    /** Only in the room of a party's trip. */
+    trip: Trip | null;
     /** The Relics each account owned when it joined the lobby, as the database had them. */
     relics: { [userId: string]: string[] };
     /** Requests to race again, by account. */
@@ -396,6 +409,7 @@ namespace RacerMatch {
       rematchBy: "",
       joining: {},
       admitted: {},
+      trip: null,
       relics: {},
       asks: {},
       loops: 0,
@@ -666,6 +680,17 @@ namespace RacerMatch {
     return here.length > 0;
   }
 
+  /** Everybody a party's lobby waits for has a place in it. */
+  function partyIsHere(trip: Trip): boolean {
+    for (var id in trip.awaited) if (Object.prototype.hasOwnProperty.call(trip.awaited, id) && !trip.placed[id]) return false;
+    return true;
+  }
+
+  /** In a party's lobby: they were dropped and had no place, so they get none. */
+  function placeless(room: Room, userId: string): boolean {
+    return !!room.trip && !room.trip.placed[userId] && !room.admitted[userId];
+  }
+
   /**
    * Starts without whoever is missing, but not over the head of somebody who was let in and whose
    * HELLO is still on its way: the host takes nobody after the start. Never holds back for longer
@@ -673,7 +698,9 @@ namespace RacerMatch {
    */
   function forceStart(room: Room): void {
     if (!room.startDue) room.startDue = room.loops;
-    var coming = count(room.present) + count(room.joining) > room.host.lobby().length;
+    var expected = count(room.present) + count(room.joining);
+    if (room.trip) for (var id in room.present) if (placeless(room, id)) expected--;
+    var coming = expected > room.host.lobby().length;
     if (coming && room.loops - room.startDue < RacerProto.START_GRACE_S * RacerProto.TICK_RATE) return;
     room.host.start();
   }
@@ -693,6 +720,8 @@ namespace RacerMatch {
       if (room.loops % 30 !== 0) return "";
       // With everyone expected here, READY starts it (minPlayers). This is for when someone is missing.
       var due = state.waitS > 0 && room.loops > state.waitS * rate && allReady(room);
+      // minPlayers was fixed when the room was made. A party that got smaller since starts here.
+      if (room.trip && partyIsHere(room.trip) && allReady(room)) due = true;
       if (!state.privateRoom) {
         if (!room.host.lobby().length) room.lobbySince = 0;
         else if (!room.lobbySince) room.lobbySince = room.loops;
@@ -756,6 +785,15 @@ namespace RacerMatch {
   }
 
   function tellRematch(room: Room, userId: string, body: { [key: string]: unknown }): void {
+    if (room.trip) {
+      // Somebody who was dropped may stay until this room closes, but does not go along.
+      var to = userId ? [userId] : idsOf(everyone(room));
+      for (var i = 0; i < to.length; i++) {
+        var told = room.admitted[to[i]] ? body : { phase: "closed", waitS: 0, reason: "not_admitted" };
+        sendTo(room, to[i], RacerProto.OP_REMATCH_STATE, JSON.stringify(told));
+      }
+      return;
+    }
     var text = JSON.stringify(body);
     if (userId) sendTo(room, userId, RacerProto.OP_REMATCH_STATE, text);
     else if (everyone(room).length) sendAll(room, RacerProto.OP_REMATCH_STATE, text);
@@ -851,7 +889,7 @@ namespace RacerMatch {
       return;
     }
     reopen(nk, state, room);
-    if (state.rematch !== "open") {
+    if (state.rematch !== "open" || (room.trip && !room.admitted[userId])) {
       tellRematch(room, userId, rematchView(state, room));
       return;
     }
@@ -866,7 +904,7 @@ namespace RacerMatch {
     var seats = room.host.seats;
     for (var i = 0; i < seats.length; i++) {
       var owner = seats[i].owner;
-      if (!owner) continue;
+      if (!owner || (room.trip && !room.admitted[owner])) continue;
       group.push(owner);
       if (room.present[owner]) here.push(owner);
     }
@@ -874,19 +912,21 @@ namespace RacerMatch {
       tellRematch(room, userId, { phase: "closed", waitS: 0, reason: "room_failed" });
       return;
     }
+    var params: { [key: string]: string } = {
+      private: state.privateRoom ? "1" : "0",
+      code: state.code,
+      host: state.host,
+      courseId: state.courseId,
+      maxSeats: String(state.maxHumans),
+      slot: String(state.slot),
+      roster: JSON.stringify(here),
+      rematch: JSON.stringify(group),
+      waitS: String(RacerProto.REMATCH_WAIT_S),
+    };
+    if (room.trip) params["party"] = "1";
     var next = "";
     try {
-      next = nk.matchCreate(RacerProto.MATCH_NAME, {
-        private: state.privateRoom ? "1" : "0",
-        code: state.code,
-        host: state.host,
-        courseId: state.courseId,
-        maxSeats: String(state.maxHumans),
-        slot: String(state.slot),
-        roster: JSON.stringify(here),
-        rematch: JSON.stringify(group),
-        waitS: String(RacerProto.REMATCH_WAIT_S),
-      });
+      next = nk.matchCreate(RacerProto.MATCH_NAME, params);
     } catch (e) {
       logger.error("sproto_racer rematch " + matchId + " " + String(e).slice(0, 200));
       tellRematch(room, userId, { phase: "closed", waitS: 0, reason: "room_failed" });
@@ -905,6 +945,94 @@ namespace RacerMatch {
     logger.info("sproto_racer rematch " + next + " from " + matchId);
     tellRematch(room, "", rematchView(state, room));
   }
+
+  // ---- the room of a party's trip (docs/contracts/social-travel.md §7.3)
+
+  /** HELLO in a party's room. In the lobby it is what claims a place, so the roster is asked again here. */
+  function tripHello(room: Room, trip: Trip, userId: string, data: Uint8Array | string): boolean {
+    if (room.host.phase !== "lobby") return room.host.receive(userId, RacerProto.OP_HELLO, data);
+    if (placeless(room, userId)) {
+      sendTo(room, userId, RacerProto.OP_ERROR, JSON.stringify({ error: "not_admitted" }));
+      return false;
+    }
+    var before = room.host.lobby().length;
+    var taken = room.host.receive(userId, RacerProto.OP_HELLO, data);
+    if (room.host.lobby().length > before) trip.placed[userId] = 1;
+    return taken;
+  }
+
+  /**
+   * Somebody of the party is not coming, or no longer belongs to it. The room stops waiting for them, and they
+   * cannot come in any more. Whoever has a place in the lobby or a kart keeps it. The party only knows the first
+   * room of a trip, so the room tells the next one. False when that one did not confirm.
+   */
+  function dropFriend(nk: nkruntime.Nakama, logger: nkruntime.Logger, state: State, room: Room, trip: Trip, userId: string): boolean {
+    delete trip.awaited[userId];
+    delete room.admitted[userId];
+    delete room.joining[userId];
+    if (state.rematch === "open" && room.present[userId]) tellRematch(room, userId, rematchView(state, room));
+    return state.rematch !== "started" || !nk.matchGet(state.nextMatchId) || partyRoom.drop(nk, logger, state.nextMatchId, userId);
+  }
+
+  export var partyRoom: PartyTravel.RoomAdapter = {
+    // Written out: racer_protocol.ts comes after this file in the bundle.
+    game: "sproto-racer",
+    room: "private",
+    min: 2,
+    seats: 6,
+    // No migration adds a row for it. A missing row is off, and the owner's INSERT turns it on (docs/social.md).
+    flag: "party_racer",
+    // The pins of racer.room_join and of the join itself, under the same names.
+    versions: function () {
+      return { version: RacerProto.NET_VERSION, simVersion: RacerProto.SIM_VERSION };
+    },
+    member: function (nk, logger, userId) {
+      return Flags.on(nk, RacerProto.FLAG, userId, logger) ? "" : "not_open";
+    },
+    check: function (_ctx, logger, nk, options) {
+      if (Object.keys(options || {}).length) return "bad_options";
+      var mismatch = RacerProto.verifyRuntime();
+      if (mismatch) {
+        logger.error("sproto_racer pin " + mismatch);
+        return "version_mismatch";
+      }
+      if (Maint.on(nk)) return "maintenance";
+      return RacerRooms.freeSlots(nk) < 1 ? "busy" : "";
+    },
+    open: function (_ctx, logger, nk, req) {
+      var slot = RacerRooms.claimSlot(nk);
+      if (slot < 0) throw new Error("busy");
+      try {
+        var matchId = nk.matchCreate(RacerProto.MATCH_NAME, {
+          private: "1",
+          party: "1",
+          // The match lets its host in without asking for a place, so a trip has none.
+          host: "",
+          code: "",
+          // The plaza sends no options yet. The match picks the circuit, as in a quick race nobody asked one for.
+          courseId: "",
+          maxSeats: String(RacerProto.MAX_HUMANS),
+          slot: String(slot),
+          roster: JSON.stringify(req.roster),
+          waitS: "60",
+        });
+        RacerRooms.bindSlot(nk, slot, matchId);
+        logger.info("sproto_racer party room " + matchId);
+        return matchId;
+      } catch (e) {
+        RacerRooms.releaseSlot(nk, slot, "");
+        throw e;
+      }
+    },
+    drop: function (nk, _logger, matchId, userId) {
+      try {
+        var answer = JSON.parse(nk.matchSignal(matchId, "drop:" + userId) || "null") as unknown;
+        return isObj(answer) && answer["ok"] === true;
+      } catch (e) {
+        return false;
+      }
+    },
+  };
 
   export var handler: nkruntime.MatchHandler<State> = {
     matchInit: function (ctx, logger, nk, params) {
@@ -931,6 +1059,10 @@ namespace RacerMatch {
           var made = makeRoom(sim, state, RacerProto.serverSeed(nk), roster);
           for (var r = 0; r < roster.length; r++) made.joining[roster[r]] = RacerProto.ROSTER_HOLD_S * RacerProto.TICK_RATE;
           for (var g = 0; g < group.length; g++) made.admitted[group[g]] = 1;
+          if (params["party"] === "1") {
+            made.trip = { awaited: {}, placed: {} };
+            for (var p = 0; p < roster.length; p++) made.admitted[roster[p]] = made.trip.awaited[roster[p]] = 1;
+          }
           roomBag()[matchId] = made;
         } catch (e) {
           state.broken = "host_failed";
@@ -978,6 +1110,11 @@ namespace RacerMatch {
         var userId = presence.userId;
         delete room.joining[userId];
         var old = room.present[userId];
+        // A drop can land between the accepted attempt and this join.
+        if (room.trip && !old && !room.admitted[userId] && !ownsSeat(room, userId)) {
+          d.matchKick([presence]);
+          continue;
+        }
         if (old && old.sessionId !== presence.sessionId) {
           try {
             d.matchKick([old]);
@@ -1011,6 +1148,7 @@ namespace RacerMatch {
         // A socket that was replaced leaves after its successor joined: the account is still here.
         if (!current || current.sessionId !== presence.sessionId) continue;
         delete room.present[presence.userId];
+        if (room.trip) delete room.trip.placed[presence.userId];
         room.everyone = null;
         // In a race the seat stays this account's and the AI drives it until the account is back.
         room.host.leave(presence.userId);
@@ -1044,9 +1182,10 @@ namespace RacerMatch {
             continue;
           }
           var data = message.opCode === RacerProto.OP_HELLO ? helloOf(nk, room, sender.userId, message.data) : RacerProto.bytesOf(message.data);
+          var trip = message.opCode === RacerProto.OP_HELLO ? room.trip : null;
           // A player back after the finish gets RESULT with the welcome back: the vendored host
           // sends it (match-host.js, Sproto-Racer bd45b0f), so the shell no longer does.
-          var taken = room.host.receive(sender.userId, message.opCode, data);
+          var taken = trip ? tripHello(room, trip, sender.userId, data) : room.host.receive(sender.userId, message.opCode, data);
           if (taken && message.opCode === RacerProto.OP_HELLO && state.rematch) tellRematch(room, sender.userId, rematchView(state, room));
         }
         room.host.tick();
@@ -1075,12 +1214,17 @@ namespace RacerMatch {
       return { state: state };
     },
 
-    matchSignal: function (ctx, _logger, _nk, _d, _tick, state, data) {
+    matchSignal: function (ctx, logger, nk, d, _tick, state, data) {
       var room = roomBag()[ctx.matchId || ""] || null;
+      if (room && room.trip && data.indexOf("drop:") === 0) {
+        room.d = d;
+        var told = dropFriend(nk, logger, state, room, room.trip, data.slice("drop:".length));
+        return { state: state, data: JSON.stringify(told ? { ok: true } : { ok: false, error: "next_room" }) };
+      }
       if (data.indexOf("admit:") === 0) {
         // Server-only (nk.matchSignal): racer.room_join admits the account that used the code.
         var uid = data.slice("admit:".length);
-        var ok = !!room && state.privateRoom && !state.ended && !state.terminated && UUID.test(uid);
+        var ok = !!room && !room.trip && state.privateRoom && !state.ended && !state.terminated && UUID.test(uid);
         // After the start only an account that already holds a seat is told yes: it may rejoin.
         if (ok && room && room.host.phase !== "lobby") ok = ownsSeat(room, uid);
         if (ok && room && !room.admitted[uid] && uid !== state.host) {
@@ -1298,6 +1442,8 @@ namespace RacerMatch {
     }
   }
 }
+
+PartyTravel.registerRoom(RacerMatch.partyRoom);
 
 var racerPrevMatchmakerAdd: typeof HubRt.beforeMatchmakerAdd = HubRt.beforeMatchmakerAdd;
 (HubRt as { beforeMatchmakerAdd: typeof HubRt.beforeMatchmakerAdd }).beforeMatchmakerAdd = function (ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, envelope: nkruntime.Envelope): nkruntime.Envelope {

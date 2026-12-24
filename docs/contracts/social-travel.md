@@ -1,6 +1,6 @@
 # Contract: friends, blocking, presence, parties, party travel
 
-Agreed and built 2026-12-23 (`hub-social`, migration 0093). All three switches are off: `social_friends`, `social_party` and `party_coop_battle`. Sproto Fighter's room came after it (§7.2), with the switch `party_fighter`, off as well. How to use it: [social.md](../social.md).
+Agreed and built 2026-12-23 (`hub-social`, migration 0093). All three switches are off: `social_friends`, `social_party` and `party_coop_battle`. Sproto Fighter's room (§7.2) and Sproto Racer's (§7.3) came after it, with the switches `party_fighter` and `party_racer`, off as well. How to use it: [social.md](../social.md).
 
 The other contracts are [registry-sdk-touch.md](registry-sdk-touch.md), [sign-in-import.md](sign-in-import.md) and [items-rewards.md](items-rewards.md).
 
@@ -916,18 +916,18 @@ Rules for every private room:
 | Game | Seats | `open` | Change in the match | Late member | Change in the client |
 |---|---|---|---|---|---|
 | **Coop Battle** (Phase 2) | 1–4 | §7.1 | §7.1 | joins a running match if a place is free | expose the existing `join(matchId)` on the controller |
-| **Racer** | 2–6 | `RacerRooms.claimSlot`; `matchCreate("sproto_racer", { private, host: "", code: "", maxSeats, courseId, slot, roster, waitS: "60" })`; `bindSlot(nk, slot, matchId)`; signal `admit:<uid>` for each seat. If anything throws after the claim: `releaseSlot`. `host` stays empty, because the match lets that account in without a seat | In `clocks()`, a party room calls `room.host.start()` when everyone in the lobby is ready and either all live roster accounts are there or `waitS` has passed. Without the roster the first to press ready would start alone. With only the roster, one missing friend would block the start until the lobby closes. `drop` also deletes the entry in `room.admitted` | `race_started`; an account with a kart may come back | the online screens (`racer-online`, Phase 4). `member` answers `not_open` when `racer_online` is off for that account |
+| **Racer** | 2–6 | `RacerRooms.claimSlot`; `matchCreate("sproto_racer", { private: "1", party: "1", host: "", code: "", courseId: "", maxSeats: "6", slot, roster, waitS: "60" })`; `bindSlot(nk, slot, matchId)`. If anything throws after the claim: `releaseSlot`. `host` stays empty, because the match lets that account in without a seat | built, §7.3 | `race_started`; an account with a kart may come back | join by match id, as the page already does after a reload; then the lobby as in every room. `member` answers `not_open` when `racer_online` is off for that account |
 | **Fighter** | 2 | `matchCreate("sproto_duel", { players, names, wager: "0", sim, joinS: "120" })` | built, §7.2 | cancelled after `joinS` | `joinRoom(matchId)`, and HELLO only when the player presses Ready. A reload before the start works. **A reload during the match loses it**: START is sent once. When the page gets OP_ACK before any START, it leaves and reports `match_over` |
 | **Duel** | 2 | `matchCreate("sproto_arena", { players, names, v, private, code: "", joinS: "120" })` | Read `joinS`. Before the start, someone who leaves frees their place and does not cancel the room. A new socket of a listed player replaces the old one with `matchKick`, as Fighter does. `drop` before the start cancels | cancelled after `joinS` | `lobby.joinMatch(matchId)` exists. A rematch is a new match and cannot be resumed through the party |
 | **Arcade** | 2 | `matchCreate("sproto_arcade_coop", { code: "", level, quick: "0", roster })` | the join check refuses accounts outside the roster; `drop` before the start cancels | `started` once loading begins | join by match id beside the code path |
 | **People's Bitcoin** | 1–6 | `room: "world"`. Picks one world with players + party ≤ 90 and calls `PbRpcs.ensureWorld` | none. The world is public, so it checks no roster, and `drop` does nothing | always, while the world has room | skip the world list and call `join(matchId)` |
 
-- `options`: Racer `courseId`; Arcade `level` 1–14, default 1. Unknown keys answer `bad_options`.
+- `options`: Arcade `level` 1–14, default 1. Racer takes none, because the plaza has no way to choose a circuit yet (§7.3). Unknown keys answer `bad_options`.
 - HPOS10I, NOBU and Open World have no rooms: `none`.
 - **No wagers in party rooms.** Fighter's adapter always sends `wager: "0"`.
 - Places in a People's Bitcoin world are not reserved. `world_full` or `already_online` shows as a failed seat.
 - In Fighter and Duel, a hello with a wrong version cancels the room for both players. The version check in `party.arrival` runs before anyone joins, so `versions` must have the same pins the hello carries.
-- `hub-social` builds only Coop Battle's adapter. Each other game's session builds its own, in its own match file, and turns its flag on after its own test. Fighter's is in `games/fighter_rooms.ts` (§7.2).
+- `hub-social` builds only Coop Battle's adapter. Each other game's session builds its own, in its own match file, and turns its flag on after its own test. Fighter's is in `games/fighter_rooms.ts` (§7.2), Racer's in `games/racer_match.ts` (§7.3).
 - An adapter's flag needs no migration. A flag without a row in `game.server_flags` is off, and the owner's `INSERT` turns it on ([social.md](../social.md#running-it)).
 
 ### 7.1 Coop Battle
@@ -964,6 +964,32 @@ The adapter is `FighterRooms.partyRoom`. The match was already a room by its `jo
 - Before the start a reload or a lost connection counts as leaving, for a player who was dropped. Anybody else may come back until the time is up.
 
 For a player who is **not** in the room, the room ends at once with `player_left`, and the other one hears it.
+
+### 7.3 Sproto Racer
+
+The adapter is `RacerMatch.partyRoom`. The match gets its roster and `waitS` as it does for a rematch ([sproto-racer-online.md](../games/sproto-racer-online.md#rooms)), and `party: "1"` tells it that the roster is also the list of who may come in at all. `versions()` answers `version` and `simVersion`, the pins of `racer.room_join`. HELLO carries the same two. `check` covers maintenance, the simulation pin and a free place among the 12 rooms (`busy`). `member` asks for `racer_online`.
+
+| Point | Rule |
+|---|---|
+| Who | the travellers and nobody else, for as long as the match lives. The join check asks, `matchJoin` asks, and in the lobby every HELLO asks, because that is where a player claims a place. `admit:<userId>`, which brings somebody into a room with a code, answers `room_closed` |
+| Circuit | the server picks it, as in a quick race that nobody asked a circuit for. Any option is `bad_options` |
+| Start | when everybody in the lobby is ready and everybody on the roster has a place in it. After `waitS` (60 s from the moment the first page asked) without those who are missing. Whoever is in the lobby and not ready is waited for, up to the 15 minutes a lobby may last |
+| Alone | with everybody else dropped or missing, the one who is there races against the computer |
+| Late | `race_started`. Whoever has a kart may come back to it until the race is over |
+| Room slots | one of the 12, as every race |
+
+**`drop:<userId>`.** The account is off the roster at once, and the lobby stops waiting for it. If everybody else is ready, the race starts.
+
+- Who has a place in the lobby keeps it, and the start waits until they are ready too. In the race they keep their kart, also through a lost connection.
+- Who is connected without a place gets none: their HELLO is answered with `ERROR` `not_admitted`.
+- Once they have left the lobby they cannot come back.
+- They do not go along to the next race. `REMATCH_STATE` tells them `closed` with `not_admitted`, and never where the others are.
+
+**Racing again.** The next race is a match of its own, again with `party: "1"`. Its list is everybody of the party who had a kart and was not dropped, and it waits 30 s for those who were still there, as every rematch does. The trip keeps the id of the first match:
+
+- A `drop` goes to the first room, and that room passes it on to the next one. It answers `{"ok":true}` only when the next one has confirmed, so the hub asks again until then (§6.6).
+- That works while the first room is open, about a minute after its race at most. When it has closed, the trip is over: `party.arrival` answers `ended`, the plaza shows no "Rejoin", and a kick no longer reaches the race that is on.
+- After a reload in a later race, the page goes back by the match id it has kept itself, not by the trip.
 
 ## 8. Limits
 
@@ -1189,10 +1215,19 @@ Each later adapter brings its own version of 20 to 24. Fighter is exempt from "r
 23f. Kicked, blocked or gone from the party while in the room: they stay, the fight starts and goes on. When they leave before the start: over, and no way back.
 24f. No wager, also with the switch for wagers on. Quick, rematch and wagered duels pass `sproto_duel_pin.test.ts` unchanged.
 
+**Sproto Racer** (`server/test/games/racer_party.test.ts`, `server/test/pg/racer_party.test.ts`)
+
+20r. Nobody but the roster gets in: in the lobby, in the race, after it, and in the next race. Not with the match id, not by the signal that rooms with a code use, not by quick play, and not when the roster is empty.
+21r. Six friends: all get in, and the race starts when the last one is there and ready. `racer_online` off for one of them: `members_unavailable`, and only they see `not_open`. The switch without a row is off.
+22r. A missing friend: the first who is ready does not start alone, and the race starts after 60 s. A dropped friend: at once. A late friend hears `race_started`. One whose HELLO is on its way at that moment still gets in.
+23r. Dropped with a place or a kart: they keep it, and cannot come back to the lobby once they have left. Dropped without one: every way in is refused. Dropped after the race: the next room refuses them too, and a next room that did not confirm is told again.
+24r. Quick races, rooms with a code, rematches and what they pay pass `racer_pin.test.ts`, which was recorded before the change, message by message.
+
 **Live stack** (`server/test/rt/party.test.ts`)
 
 25. Two accounts: request, accept, invite, travel to Coop Battle, same match id. One reloads and is back in the match.
 25f. The same with Sproto Fighter, up to the result: a reload before the start, a stranger with the match id, two others in the queue, and `drop` for a friend who is in the room and for one who never comes.
+25r. The same with Sproto Racer, into the race: a reload before the start and one in the race, a stranger with the match id, two others in the search and in the queue, and both kinds of `drop`.
 26. Stop and start the server: the party is still there with the same leader.
 
 **SDK and browser**
