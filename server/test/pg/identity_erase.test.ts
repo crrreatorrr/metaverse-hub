@@ -37,6 +37,7 @@ const LIST: Record<string, Entry> = {
   // boards and reports
   score_best: ['gone', 'user_id'],
   ranked_score: ['gone', 'user_id', 'session_id'],
+  fighter_rating: ['gone', 'user_id'],
   chat_report: ['gone', 'reporter target'],
   feedback: ['changed', 'user_id'],
   // money

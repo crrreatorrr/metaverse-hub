@@ -12,6 +12,7 @@ the winner takes the 20-Ticket pot. Tickets have no real-money value.
 | `server/modules/src/schema.ts` (`0010_sproto_fighter_wagers`) | Escrow table `game.sproto_wager` and its SQL functions |
 | `server/modules/src/games/fighter_rooms.ts` | Private rooms: `fighter.room_create`, `fighter.room_join`, and what the match does while a room waits |
 | `server/modules/src/games/fighter_records.ts` (`0095_fighter_duel`) | Record table `game.fighter_duel`, its one writer, and `fighter.record` |
+| `server/modules/src/games/fighter_ranked.ts` (`0096_fighter_ranked`) | Ranked duels: `fighter.ranked_check`, the ranked queue, the rating `game.fighter_rating` and the board `fighter_rating` |
 | `server/modules/vendor/sproto-sim.js` | The game's simulation, generated in the game repo |
 | `server/modules/append-vendor.mjs` | Appends vendor files to `build/index.js` after `tsc` |
 | `server/modules/src/sproto_sim.d.ts`, `sproto_nakama.d.ts` | Declarations for the above and for Nakama match APIs |
@@ -54,14 +55,15 @@ the winner takes the 20-Ticket pot. Tickets have no real-money value.
 | Opcode | Direction | Body |
 | --- | --- | --- |
 | 1 `HELLO` | client → server | `{fighter, stage, sim}` |
-| 2 `START` | server → each client | `{seat, fighters, stage, names, wager}` |
+| 2 `START` | server → each client | `{seat, fighters, stage, names, wager}`; a ranked duel adds [`ranked`](#ranked) |
 | 3 `SIGNAL` | client → server → peer | WebRTC offer/answer/ICE, opaque |
 | 4 `RELAY` | client → server → peer | base64 input packet (fallback transport) |
-| 6 `OUTCOME` | server → clients | `{status, winnerSeat, reason, wager, stake, deltas}` |
-| 7 `CANCEL` | server → clients | `{status: "cancelled", reason, seat}`; `sim_mismatch` adds `expected`, the server's fingerprint |
+| 6 `OUTCOME` | server → clients | `{status, winnerSeat, reason, wager, stake, deltas}`; a ranked duel adds [`record`](#ranked), each player's own |
+| 7 `CANCEL` | server → clients | `{status: "cancelled", reason, seat}`; `sim_mismatch` adds `expected`, the server's fingerprint; a ranked duel adds [`record`](#ranked) |
 | 8 `INPUTS` | client → server | `{start, masks, checks?}`, this player's own inputs and its input-log checks |
 | 9 `ACK` | server → client | `{have}`, frames of this seat's stream the server holds |
 | 10 `DESYNC` | client → server | `{frame, local, remote}`, the peers' state checksums differ |
+| 11 `RATING` | server → each client | `{record}`, only in a ranked duel whose `OUTCOME` said `later` |
 
 ## Outcomes
 
@@ -181,6 +183,7 @@ time. The reasons are `verified`, `draw`, `time_up` and `forfeit`. A cancelled d
 
 The match writes the row with `game.fighter_duel_record` when it closes a duel. That is the last thing it
 does, after the wager, `OUTCOME` and the Duelist title: a slow database delays the row and nothing else.
+A rated duel is the one exception: its row is written together with the rating, before `OUTCOME`.
 So a page that asks for the record in the moment `OUTCOME` arrives may get the list without that duel.
 The function is the only writer of the table, and the first call for a match id is the one that counts.
 If the write fails, one line `record not written` is logged as an error, and nothing else changes.
@@ -195,12 +198,87 @@ somebody else's. It works on the hub login and on a Sproto Fighter game session,
 ```
 
 - `last` holds at most 10 duels, newest first. `result` is `win`, `loss` or `draw`. `mode` is `quick`,
-  `room` or `wager`. `at` is in milliseconds. `seconds` is fight time at 60 frames a second.
+  `room`, `wager` or `ranked`. `at` is in milliseconds. `seconds` is fight time at 60 frames a second.
 - `opponent` is their account name now, or an empty string when that account was deleted.
 - Refusals: `unauthorized`, `wrong_scope`, and `rate_limited` after 30 reads in a minute.
 
 Rows stay when an account is deleted, like `win_record`
 ([sign-in-import.md §4.10](contracts/sign-in-import.md)). They hold account ids and no names.
+
+## Ranked
+
+A ranked duel changes the rating of both players. It is a `sproto_duel` match like any other, found through
+a queue of its own. It moves no Tickets and gives no items, the Duelist title included. The flag
+`fighter_ranked` is off (`0096`).
+
+### Queue
+
+1. The page calls `fighter.ranked_check`. It works on the hub login and on a Sproto Fighter game session.
+
+   | Answer | Meaning |
+   | --- | --- |
+   | `{open: true, rating, duels, opponents, listed, listFrom: {duels, opponents}}` | The player may queue for the next 15 minutes. `duels` and `opponents` count rated duels and different opponents in them. `listed` says whether they are on the list now, `listFrom` what it takes |
+   | `{open: false, reason: "maintenance", retryAt, …}` | A deploy is under way. The numbers are there too |
+   | `{open: false, reason: "ranked_off"}` | The flag is off for this player |
+   | `{open: false, reason: "sign_in_required"}` | A guest. Guests have no rating |
+   | `{error}` | `unauthorized`, `wrong_scope`, or `rate_limited` after 30 checks in a minute |
+
+2. It adds a matchmaker ticket for 2 players with `game=sproto-fighter`, `wager=ranked` and
+   `sim=<fingerprint>`. The server writes the rest of the ticket itself, whatever the page sent, so ranked
+   tickets are all alike and meet only each other. There is no window for the rating: the next player who
+   waits is the opponent. How long both waited is in the log line `sproto duel created … ranked`.
+   Refusals: `check_first` (no check in the last 15 minutes), `ranked_off`, `sign_in_required`,
+   `maintenance`, `version_mismatch`.
+
+Every other ticket passes as it did before.
+
+### Rating
+
+- Everybody starts at 1000. Elo with K 32, in whole points: the winner gets what the loser gives. A draw
+  counts as half a win. There are no seasons, and nobody falls below 0.
+- One player never holds more than 60 points of another, counted over all their duels. The points flow back
+  when the other one wins. A duel at this limit is a rated duel all the same.
+- Two players in one network play a duel without a rating. `START` says so before the fight. Addresses are
+  compared in memory only, as a hash, and are not stored, logged or sent to anybody.
+- `verified`, `draw`, `time_up` and `forfeit` count. A cancelled duel, `both_left` and `timeout` change nothing.
+  Some cancelled duels leave a note in the log; the note changes no rating.
+- Quick, room, wager and rematch duels never change a rating.
+
+`game.fighter_ranked_record` is the only writer. In one transaction it writes the duel's row with its points
+(`game.fighter_duel.points`: what the first player gained and the second one lost, null without a rating), both
+rows of `game.fighter_rating`, and the list. It locks both players in the order of their ids. The first call for
+a match id counts; a repeat answers what that one did.
+
+### Messages
+
+`START` has `ranked`, for each player from their own side:
+
+| `ranked` | Meaning |
+| --- | --- |
+| `{rated: true, rating, win, draw, lose, limit?}` | Their rating, and what each end changes it by. `win` is 0 or more and `lose` is 0 or less. `limit` says why a win is worth less than usual: `opponent` (the 60 points) or `zero` (the opponent has no more) |
+| `{rated: false, reason: "same_network"}` | This duel is not rated |
+
+`OUTCOME` and `CANCEL` have `record`:
+
+| `record` | Meaning |
+| --- | --- |
+| `{state: "changed", change, rating, duels, limit?}` | The change, the new rating and the number of rated duels. `limit` as above, for the change in this duel |
+| `{state: "unchanged", reason}` | `no_result`, `same_network`, or `not_saved` (only in `RATING`) |
+| `{state: "later"}` | Only in `OUTCOME`: the database did not take the rating at once. `RATING` follows |
+
+The result of the fight never waits for long: each lock is given up after a second, and `OUTCOME` then says
+`later`. The match tries again every second for half a minute, and once more when the server stops. Then each
+player gets `RATING {record}` with `changed`, or with `not_saved` when nothing was written. A player who
+has left finds the rating in `fighter.ranked_check`.
+
+### List
+
+The board `fighter_rating` holds the players with 10 rated duels against 5 different opponents. Anybody can read it
+with `leaderboard.top {boardId: "fighter_rating"}`; only the server writes it. After 30 days without a rated
+duel a player leaves the list. The rating stays, and the next rated duel puts them back. `fighter.ranked_check`
+removes them, at most once an hour (`game.maint_sweep`, name `fighter_ranked`).
+
+When an account is deleted, its rating and its place in the list are deleted. The duels stay, as above.
 
 ## Relic fighters
 

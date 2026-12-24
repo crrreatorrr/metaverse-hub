@@ -714,6 +714,7 @@ namespace HubIdentity {
     if (accountExists(nk, userId)) return false;
     // hub-social adds:    HubParty.erase(nk, userId);
     HubInventory.erase(nk, userId);
+    FighterRanked.erase(nk, userId);
     // Last, because it also marks the note that brings the hourly run back here as done.
     var done = nk.sqlQuery("SELECT game.account_erase_run($1::uuid)::text AS result", [userId]);
     if (!done || !done.length || !isTrue(done[0].result)) return false;

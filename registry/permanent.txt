@@ -52,3 +52,4 @@ feedback sproto-open-world WORLD
 id sproto-racer
 slug sproto-racer sproto-racer
 feedback sproto-racer RACER
+board sproto-fighter fighter_rating

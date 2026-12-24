@@ -915,13 +915,14 @@ export async function runMigrations(test: DupTest): Promise<void> {
     assert.match(stored, /^[0-9a-f]{64}$/);
   });
 
-  await test('migration', '0042/0049/0091 server_flags seeds every launch flag off, 0062 opens hub_exchange, 0084 opens pet_buying, and the checks hold', async () => {
+  await test('migration', '0042/0049/0091/0096 server_flags seeds every launch flag off, 0062 opens hub_exchange, 0084 opens pet_buying, and the checks hold', async () => {
     const duelFlag = '0049_sproto_duel_wager_flag';
     assert.equal(migrationIds().filter((id) => id === duelFlag).length, 1, 'root Duel migration is discovered once');
     assert.equal(psql(`SELECT checksum FROM game.schema_migrations WHERE id = '${duelFlag}'`), fileChecksum(duelFlag), 'root Duel migration checksum');
     const rows = psql(`SELECT key || '=' || state || ':' || percent || ':' || cardinality(allowlist) FROM game.server_flags ORDER BY key`);
     assert.deepEqual(rows.split('\n'), [
       'diagnostics_prompt=off:0:0',
+      'fighter_ranked=off:0:0',
       'hub_exchange=on:0:0',
       'maint=off:0:0',
       'password_reset_email=off:0:0',
