@@ -262,7 +262,7 @@ A browser can never make them, here or on the live hub. The live hub enforces it
 
 It leaves these out:
 
-- **Rate limits.** The server answers `rate_limited` after 10 `portal.enter` in a minute, for a second `score.submit` to the same list within 5 seconds, and after 6 `feedback.submit` in 10 minutes or 40 in a day.
+- **Rate limits.** The server answers `rate_limited` after 10 `portal.enter` in a minute, for a second `score.submit` to the same list within 5 seconds, after 6 `feedback.submit` in 10 minutes or 40 in a day, and for one account after 30 `inventory.get` or 60 `loadout.equip` in a minute.
 - **Flags of the server,** such as `trust_min_session`, which refuses a Ticket earn in the first 20 seconds with `too_soon`.
 - **The checks on a feedback note:** `empty`, `meta_too_large` and `bad_image`.
 - Chat moderation, a game's own match code and real sockets.
@@ -396,8 +396,8 @@ HPOS10I's scan bans the id and name of The People's Bitcoin and allows them only
 
 | What | 0.16.1, bytes | Limit |
 |---|---|---|
-| `hub-sdk.iife.js` | 267,527; now 295,113 | 320,000 |
-| the same, gzip level 9 | 62,131; now 70,339 | 75,000 |
+| `hub-sdk.iife.js` | 267,527; now 297,857 | 320,000 |
+| the same, gzip level 9 | 62,131; now 71,127 | 75,000 |
 | `createHubSdk` alone from `/core`, minified, gzip level 9 | 14,206; now 16,552 | 20,000 |
 | `entry/touch.js` with its imports | new: 20,821 | 24,000 |
 | `hub-touch.iife.js`, minified | new: 7,895 | 14,000 |

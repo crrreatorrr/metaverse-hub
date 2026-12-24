@@ -20,7 +20,7 @@ export function petGestures(root: Object3D, rig: string, id = ''): AnimationClip
     if (strike) gestures.push(strike);
   }
   const flying = rig === 'condor';
-  const joint = flying ? root : root.getObjectByName(rig === 'pepe_quadruped' ? 'tripoHead_0' : 'mixamorigHead');
+  const joint = flying ? root : root.getObjectByName(rig === 'pepe_quadruped' ? 'tripoHead_0' : rig === 'nobu20' ? 'head' : 'mixamorigHead');
   if (!joint) return gestures;
   // Rig axes vary. Express model-space turns in the joint's local coordinates.
   // Match the idle clip's binding path so both actions share a PropertyMixer.
@@ -47,7 +47,7 @@ export function petGestures(root: Object3D, rig: string, id = ''): AnimationClip
     turn('look_around', new Vector3(0, 1, 0), [0, 0.4, 0.85, 1.55, 2, 2.5], [0, -0.5, -0.5, 0.48, 0.48, 0]),
     turn('nod', new Vector3(1, 0, 0), [0, 0.2, 0.5, 0.75, 1.05, 1.4], [0, -0.12, 0.32, -0.08, 0.26, 0]),
   );
-  if (rig === 'pepe_quadruped') {
+  if (rig === 'pepe_quadruped' || rig === 'nobu20') {
     gestures.push(turn('attack_headbutt', new Vector3(1, 0, 0), [0, 0.45, 0.58, 0.76, 1.25], [0, 0.56, -0.46, -0.35, 0]));
   }
   return gestures;

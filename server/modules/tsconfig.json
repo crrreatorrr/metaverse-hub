@@ -43,9 +43,10 @@
     "src/hub_match.ts",
     "src/hub_rpcs.ts",
     "src/sproto_duel.ts",
-    "src/item_grant.ts",
     "src/pet_catalog.ts",
     "src/pets.ts",
+    "src/item_catalog.gen.ts",
+    "src/inventory.ts",
     "src/play_lease.ts",
     "src/main.ts"
   ],

@@ -1,6 +1,6 @@
 # M3 server prep
 
-> **Status (realtime hub work):** the hub match and the leaderboards are now wired. `hub_match.ts` was rewritten for 100 players per shard at 10 Hz and is registered as `hub` (shard 1 at boot, more through `hub.join`); `leaderboard.ts` is in the bundle behind `score.submit` and `leaderboard.top` with migration `0011_ranked_scores` (variant column; NOBU per level in integer ms, Contract C13). The match and board sections below describe the original 10-player prep and are kept for history; the current behaviour is in [realtime.md](realtime.md) and `server/README.md` § Realtime. `loadout.ts` is still unwired.
+> **Status (realtime hub work):** the hub match and the leaderboards are now wired. `hub_match.ts` was rewritten for 100 players per shard at 10 Hz and is registered as `hub` (shard 1 at boot, more through `hub.join`); `leaderboard.ts` is in the bundle behind `score.submit` and `leaderboard.top` with migration `0011_ranked_scores` (variant column; NOBU per level in integer ms, Contract C13). The match and board sections below describe the original 10-player prep and are kept for history; the current behaviour is in [realtime.md](realtime.md) and `server/README.md` § Realtime. `loadout.ts` was never wired and is gone since `0092_hub_inventory`; what a player wears is in [contracts/items-rewards.md](contracts/items-rewards.md).
 
 ## Current NOBU trial contract (C13)
 

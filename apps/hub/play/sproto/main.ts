@@ -45,7 +45,7 @@ if (profile && sessionStorage.getItem('hub:sproto:session')) {
   ready = true;
   defeat.disabled = false;
   exchange.disabled = false;
-  const owned = profile.relics.includes('tinubu_crown') ? "Tinubu's Crown is already yours." : 'Tinubu is waiting.';
+  const owned = profile.relics.includes('tinubu_crown') ? "The Archmage's Crown is already yours." : 'The last boss is waiting.';
   status.textContent = `${owned} Player ${profile.playerId.slice(0, 8)}.`;
   void sdk.getTicketBalance().then((held) => {
     tickets = held.balance;
@@ -91,7 +91,7 @@ async function report(fresh: boolean): Promise<void> {
     showWallet();
     if (outcome.granted === 'tinubu_crown') {
       result.textContent = fresh
-        ? 'Tinubu\'s Crown granted. God mode did not block it.'
+        ? "Archmage's Crown granted. God mode did not block it."
         : 'Replay returned the stored grant. The ledger did not grow.';
     } else {
       result.textContent = 'Already earned. Sending it again did not grant a second Crown.';

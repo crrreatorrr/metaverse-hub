@@ -77,6 +77,16 @@ function rpcSessionHeartbeat(ctx: nkruntime.Context, logger: nkruntime.Logger, n
   return guard(HubLease.heartbeat, ctx, logger, nk, payload);
 }
 
+// >>> area: inventory
+function rpcInventoryGet(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubInventory.get, ctx, logger, nk, payload);
+}
+
+function rpcLoadoutEquip(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubInventory.equip, ctx, logger, nk, payload);
+}
+// <<< area: inventory
+
 function rpcLoadoutSetHub(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
   return guard(HubPets.setHub, ctx, logger, nk, payload);
 }
@@ -340,6 +350,7 @@ function InitModule(
   GameRef.sync(nk, logger);
   // Single Nakama node: no duel match survives a restart, so every held wager is refunded now.
   SprotoDuel.expireAllHeldAtBoot(nk, logger);
+  HubInventory.sync(nk, logger);
   // Same reason: no People's Bitcoin world survives a restart, so its pb_online rows are released.
   PbWorld.sweepOnlineAtBoot(nk, logger);
   initializer.registerRpc("healthcheck", rpcHealthcheck);
@@ -382,6 +393,10 @@ function InitModule(
   initializer.registerRpc("loadout.set_hub", rpcLoadoutSetHub);
   initializer.registerRpc("session.claim", rpcSessionClaim);
   initializer.registerRpc("session.heartbeat", rpcSessionHeartbeat);
+  // >>> area: inventory
+  initializer.registerRpc("inventory.get", rpcInventoryGet);
+  initializer.registerRpc("loadout.equip", rpcLoadoutEquip);
+  // <<< area: inventory
   initializer.registerBeforeWriteStorageObjects(beforeClientStorage);
   initializer.registerBeforeDeleteStorageObjects(beforeClientStorage);
   initializer.registerBeforeCreateGroup(beforeGroupsClosed);

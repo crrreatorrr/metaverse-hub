@@ -29,7 +29,7 @@ const chain = (...steps: Transform[]): Transform => (source) => steps.reduce((te
 
 const SYNC_CALL = 'GameRef.sync(nk, logger);';
 /** Boot steps that need a later migration. */
-const LATER_STEPS: string[] = [];
+const LATER_STEPS: string[] = ['HubInventory.sync(nk, logger);'];
 const upTo = (last: number): Transform => chain(
   (source) => swap(source, 'MIGRATIONS.concat(REGISTERED)', `MIGRATIONS.concat(REGISTERED).filter(function (m) { return migrationNumber(m.id) <= ${last}; })`),
   ...LATER_STEPS.map((step): Transform => (source) => swap(source, step, '')),
@@ -170,7 +170,9 @@ assert.equal(old.answers['drained'], 'sproto-coop-battle -18,sproto-shooter -17,
 
 {
   const holding = pg.runAsync("BEGIN; LOCK TABLE game.game_session IN ROW EXCLUSIVE MODE; SELECT pg_sleep(600) /* lock holder */; COMMIT;").catch(() => undefined);
-  const holder = "SELECT pid FROM pg_locks WHERE relation = 'game.game_session'::regclass AND mode = 'RowExclusiveLock' AND granted";
+  // pg_locks lists the whole server, and other test files use other databases on it.
+  const here = 'database = (SELECT oid FROM pg_database WHERE datname = current_database())';
+  const holder = `SELECT pid FROM pg_locks WHERE ${here} AND relation = 'game.game_session'::regclass AND mode = 'RowExclusiveLock' AND granted`;
   while (count(pg, holder) === 0) await new Promise((resolve) => { setTimeout(resolve, 100); });
 
   const started = Date.now();
@@ -179,7 +181,7 @@ assert.equal(old.answers['drained'], 'sproto-coop-battle -18,sproto-shooter -17,
   assert.ok(Date.now() - started < 60_000, 'the boot gives up instead of waiting for the lock');
   assert.deepEqual(ledger(pg), old.ledger, 'still at 0089');
   assert.deepEqual(catalog(pg), old.catalog, 'no table, constraint or function changed');
-  assert.equal(count(pg, "SELECT 1 FROM pg_locks WHERE locktype = 'advisory'"), 0, 'the migration lock is free for the next boot');
+  assert.equal(count(pg, `SELECT 1 FROM pg_locks WHERE ${here} AND locktype = 'advisory'`), 0, 'the migration lock is free for the next boot');
 
   pg.run(`SELECT pg_terminate_backend(pid) FROM (${holder}) held`);
   await holding;

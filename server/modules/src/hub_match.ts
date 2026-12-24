@@ -1,9 +1,9 @@
 // Authoritative plaza match: up to 100 players per shard at 10 Hz.
 //
 // Presence only: position (cm), yaw (0..255), animation index, name, owned
-// Relics (orbit gems), cosmetic profile and the game a player is heading to.
-// This handler never credits Tickets, Verse, Relics or items. Its only SQL is a
-// batched relic read. Chat runs on Nakama channels (hub.<shard>), not here.
+// Relics (orbit gems), cosmetic profile, worn items and the game a player is heading to.
+// This handler never credits Tickets, Verse, Relics or items. Its only SQL is
+// batched reads of Relics, pets and worn items. Chat runs on Nakama channels (hub.<shard>), not here.
 //
 // Wire (JSON text; opcodes are this match's own):
 //   1 POSE     c→s  [xCm, yCm, zCm, yaw8, anim]          ≤ 64 bytes, latest per tick wins
@@ -14,7 +14,7 @@
 //   6 EMOTE    c→s→zone {e} / {s, e}                       1 per s
 //   7 TRAVEL   c→s  {game}                                  others see "→ NOBU" before the player leaves
 //   8 REPLACED s→c  {v:1, reason:"replaced"}               only to a session a newer one replaced, just before its kick
-// Entry = {s, u, n, c, st, pt, r, g, away}
+// Entry = {s, u, n, c, st, pt, r, g, away, lk?}   lk: worn items, slot → item id, left out when nothing is worn
 namespace HubMatch {
   export var MODULE = "hub";
   export var TICK_RATE = 10;
@@ -80,6 +80,8 @@ namespace HubMatch {
     character: string;
     staff: string;
     pet: string;
+    /** Worn items for `lk` (wornItems), or null. Older states lack it. */
+    look?: { [slot: string]: string } | null;
     away: boolean;
     awayTick: number;
     placed: boolean;
@@ -107,6 +109,8 @@ namespace HubMatch {
     label: string;
     /** Slots whose pet a "pet" signal changed since the last loop; sent as roster upd. Older states lack it. */
     petUpd?: { [slot: string]: boolean };
+    /** The same for a "look" signal. */
+    lookUpd?: { [slot: string]: boolean };
   }
 
   function errorText(value: unknown): string {
@@ -184,7 +188,9 @@ namespace HubMatch {
   }
 
   export function entryOf(p: Player): { [k: string]: unknown } {
-    return { s: p.slot, u: p.userId, n: p.name, c: p.character, st: p.staff, pt: p.pet, r: p.relics, g: p.game, away: p.away };
+    var entry: { [k: string]: unknown } = { s: p.slot, u: p.userId, n: p.name, c: p.character, st: p.staff, pt: p.pet, r: p.relics, g: p.game, away: p.away };
+    if (p.look) entry.lk = p.look;
+    return entry;
   }
 
   function rowOf(p: Player): number[] {
@@ -259,6 +265,25 @@ namespace HubMatch {
       return null;
     }
     return out;
+  }
+
+  /** What many players wear in the plaza, in one read; null when it failed, so callers keep what they have. */
+  function lookupLooks(nk: nkruntime.Nakama, logger: nkruntime.Logger, userIds: string[]): { [userId: string]: { [slot: string]: string } } | null {
+    if (!userIds.length) return {};
+    try {
+      return HubInventory.lookOf(nk, userIds, "hub");
+    } catch (e) {
+      logger.warn("hub look read failed " + errorText(e));
+      return null;
+    }
+  }
+
+  /** The part of a look the roster sends as `lk`: without the pet, which is `pt`. Null when nothing is worn. */
+  function wornItems(look: { [slot: string]: string } | undefined): { [slot: string]: string } | null {
+    var out: { [slot: string]: string } = {};
+    var slots = Object.keys(look || {});
+    for (var i = 0; i < slots.length; i++) if (slots[i] !== "pet") out[slots[i]] = (look as { [slot: string]: string })[slots[i]];
+    return Object.keys(out).length ? out : null;
   }
 
   function lookupNames(nk: nkruntime.Nakama, logger: nkruntime.Logger, list: nkruntime.Presence[]): { [userId: string]: string } {
@@ -364,7 +389,7 @@ namespace HubMatch {
     var shard = Math.max(1, Math.floor(Number(params && params.shard) || 1));
     var slots: (Player | null)[] = [];
     for (var i = 0; i < MAX_PLAYERS; i++) slots.push(null);
-    var state: State = { realm: realm, shard: shard, slots: slots, byUser: {}, present: 0, emptyTicks: 0, label: "", petUpd: {} };
+    var state: State = { realm: realm, shard: shard, slots: slots, byUser: {}, present: 0, emptyTicks: 0, label: "", petUpd: {}, lookUpd: {} };
     state.label = labelOf(state);
     logger.info("hub shard " + String(shard) + " up, tick " + String(TICK_RATE) + " max " + String(MAX_PLAYERS));
     return { state: state, tickRate: TICK_RATE, label: state.label };
@@ -428,6 +453,8 @@ namespace HubMatch {
     } catch (e) {
       logger.warn("hub pet read failed " + errorText(e));
     }
+    // Only for new slots: a returning player's slot heard every change through the "look" signal.
+    var looks = lookupLooks(nk, logger, relicIds) || {};
     var added: Player[] = [];
     for (var j = 0; j < fresh.length; j++) {
       var slot = freeSlot(state);
@@ -451,6 +478,7 @@ namespace HubMatch {
         character: "",
         staff: "",
         pet: pets[fresh[j].userId] || "",
+        look: wornItems(looks[fresh[j].userId]),
         away: false,
         awayTick: 0,
         placed: false,
@@ -555,6 +583,11 @@ namespace HubMatch {
       var petSlots = Object.keys(state.petUpd);
       for (var ps = 0; ps < petSlots.length; ps++) rosterUpd[petSlots[ps]] = true;
       state.petUpd = {};
+    }
+    if (state.lookUpd) {
+      var lookSlots = Object.keys(state.lookUpd);
+      for (var ls = 0; ls < lookSlots.length; ls++) rosterUpd[lookSlots[ls]] = true;
+      state.lookUpd = {};
     }
     var poseSlots = Object.keys(latest);
     for (var j = 0; j < poseSlots.length; j++) {
@@ -717,8 +750,10 @@ namespace HubMatch {
    * "status" → {shard, players, games:{game: n}} (counts of roster `g`).
    * {"op":"pet","u":userId,"pet":id} from loadout.set_hub (ownership already checked there) → the
    * player's pet, sent as a roster upd on the next loop.
+   * {"op":"look","u":userId} from loadout.equip → what the player wears is read again and sent the same
+   * way. The signal carries no look, and when the read fails the old one stays.
    */
-  export function matchSignal(_ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, _dispatcher: nkruntime.MatchDispatcher, _tick: number, state: State, data: string): { state: State; data: string } {
+  export function matchSignal(_ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, _dispatcher: nkruntime.MatchDispatcher, _tick: number, state: State, data: string): { state: State; data: string } {
     if (data !== "status") {
       var sig = parseJson(data, 256) as { op?: unknown; u?: unknown; pet?: unknown } | null;
       if (sig && sig.op === "pet" && typeof sig.u === "string" && typeof sig.pet === "string" && (sig.pet === "" || ID.test(sig.pet))) {
@@ -727,6 +762,17 @@ namespace HubMatch {
         if (pp && pp.pet !== sig.pet) {
           pp.pet = sig.pet;
           (state.petUpd = state.petUpd || {})[String(slot)] = true;
+        }
+        return { state: state, data: "ok" };
+      }
+      if (sig && sig.op === "look" && typeof sig.u === "string") {
+        var lookSlot = state.byUser[sig.u];
+        var lp = lookSlot === undefined ? null : state.slots[lookSlot];
+        var looks = lp ? lookupLooks(nk, logger, [lp.userId]) : null;
+        if (lp && looks) {
+          lp.look = wornItems(looks[lp.userId]);
+          if (!state.lookUpd) state.lookUpd = {};
+          state.lookUpd[String(lookSlot)] = true;
         }
         return { state: state, data: "ok" };
       }

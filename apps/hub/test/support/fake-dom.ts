@@ -1,5 +1,5 @@
-// Just enough DOM for createChat (apps/hub/src/chat.ts) under tsx: elements with children, text,
-// classes, attributes and listeners, a #hud, and window timers that never fire.
+// Just enough DOM for createChat (chat.ts) and the items panel (items-panel.ts) under tsx: elements with
+// children, text, classes, attributes and listeners, a #hud, and window timers that never fire.
 
 type Listener = (event: FakeEvent) => void;
 
@@ -25,6 +25,10 @@ export class FakeElement {
   scrollTop = 0;
   scrollHeight = 0;
   id = '';
+  title = '';
+  src = '';
+  alt = '';
+  readonly dataset: Record<string, string> = {};
   private text = '';
   private readonly attributes = new Map<string, string>();
   private readonly listeners = new Map<string, Listener[]>();
@@ -64,6 +68,10 @@ export class FakeElement {
     this.attributes.set(name, value);
   }
 
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null;
+  }
+
   removeAttribute(name: string): void {
     this.attributes.delete(name);
   }
@@ -76,6 +84,7 @@ export class FakeElement {
   }
 
   replaceChildren(...nodes: FakeElement[]): void {
+    for (const child of this.children) child.parent = null;
     this.children = [];
     this.text = '';
     this.append(...nodes);
@@ -103,6 +112,25 @@ export class FakeElement {
   blur(): void {
     if (this.doc.activeElement === this) this.doc.activeElement = null;
     this.dispatch('blur');
+  }
+
+  contains(node: FakeElement | null): boolean {
+    for (let at = node; at; at = at.parent) if (at === this) return true;
+    return false;
+  }
+
+  scrollIntoView(): void {}
+
+  /** `tag` or `.class`. */
+  querySelectorAll(selector: string): FakeElement[] {
+    if (selector.startsWith('.')) return this.findAll(selector.slice(1));
+    return this.children.flatMap((child) => [...(child.tagName === selector ? [child] : []), ...child.querySelectorAll(selector)]);
+  }
+
+  /** The text and every attribute a person or a screen reader could meet, hidden parts included. */
+  dump(): string {
+    const own = [this.className, this.id, this.title, this.alt, this.src, this.text, ...this.attributes.values(), ...Object.values(this.dataset)];
+    return [...own, ...this.children.map((child) => child.dump())].join('\n');
   }
 
   /** Every descendant (depth first) whose class list has `name`. */

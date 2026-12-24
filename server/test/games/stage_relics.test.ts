@@ -1,7 +1,7 @@
 // Marina Anchor (Coop stage 1): migration 0045, the client event path, and the banked Coop grant
 // in CoopMatch.applyPay. 0045 also added the Dragon Scale rule for Sproto Shooter, which no
 // session can reach now. The grant is earn-once in SQL
-// (game.claim_event_relic); this file checks who the match asks for it and that Tickets stay apart.
+// (game.claim_server_relic, a verified game.claim_event_relic); this file checks who the match asks for it and that Tickets stay apart.
 import assert from 'node:assert/strict';
 import { loadModule, plain, presence, type LoadedModule, type MatchDriver } from '../unit/harness';
 
@@ -68,7 +68,7 @@ function killBoss(mod: LoadedModule, m: MatchDriver): void {
 }
 
 function grants(mod: LoadedModule) {
-  return mod.nk.sqlCalls.filter((call) => call.sql.startsWith('SELECT COALESCE(game.claim_event_relic('));
+  return mod.nk.sqlCalls.filter((call) => call.sql.startsWith('SELECT COALESCE(game.claim_server_relic('));
 }
 
 function settles(mod: LoadedModule) {
@@ -80,7 +80,7 @@ function fakeClaims(mod: LoadedModule): Set<string> {
   const owned = new Set<string>();
   mod.nk.onSql(/AT TIME ZONE/, () => [{ day: '2026-11-08' }]);
   mod.nk.onSql(/settle_coop_clear/, () => [{ result: '{"ok":true,"paid":false,"tickets":0,"sealed":true}' }]);
-  mod.nk.onSql(/game\.claim_event_relic/, (args) => {
+  mod.nk.onSql(/game\.claim_server_relic/, (args) => {
     const user = String(args[0]);
     if (owned.has(user)) return [{ relic: '' }];
     owned.add(user);
@@ -283,7 +283,7 @@ function fakeClaims(mod: LoadedModule): Set<string> {
   const mod = loadCoop();
   mod.nk.onSql(/AT TIME ZONE/, () => [{ day: '2026-11-08' }]);
   mod.nk.onSql(/settle_coop_clear/, () => [{ result: '{"ok":true,"paid":true,"tickets":20,"sealed":true,"reason":"clear"}' }]);
-  mod.nk.onSql(/game\.claim_event_relic/, () => {
+  mod.nk.onSql(/game\.claim_server_relic/, () => {
     throw new Error('relic_claim down');
   });
   const run = start(mod);
