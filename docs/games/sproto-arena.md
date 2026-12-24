@@ -1,7 +1,8 @@
 # sproto_arena: Sproto Duel online 1v1
 
 Server side of Sproto Duel's online mode (game id `sproto`; repo `sproto-duel`, client in `src/net/`).
-Code: `server/modules/src/games/sproto_arena.ts`. Tests: `server/test/games/sproto_arena.test.ts`.
+Code: `server/modules/src/games/sproto_arena.ts`, and `sproto_arena_record.ts` for [the record](#the-record). Tests:
+`server/test/games/sproto_arena.test.ts`; those of the record are named there.
 It follows the realtime contract in `docs/realtime.md` (C1–C14).
 
 ## Model
@@ -17,14 +18,14 @@ client, the **host** (picked at random per match), runs the fight, and this matc
 
 | Op | Name | Direction | Body |
 |---|---|---|---|
-| 1 | HELLO | c→s | `{v, staff}`; `v` ≠ `NET_VERSION` → CANCEL `version_mismatch`. `staff` must be a listed staff the player owns (`game.owned_item_ids`, which gives Fighter's Might for the Tidebreaker Belt, plus the Nobu Staff for the Breakwater Coin), read once per match; anything else, or a failed read, is the starter `duel_staff_sproto`. |
-| 2 | START | s→each | `{seat, hostSeat, names, staffs, rules:"online1", seed}` once both said HELLO. `staffs` are the accepted (owned) staffs; clients use these, not their own pick. |
+| 1 | HELLO | c→s | `{v, staff, sim?}`; `v` ≠ `NET_VERSION` → CANCEL `version_mismatch`. `staff` must be a listed staff the player owns (`game.owned_item_ids`, which gives Fighter's Might for the Tidebreaker Belt, plus the Nobu Staff for the Breakwater Coin), read once per match; anything else, or a failed read, is the starter `duel_staff_sproto`. `sim` names the simulation the page runs, for [the record](#the-record). |
+| 2 | START | s→each | `{seat, hostSeat, names, staffs, rules:"online1", seed, record?}` once both said HELLO. `staffs` are the accepted (owned) staffs; clients use these, not their own pick. `record: true` only while the match is recorded; the host's page then sends PIECE. |
 | 3 | SIGNAL | c→s→peer | opaque (reserved for WebRTC) |
 | 10 | INPUT | guest→s→host | `{t, f}` packed intent frames; ≤ 2 KB |
 | 11 | SNAPSHOT | host→s→guest | encoded snapshot; ≤ 8 KB |
 | 12 | ROUND | host→s | `{round, winnerSeat, reason, wins}` |
 | 13 | RESULT | c→s | `{winnerSeat, wins, rounds}` |
-| 14 | OUTCOME | s→c | `{status, winnerSeat, reason, paid:{userId:n}, balances}` |
+| 14 | OUTCOME | s→c | `{status, winnerSeat, reason, paid:{userId:n}, balances, checking?}`. `checking: true` only on a `disputed` match that is stored for the check while a confirmed win would count |
 | 15 | CANCEL | s→c | `{reason, seat?}` before START (`version_mismatch`, `join_timeout`, `opponent_left`, `room_expired`) |
 | 16 | PEER | s→c | `{seat, present, graceS}` |
 | 17 | PING | c→s→c | `{c}` → `{c, s: tick}` |
@@ -35,6 +36,7 @@ client, the **host** (picked at random per match), runs the fight, and this matc
 | 22 | ACCEPT_END | s→each present seat | `{status: "declined" \| "accept_timeout", bySeat: number \| null, next: "queue" \| "lobby"}`. `next` is that seat's own next step. Nothing is paid and nothing is written to `sproto_wins` or `sproto_pvp_result`. |
 | 23 | REMATCH | c→s | `{yes: boolean}`. Only while a rematch window is open (see below). |
 | 24 | REMATCH_STATE | s→both | One of: `{phase: "open", waitS: 15}`, `{phase: "offered", seat, waitS: 15}`, `{phase: "started", matchId, waitS: 0}`, `{phase: "closed", reason: "declined" \| "rematch_timeout", next: "lobby", waitS: 0}`. |
+| 26 | PIECE | host→s | `{n, i, g, h}` once a second in a recorded match: what both seats did in the host's game. Never relayed. (25 is the page's LOG, which the hub does not read.) |
 
 Opcodes are per match (C8). `NET_VERSION` is `"2"`. It must match `sproto-duel/src/net/protocol.ts`.
 
@@ -139,6 +141,37 @@ Host gone ends the match without host migration: the guest wins by forfeit under
 
 A ROUND can go missing across a reconnect (the client queues it since sproto-duel's online-contract fix, but older clients don't). Missing ROUNDs are not held against two agreeing RESULTs; a re-sent copy of the last ROUND is ignored.
 
+## The record
+
+With the flag `check_duel` on ([checked results](../contracts/result-checks.md)), the hub keeps a record of the match that
+the check worker can play again with the game's own check file, `check/<sim>.js`. What stands in a record, and what the
+check does with it, is `docs/DUEL-CHECK.md` in sproto-duel. The flag is off, and with it off every message is as it was.
+
+- **When.** The host's page named its `sim` in HELLO, and `HubChecks.wanted` is true for the two players at START. Both
+  STARTs then say `record: true`, and so does the START after a rejoin. A rematch is a match of its own, with its own record.
+- **PIECE** counts apart from the four messages of a tick, up to 8 a tick, and only from the host's seat. Without a record it
+  is an unknown message like any other.
+- **INPUT** is written down as it is passed on: each frame once, with the hub tick. In a recorded match an INPUT that the
+  recorder does not take is not passed on either, so that the host's page plays exactly what stands in the record. The rules
+  are "Which INPUT to pass on" in the game's page; it sends none that is refused.
+- **Where.** In a map in the module, not in the match state. Every ending frees it. A record of more than 511 KB is given up
+  while the match goes on.
+- **Stored** are `verified`, `draw` and `disputed` matches with at least one PIECE. Never a forfeit, a time-out, `both_left` or
+  a shutdown. A disputed match is stored in the tick of its OUTCOME, before it, because the OUTCOME says `checking`; the
+  others after everything is sent. If that fails, the match ends as it would without a record.
+- **A confirmed win** gives the title Spellbreaker (`duel_spellbreaker_title`, event `srv.sproto.duel_won`), with `check_pays`
+  on. For a `disputed` match it first does what a verified win does: a `sproto_pvp_result` row with the status `checked`, and
+  `sproto_wins` when the row is inside the caps of the day. That is repeated until both are done, and counts once.
+- **For whom** is decided when the match is stored: a seat whose win the RESULT of the other page does not contradict
+  (`canEarn`). Without such a seat the match is only counted, and the OUTCOME does not say `checking`.
+
+It costs 19 µs per INPUT, or 8% of one core for 150 matches at once, and 2 to 4 ms once at the end for a record of 270 KB
+(the best runs in Nakama 3.41 on a busy development Mac, with the messages of two bots that aim anew in every frame).
+
+Tests: `server/test/games/sproto_arena_records.test.ts` (every message against `sproto_arena_before.json`, and what is
+stored), `server/test/pg/duel_records.test.ts` (what a confirmed match gives) and `server/test/rt/duel_record.test.ts` (two
+sockets on a real Nakama).
+
 ## Tickets and the board
 
 On a verified win, or a forfeit after at least one finished round and 15 seconds, one SQL statement inserts
@@ -156,7 +189,7 @@ still refuses `srv_*` reasons from clients.
 ## Honest limits
 
 The guest's game is a replica of the host's snapshots, so "both RESULTs agree" catches a modified guest and
-quick-quit farming, **not** a modified host. The host is random (a cheater hosts about half the time). An online
+quick-quit farming, **not** a modified host; [the record](#the-record) is for that. The host is random (a cheater hosts about half the time). An online
 win no longer mints Tickets, so that path does not add to the 1000/day game cap. The host's OP.LOG upload
 (opcode 25) is not read: the hub has no Duel sim to replay it (sproto-duel DUEL-004).
 

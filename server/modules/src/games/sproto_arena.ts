@@ -10,6 +10,10 @@
 // can still lie (the OP.LOG upload is not replayed here); the random host pick and
 // those caps bound what it can put on the board. Opcodes match src/net/protocol.ts
 // in the sproto-duel repo.
+//
+// With the flag check_duel on, the match also keeps a record (sproto_arena_record.ts) and hands it to the check
+// (docs/contracts/result-checks.md) when the pages agree or a result is disputed. A replay that confirms a winner
+// gives the title, and the board win of a disputed duel (`confirmed` below).
 
 namespace SprotoArena {
   export var GAME_ID = "sproto";
@@ -18,14 +22,14 @@ namespace SprotoArena {
   /** Must equal NET_VERSION in sproto-duel src/net/protocol.ts. */
   export var NET_VERSION = "2";
 
-  export var OP_HELLO = 1;     // c->s {v, staff}
-  export var OP_START = 2;     // s->c {seat, hostSeat, names, staffs, rules, seed}
+  export var OP_HELLO = 1;     // c->s {v, staff, sim?}
+  export var OP_START = 2;     // s->c {seat, hostSeat, names, staffs, rules, seed, record?}
   export var OP_SIGNAL = 3;    // c->s->peer (WebRTC, reserved)
   export var OP_INPUT = 10;    // guest->s->host, relayed unparsed
   export var OP_SNAPSHOT = 11; // host->s->guest, relayed unparsed
   export var OP_ROUND = 12;    // host->s {round, winnerSeat, reason, wins}
   export var OP_RESULT = 13;   // c->s {winnerSeat, wins, rounds}
-  export var OP_OUTCOME = 14;  // s->c {status, winnerSeat, reason, paid, balances}
+  export var OP_OUTCOME = 14;  // s->c {status, winnerSeat, reason, paid, balances, checking?}
   export var OP_CANCEL = 15;   // s->c {reason, seat?}
   export var OP_PEER = 16;     // s->c {seat, present, graceS}
   export var OP_PING = 17;     // c->s->c {c} -> {c, s}
@@ -36,6 +40,7 @@ namespace SprotoArena {
   export var OP_ACCEPT_END = 22; // s->c {status, bySeat, next}
   export var OP_REMATCH = 23;  // c->s {yes}
   export var OP_REMATCH_STATE = 24; // s->c {phase, waitS, seat?, matchId?, reason?, next?}
+  export var OP_PIECE = 26;    // host->s {n, i, g, h}, once a second in a recorded match (25 is the page's LOG)
 
   /** Both seats must ACCEPT within this many seconds of the matchmaker pair. */
   export var ACCEPT_S = 10;
@@ -81,7 +86,15 @@ namespace SprotoArena {
 
   export interface RoundRec { round: number; winnerSeat: number | null; reason: string; wins: number[]; tick: number }
   export interface ResultRec { winnerSeat: number | null; wins: number[]; rounds: number }
-  export interface Outcome { status: string; winnerSeat: number | null; reason: string; paid: { [userId: string]: number }; balances: { [userId: string]: number } }
+  export interface Outcome {
+    status: string;
+    winnerSeat: number | null;
+    reason: string;
+    paid: { [userId: string]: number };
+    balances: { [userId: string]: number };
+    /** Only on a disputed match that is stored for the check, when a confirmed win will count. */
+    checking?: boolean;
+  }
 
   export interface State {
     players: string[];
@@ -253,14 +266,17 @@ namespace SprotoArena {
     if (to.length) d.broadcastMessage(op, JSON.stringify(body), to, null, true);
   }
 
-  function sendStart(d: nkruntime.MatchDispatcher, state: State, seat: number): void {
+  function sendStart(ctx: nkruntime.Context, d: nkruntime.MatchDispatcher, state: State, seat: number): void {
     var names: string[] = [], staffs: string[] = [];
     for (var i = 0; i < 2; i++) {
       var uid = state.players[i];
       names.push(state.names[uid] || "Player " + (i + 1));
       staffs.push(state.staffs[uid] || STAFFS[0]);
     }
-    sendTo(d, state, seat, OP_START, { seat: seat, hostSeat: state.hostSeat, names: names, staffs: staffs, rules: "online1", seed: state.seed });
+    var start: { [key: string]: unknown } = { seat: seat, hostSeat: state.hostSeat, names: names, staffs: staffs, rules: "online1", seed: state.seed };
+    // Without it the host's page sends no pieces: an older hub would count them among the four messages of a tick.
+    if (SprotoRecord.of(ctx.matchId || "")) start["record"] = true;
+    sendTo(d, state, seat, OP_START, start);
   }
 
   function elapsedS(state: State, tick: number): number {
@@ -275,8 +291,8 @@ namespace SprotoArena {
    * row's `paid` column now means "counted on the board". A missing row (SQL error, or
    * a repeat whose row already exists) posts nothing.
    */
-  export function payout(nk: nkruntime.Nakama, logger: nkruntime.Logger, matchId: string, state: State, winnerSeat: number, status: string, _out: Outcome): void {
-    var winner = state.players[winnerSeat], loser = state.players[1 - winnerSeat];
+  export function payout(nk: nkruntime.Nakama, logger: nkruntime.Logger, matchId: string, players: string[], winnerSeat: number, status: string): void {
+    var winner = players[winnerSeat], loser = players[1 - winnerSeat];
     if (!winner || !loser) return;
     var counted = false;
     try {
@@ -311,11 +327,14 @@ namespace SprotoArena {
 
   function finish(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, d: nkruntime.MatchDispatcher, tick: number, state: State, status: string, winnerSeat: number | null, reason: string): void {
     if (state.phase === "done") return;
+    var recorder = SprotoRecord.end(ctx.matchId || "");
     var out: Outcome = { status: status, winnerSeat: winnerSeat, reason: reason, paid: {}, balances: {} };
     // Recorded at all: a verified result, or a forfeit after a finished round and MIN_PLAY_S. An
     // earlier forfeit (a quit or leave in the first seconds) posts nothing, not even sproto_wins.
     var pays = status === "verified" || (status === "forfeit" && elapsedS(state, tick) >= MIN_PLAY_S && state.rounds.length >= 1);
-    if (winnerSeat !== null && pays) payout(nk, logger, ctx.matchId || "", state, winnerSeat, status, out);
+    if (winnerSeat !== null && pays) payout(nk, logger, ctx.matchId || "", state.players, winnerSeat, status);
+    // Stored before the pages hear of the outcome, because it tells them. Any other record waits until they know.
+    if (status === "disputed" && storeRecord(ctx, logger, nk, state, recorder, out) && willCount(nk, logger, state)) out.checking = true;
     state.outcome = out;
     state.phase = "done";
     state.doneTick = tick;
@@ -326,10 +345,107 @@ namespace SprotoArena {
     if (status !== "server_shutdown" && bothHere(state)) openRematch(d, tick, state);
     else releasePlayers(nk, state, ctx.matchId || "");
     logger.info("sproto_arena " + (ctx.matchId || "") + " " + status + " " + reason + " winner " + String(winnerSeat));
+    if (status === "verified" || status === "draw") storeRecord(ctx, logger, nk, state, recorder, out);
+  }
+
+  // ---------------------------------------------------------------- the check of a finished match
+
+  /**
+   * By seat: may this seat get something from the check? Not one whose win the other page's RESULT contradicts: for that
+   * seat the match is only counted (docs/games/sproto-arena.md).
+   */
+  function canEarn(state: State): boolean[] {
+    var a = state.results["0"], b = state.results["1"];
+    return [!b || b.winnerSeat === 0, !a || a.winnerSeat === 1];
+  }
+
+  /** Hands the match to the check worker's queue. False, and nothing else, when it was not recorded or the queue refuses it. */
+  function storeRecord(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, state: State, recorder: SprotoRecord.Recorder | null, out: Outcome): boolean {
+    if (!recorder) return false;
+    try {
+      var results: (ResultRec | null)[] = [];
+      for (var seat = 0; seat < 2; seat++) {
+        var r = state.results[String(seat)];
+        results.push(r ? { winnerSeat: r.winnerSeat, wins: [r.wins[0], r.wins[1]], rounds: r.rounds } : null);
+      }
+      var record = SprotoRecord.finish(recorder, results);
+      if (!record) {
+        logger.info("sproto_arena " + (ctx.matchId || "") + " has no record: " + (recorder.lost ? "too long" : "no pieces from the host " + state.players[state.hostSeat]));
+        return false;
+      }
+      return HubChecks.add(nk, logger, {
+        game: GAME_ID, matchId: ctx.matchId || "", sim: recorder.head.sim, players: [state.players[0], state.players[1]], title: canEarn(state),
+        said: { status: out.status, reason: out.reason, winnerSeat: out.winnerSeat, hostSeat: state.hostSeat, results: results },
+        record: record,
+      });
+    } catch (e) {
+      logger.warn("sproto_arena " + (ctx.matchId || "") + " record failed: " + String(e));
+      return false;
+    }
+  }
+
+  /** Whoever the replay may name: does the win count then? */
+  function willCount(nk: nkruntime.Nakama, logger: nkruntime.Logger, state: State): boolean {
+    var earns = canEarn(state);
+    for (var seat = 0; seat < 2; seat++) if (earns[seat] && !Flags.on(nk, HubChecks.PAYS_FLAG, state.players[seat], logger)) return false;
+    return earns[0] || earns[1];
+  }
+
+  /** The text-only item for a confirmed win (server/data/items.json), and the event that gives it. */
+  export var TITLE = { itemId: "duel_spellbreaker_title", eventId: "srv.sproto.duel_won" };
+
+  interface Confirmed { matchId: string; disputed: boolean; players: (string | null)[]; winnerSeat: number }
+
+  // The queue hands over the winner and the key, and the key ends with the first 16 digits of the match id's hash.
+  var CONFIRMED_SQL =
+    "SELECT json_build_object('matchId', c.match_id, 'disputed', c.said->>'status' = 'disputed', " +
+    "'players', json_build_array(c.player_a, c.player_b), 'winnerSeat', c.winner_seat)::text AS result " +
+    "FROM game.result_check c WHERE c.game_id = $1 AND c.state = 'settling' AND $2::uuid IN (c.player_a, c.player_b) " +
+    "AND left(encode(sha256(convert_to(c.match_id, 'UTF8')), 'hex'), 16) = $3";
+
+  /**
+   * What a confirmed win gives: HubChecks calls `award` for the winner, and again every few minutes for as long as it
+   * answers an error or throws. First the board win of a disputed duel, then the title.
+   */
+  export var confirmed: HubChecks.Inventory = {
+    /** Guests win no items. Their board wins count like everybody's, so `award` asks and not this. */
+    mayWin: function () { return true; },
+    award: function (nk, logger, who, eventId, data, key) {
+      var rows = nk.sqlQuery(CONFIRMED_SQL, [who.game, who.userId, key.substring(key.length - 16)]);
+      if (!rows || !rows.length) return { error: "no_match" };
+      var match = JSON.parse(String(rows[0].result)) as Confirmed;
+      if (match.disputed && !countWin(nk, logger, match)) return { error: "win_not_recorded" };
+      if (!HubInventory.mayWin(nk, logger, who.userId)) return {};
+      return HubInventory.award(nk, logger, who, eventId, data, key);
+    },
+  };
+
+  /** The disputed match pays as a verified one does, with the caps of today. False: the row could not be written. */
+  function countWin(nk: nkruntime.Nakama, logger: nkruntime.Logger, match: Confirmed): boolean {
+    var winner = match.players[match.winnerSeat], loser = match.players[1 - match.winnerSeat];
+    // The daily cap of a pair needs both. One of them has deleted the account.
+    if (!winner || !loser) return true;
+    var paid = resultRow(nk, match.matchId);
+    if (paid === null) {
+      payout(nk, logger, match.matchId, [match.players[0]!, match.players[1]!], match.winnerSeat, "checked");
+      paid = resultRow(nk, match.matchId);
+    }
+    if (paid === null) return false;
+    // Once more for a row that counts: when the hub stopped between the row and the board, nobody else makes up for it.
+    // recordWin counts a match once, and throws when it cannot.
+    if (paid) HubBoards.recordWin(nk, winner, WINS_BOARD, match.matchId);
+    return true;
+  }
+
+  /** Whether the match's row counts on the board. Null: it has no row. */
+  function resultRow(nk: nkruntime.Nakama, matchId: string): boolean | null {
+    var rows = nk.sqlQuery("SELECT paid FROM game.sproto_pvp_result WHERE match_id = $1", [matchId]);
+    return rows && rows.length ? rows[0].paid === true : null;
   }
 
   function cancel(ctx: nkruntime.Context, nk: nkruntime.Nakama, d: nkruntime.MatchDispatcher, tick: number, state: State, reason: string, seat?: number): void {
     if (state.phase === "done") return;
+    SprotoRecord.end(ctx.matchId || "");
     broadcast(d, state, OP_CANCEL, seat === undefined ? { reason: reason } : { reason: reason, seat: seat });
     state.phase = "done";
     state.doneTick = tick;
@@ -360,6 +476,7 @@ namespace SprotoArena {
   /** Accept window ended. No payout, no sproto_pvp_result row, no sproto_wins. */
   function endAccept(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, d: nkruntime.MatchDispatcher, tick: number, state: State, status: string, bySeat: number | null): void {
     if (state.phase === "done") return;
+    SprotoRecord.end(ctx.matchId || "");
     state.phase = "done";
     state.doneTick = tick;
     state.endReason = status;
@@ -563,7 +680,8 @@ namespace SprotoArena {
       return { state: state, accept: true };
     },
 
-    matchJoin: function (ctx, _logger, nk, d, _tick, state, presences) {
+    matchJoin: function (ctx, _logger, nk, d, tick, state, presences) {
+      var recorder = SprotoRecord.of(ctx.matchId || "");
       for (var i = 0; i < presences.length; i++) {
         var p = presences[i];
         var seat = state.players.indexOf(p.userId);
@@ -576,9 +694,10 @@ namespace SprotoArena {
         SprotoMm.setLive(nk, p.userId, ctx.matchId || "");
         SprotoMm.clearQueue(nk, p.userId);
         if (state.phase === "accept") sendFound(d, state, seat);
+        if (recorder) SprotoRecord.broke(recorder, tick - state.startedTick, seat);
         if (back && state.phase === "playing") {
           sendTo(d, state, 1 - seat, OP_PEER, { seat: seat, present: true, graceS: 0 });
-          sendStart(d, state, seat);
+          sendStart(ctx, d, state, seat);
         }
       }
       d.matchLabelUpdate(label(state));
@@ -586,6 +705,7 @@ namespace SprotoArena {
     },
 
     matchLeave: function (ctx, logger, nk, d, tick, state, presences) {
+      var recorder = SprotoRecord.of(ctx.matchId || "");
       for (var i = 0; i < presences.length; i++) {
         var p = presences[i];
         var cur = state.present[p.userId];
@@ -593,6 +713,7 @@ namespace SprotoArena {
         var seat = state.players.indexOf(p.userId);
         state.present[p.userId] = null;
         state.leftTick[p.userId] = tick;
+        if (recorder) SprotoRecord.broke(recorder, tick - state.startedTick, seat);
         if (state.phase === "accept") {
           // Leaving the accept window is a decline: the stayer can re-queue.
           endAccept(ctx, logger, nk, d, tick, state, "declined", seat);
@@ -639,12 +760,18 @@ namespace SprotoArena {
         }
         return { state: state };
       }
+      var recorder = SprotoRecord.of(ctx.matchId || "");
+      var pieces = 0;
       var counts: { [userId: string]: number } = {};
       for (var i = 0; i < messages.length; i++) {
         var m = messages[i];
         var uid = m.sender.userId;
         var seat = state.players.indexOf(uid);
         if (seat < 0) continue;
+        if (recorder && m.opCode === OP_PIECE) {
+          if (seat === state.hostSeat && ++pieces <= SprotoRecord.MAX_PIECES_PER_TICK) SprotoRecord.piece(recorder, tick - state.startedTick, nk, m.data);
+          continue;
+        }
         counts[uid] = (counts[uid] || 0) + 1;
         if (counts[uid] > MAX_MSGS_PER_TICK) continue;
         var raw = text(nk, m.data);
@@ -660,10 +787,13 @@ namespace SprotoArena {
             }
             state.hello[uid] = true;
             state.staffs[uid] = acceptStaff(nk, logger, state, uid, h["staff"]);
+            SprotoRecord.hello(ctx.matchId || "", uid, h["sim"]);
             break;
           }
           case OP_INPUT:
             if (state.phase !== "playing" || seat === state.hostSeat || raw.length > MAX_INPUT_BYTES) break;
+            // What a recorded match passes on is what stands in its record.
+            if (recorder && !SprotoRecord.input(recorder, tick - state.startedTick, raw)) break;
             state.lastInputTick = tick;
             sendTo(d, state, state.hostSeat, OP_INPUT, raw, m.sender);
             break;
@@ -762,8 +892,11 @@ namespace SprotoArena {
         if (ready) {
           state.phase = "playing";
           state.startedTick = state.lastInputTick = state.lastSnapTick = tick;
-          sendStart(d, state, 0);
-          sendStart(d, state, 1);
+          var staffs: string[] = [];
+          for (var n = 0; n < 2; n++) staffs.push(state.staffs[state.players[n]] || STAFFS[0]);
+          SprotoRecord.begin(nk, logger, GAME_ID, ctx.matchId || "", [state.players[0], state.players[1]], state.seed, staffs, state.hostSeat);
+          sendStart(ctx, d, state, 0);
+          sendStart(ctx, d, state, 1);
           d.matchLabelUpdate(label(state));
         } else if (state.phase === "accept") {
           if (tick - state.createdTick > ACCEPT_S * T) endAccept(ctx, logger, nk, d, tick, state, "accept_timeout", null);
@@ -800,6 +933,7 @@ namespace SprotoArena {
 
     matchTerminate: function (ctx, logger, nk, d, tick, state, _grace) {
       if (state.phase === "playing") finish(ctx, logger, nk, d, tick, state, "server_shutdown", null, "server_shutdown");
+      SprotoRecord.end(ctx.matchId || "");
       releasePlayers(nk, state, ctx.matchId || "");
       return { state: state };
     },
@@ -931,6 +1065,7 @@ function rpcSprotoStandaloneSession(ctx: nkruntime.Context, logger: nkruntime.Lo
 }
 
 HubGames.register({ game: SprotoArena.GAME_ID, matchmaker: SprotoArena.onMatched });
+HubChecks.setTitle(SprotoArena.GAME_ID, { itemId: SprotoArena.TITLE.itemId, eventId: SprotoArena.TITLE.eventId, to: "winner", inventory: SprotoArena.confirmed });
 
 HubSchema.register({
   id: "0020_sproto_pvp",
