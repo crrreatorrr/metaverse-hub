@@ -281,7 +281,9 @@ try {
     assert.deepEqual(await arrive(again), { result: 'joined' });
     assert.equal(again.matchId, matchId);
     await until('the running match', () => again.mail.length > 0);
-    assert.equal(pages[2]!.match!.presences.length, 3, 'the other three are there');
+    // Nakama tells the others on its own time: first that the old connection is gone, then that Ben is here again.
+    const others = [ann, ben, dan].map((one) => one.id).sort().join();
+    await until('the other three, each once', () => pages[2]!.match!.presences.map((one) => one.userId).sort().join() === others);
 
     // The leader leaves the party. The others play on, in the same room, and one of them leads.
     await ann.social.party.leave();
