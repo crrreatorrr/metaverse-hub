@@ -998,18 +998,17 @@ namespace HubInventory {
     if (game && target === "hub") return fail("not_hub_session");
     if (game && target !== game) return fail("wrong_game");
 
-    var matureOk = String(cell(nk, MATURE_SQL, [userId])) === "true";
     var fits = slotsOf(target).indexOf(slot) >= 0 && (itemId === null || slotOf(def(itemId), target) === slot);
     if (!fits) {
       var stored = cell(nk, ROW_SQL, [userId, target]);
       var row: Json = stored ? (typeof stored === "string" ? (JSON.parse(stored) as Json) : (stored as Json)) : {};
-      return equipAnswer(target, game || "hub", matureOk, row, "bad_slot");
+      return equipAnswer(nk, userId, target, game || "hub", row, "bad_slot");
     }
     var sid = game && ctx.vars ? ctx.vars.sid : null;
     var result = queryJson(nk, EQUIP_SQL, [userId, sid, target, slot, itemId, seq]) as Json;
     if (result.error) return fail(String(result.error));
     if (result.written === true && target === "hub") notifyLook(nk, logger, userId);
-    return equipAnswer(target, game || "hub", matureOk, result, typeof result.reason === "string" ? result.reason : "");
+    return equipAnswer(nk, userId, target, game || "hub", result, typeof result.reason === "string" ? result.reason : "");
   }
 
   function cell(nk: nkruntime.Nakama, sql: string, args: unknown[]): unknown {
@@ -1017,7 +1016,9 @@ namespace HubInventory {
     return rows && rows.length ? rows[0].result : null;
   }
 
-  function equipAnswer(target: string, session: string, matureOk: boolean, row: Json, reason: string): string {
+  /** The 18+ answer is read here, after the write: a "no" from before the change then always counts in this answer. */
+  function equipAnswer(nk: nkruntime.Nakama, userId: string, target: string, session: string, row: Json, reason: string): string {
+    var matureOk = String(cell(nk, MATURE_SQL, [userId])) === "true";
     var answer: Json = {
       ok: !reason,
       v: 1,

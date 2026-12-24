@@ -32,6 +32,8 @@ export interface LiveFeatures {
   readonly members: LiveMembers;
   /** A new `init` starts: forget what the last one learned. */
   begin(): void;
+  /** Another login has started, with or without a new `init`: inventory calls of the one before end with `no_session`. */
+  forget(): void;
   /** Takes one `profile.get` answer. */
   read(profile: object): void;
   /** Adds the 0.17.0 fields to `init`'s answer. Nothing from an older server. */
@@ -303,6 +305,7 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
       clearLease();
       setState(NONE);
     },
+    forget: inventory.forget,
     read,
     decorate(result) {
       if (features?.length) result.features = [...features];

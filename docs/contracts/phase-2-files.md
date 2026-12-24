@@ -54,7 +54,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 
 | File | Owner | Others |
 |---|---|---|
-| `src/live.ts`, `liveFeatures.ts`, `visit.ts`, `sessionState.ts`, `progress.ts`, `progressImport.ts`, `ticket.ts`, `storage.ts`, `env.ts`, `features.ts` | `hub-identity` | `hub-inventory`: what `getInventory` and `equipItem` do in `liveFeatures.ts` once a login has ended, and `lost` in `live.ts`, which they ask |
+| `src/live.ts`, `liveFeatures.ts`, `visit.ts`, `sessionState.ts`, `progress.ts`, `progressImport.ts`, `ticket.ts`, `storage.ts`, `env.ts`, `features.ts` | `hub-identity` | `hub-inventory`: what `getInventory` and `equipItem` do in `liveFeatures.ts` once a login has ended or another one has started, and `lost` and `live.forget()` in `live.ts` for them |
 | `src/index.ts`, `src/entry/core.ts`, `src/entry/progress.ts` | `hub-identity` | `hub-inventory`: `announceEarned`, `earnedText`, `EarnedItem` and `Worn` in `src/index.ts`, for the games that load the classic script |
 | `src/mock/hub.ts`, `core.ts`, `refuse.ts`, `types.ts`, `src/entry/mock.ts`, `contract/core.json`, `test/contract.test.ts`, `examples/sample-game/` | `hub-identity` | `hub-inventory`, `hub-social`: their own seeding call in `contract.test.ts`, their own steps in the sample game |
 | `src/mock/identity.ts`, `contract/identity.json`, `test/{visit,session-state,progress-import}.test.ts` | `hub-identity` | |

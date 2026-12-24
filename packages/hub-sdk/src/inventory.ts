@@ -198,7 +198,7 @@ const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
  * What comes with a Relic is not announced, only the Relic. It does nothing offline, without a session, or on a hub without `items.v1`, and never rejects because of the hub.
  */
 export async function announceEarned(
-  sdk: Pick<HubSdk, 'supports' | 'getInventory' | 'onSessionState'>,
+  sdk: Pick<HubSdk, 'supports' | 'getInventory' | 'onSessionState' | 'getSession'>,
   init: Pick<InitResult, 'playerId' | 'items' | 'relics' | 'otherRelics' | 'account'>,
   show: (item: EarnedItem) => void,
   granted?: readonly string[],
@@ -213,20 +213,21 @@ export async function announceEarned(
   // `init.items` leaves Relics out; the inventory has them.
   for (const id of [...(init.items ?? []), ...init.relics, ...(init.otherRelics ?? [])]) old.add(id);
 
-  /** The session ended, or another player may be next: what the hub answers now is not about this one. */
-  let over = false;
+  let ended = false;
   const off = sdk.onSessionState?.((state) => {
-    if (state.status !== 'live') over = true;
+    if (state.status !== 'live') ended = true;
   });
+  /** The session ended, or another player has signed in, which `redeemTicket` does without an end: what the hub answers now is not about this one. */
+  const over = (): boolean => ended || (sdk.getSession !== undefined && sdk.getSession()?.playerId !== init.playerId);
   try {
     let waited = 0;
     for (const at of granted ? [0, 4_000] : [2_000, 6_000]) {
       await pause(at - waited);
       waited = at;
       // Only a hub with items grants one, and `getInventory` reads the features when `init` could not.
-      if (over || (!granted && !sdk.supports?.('items.v1'))) return;
+      if (over() || (!granted && !sdk.supports?.('items.v1'))) return;
       const inventory = await sdk.getInventory?.().catch(() => null);
-      if (over) return;
+      if (over()) return;
       if (!inventory) continue;
       const { defs, items, targetNames, worn } = inventory;
       const fromHere = (def: ItemDef): boolean => (granted ? granted.includes(def.id) : def.sourceGame === worn.game?.target);

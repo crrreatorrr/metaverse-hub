@@ -1050,6 +1050,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       ticketsCapLeft,
       ticket,
     });
+    live.forget();
     if (seen) live.read(seen);
     return serverTime;
   }

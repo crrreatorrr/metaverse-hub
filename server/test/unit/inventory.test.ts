@@ -161,6 +161,18 @@ function start(over: Partial<World> = {}) {
   assert.deepEqual(plain(t.Inventory.lookOf(t.mod.nk, ['nobody', ''], 'hub')), {});
 }
 
+{
+  // The 18+ answer is read after the write: a "no" that the hub stores in between already counts.
+  const t = start({ items: ['pb_gavel'], mature: true, rows: { sproto: { staff_look: 'pb_gavel' }, hub: {} } });
+  const row = () => ({ ok: true, reason: null, written: true, slots: { staff_look: 'pb_gavel' }, seq: 5, updatedAt: 7 });
+  let saidNo = false;
+  t.mod.nk.onSql(/game\.equip_item\(/, () => { if (saidNo) t.world.mature = false; return [{ result: JSON.stringify(row()) }]; });
+  const change = () => t.equip({ target: 'sproto', slot: 'staff_look', itemId: 'pb_gavel' }).slots;
+  assert.deepEqual(change(), { staff_look: 'pb_gavel' });
+  saidNo = true;
+  assert.deepEqual(change(), {});
+}
+
 // ---------------------------------------------------------------- award: a match result never fails because of an item
 {
   const t = start();
