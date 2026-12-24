@@ -138,8 +138,9 @@ try {
   const loud = await player();
   stand(loud);
   await until('the third player', () => sees(ann, loud) && sees(bob, loud));
-  for (let i = 0; i < 600; i += 1) loud.match.send(OP.refresh, {});
-  await until('flood', () => sentAway(loud) === 'flood');
+  // Over several ticks: of one burst the room gets only what its queue holds, 128 here and 256 on the server.
+  const noise = setInterval(() => { for (let i = 0; i < 100; i += 1) loud.match.send(OP.refresh, {}); }, 100);
+  await until('flood', () => sentAway(loud) === 'flood').finally(() => clearInterval(noise));
   await until('the third player to be gone', () => !sees(ann, loud) && !sees(bob, loud));
   assert.equal(await refusal(loud.rt.joinMatch({ matchId: ann.match.matchId }, { v: '1' })), 'match_rejected:try_later');
   bob.match.send(OP.pose, [25_750, 1_350, 9_600, 64, 2]);

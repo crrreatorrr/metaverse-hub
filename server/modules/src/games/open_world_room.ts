@@ -53,7 +53,8 @@ namespace OpenWorldRoom {
   var ADD_MAX = 16;
   /** Messages of one connection: this many at once, and this many a second for longer. The game sends about five a
    *  second, and a line that hung for as long as Nakama waits (25 s) delivers all of them together. Sixty people at
-   *  this rate still fit into the room's queue (match.input_queue_size). */
+   *  this rate still fit into the room's queue on the server (match.input_queue_size, 256 in deploy/nakama/config.yml;
+   *  the local stack has Nakama's 128). */
   var BURST = 150;
   var A_SECOND = 20;
   /** So long no room takes an account that sent more. */
