@@ -11,6 +11,7 @@ const OP = { hello: 1, welcome: 2, ready: 3, start: 4, rematch: 20, rematchState
 const pg = freshPg('racer_party');
 socialOn(pg);
 const nk = pg.mod.nk;
+const running = (matchId: string) => (nk.matchGet as (id: string) => unknown)(matchId) !== null;
 const proto = pg.mod.global.RacerProto as { NET_VERSION: string; SIM_VERSION: string; MAX_ROOMS: number };
 // A race to the end takes a second this way. The rooms of one case stay open during the next ones.
 Object.assign(proto, { LAPS: 1, MAX_ROOMS: 100 });
@@ -165,10 +166,10 @@ const dropDue = (id: string) => pg.run('SELECT user_id::text AS id FROM game.par
   assert.equal(arrive(ben, sids[ben]!).arrival!.matchId, matchId);
   r.m.leave(there);
   for (let n = 0; n < 200 && r.seconds(1); n += 1);
-  assert.equal(nk.matchGet(matchId), null);
+  assert.equal(running(matchId), false);
   const after = arrive(ann, sids[ann]!).arrival!;
   assert.deepEqual([after.state, after.code], ['ended', 'room_ended']);
-  assert.ok(nk.matchGet(nextId), 'the next race is a match of its own');
+  assert.ok(running(nextId), 'the next race is a match of its own');
 }
 
 // ---- a friend stays in the plaza, is kicked or leaves before they arrive: nobody waits for them any longer

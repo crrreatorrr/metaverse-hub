@@ -1,0 +1,874 @@
+[
+  {
+    "name": "what a 0.16.1 game reads from a profile",
+    "rpc": "profile.get", "as": "game", "game": "nobu",
+    "request": {},
+    "answer": {
+      "playerId": "*", "scope": "game", "ranked": false, "effects": {}, "ticketsCapLeft": 1000,
+      "relics": [], "gameBeaten": [], "serverTime": "*", "items": "*", "gates": "*"
+    }
+  },
+  {
+    "name": "a profile in a game adds the session's fields",
+    "rpc": "profile.get", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "tickets.earn", "request": { "amount": 5, "reason": "level_end", "key": "k1" }, "answer": { "balance": 5 } }
+    ],
+    "request": {},
+    "answer": { "scope": "game", "ranked": false, "effects": {}, "ticketsCapLeft": 995 }
+  },
+  {
+    "name": "no login, no profile",
+    "rpc": "profile.get", "as": "none",
+    "request": {},
+    "answer": { "error": "unauthorized" }
+  },
+  {
+    "name": "a game closes its session",
+    "rpc": "session.close", "as": "game", "game": "nobu",
+    "request": {},
+    "answer": { "ok": true }
+  },
+  {
+    "name": "closing a session twice is fine",
+    "rpc": "session.close", "as": "game", "game": "nobu",
+    "steps": [{ "rpc": "session.close", "request": {}, "answer": { "ok": true } }],
+    "request": {},
+    "answer": { "ok": true }
+  },
+  {
+    "name": "HPOS10I's first act grants the Core",
+    "rpc": "session.event", "as": "game", "game": "hpos10i",
+    "request": { "eventId": "hpos10i.level_complete", "data": { "zone": "z1_retro_rush_hills", "act": 1 }, "key": "k1" },
+    "answer": { "granted": "hpos10i_core", "granted_items": "*" }
+  },
+  {
+    "name": "NOBU's Cone grants the Cone's Tip, and extra data does not matter",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone", "timeMs": 61000 }, "key": "k1" },
+    "answer": { "granted": "cones_tip", "granted_items": "*" }
+  },
+  {
+    "name": "Duel's Tinubu grants the Crown",
+    "rpc": "session.event", "as": "game", "game": "sproto",
+    "request": { "eventId": "sproto.boss_defeated", "data": { "boss": "tinubu", "elapsed": 60 }, "key": "k1" },
+    "answer": { "granted": "tinubu_crown", "granted_items": "*" }
+  },
+  {
+    "name": "a Duel boss win shorter than 15 seconds does not count",
+    "rpc": "session.event", "as": "game", "game": "sproto",
+    "request": { "eventId": "sproto.boss_defeated", "data": { "boss": "tinubu", "elapsed": 14.9 }, "key": "k1" },
+    "answer": { "error": "implausible" }
+  },
+  {
+    "name": "a Duel boss win names its time",
+    "rpc": "session.event", "as": "game", "game": "sproto",
+    "request": { "eventId": "sproto.boss_defeated", "data": { "boss": "tinubu" }, "key": "k1" },
+    "answer": { "error": "implausible" }
+  },
+  {
+    "name": "a story boss pays 20 Tickets once a day",
+    "rpc": "session.event", "as": "game", "game": "sproto-fighter",
+    "steps": [
+      { "rpc": "session.event", "request": { "eventId": "fighter.boss_defeated", "data": { "boss": "rivet" }, "key": "k1" }, "answer": { "tickets": 20 } }
+    ],
+    "request": { "eventId": "fighter.boss_defeated", "data": { "boss": "rivet" }, "key": "k2" },
+    "answer": { "tickets": 0 }
+  },
+  {
+    "name": "an event without a Ticket rule names no Tickets",
+    "rpc": "session.event", "as": "game", "game": "sproto-fighter",
+    "request": { "eventId": "fighter.boss_defeated", "data": { "boss": "no-such-boss" }, "key": "k1" },
+    "answer": { "granted": null, "tickets": null }
+  },
+  {
+    "name": "Fighter's first Story World grants the Belt",
+    "rpc": "session.event", "as": "game", "game": "sproto-fighter",
+    "request": { "eventId": "fighter.story_level_complete", "data": { "world": 1 }, "key": "k1" },
+    "answer": { "granted": "tidebreaker_belt", "granted_items": "*" }
+  },
+  {
+    "name": "Arcade's Bront grants the Coin",
+    "rpc": "session.event", "as": "game", "game": "sproto-arcade",
+    "request": { "eventId": "arcade.boss_defeated", "data": { "boss": "bront" }, "key": "k1" },
+    "answer": { "granted": "breakwater_coin", "granted_items": "*" }
+  },
+  {
+    "name": "Coop Battle's first stage grants the Anchor",
+    "rpc": "session.event", "as": "game", "game": "sproto-coop-battle",
+    "request": { "eventId": "coop.stage_clear", "data": { "stage": 1 }, "key": "k1" },
+    "answer": { "granted": "marina_anchor", "granted_items": "*" }
+  },
+  {
+    "name": "one game's event does nothing in another game",
+    "rpc": "session.event", "as": "game", "game": "sproto-arcade",
+    "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone" }, "key": "k1" },
+    "answer": { "granted": null, "granted_items": [] }
+  },
+  {
+    "name": "saying that the game is beaten grants nothing",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "request": { "eventId": "game_beaten", "data": { "relicId": "cones_tip" }, "key": "k1" },
+    "answer": { "granted": null, "granted_items": [] }
+  },
+  {
+    "name": "a Relic is granted once, whatever the key",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "session.event", "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone" }, "key": "k1" }, "answer": { "granted": "cones_tip" } }
+    ],
+    "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone" }, "key": "k2" },
+    "answer": { "granted": null }
+  },
+  {
+    "name": "the same event key gives the first answer again, the Relic included",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "session.event", "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone" }, "key": "k1" }, "answer": { "granted": "cones_tip" } }
+    ],
+    "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone" }, "key": "k1" },
+    "answer": { "granted": "cones_tip" }
+  },
+  {
+    "name": "the first answer comes back after the session has closed",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "session.event", "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone" }, "key": "k1" }, "answer": { "granted": "cones_tip" } },
+      { "rpc": "session.close", "request": {}, "answer": { "ok": true } }
+    ],
+    "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone" }, "key": "k1" },
+    "answer": { "granted": "cones_tip" }
+  },
+  {
+    "name": "the same event key with other data is a mismatch",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "session.event", "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone" }, "key": "k1" }, "answer": { "granted": "cones_tip" } }
+    ],
+    "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "bird" }, "key": "k1" },
+    "answer": { "error": "idempotency_mismatch" }
+  },
+  {
+    "name": "a closed session reports no new event",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "steps": [{ "rpc": "session.close", "request": {}, "answer": { "ok": true } }],
+    "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone" }, "key": "k1" },
+    "answer": { "error": "session_closed" }
+  },
+  {
+    "name": "an event needs a key",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone" } },
+    "answer": { "error": "bad_key" }
+  },
+  {
+    "name": "an event needs an id",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "request": { "data": { "boss": "cone" }, "key": "k1" },
+    "answer": { "error": "bad_event" }
+  },
+  {
+    "name": "event data is an object, not a list",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "request": { "eventId": "nobu.boss_defeated", "data": ["cone"], "key": "k1" },
+    "answer": { "error": "bad_event" }
+  },
+  {
+    "name": "an event body has at most 65,536 characters, and a longer one grants nothing",
+    "rpc": "profile.get", "as": "game", "game": "nobu",
+    "steps": [
+      {
+        "rpc": "session.event",
+        "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone", "log": { "$text": 65500 } }, "key": "k1" },
+        "answer": { "error": "bad_json" }
+      }
+    ],
+    "request": {},
+    "answer": { "relics": [] }
+  },
+  {
+    "name": "an event may bring the whole log of a fight",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone", "log": { "$text": 65400 } }, "key": "k1" },
+    "answer": { "granted": "cones_tip" }
+  },
+  {
+    "name": "a browser cannot send the event that pays a Coop clear",
+    "rpc": "session.event", "as": "game", "game": "sproto-coop-battle",
+    "request": { "eventId": "coop.boss_clear", "data": { "boss": "01-marina-bront" }, "key": "k1" },
+    "answer": { "error": "server_reason" }
+  },
+  {
+    "name": "a browser cannot report a People's Bitcoin quest",
+    "rpc": "session.event", "as": "game", "game": "peoples-bitcoin",
+    "request": { "eventId": "pb.quest_complete", "data": { "questId": "quest_tutorial" }, "key": "k1" },
+    "answer": { "error": "server_reason" }
+  },
+  {
+    "name": "a level pays its Tickets",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "given": { "player": { "tickets": { "nobu": 10 } } },
+    "request": { "amount": 20, "reason": "level_end", "key": "k1" },
+    "answer": { "balance": 30, "capped": false }
+  },
+  {
+    "name": "part of a Ticket is dropped",
+    "rpc": "tickets.earn", "as": "game", "game": "sproto-arcade",
+    "request": { "amount": 5.9, "reason": "arcade_clear", "key": "k1" },
+    "answer": { "balance": 5, "capped": false }
+  },
+  {
+    "name": "the same earn key pays once",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "tickets.earn", "request": { "amount": 5, "reason": "level_end", "key": "k1" }, "answer": { "balance": 5 } },
+      { "rpc": "tickets.earn", "request": { "amount": 5, "reason": "level_end", "key": "k1" }, "answer": { "balance": 5 } }
+    ],
+    "request": { "amount": 5, "reason": "level_end", "key": "k2" },
+    "answer": { "balance": 10 }
+  },
+  {
+    "name": "the same earn key with another amount is a mismatch",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "tickets.earn", "request": { "amount": 5, "reason": "level_end", "key": "k1" }, "answer": { "balance": 5 } }
+    ],
+    "request": { "amount": 6, "reason": "level_end", "key": "k1" },
+    "answer": { "error": "idempotency_mismatch" }
+  },
+  {
+    "name": "a key belongs to one RPC",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "session.event", "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone" }, "key": "k1" }, "answer": { "granted": "cones_tip" } }
+    ],
+    "request": { "amount": 5, "reason": "level_end", "key": "k1" },
+    "answer": { "error": "idempotency_mismatch" }
+  },
+  {
+    "name": "a key belongs to the player, in every game",
+    "rpc": "tickets.earn", "as": "game", "game": "sproto-arcade",
+    "steps": [
+      { "rpc": "tickets.earn", "game": "nobu", "as": "game", "request": { "amount": 5, "reason": "level_end", "key": "k1" }, "answer": { "balance": 5 } }
+    ],
+    "request": { "amount": 5, "reason": "arcade_clear", "key": "k1" },
+    "answer": { "error": "idempotency_mismatch" }
+  },
+  {
+    "name": "a refused earn leaves its key free",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "tickets.earn", "request": { "amount": 21, "reason": "level_end", "key": "k1" }, "answer": { "error": "amount_over_rule" } }
+    ],
+    "request": { "amount": 20, "reason": "level_end", "key": "k1" },
+    "answer": { "balance": 20 }
+  },
+  {
+    "name": "an earn that was paid is answered again after the session has closed",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "tickets.earn", "request": { "amount": 5, "reason": "level_end", "key": "k1" }, "answer": { "balance": 5 } },
+      { "rpc": "session.close", "request": {}, "answer": { "ok": true } }
+    ],
+    "request": { "amount": 5, "reason": "level_end", "key": "k1" },
+    "answer": { "balance": 5 }
+  },
+  {
+    "name": "a closed session earns nothing new",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "steps": [{ "rpc": "session.close", "request": {}, "answer": { "ok": true } }],
+    "request": { "amount": 5, "reason": "level_end", "key": "k1" },
+    "answer": { "error": "session_closed" }
+  },
+  {
+    "name": "a session credits 200 Tickets, and an earn is paid whole or not at all",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "tickets.earn", "request": { "amount": 20, "reason": "level_end", "key": "k1" }, "answer": { "balance": 20 } },
+      { "rpc": "tickets.earn", "request": { "amount": 20, "reason": "level_end", "key": "k2" }, "answer": { "balance": 40 } },
+      { "rpc": "tickets.earn", "request": { "amount": 20, "reason": "level_end", "key": "k3" }, "answer": { "balance": 60 } },
+      { "rpc": "tickets.earn", "request": { "amount": 20, "reason": "level_end", "key": "k4" }, "answer": { "balance": 80 } },
+      { "rpc": "tickets.earn", "request": { "amount": 20, "reason": "level_end", "key": "k5" }, "answer": { "balance": 100 } },
+      { "rpc": "tickets.earn", "request": { "amount": 20, "reason": "level_end", "key": "k6" }, "answer": { "balance": 120 } },
+      { "rpc": "tickets.earn", "request": { "amount": 20, "reason": "level_end", "key": "k7" }, "answer": { "balance": 140 } },
+      { "rpc": "tickets.earn", "request": { "amount": 20, "reason": "level_end", "key": "k8" }, "answer": { "balance": 160 } },
+      { "rpc": "tickets.earn", "request": { "amount": 20, "reason": "level_end", "key": "k9" }, "answer": { "balance": 180 } },
+      { "rpc": "tickets.earn", "request": { "amount": 15, "reason": "level_end", "key": "k10" }, "answer": { "balance": 195 } }
+    ],
+    "request": { "amount": 6, "reason": "level_end", "key": "k11" },
+    "answer": { "error": "session_ticket_cap", "capLeft": 5, "sessionCapLeft": 5, "dailyCapLeft": null }
+  },
+  {
+    "name": "any other body has at most 8,192 characters, and a longer earn leaves its key free",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "tickets.earn", "request": { "amount": 5, "reason": "level_end", "key": "k1", "note": { "$text": 8150 } }, "answer": { "error": "bad_json" } }
+    ],
+    "request": { "amount": 5, "reason": "level_end", "key": "k1", "note": { "$text": 8100 } },
+    "answer": { "balance": 5, "capped": false }
+  },
+  {
+    "name": "a reason without a rule pays nothing",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "request": { "amount": 5, "reason": "arcade_clear", "key": "k1" },
+    "answer": { "error": "unknown_reason" }
+  },
+  {
+    "name": "an earn over its rule is refused",
+    "rpc": "tickets.earn", "as": "game", "game": "hpos10i",
+    "request": { "amount": 21, "reason": "level_end", "key": "k1" },
+    "answer": { "error": "amount_over_rule" }
+  },
+  {
+    "name": "Duel's wins mint no Tickets",
+    "rpc": "tickets.earn", "as": "game", "game": "sproto",
+    "request": { "amount": 1, "reason": "win", "key": "k1" },
+    "answer": { "error": "amount_over_rule" }
+  },
+  {
+    "name": "Fighter's wins mint no Tickets",
+    "rpc": "tickets.earn", "as": "game", "game": "sproto-fighter",
+    "request": { "amount": 1, "reason": "fighter_win", "key": "k1" },
+    "answer": { "error": "amount_over_rule" }
+  },
+  {
+    "name": "zero Tickets is no earn",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "request": { "amount": 0, "reason": "level_end", "key": "k1" },
+    "answer": { "error": "bad_amount" }
+  },
+  {
+    "name": "an amount is a number, not text",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "request": { "amount": "5", "reason": "level_end", "key": "k1" },
+    "answer": { "error": "bad_amount" }
+  },
+  {
+    "name": "an earn needs a reason",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "request": { "amount": 5, "key": "k1" },
+    "answer": { "error": "bad_reason" }
+  },
+  {
+    "name": "an earn needs a key",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "request": { "amount": 5, "reason": "level_end" },
+    "answer": { "error": "bad_key" }
+  },
+  {
+    "name": "a browser cannot use a server's reason",
+    "rpc": "tickets.earn", "as": "game", "game": "sproto",
+    "request": { "amount": 5, "reason": "srv_pvp_win", "key": "k1" },
+    "answer": { "error": "server_reason" }
+  },
+  {
+    "name": "no login, no Tickets",
+    "rpc": "tickets.earn", "as": "none",
+    "request": { "amount": 5, "reason": "level_end", "key": "k1" },
+    "answer": { "error": "unauthorized" }
+  },
+  {
+    "name": "a browser cannot bank People's Bitcoin Tickets",
+    "rpc": "tickets.earn", "as": "game", "game": "peoples-bitcoin",
+    "request": { "amount": 5, "reason": "pb_bank", "key": "k1" },
+    "answer": { "error": "server_reason" }
+  },
+  {
+    "name": "a browser cannot pick up People's Bitcoin Tickets",
+    "rpc": "tickets.earn", "as": "game", "game": "peoples-bitcoin",
+    "request": { "amount": 5, "reason": "pb_drop", "key": "k1" },
+    "answer": { "error": "server_reason" }
+  },
+  {
+    "name": "a browser cannot make People's Bitcoin lobby Tickets",
+    "rpc": "tickets.earn", "as": "game", "game": "peoples-bitcoin",
+    "request": { "amount": 5, "reason": "pb_lobby", "key": "k1" },
+    "answer": { "error": "server_reason" }
+  },
+  {
+    "name": "a browser cannot make People's Bitcoin Tickets from a sale",
+    "rpc": "tickets.earn", "as": "game", "game": "peoples-bitcoin",
+    "request": { "amount": 5, "reason": "pb_sell", "key": "k1" },
+    "answer": { "error": "server_reason" }
+  },
+  {
+    "name": "a browser cannot make People's Bitcoin quest Tickets",
+    "rpc": "tickets.earn", "as": "game", "game": "peoples-bitcoin",
+    "request": { "amount": 5, "reason": "pb_quest", "key": "k1" },
+    "answer": { "error": "server_reason" }
+  },
+  {
+    "name": "a browser cannot buy in the People's Bitcoin shop",
+    "rpc": "tickets.spend", "as": "game", "game": "peoples-bitcoin",
+    "given": { "player": { "tickets": { "peoples-bitcoin": 100 } } },
+    "request": { "game": "peoples-bitcoin", "shop_id": "shop_terminal", "item_id": "item_rounds", "packs": 1, "key": "k1" },
+    "answer": { "error": "server_only" }
+  },
+  {
+    "name": "a browser cannot sell to the People's Bitcoin shop",
+    "rpc": "tickets.sell", "as": "game", "game": "peoples-bitcoin",
+    "request": { "game": "peoples-bitcoin", "shop_id": "shop_terminal", "item_id": "item_rounds", "packs": 1, "key": "k1" },
+    "answer": { "error": "server_only" }
+  },
+  {
+    "name": "the refused calls left no People's Bitcoin Tickets and no Relic",
+    "rpc": "profile.get", "as": "game", "game": "peoples-bitcoin",
+    "steps": [
+      { "rpc": "tickets.earn", "request": { "amount": 5, "reason": "pb_bank", "key": "k1" }, "answer": { "error": "server_reason" } },
+      { "rpc": "session.event", "request": { "eventId": "pb.quest_complete", "data": { "questId": "quest_tutorial" }, "key": "k2" }, "answer": { "error": "server_reason" } },
+      { "rpc": "tickets.sell", "request": { "game": "peoples-bitcoin", "shop_id": "shop_terminal", "item_id": "item_rounds", "packs": 1, "key": "k3" }, "answer": { "error": "server_only" } },
+      { "rpc": "tickets.balance", "request": { "game": "peoples-bitcoin" }, "answer": { "balance": 0, "sessionCapLeft": 200, "dailyCapLeft": 1000 } }
+    ],
+    "request": {},
+    "answer": { "relics": [], "ticketsCapLeft": 1000 }
+  },
+  {
+    "name": "Tickets that People's Bitcoin's server paid still become Verse",
+    "rpc": "tickets.exchange", "as": "game", "game": "peoples-bitcoin",
+    "given": { "player": { "tickets": { "peoples-bitcoin": 30 } } },
+    "request": { "tickets": 30, "key": "k1" },
+    "answer": { "verse": 3, "ticketsLeft": 0, "balance": 0, "receiptId": "*", "verseCapLeft": 47 }
+  },
+  {
+    "name": "10 Tickets make 1 Verse, and the rest stays",
+    "rpc": "tickets.exchange", "as": "game", "game": "nobu",
+    "given": { "player": { "tickets": { "nobu": 25 }, "verse": 4 } },
+    "request": { "tickets": 25, "key": "k1" },
+    "answer": { "verse": 6, "ticketsLeft": 5, "balance": 5, "receiptId": "*", "verseCapLeft": 48 }
+  },
+  {
+    "name": "the same exchange key moves Tickets once",
+    "rpc": "tickets.balance", "as": "game", "game": "nobu",
+    "given": { "player": { "tickets": { "nobu": 40 } } },
+    "steps": [
+      { "rpc": "tickets.exchange", "request": { "tickets": 20, "key": "k1" }, "answer": { "verse": 2, "balance": 20 } },
+      { "rpc": "tickets.exchange", "request": { "tickets": 20, "key": "k1" }, "answer": { "verse": 2, "balance": 20 } }
+    ],
+    "request": { "game": "nobu" },
+    "answer": { "balance": 20 }
+  },
+  {
+    "name": "the same exchange key with another amount is a mismatch",
+    "rpc": "tickets.exchange", "as": "game", "game": "nobu",
+    "given": { "player": { "tickets": { "nobu": 40 } } },
+    "steps": [
+      { "rpc": "tickets.exchange", "request": { "tickets": 20, "key": "k1" }, "answer": { "verse": 2 } }
+    ],
+    "request": { "tickets": 10, "key": "k1" },
+    "answer": { "error": "idempotency_mismatch" }
+  },
+  {
+    "name": "one game gives 50 Verse a day",
+    "rpc": "tickets.exchange", "as": "game", "game": "nobu",
+    "given": { "player": { "tickets": { "nobu": 600 } } },
+    "steps": [
+      { "rpc": "tickets.exchange", "request": { "tickets": 500, "key": "k1" }, "answer": { "verse": 50, "balance": 100, "verseCapLeft": 0 } }
+    ],
+    "request": { "tickets": 10, "key": "k2" },
+    "answer": { "error": "verse_cap", "verseCapLeft": 0 }
+  },
+  {
+    "name": "an exchange over what the day still allows is refused whole",
+    "rpc": "tickets.exchange", "as": "game", "game": "nobu",
+    "given": { "player": { "tickets": { "nobu": 800 } } },
+    "steps": [
+      { "rpc": "tickets.exchange", "request": { "tickets": 300, "key": "k1" }, "answer": { "verse": 30, "verseCapLeft": 20 } }
+    ],
+    "request": { "tickets": 300, "key": "k2" },
+    "answer": { "error": "verse_cap", "verseCapLeft": 20 }
+  },
+  {
+    "name": "a refused exchange takes nothing and leaves its key free",
+    "rpc": "tickets.exchange", "as": "game", "game": "nobu",
+    "given": { "player": { "tickets": { "nobu": 800 } } },
+    "steps": [
+      { "rpc": "tickets.exchange", "request": { "tickets": 510, "key": "k1" }, "answer": { "error": "verse_cap", "verseCapLeft": 50 } },
+      { "rpc": "tickets.balance", "request": { "game": "nobu" }, "answer": { "balance": 800 } }
+    ],
+    "request": { "tickets": 500, "key": "k1" },
+    "answer": { "verse": 50, "balance": 300, "verseCapLeft": 0 }
+  },
+  {
+    "name": "HPOS10I's Tickets do not become Verse",
+    "rpc": "tickets.exchange", "as": "game", "game": "hpos10i",
+    "given": { "player": { "tickets": { "hpos10i": 20 } } },
+    "request": { "tickets": 10, "key": "k1" },
+    "answer": { "error": "exchange_not_allowed" }
+  },
+  {
+    "name": "fewer than 10 Tickets make no Verse",
+    "rpc": "tickets.exchange", "as": "game", "game": "nobu",
+    "given": { "player": { "tickets": { "nobu": 9 } } },
+    "request": { "tickets": 9, "key": "k1" },
+    "answer": { "error": "below_rate" }
+  },
+  {
+    "name": "an exchange needs the Tickets",
+    "rpc": "tickets.exchange", "as": "game", "game": "nobu",
+    "given": { "player": { "tickets": { "sproto-arcade": 50 } } },
+    "request": { "tickets": 10, "key": "k1" },
+    "answer": { "error": "insufficient_tickets" }
+  },
+  {
+    "name": "an exchange needs an amount",
+    "rpc": "tickets.exchange", "as": "game", "game": "nobu",
+    "request": { "key": "k1" },
+    "answer": { "error": "bad_amount" }
+  },
+  {
+    "name": "an exchange needs a key",
+    "rpc": "tickets.exchange", "as": "game", "game": "nobu",
+    "given": { "player": { "tickets": { "nobu": 10 } } },
+    "request": { "tickets": 10 },
+    "answer": { "error": "bad_key" }
+  },
+  {
+    "name": "a closed session exchanges nothing",
+    "rpc": "tickets.exchange", "as": "game", "game": "nobu",
+    "given": { "player": { "tickets": { "nobu": 10 } } },
+    "steps": [{ "rpc": "session.close", "request": {}, "answer": { "ok": true } }],
+    "request": { "tickets": 10, "key": "k1" },
+    "answer": { "error": "session_closed" }
+  },
+  {
+    "name": "a game without a shop sells nothing",
+    "rpc": "tickets.spend", "as": "game", "game": "nobu",
+    "given": { "player": { "tickets": { "nobu": 100 } } },
+    "request": { "game": "nobu", "shop_id": "shop_terminal", "item_id": "item_rounds", "packs": 1, "key": "k1" },
+    "answer": { "error": "unknown_item" }
+  },
+  {
+    "name": "a game without a shop buys nothing back",
+    "rpc": "tickets.sell", "as": "game", "game": "nobu",
+    "request": { "game": "nobu", "shop_id": "shop_terminal", "item_id": "item_rounds", "packs": 1, "key": "k1" },
+    "answer": { "error": "unknown_item" }
+  },
+  {
+    "name": "a balance, and what the caps still allow",
+    "rpc": "tickets.balance", "as": "game", "game": "nobu",
+    "given": { "player": { "tickets": { "nobu": 40 } } },
+    "steps": [
+      { "rpc": "tickets.earn", "request": { "amount": 5, "reason": "level_end", "key": "k1" }, "answer": { "balance": 45 } }
+    ],
+    "request": { "game": "nobu" },
+    "answer": { "balance": 45, "sessionCapLeft": 195, "dailyCapLeft": 995, "serverTime": "*" }
+  },
+  {
+    "name": "a new session has a new session cap, and the day goes on",
+    "rpc": "tickets.balance", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "tickets.earn", "request": { "amount": 20, "reason": "level_end", "key": "k1" }, "answer": { "balance": 20 } },
+      { "rpc": "tickets.balance", "as": "game", "game": "sproto-arcade", "request": { "game": "sproto-arcade" }, "answer": { "balance": 0, "sessionCapLeft": 200, "dailyCapLeft": 1000 } }
+    ],
+    "request": { "game": "nobu" },
+    "answer": { "balance": 20, "sessionCapLeft": 200, "dailyCapLeft": 980 }
+  },
+  {
+    "name": "a closed session still reads its balance",
+    "rpc": "tickets.balance", "as": "game", "game": "nobu",
+    "given": { "player": { "tickets": { "nobu": 40 } } },
+    "steps": [{ "rpc": "session.close", "request": {}, "answer": { "ok": true } }],
+    "request": { "game": "nobu" },
+    "answer": { "balance": 40 }
+  },
+  {
+    "name": "a game cannot read another game's balance",
+    "rpc": "tickets.balance", "as": "game", "game": "nobu",
+    "request": { "game": "sproto-arcade" },
+    "answer": { "error": "bad_game" }
+  },
+  {
+    "name": "no save yet",
+    "rpc": "save.get", "as": "game", "game": "nobu",
+    "request": {},
+    "answer": { "data": null, "updatedAt": 0, "version": null }
+  },
+  {
+    "name": "a save, with the version to write over",
+    "rpc": "save.get", "as": "game", "game": "nobu",
+    "given": { "player": { "saves": { "nobu": { "level": 3 } } } },
+    "request": {},
+    "answer": { "data": { "level": 3 }, "updatedAt": "*", "version": "*" }
+  },
+  {
+    "name": "a game reads its own save only",
+    "rpc": "save.get", "as": "game", "game": "hpos10i",
+    "given": { "player": { "saves": { "nobu": { "level": 3 } } } },
+    "request": {},
+    "answer": { "data": null, "updatedAt": 0 }
+  },
+  {
+    "name": "a first save, by a game that found none",
+    "rpc": "save.put", "as": "game", "game": "nobu",
+    "request": { "data": { "level": 4 }, "ifVersion": "" },
+    "answer": { "data": { "level": 4 }, "updatedAt": "*", "version": "*" }
+  },
+  {
+    "name": "a save without a version replaces the old one",
+    "rpc": "save.get", "as": "game", "game": "nobu",
+    "given": { "player": { "saves": { "nobu": { "level": 3 } } } },
+    "steps": [
+      { "rpc": "save.put", "request": { "data": { "level": 4 } }, "answer": { "data": { "level": 4 }, "version": "*" } }
+    ],
+    "request": {},
+    "answer": { "data": { "level": 4 } }
+  },
+  {
+    "name": "a save over a version that has changed is refused, with the current copy",
+    "rpc": "save.put", "as": "game", "game": "nobu",
+    "given": { "player": { "saves": { "nobu": { "level": 9 } } } },
+    "request": { "data": { "level": 4 }, "ifVersion": "" },
+    "answer": { "error": "save_conflict", "data": { "level": 9 }, "updatedAt": "*", "version": "*" }
+  },
+  {
+    "name": "a save over a version that is gone is refused, with no copy",
+    "rpc": "save.put", "as": "game", "game": "nobu",
+    "request": { "data": { "level": 4 }, "ifVersion": "an-old-version" },
+    "answer": { "error": "save_conflict", "data": null, "updatedAt": 0, "version": "" }
+  },
+  {
+    "name": "a save is an object, not a list",
+    "rpc": "save.put", "as": "game", "game": "nobu",
+    "request": { "data": [1, 2] },
+    "answer": { "error": "bad_save" }
+  },
+  {
+    "name": "a closed session still saves",
+    "rpc": "save.put", "as": "game", "game": "nobu",
+    "steps": [{ "rpc": "session.close", "request": {}, "answer": { "ok": true } }],
+    "request": { "data": { "level": 4 } },
+    "answer": { "data": { "level": 4 }, "version": "*" }
+  },
+  {
+    "name": "a NOBU trial time counts without a ranked session",
+    "rpc": "score.submit", "as": "game", "game": "nobu",
+    "request": { "boardId": "nobu_trial_time", "value": 20000, "meta": { "level": "1" } },
+    "answer": { "accepted": true, "posted": true, "value": 20000, "order": "asc" }
+  },
+  {
+    "name": "an XP total is a whole number, highest first",
+    "rpc": "score.submit", "as": "game", "game": "peoples-bitcoin",
+    "request": { "boardId": "pb_total_xp", "value": 1200.4 },
+    "answer": { "accepted": true, "posted": true, "value": 1200, "order": "desc" }
+  },
+  {
+    "name": "Duel's wins are written by the server",
+    "rpc": "score.submit", "as": "game", "game": "sproto",
+    "request": { "boardId": "sproto_wins", "value": 1 },
+    "answer": { "accepted": false, "reason": "server_board" }
+  },
+  {
+    "name": "a God Mode time is not posted",
+    "rpc": "score.submit", "as": "game", "game": "nobu",
+    "request": { "boardId": "nobu_trial_time", "value": 20000, "meta": { "level": "1", "godMode": true } },
+    "answer": { "accepted": false, "reason": "god_mode" }
+  },
+  {
+    "name": "a score's meta has at most 512 characters",
+    "rpc": "score.submit", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "score.submit", "request": { "boardId": "nobu_trial_time", "value": 20000, "meta": { "level": "1", "note": { "$text": 500 } } }, "answer": { "error": "bad_json" } }
+    ],
+    "request": { "boardId": "nobu_trial_time", "value": 20000, "meta": { "level": "1", "note": { "$text": 480 } } },
+    "answer": { "accepted": true, "posted": true, "value": 20000 }
+  },
+  {
+    "name": "a score's meta that is too long is told before a wrong level",
+    "rpc": "score.submit", "as": "game", "game": "nobu",
+    "request": { "boardId": "nobu_trial_time", "value": 20000, "meta": { "level": "no-such-level", "note": { "$text": 500 } } },
+    "answer": { "error": "bad_json" }
+  },
+  {
+    "name": "an unknown board is refused",
+    "rpc": "score.submit", "as": "game", "game": "nobu",
+    "request": { "boardId": "no_such_board", "value": 1 },
+    "answer": { "error": "bad_board" }
+  },
+  {
+    "name": "a score is not negative",
+    "rpc": "score.submit", "as": "game", "game": "nobu",
+    "request": { "boardId": "nobu_trial_time", "value": -1, "meta": { "level": "1" } },
+    "answer": { "error": "bad_score" }
+  },
+  {
+    "name": "a trial time names its level",
+    "rpc": "score.submit", "as": "game", "game": "nobu",
+    "request": { "boardId": "nobu_trial_time", "value": 20000 },
+    "answer": { "error": "bad_variant" }
+  },
+  {
+    "name": "a trial time nobody can reach is refused",
+    "rpc": "score.submit", "as": "game", "game": "nobu",
+    "request": { "boardId": "nobu_trial_time", "value": 14999, "meta": { "level": "1" } },
+    "answer": { "error": "implausible_score" }
+  },
+  {
+    "name": "a trial time is whole milliseconds",
+    "rpc": "score.submit", "as": "game", "game": "nobu",
+    "request": { "boardId": "nobu_trial_time", "value": 20000.5, "meta": { "level": "1" } },
+    "answer": { "error": "bad_score" }
+  },
+  {
+    "name": "an HPOS10I time from the plaza is accepted, in whole seconds",
+    "rpc": "score.submit", "as": "game", "game": "hpos10i",
+    "request": { "boardId": "hpos10i_act_time", "value": 80.4, "meta": { "zone": "z1_retro_rush_hills", "act": 1 } },
+    "answer": { "accepted": true, "posted": true, "value": 80, "order": "asc" }
+  },
+  {
+    "name": "a guest posts no HPOS10I time",
+    "rpc": "score.submit", "as": "game", "game": "hpos10i",
+    "given": { "player": { "guest": true } },
+    "request": { "boardId": "hpos10i_act_time", "value": 80, "meta": { "zone": "z1_retro_rush_hills", "act": 1 } },
+    "answer": { "accepted": false, "reason": "guest" }
+  },
+  {
+    "name": "an HPOS10I time names its zone and act",
+    "rpc": "score.submit", "as": "game", "game": "hpos10i",
+    "request": { "boardId": "hpos10i_act_time", "value": 80 },
+    "answer": { "error": "bad_variant" }
+  },
+  {
+    "name": "only Zone 1 Act 1 of HPOS10I has a board",
+    "rpc": "score.submit", "as": "game", "game": "hpos10i",
+    "request": { "boardId": "hpos10i_act_time", "value": 80, "meta": { "zone": "z1_retro_rush_hills", "act": 2 } },
+    "answer": { "error": "bad_variant" }
+  },
+  {
+    "name": "an HPOS10I time nobody can reach is refused",
+    "rpc": "score.submit", "as": "game", "game": "hpos10i",
+    "request": { "boardId": "hpos10i_act_time", "value": 22.9, "meta": { "zone": "z1_retro_rush_hills", "act": 1 } },
+    "answer": { "error": "implausible_score" }
+  },
+  {
+    "name": "a game posts to its own board only",
+    "rpc": "score.submit", "as": "game", "game": "nobu",
+    "request": { "boardId": "pb_total_xp", "value": 100 },
+    "answer": { "error": "bad_board" }
+  },
+  {
+    "name": "a closed session posts no score",
+    "rpc": "score.submit", "as": "game", "game": "nobu",
+    "steps": [{ "rpc": "session.close", "request": {}, "answer": { "ok": true } }],
+    "request": { "boardId": "nobu_trial_time", "value": 20000, "meta": { "level": "1" } },
+    "answer": { "error": "session_closed" }
+  },
+  {
+    "name": "each NOBU level is its own list",
+    "rpc": "leaderboard.top", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "score.submit", "request": { "boardId": "nobu_trial_time", "value": 20000, "meta": { "level": "1" } }, "answer": { "accepted": true } }
+    ],
+    "request": { "boardId": "nobu_trial_time", "variant": "2" },
+    "answer": { "variant": "2", "rows": [], "me": null }
+  },
+  {
+    "name": "a guest reads a board too",
+    "rpc": "leaderboard.top", "as": "guest",
+    "request": { "boardId": "meta" },
+    "answer": { "boardId": "meta", "variant": "", "order": "desc", "rows": [], "me": null }
+  },
+  {
+    "name": "no login, no list",
+    "rpc": "leaderboard.top", "as": "none",
+    "request": { "boardId": "meta" },
+    "answer": { "error": "unauthorized" }
+  },
+  {
+    "name": "a signed-in player may send feedback from a game",
+    "rpc": "feedback.can", "as": "game", "game": "nobu",
+    "given": { "player": { "name": "kenji" } },
+    "request": {},
+    "answer": { "ok": true, "username": "kenji" }
+  },
+  {
+    "name": "a guest signs in first",
+    "rpc": "feedback.can", "as": "guest",
+    "request": {},
+    "answer": { "error": "sign_in_required" }
+  },
+  {
+    "name": "no login, no feedback",
+    "rpc": "feedback.can", "as": "none",
+    "request": {},
+    "answer": { "error": "unauthorized" }
+  },
+  {
+    "name": "feedback names the session's game",
+    "rpc": "feedback.can", "as": "game", "game": "nobu",
+    "request": {},
+    "answer": { "ok": true, "game": "nobu" }
+  },
+  {
+    "name": "a game's Relic marks the game as beaten",
+    "rpc": "profile.get", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "session.event", "request": { "eventId": "nobu.boss_defeated", "data": { "boss": "cone" }, "key": "k1" }, "answer": { "granted": "cones_tip" } }
+    ],
+    "request": {},
+    "answer": { "relics": ["cones_tip"], "gameBeaten": ["nobu"] }
+  },
+  {
+    "name": "a purchase needs a key",
+    "rpc": "tickets.spend", "as": "game", "game": "peoples-bitcoin",
+    "request": { "game": "peoples-bitcoin", "shop_id": "shop_terminal", "item_id": "item_rounds", "packs": 1 },
+    "answer": { "error": "bad_key" }
+  },
+  {
+    "name": "a purchase is in the session's game",
+    "rpc": "tickets.spend", "as": "game", "game": "nobu",
+    "request": { "game": "peoples-bitcoin", "shop_id": "shop_terminal", "item_id": "item_rounds", "packs": 1, "key": "k1" },
+    "answer": { "error": "bad_game" }
+  },
+  {
+    "name": "a closed session buys nothing",
+    "rpc": "tickets.spend", "as": "game", "game": "nobu",
+    "steps": [
+      { "rpc": "session.close", "request": {}, "answer": { "ok": true } }
+    ],
+    "request": { "game": "nobu", "shop_id": "s", "item_id": "i", "packs": 1, "key": "k1" },
+    "answer": { "error": "session_closed" }
+  },
+  {
+    "name": "a save version is text",
+    "rpc": "save.put", "as": "game", "game": "nobu",
+    "request": { "data": { "level": 4 }, "ifVersion": 5 },
+    "answer": { "error": "bad_save" }
+  },
+  {
+    "name": "the key is checked first",
+    "rpc": "tickets.earn", "as": "game", "game": "nobu",
+    "request": { "amount": 0 },
+    "answer": { "error": "bad_key" }
+  },
+  {
+    "name": "the key is checked before the game's rule",
+    "rpc": "tickets.earn", "as": "game", "game": "peoples-bitcoin",
+    "request": { "amount": 5, "reason": "pb_bank" },
+    "answer": { "error": "bad_key" }
+  },
+  {
+    "name": "less than one Ticket is below the rate, not a wrong amount",
+    "rpc": "tickets.exchange", "as": "game", "game": "nobu",
+    "request": { "tickets": 0.5, "key": "k1" },
+    "answer": { "error": "below_rate" }
+  },
+  {
+    "name": "an exchange needs a key before an amount",
+    "rpc": "tickets.exchange", "as": "game", "game": "nobu",
+    "request": { "tickets": 0 },
+    "answer": { "error": "bad_key" }
+  },
+  {
+    "name": "an event needs a key before its data",
+    "rpc": "session.event", "as": "game", "game": "nobu",
+    "request": { "eventId": "nobu.boss_defeated" },
+    "answer": { "error": "bad_key" }
+  },
+  {
+    "name": "ifVersion null saves over whatever is there",
+    "rpc": "save.put", "as": "game", "game": "nobu",
+    "given": { "player": { "saves": { "nobu": { "level": 2 } } } },
+    "request": { "data": { "level": 3 }, "ifVersion": null },
+    "answer": { "data": { "level": 3 } }
+  }
+]

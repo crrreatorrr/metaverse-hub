@@ -1,6 +1,6 @@
 // The mixed load test's measuring (scripts/load/meter.ts): the stop rule and the pass rule.
 import assert from 'node:assert/strict';
-import { errorShare, Meter, misses, verdict, type Ran } from '../../../scripts/load/meter';
+import { errorShare, FRIENDS, Meter, misses, TRIP, verdict, type Ran } from '../../../scripts/load/meter';
 
 let now = 0;
 const meter = new Meter(() => now);
@@ -96,4 +96,37 @@ for (let i = 0; i < 4; i += 1) meter.silent('plaza ping', 'no answer within 5 s'
 assert.equal(meter.stopReason(), null);
 meter.silent('plaza ping', 'no answer within 5 s');
 assert.match(meter.stopReason()!, /matches stopped answering, silences over 1%: 5 of 5 in the last minute/);
+// Passwords are hashed, which is slow on purpose: they have a limit of their own. Their errors count with the others.
+meter.phase = 'accounts';
+for (let i = 0; i < 80; i += 1) meter.answer('save.put', 10);
+for (let i = 0; i < 10; i += 1) for (const kind of ['account.claim', 'log-in']) meter.answer(kind, 600);
+const accounts = meter.phaseRow('accounts');
+assert.deepEqual([accounts.answers, accounts.p99, misses(accounts)], [100, 10, []]);
+assert.equal(meter.kinds().find(({ kind }) => kind === 'log-in')!.p95, 600, 'their own line has it');
+meter.error('log-in', 'timeout');
+assert.match(misses(meter.phaseRow('accounts')).join(), /^0\.99% errors/);
+// Any other slow twentieth is a miss.
+for (let i = 0; i < 10; i += 1) meter.answer('friends.list', 600);
+assert.match(misses(meter.phaseRow('accounts')).join(), /up to 600 ms/);
+// Players who wait two seconds to log in: that server has no processor left for them.
+meter.phase = 'slow accounts';
+for (let i = 0; i < 40; i += 1) meter.answer('account.claim', 500);
+for (let i = 0; i < 40; i += 1) meter.answer('log-in', i < 35 ? 500 : 2000);
+assert.deepEqual(misses(meter.phaseRow('slow accounts')), ['95% of the answers to account.claim and log-in took up to 2000 ms, their limit is 2000 ms']);
+meter.phase = 'quick enough';
+for (let i = 0; i < 40; i += 1) meter.answer('log-in', 1999);
+assert.deepEqual(misses(meter.phaseRow('quick enough')), []);
+
+// One party of 131 that did not come together, in a run of two hours. Among all requests it is nothing, and still it does not pass.
+meter.phase = 'two hours';
+for (let i = 0; i < 144_000; i += 1) meter.answer('save.put', 10);
+assert.deepEqual(misses(meter.phaseRow('two hours')), []);
+meter.error(TRIP, 'the team did not end up in one room (2 different rooms)');
+assert.ok(errorShare(meter.phaseRow('two hours')) < 0.00001);
+assert.deepEqual(misses(meter.phaseRow('two hours')), ['parties: 1 trip did not bring the whole team to one room']);
+// It counts for the number of players it happened at, and no other.
+assert.deepEqual(misses(meter.phaseRow('quick enough')), []);
+meter.error(FRIENDS, 'not friends after 150 s');
+meter.error(FRIENDS, 'a friend who is there is shown offline');
+assert.deepEqual(misses(meter.phaseRow('two hours')).slice(1), ['friends: 2 times a friend was not there or shown offline']);
 console.log('load meter ok');

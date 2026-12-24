@@ -23,7 +23,7 @@ interface Adapter {
 }
 interface Rematch { phase: string; waitS: number; matchId?: string; name?: string; reason?: string }
 
-let mod: LoadedModule;
+let mod!: LoadedModule;
 /** The accounts that online races are off for. */
 let offFor: string[] = [];
 /** A server whose match state behaves as in Nakama. One lap, and few karts where a race is run to the end: that takes a second here. */

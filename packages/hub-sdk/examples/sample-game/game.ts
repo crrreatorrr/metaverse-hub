@@ -84,7 +84,8 @@ export async function startGame(page: GamePage = {}): Promise<Game> {
 
   let notice: string | null = null;
   sdk.onSessionState?.((state) => {
-    if (state.status === 'ended') notice = SESSION_ENDED_TEXT[state.savesContinue ? 'saved' : 'device'];
+    // No `release()` here: the progress stays the account's, and goes up after the next sign-in.
+    if (state.status === 'ended') notice = SESSION_ENDED_TEXT[state.savesContinue ? 'saved' : state.atLoad ? 'loaded' : 'device'];
   });
 
   if (start.kind === 'portal' || start.kind === 'signed_in' || start.kind === 'resume') progress.hold();

@@ -1,9 +1,11 @@
-// The mixed load test's bots (scripts/load/players.ts): when being asked to wait becomes an error, and
+// The mixed load test's bots (scripts/load/player.ts): when being asked to wait becomes an error, and
 // when a bot counts as being somewhere.
 import assert from 'node:assert/strict';
 import { HubSdkError } from '../../../packages/hub-sdk/src/index';
+import { Offered } from '../../../scripts/load/features';
+import { FriendWatch } from '../../../scripts/load/friend-watch';
 import { Meter } from '../../../scripts/load/meter';
-import { Player, Stop, type Field } from '../../../scripts/load/players';
+import { Player, Seen, Stop, type Field } from '../../../scripts/load/player';
 import { RewardBook } from '../../../scripts/load/rewards';
 
 let now = 1000;
@@ -15,6 +17,7 @@ let code = 'match_rejected:world_full';
 const client = { rpc: async () => { throw new HubSdkError(code, 'no'); } } as unknown as Field['client'];
 const field: Field = {
   url: '', client, meter, book: new RewardBook(), stop: new Stop(), bytes: { down: 0, up: 0 }, players: [], playing: new Set(), bossesFallen: new Set(),
+  offered: new Offered(true), friends: new FriendWatch(), groups: new Map(), pages: new Set(), seen: new Seen(),
 };
 const bot = new Player(field, 'pb', 1);
 const ask = (): Promise<void> => assert.rejects(bot.rpc('join', {}, ''));

@@ -946,14 +946,14 @@ Rooms made with a code, and matchmade rooms, behave as before.
 
 ### 7.2 Sproto Fighter
 
-The adapter is `FighterRooms.partyRoom`. The match was already a room by its `joinS`, because rooms with a code came first ([sproto-online-duels.md](../sproto-online-duels.md#rooms)), so the trip changes nothing in it. `versions()` answers `sim`, the pin that HELLO carries. `check` covers maintenance, and any option is `bad_options`.
+The adapter is `FighterRooms.partyRoom`. The match was already a room by its `joinS`, because rooms with a code came first ([sproto-online-duels.md](../sproto-online-duels.md#rooms)), and the trip adds only the rule for the time below. `versions()` answers `sim`, the pin that HELLO carries. `check` covers maintenance, and any option is `bad_options`.
 
 | Point | Rule |
 |---|---|
 | Who | the two travellers and nobody else, for as long as the match lives. A third member of the party has no seat, and no code leads to the room |
 | Seats | whoever started the trip has the first seat, so the fight is on their stage |
 | Parameters | those of the table above and no others. A duel with `joinS` never holds a wager. `party: "1"` is not needed: both places are given when the match is made, and nothing gives them again |
-| Time | both have 120 s to be there and ready, from the moment the first page asked for the room. Then `CANCEL` `join_timeout` |
+| Time | both have 120 s to be there, from the moment the first page asked for the room. When the second of the two is there for the first time, both have 120 s to be ready, as in a room with a code. The time begins anew only this once, not after a reload. When it is over: `CANCEL` `join_timeout` |
 | Room slots | none. The 12 places are for rooms with a code |
 | Rematch | a match of its own through the matchmaker, outside the trip |
 
@@ -964,6 +964,12 @@ The adapter is `FighterRooms.partyRoom`. The match was already a room by its `jo
 - Before the start a reload or a lost connection counts as leaving, for a player who was dropped. Anybody else may come back until the time is up.
 
 For a player who is **not** in the room, the room ends at once with `player_left`, and the other one hears it.
+
+**The page.** Besides the table above:
+
+- `versions` is `{ sim }`, taken from the same constant as the `sim` in HELLO. The mock of SDK 0.17.0 lets a page without it in (§11), so the game's own test has to look at it.
+- A join that the room refuses with `match_over` goes on to `runPartyArrival` as `match_ended`. The room ended before this page was in it, and it can still be found for 2 s. The page then asks again, and the hub makes another room or says `room_ended`. With `match_over` the seat would be given up for good. An `ACK` before any `START` stays `match_over`.
+- The 120 s to be ready can be shown from the moment both players are in the match's presences for the first time. Before that, or after a reload, the page does not know how much is left, and shows no number.
 
 ### 7.3 Sproto Racer
 
@@ -990,6 +996,11 @@ The adapter is `RacerMatch.partyRoom`. The match gets its roster and `waitS` as 
 - A `drop` goes to the first room, and that room passes it on to the next one. It answers `{"ok":true}` only when the next one has confirmed, so the hub asks again until then (§6.6).
 - That works while the first room is open, about a minute after its race at most. When it has closed, the trip is over: `party.arrival` answers `ended`, the plaza shows no "Rejoin", and a kick no longer reaches the race that is on.
 - After a reload in a later race, the page goes back by the match id it has kept itself, not by the trip.
+
+**The page.** Besides the table above:
+
+- `versions` is `{ version, simVersion }`, taken from the same constants as `v` and `sim` in HELLO. The mock of SDK 0.17.0 lets a page without them in (§11), so the game's own test has to look at them.
+- A join that the room refuses with `ended` goes on to `runPartyArrival` as `match_ended`. The room closed before this page was in it, because nobody was there for 30 s. The page then asks again, and the hub makes another room or says `room_ended`. With `ended` itself the seat would be given up for good.
 
 ## 8. Limits
 
@@ -1098,12 +1109,14 @@ COPY modules/lua/social_hooks.lua /nakama/data/modules/social_hooks.lua
 | Today, in the game | Then |
 |---|---|
 | One-sided friends list | the player picks people to send hub requests to. Never automatic, because hub friends need consent. This has its own allowance of 50 per account, once, outside the hourly limit. The limit of 50 waiting requests still holds |
-| Ignore list | copied to hub blocks once, silently |
-| Private filter on / friends / off | the hub setting `dms` |
-| Private messages | stay in the game, and check hub friends and blocks |
+| Ignore list | **done:** copied to hub blocks, each person once, silently. After that the list is the hub's blocks, and who is ignored in this game only |
+| Private filter on / friends / off | stays in the game. The hub setting `dms` cannot take its place: it has no value for "everyone", it starts at `friends`, and only the plaza may set it |
+| Private messages | stay in the game. **Done:** they check hub blocks, both ways, and so do trade requests |
 | No reports | `social.report` |
 
 For that, `friends.ts` has server functions that `pb_world.ts` can call: `HubFriends.friendIds(nk, userId)` and `HubFriends.blockedIds(nk, userId)`, each kept for up to 30 s, and only until the player's friends or blocks change (the counts mark of §5.3), `HubFriends.askMoved(…)` (the allowance) and `HubFriends.report(…)`. No RPC takes the `moved` argument.
+
+`HubFriends.blockFor(server, me, others)` blocks many people with one call of Nakama and answers who did not fit into the 500. `friends.block` uses it too. It has no hourly limit of its own: the RPC and the game count before they call it, and the copy does not count. What the worlds do with it is in [pb-world.md](../games/pb-world.md#blocks-of-the-hub).
 
 ## 11. The mock
 
@@ -1113,7 +1126,7 @@ One `MockArea` in `packages/hub-sdk/src/mock/social.ts`, part of `createMockHub(
 - `hub.plaza(id).social` is a `HubSocial` of the plaza page. `player.befriend(other)` skips the request.
 - `party.v1` without `friends.v1` is no hub: as on the server, parties are then off as well.
 - Every adapter of §7 is on. A room is a match on `hub.realtime`: the one the game's test registered there under the server's match name, with the parameters of §7, or else a relay match.
-- The server's own versions are not known to the mock. The first page that asks sets them for the trip, and another page must have the same. Coop Battle's page must send both of its keys.
+- The server's own versions are not known to the mock. The first page that asks sets them for the trip, and another page must have the same. Coop Battle's page must send both of its keys. The mock of SDK 0.17.0 does not know that Sproto Fighter's page must send `sim` (§7.2), nor that Sproto Racer's must send `version` and `simVersion` (§7.3). It also takes a `courseId` for a trip to Sproto Racer, which the server refuses. All of it is in its list of rooms, for the next SDK release.
 - Pushes go through `hub.realtime`, with the codes and the exact contents of §4.5. A mock that sent a friendlier shape once hid that the SDK dropped every real invite push.
 - `advance(ms)` applies §5.4 and §5.5: away, new leader, dropped, invites and trips that end.
 - `await mockArrival({ game, size, state? })` seeds a party that has just travelled to `game` and answers `{ hub, page, others, travelId }`. The game's test runs the real SDK on `page.env`, then `runPartyArrival`. `others` are the pages of the other members. `state` is what the first page is told: `ready` (default), `wait` for the first 10 s, `solo`, or `ended`.
@@ -1184,6 +1197,7 @@ The load test adds beats at this rate before launch. With a second Nakama node, 
 10g. Without `social_friends`, `party.v1` is not listed and its RPCs answer `unsupported`. A flag that cannot be read answers `rpc_failed`. With `party_coop_battle` off during a trip, no room opens and a running one goes on.
 10g2. While `social_party` cannot be read, `party.arrival` answers a session without a seat `null` at once and one with a seat `room_failed`. When the seat cannot be read either, it answers `rpc_failed`.
 10h. 120 requests can be declined in an hour, 5 friends blocked from a game page. `friendIds` and `blockedIds` never keep a list that was read before a change.
+10i. Blocks in The People's Bitcoin's worlds: `server/test/games/pb_social.test.ts`, and on Postgres `server/test/pg/pb_social.test.ts` and `social_block_for.test.ts`.
 
 **Database** (`server/test/pg/party.test.ts`; the rig needs a stand-in for Nakama's `user_edge`)
 
@@ -1211,7 +1225,7 @@ Each later adapter brings its own version of 20 to 24. Fighter is exempt from "r
 
 20f. Nobody but the two gets in: before the start, in the fight, after it, with one of them away or dropped. A quick duel never leads into the room.
 21f. The switch without a row is off. Three members: the leader picks one friend. One alone: `party_too_small`.
-22f. A friend who never comes: over after 120 s. One who stays in the plaza, is kicked or leaves the party on the way: over at once.
+22f. A friend who never comes: over after 120 s. One who comes late: both have 120 s from then on, once. One whose join meets a room that has just ended: with `match_ended` the SDK leads them into a new one. One who stays in the plaza, is kicked or leaves the party on the way: over at once.
 23f. Kicked, blocked or gone from the party while in the room: they stay, the fight starts and goes on. When they leave before the start: over, and no way back.
 24f. No wager, also with the switch for wagers on. Quick, rematch and wagered duels pass `sproto_duel_pin.test.ts` unchanged.
 

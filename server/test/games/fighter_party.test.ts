@@ -197,14 +197,51 @@ function both() {
   assert.deepEqual(cancels(m), [['join_timeout', ANN]]);
   assert.equal(m.ticks(60), false, 'the match is gone, so the hub can say that the trip is over');
 
-  // They come late, in time.
-  const late = trip();
-  const first = late.come(ANN);
-  late.m.loop([hello(first)]);
-  late.m.ticks(110 * SECOND);
-  const second = late.come(BEN);
-  late.m.loop([hello(second)]);
-  assert.deepEqual(starts(late.m), [[0, ANN], [1, BEN]]);
+  // They come late, in time: both then have 120 s to be ready, as in a room with a code. Whoever is first.
+  for (const [first, second] of [[ANN, BEN], [BEN, ANN]] as const) {
+    const late = () => {
+      const r = trip();
+      const early = r.come(first);
+      r.m.loop([hello(early)]);
+      r.m.ticks(115 * SECOND);
+      return { ...r, early, friend: r.come(second) };
+    };
+    const inTime = late();
+    inTime.m.ticks(118 * SECOND);
+    assert.deepEqual([state(inTime.m).phase, cancels(inTime.m)], ['joining', []], 'time to pick a fighter');
+    inTime.m.loop([hello(inTime.friend)]);
+    assert.deepEqual(starts(inTime.m), [[0, ANN], [1, BEN]]);
+
+    // It begins anew once. A page that loads again gets no more time, neither the friend's nor the other one.
+    const slow = late();
+    slow.m.ticks(60 * SECOND);
+    slow.m.leave([slow.friend]);
+    slow.come(second, 's2');
+    slow.m.leave([slow.early]);
+    slow.come(first, 's2');
+    slow.m.ticks(58 * SECOND);
+    assert.equal(state(slow.m).phase, 'joining');
+    slow.m.ticks(3 * SECOND);
+    assert.deepEqual(cancels(slow.m), [['join_timeout', ANN, BEN]]);
+
+    // The first one is just loading again when the friend comes, and is not too late.
+    const crossing = trip();
+    crossing.m.leave([crossing.come(first)]);
+    crossing.m.ticks(118 * SECOND);
+    const friend = crossing.come(second);
+    crossing.m.ticks(5 * SECOND);
+    crossing.m.loop([hello(crossing.come(first, 's2')), hello(friend)]);
+    assert.deepEqual(starts(crossing.m), [[0, ANN], [1, BEN]]);
+
+    // One player alone does not make the room last, however often they come.
+    const alone = trip();
+    alone.m.ticks(50 * SECOND);
+    alone.m.leave([alone.come(first)]);
+    alone.m.ticks(50 * SECOND);
+    alone.come(first, 's2');
+    alone.m.ticks(21 * SECOND);
+    assert.deepEqual(cancels(alone.m), [['join_timeout', first]]);
+  }
 
   // They stay in the plaza: the room ends at once, and whoever waits hears it.
   const alone = trip();
