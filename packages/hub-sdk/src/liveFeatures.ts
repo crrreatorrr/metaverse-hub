@@ -281,9 +281,9 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
       await need('import.v1', () => link.call('account.import_decide', { decision }));
     },
 
-    // Empty is the answer without a session. When the login ends in the middle of a visit it would read as "you
-    // own nothing", so the call goes on and rejects with `session_closed`, as a save does.
     async getInventory() {
+      // Empty is the answer without a session. When the login ends in the middle of a visit it would read as "you
+      // own nothing", so the call goes on and rejects with `session_closed`, as a save does.
       if (!link.active() && !link.lost()) return noSessionInventory();
       return need('items.v1', () => inventory.get());
     },

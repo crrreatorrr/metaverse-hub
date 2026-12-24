@@ -271,8 +271,8 @@ export function visitEnvOf(env: HubSdkEnv, resolved: ResolvedEnv): HubVisitEnv {
   return {
     ...base,
     location,
-    // This caller handles only the fragment. The query that a player left before a sign-in is put back here.
     replaceUrl: (url) => {
+      // This caller handles only the fragment. The query that a player left before a sign-in is put back here.
       const end = url.includes('#') ? url.indexOf('#') : url.length;
       const address = url.slice(0, end);
       try {

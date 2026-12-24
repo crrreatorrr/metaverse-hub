@@ -829,9 +829,9 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
         abort = () => reject(superseded());
       });
       abortConnect = abort;
+      // Starts after 'connecting' is announced and `connecting` is set, so a state
+      // listener that calls connect() joins this attempt instead of replacing it.
       const attemptPromise: Promise<void> = Promise.race([
-        // Starts after 'connecting' is announced and `connecting` is set, so a state
-        // listener that calls connect() joins this attempt instead of replacing it.
         Promise.resolve().then(() => establish(false, gen)),
         aborted,
       ])

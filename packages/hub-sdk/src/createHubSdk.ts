@@ -280,6 +280,8 @@ function createMockHubSdk(env: HubSdkEnv): HubSdk {
     return openSession(claims);
   }
 
+  // 0.17.0: there is no hub behind this mock, so it has none of the new features. A game that wants
+  // them in a test uses `createMockHub` (`@metaverse/hub-sdk/mock`).
   return {
     async redeemTicket({ game: gameId }) {
       const game = canonicalGameId(gameId);
@@ -384,8 +386,6 @@ function createMockHubSdk(env: HubSdkEnv): HubSdk {
       return mockSessionInfo();
     },
 
-    // 0.17.0: there is no hub behind this mock, so it has none of the new features. A game that wants
-    // them in a test uses `createMockHub` (`@metaverse/hub-sdk/mock`).
     supports: () => false,
     sessionState: () => (active ? { status: 'live' } : { status: 'none' }),
     onSessionState: () => () => undefined,
