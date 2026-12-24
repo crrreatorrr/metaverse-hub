@@ -2,7 +2,7 @@
 
 Client for a game page that was opened from the hub. The hub puts a one-time ticket in the URL fragment (`#t=`). `redeemTicket` strips that fragment immediately and exchanges it for a Nakama session using the server key only. Later calls use that session. With no ticket and no saved session, every method no-ops, so the game still runs on its own.
 
-Version 0.17.1 (not released yet) repairs what 0.17.0 left open. No method, type or option changes, and a game's code stays as it is.
+Version 0.17.1 repairs what 0.17.0 left open. No method, type or option changes, and a game's code stays as it is.
 - **More than one `init` on a page.** After an ending, a second `init` that opens no session leaves the state `ended` and `exit()` working. Calls that overlap keep what was known, and name each new item once. A look that the hub has confirmed is in `init().worn`, also when `init` gets no answer.
 - **A waiting reward that finds the session over** while the login is renewed on the way: the state is `ended` at once. It stayed `live` before. This one can also happen with one `init` for each page load.
 - **Another player's session on its way** (the browser's Back). Until that `init` is through, `submitScore`, `getInventory`, `equipItem`, `setMatureOk` and `recordImport` reject with `session_closed` and `details.arriving: true`, as saves do. A progress store that is attached early waits, and says `error` when no session of its player comes.

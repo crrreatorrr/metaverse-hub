@@ -1,6 +1,6 @@
 {
   "package": "@metaverse/hub-sdk",
-  "version": "0.17.1-dev",
+  "version": "0.17.1",
   "entry": "src/index.ts",
   "format": "iife",
   "global": "HubSDK",
@@ -67,5 +67,5 @@
     "src/types.ts": "26d168174c0d5946629739136155ad88df74fbd3c70f838c8dba491211e81aef",
     "src/visit.ts": "0a0f847a7fd14723ba12b6e7404dbada245ebaaabaf9e5407c78d3c7fe340f21"
   },
-  "iifeSha256": "e29f62d0c2cb58f00390b49d4eb6c5e68cbe4dcb0c301994ff58af694e4e2a05"
+  "iifeSha256": "1a640e7aa881aeabaeeeee690117bcb3d1c4a8a82cafcc32d47ef35ec57c5e9c"
 }

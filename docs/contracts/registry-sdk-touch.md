@@ -11,7 +11,7 @@ Agreed 2026-12-23. The registry, migration 0090 and the touch helpers are in `ma
 | The RPCs behind each feature | `identity.v1`, `import.v1`, `items.v1`, `rewards.v1`: built. `friends.v1`, `party.v1`: built, and switched off until the owner turns them on ([social.md](../social.md)) | `hub-identity`, `hub-inventory`, `hub-social`, Phase 2 |
 | Vendor command, size check, the test against 0.16.1, the 0.17.0 release | built (§2.2, §7) | the integrating session, end of Phase 2 |
 
-The last SDK release is 0.17.0. On 2026-12-23 all nine games still had 0.16.1, from hub commit `b67ac08`. They change over one by one ([sdk-0.17.0-upgrade.md](../sdk-0.17.0-upgrade.md)).
+The last SDK release is 0.17.1. On 2026-12-24 seven games had 0.17.0 on their `main`. HPOS10I and Sproto Open World still had 0.16.1, from hub commit `b67ac08`. They change over one by one ([sdk-0.17.0-upgrade.md](../sdk-0.17.0-upgrade.md)).
 
 The other contracts are [sign-in-import.md](sign-in-import.md), [items-rewards.md](items-rewards.md) and [social-travel.md](social-travel.md).
 

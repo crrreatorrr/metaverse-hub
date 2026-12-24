@@ -1,4 +1,4 @@
-# Upgrading a game from SDK 0.16.1 to 0.17.0
+# Upgrading a game from SDK 0.16.1 to 0.17.0 or 0.17.1
 
 For the session that upgrades one game. Each game changes over on its own, in its own pull request. Until then 0.16.1 keeps working on the new hub, and games on both versions share their waiting rewards without paying one twice.
 
@@ -10,7 +10,7 @@ The upgrade was tried on a copy of each game's `main` on 2026-12-23, with the ch
 
 ## 1. Copy it in
 
-The hub's 0.17.0 must be merged first. **Copy from the release commit, not from the newest `main`:** after the first change to the SDK that follows the release, the command refuses there. The release commit is the one that brought [pull request 275](https://github.com/crrreatorrr/metaverse-hub/pull/275) into `main`. The second line finds it, as the last commit that changed the release record. In a hub checkout, and with the game on a branch of its own:
+**Copy from the release commit, not from the newest `main`:** after the first change to the SDK that follows the release, the command refuses there. The second line finds the newest release, 0.17.1, as the last commit that changed the release record. The rest of this page is about 0.17.0 and holds for 0.17.1 as well; §7 has the difference. 0.17.0 itself came with [pull request 275](https://github.com/crrreatorrr/metaverse-hub/pull/275), commit `3ef8171`. In a hub checkout, and with the game on a branch of its own:
 
 ```bash
 git fetch origin main
@@ -20,7 +20,7 @@ npm ci
 npm run vendor:sdk -- /absolute/path/to/the-game
 ```
 
-- It says `vendored @metaverse/hub-sdk 0.17.0 (main <commit>)`, and `VENDOR.md` gets `branch: main`: the commit is on `main`, although this checkout is on no branch.
+- It says `vendored @metaverse/hub-sdk 0.17.1 (main <commit>)`, and `VENDOR.md` gets `branch: main`: the commit is on `main`, although this checkout is on no branch.
 - It stops and changes nothing when something is not clean, and says what. The rules are in [registry-sdk-touch.md §7.1](contracts/registry-sdk-touch.md#71-the-command).
 - **The mock hub is not in the copy.** Add `--with-mock` only when the game's tests or local play use `createMockHub()`. A game that imports the SDK, such as HPOS10I, takes `--with-mock-module`: the same without the classic script. Build output never contains the mock: `node scripts/check-prod-bundle.mjs <the folder that is published>`.
 - **Read its last lines.** When the game's `.gitignore` would keep some of the files out of a commit, it says so and gives the `git add -f` command. That happens in Sproto Coop Battle, which ignores every folder called `dist`.
@@ -191,7 +191,7 @@ The classic script grows from 267,527 to about 318,000 bytes, and from 62 to 76 
 
 ## 7. From 0.17.0 to 0.17.1
 
-0.17.1 is not released yet: the SDK's source says `0.17.1-dev`, and the command of §1 does not copy that. **When it is released, a game changes nothing in its code.** No method, type, option, export or storage key is gone or different, and a game can go straight from 0.16.1 to 0.17.1 with this page.
+**A game changes nothing in its code.** No method, type, option, export or storage key is gone or different, and a game can go straight from 0.16.1 to 0.17.1 with this page.
 
 1. Copy it in as in §1. The command there finds the newest release by itself.
 2. Update the same pins as in §2: version, hashes, notes. In HPOS10I the allowed lines may move again.
