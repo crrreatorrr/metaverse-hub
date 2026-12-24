@@ -550,14 +550,14 @@ function slowClient(real: NakamaClient): { client: NakamaClient; hold(id: string
 async function readDuringChanges(): Promise<void> {
   const STRIPES = 'racer_racing_stripes';
   const ANCHOR = 'marina_anchor';
-  const open = async () => {
+  const open = async (game: GameId = 'nobu') => {
     const hub = newHub();
     for (const id of ['hpos_speed_trail', STRIPES, ANCHOR]) hub.player().give(id);
     await hub.plaza().rpc('loadout.equip', { v: 1, target: 'hub', slot: 'trail', itemId: 'hpos_speed_trail', seq: NOW - 5 });
-    const { env } = hub.page('nobu', { hash: await hub.enter('nobu') });
+    const { env } = hub.page(game, { hash: await hub.enter(game) });
     const { client, hold } = slowClient(env.client!);
     const sdk = createHubSdk({ ...env, client });
-    await sdk.init('nobu');
+    await sdk.init(game);
     const look = async (): Promise<unknown[]> => {
       const { shown, worn } = await sdk.getInventory!();
       return [shown, worn.game!.slots];
@@ -783,28 +783,63 @@ async function readDuringChanges(): Promise<void> {
     assert.deepEqual([first.shown, first.worn.hub.slots], [TRAIL, TRAIL]);
   }
 
-  // The account takes its yes to 18+ things back while the read is on its way. The remembered row had such an item.
-  // Where the hub still lists the item, as in an 18+ game, it stays.
-  for (const listed of [false, true]) {
-    const defs = [{ id: 'adult', mature: true }, { id: 'fine', mature: false }];
-    let seq = 1;
-    let change: Promise<unknown> | undefined;
-    const client = createInventoryClient({
-      now: () => 0,
-      async call<T>(id: string): Promise<T> {
-        seq += 1;
-        const row = { target: 'hub', slots: { held: 'adult', trail: 'fine' }, seq, updatedAt: 0 };
-        if (id === 'loadout.equip') return { ok: true, v: 1, ...row } as T;
-        change = client.equip({ target: 'hub', slot: 'held', itemId: 'adult' });
-        await settle();
-        const worn = { hub: { ...row, slots: { held: 'before' }, seq: 1 }, game: null, games: [] };
-        return { ok: true, v: 1, catalogVersion: 'a', catalog: defs, matureOk: false, items: listed ? [{ id: 'adult' }] : [], worn, shown: { held: 'before' }, serverTime: 0 } as T;
-      },
-    });
-    const { shown, worn } = await client.get();
-    const slots = listed ? { held: 'adult', trail: 'fine' } : { trail: 'fine' };
-    assert.deepEqual([shown, worn.hub.slots], [slots, slots]);
-    await change;
+  // 18+ items. The hub decides with each answer what it shows, and a change's own answer is the newer one.
+  for (const saysYes of [false, true]) {
+    const { hub, sdk, hold } = await open('sproto');
+    hub.player().matureOk = false;
+    hub.player().give('pb_gavel');
+    const wear = (itemId: string) => sdk.equipItem!({ target: 'sproto', slot: 'staff_look', itemId });
+    await wear(ANCHOR);
+    const letGo = hold('inventory.get');
+    const reading = sdk.getInventory!();
+    await settle();
+    hub.player().matureOk = saysYes;
+    assert.equal((await wear('pb_gavel')).ok, true);
+    letGo();
+    const now = saysYes ? { staff_look: 'pb_gavel' } : {};
+    const [late, next] = [await reading, await sdk.getInventory!()];
+    for (const { shown, worn } of [late, next]) assert.deepEqual([shown.staff_look, worn.game!.slots], [now.staff_look, now], `yes to 18+: ${saysYes}`);
+  }
+
+  // The change is refused, because another device was newer. Its answer brings that device's row.
+  {
+    const { hub, sdk, hold } = await open();
+    await sdk.getInventory!();
+    const letGo = hold('inventory.get');
+    const reading = sdk.getInventory!();
+    await settle();
+    const letNext = hold('inventory.get');
+    const next = sdk.getInventory!();
+    await settle();
+    await hub.plaza().rpc('loadout.equip', { v: 1, target: 'nobu', slot: 'raft', itemId: ANCHOR, seq: NOW + 500 });
+    assert.equal((await sdk.equipItem!({ target: 'nobu', slot: 'raft', itemId: STRIPES })).reason, 'stale_seq');
+    letGo();
+    const { shown, worn } = await reading;
+    assert.deepEqual([shown.raft, worn.game!.slots], [ANCHOR, { raft: ANCHOR }]);
+    // What the page does with its copy stays there.
+    worn.game!.slots.raft = 'scribble';
+    letNext();
+    assert.deepEqual((await next).worn.game!.slots, { raft: ANCHOR });
+  }
+
+  // No timer is left behind, however the read ends.
+  for (const ends of ['well', 'badly'] as const) {
+    const [set, cleared] = [mock.method(globalThis, 'setTimeout'), mock.method(globalThis, 'clearTimeout')];
+    try {
+      const client = createInventoryClient({
+        now: () => 0,
+        async call<T>(): Promise<T> {
+          if (ends === 'badly') throw new HubSdkError('offline', 'no answer');
+          return { ok: true, v: 1, catalogVersion: 'a', catalog: [], items: [], worn: { hub: { target: 'hub', slots: {}, seq: 0, updatedAt: 0 }, game: null }, shown: {}, serverTime: 0 } as T;
+        },
+      });
+      await client.get().catch(() => undefined);
+      assert.equal(set.mock.callCount(), 1);
+      assert.deepEqual(cleared.mock.calls.map((call) => call.arguments[0]), [set.mock.calls[0]!.result], ends);
+    } finally {
+      set.mock.restore();
+      cleared.mock.restore();
+    }
   }
 
   // Ann's read is on its way, Bob signs in and reads, and his session ends. Then Ann's answer comes, and after it Bob's.

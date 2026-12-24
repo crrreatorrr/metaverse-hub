@@ -1,6 +1,7 @@
 // The shared inventory in the menu's Items tab (apps/hub/src/items-panel.ts), against the SDK's mock hub.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { mock } from 'node:test';
 import type { EquipInput, EquipResponse, HubFeature, Inventory, ItemDef, ItemTarget } from '@metaverse/hub-sdk';
 import { createInventoryClient } from '@metaverse/hub-sdk/inventory';
 import { createMockHub, type MockHub } from '@metaverse/hub-sdk/mock';
@@ -11,7 +12,7 @@ import { installFakeDom, type FakeElement } from './support/fake-dom';
 
 const doc = installFakeDom();
 const settle = async (): Promise<void> => {
-  for (let i = 0; i < 4; i += 1) await new Promise((done) => setTimeout(done, 0));
+  for (let i = 0; i < 30; i += 1) await new Promise((done) => setImmediate(done));
 };
 
 /** Every test hub's clock stands still until `wait` moves it. */
@@ -718,19 +719,34 @@ async function main(): Promise<void> {
     await settle();
     assert.ok(names(w, 'items-owned').includes('Scrapjaw'), 'the late, older answer is dropped');
 
-    // A change whose answer is slow, while another screen stores something newer and a read brings that.
-    w.chip('Raft', 'Marina Anchor').dispatch('click');
-    await settle();
-    const [slow] = w.hold.queue.splice(0);
-    await w.hub.plaza('ann').rpc('loadout.equip', { v: 1, target: 'nobu', slot: 'raft', itemId: 'racer_racing_stripes', seq: START + 3_600_000 });
-    w.close();
-    w.wait(10_000);
-    await w.open();
-    for (const go of w.hold.queue.splice(0)) go();
-    await settle();
-    slow!();
-    await settle();
-    assert.equal(on(w.chip('Raft', 'Racing Stripes')), true, 'the newer row stays');
+    // A change whose answer is slow, while another screen stores something newer and a read brings that. The read
+    // waits for the change, but not for ever: then the answers come in the other order.
+    for (const verySlow of [false, true]) {
+      w.chip('Raft', 'Marina Anchor').dispatch('click');
+      await settle();
+      const [slow, ...more] = w.hold.queue.splice(0);
+      assert.equal(more.length, 0);
+      await w.hub.plaza('ann').rpc('loadout.equip', { v: 1, target: 'nobu', slot: 'raft', itemId: 'racer_racing_stripes', seq: START + (verySlow ? 7_200_000 : 3_600_000) });
+      w.close();
+      w.wait(10_000);
+      if (verySlow) mock.timers.enable({ apis: ['setTimeout'] });
+      try {
+        await w.open();
+        assert.equal(w.hold.queue.length, 0, 'the read waits for the change');
+        if (verySlow) mock.timers.tick(5_000);
+        else slow!();
+        await settle();
+        assert.equal(w.hold.queue.length, 1, 'now it asks');
+        w.hold.queue.shift()!();
+        await settle();
+        slow!();
+        await settle();
+        assert.equal(on(w.chip('Raft', 'Racing Stripes')), true, 'the newer row stays');
+        assert.equal(w.store.loading, false);
+      } finally {
+        mock.timers.reset();
+      }
+    }
   }
 
   // ---------- Another account
@@ -740,12 +756,15 @@ async function main(): Promise<void> {
     showAll(w);
     w.chip('Title', 'Duelist').dispatch('click');
     await settle();
+    // A read is on its way, and then a change.
     w.hold.on = true;
-    w.chip('Trail', 'Speed Trail').dispatch('click');
     w.close();
     w.wait(10_000);
     await w.open();
+    w.chip('Trail', 'Speed Trail').dispatch('click');
+    await settle();
     const late = w.hold.queue.splice(0);
+    assert.equal(late.length, 2);
     w.hold.on = false;
     // The tab is open while the account changes.
     await w.as('bob');
@@ -761,11 +780,12 @@ async function main(): Promise<void> {
     w.hub.player('dan').give('hpos_speed_trail');
     await w.as('ann');
     w.hold.on = true;
-    w.chip('Trail', 'Nothing').dispatch('click');
     w.close();
     w.wait(10_000);
     await w.open();
-    const [change, oldRead] = w.hold.queue.splice(0);
+    w.chip('Trail', 'Nothing').dispatch('click');
+    await settle();
+    const [oldRead, change] = w.hold.queue.splice(0);
     await w.as('dan');
     assert.equal(w.root.findAll('pet-card').length, 0, 'the old cards are gone before the new ones are known');
     assert.equal(status(w), 'Loading your items…');
