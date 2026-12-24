@@ -24,7 +24,7 @@ namespace FighterRecords {
       var a = state.players[0], b = state.players[1];
       nk.sqlQuery(
         "SELECT game.fighter_duel_record($1::text, $2::uuid, $3::uuid, $4::uuid, $5::text, $6::text, $7::text, $8::text, $9::integer)::text AS result",
-        [matchId, a, b, winnerSeat === null ? null : state.players[winnerSeat], reason, state.wager ? "wager" : "quick",
+        [matchId, a, b, winnerSeat === null ? null : state.players[winnerSeat], reason, state.wager ? "wager" : state.room ? "room" : "quick",
           state.hello[a].fighter, state.hello[b].fighter, state.simFrame],
       );
     } catch (e) {
