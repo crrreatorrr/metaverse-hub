@@ -1251,6 +1251,13 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         let current = cached;
         /** Another call was faster: a ticket opened a new session, or an `init` found this one gone. That counts. */
         const replaced = (): boolean => active !== current && readCached(game)?.sid !== current.sid;
+        /**
+         * Before the page goes on with this session. What it asked for on the way was answered for the one it had,
+         * which can be another player's.
+         */
+        const leaveOther = (): void => {
+          if (active?.sid !== current.sid) live.forget();
+        };
         const retryProfile = async (): Promise<void> => {
           try {
             profile = await loadProfile(current.token);
@@ -1270,6 +1277,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
               if (!replaced()) {
                 current.token = fresh.token;
                 current.refreshToken = fresh.refreshToken || current.refreshToken;
+                leaveOther();
                 writeCached(current);
                 await retryProfile();
               }
@@ -1287,8 +1295,6 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
             dead = deadSession(error);
           }
         }
-        /** What the page asked for on the way was answered for the session it had, which can be another player's. */
-        const other = active?.sid !== current.sid;
         if (replaced()) {
           // Nothing to do.
         } else if (dead) {
@@ -1304,12 +1310,12 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
           if (loaded.playerId) current.playerId = loaded.playerId;
           if (typeof loaded.ticketsCapLeft === 'number') current.ticketsCapLeft = loaded.ticketsCapLeft;
           serverTime = clockMs(loaded.serverTime);
-          if (other) live.forget();
+          leaveOther();
           writeCached(current);
           live.read(loaded);
         } else {
           // Offline or a server hiccup: the token may still be good. The next init retries.
-          if (other) live.forget();
+          leaveOther();
           active = current;
           scheduleRenew(current);
         }

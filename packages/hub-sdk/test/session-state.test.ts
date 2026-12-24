@@ -1522,7 +1522,7 @@ for (const how of ['a refused ticket', 'no answer to the ticket', 'no ticket and
 
 // After Back, `init` on Ann's page takes Bob's session from the tab. On the way the page still asks for hers. What the
 // hub leaves out about him, or cannot say at all, is not told with her answer.
-for (const his of ['has no `worn`', 'cannot be read'] as const) {
+for (const his of ['has no `worn`', 'cannot be read', 'has no `worn`, after a renewed login'] as const) {
   const hub = newHub({ player: { name: 'Ann', guest: false } });
   hub.player().give('hpos_speed_trail');
   const env = envOf(hub.page(GAME, { hash: await hub.enter(GAME) }));
@@ -1537,13 +1537,17 @@ for (const his of ['has no `worn`', 'cannot be read'] as const) {
   env.client!.rpc = async (id, body, opts) => {
     if (id !== 'profile.get' || !first) return rpc(id, body, opts);
     first = false;
-    const profile = { ...((await rpc(id, body, opts)) as object), worn: undefined };
+    const profile = await rpc<object>(id, body, opts);
     assert.ok((await sdk.getInventory!()).worn.game!.slots.trail);
     if (his === 'cannot be read') throw new TypeError('Failed to fetch');
-    return profile as never;
+    if (his.endsWith('login')) {
+      env.client!.rpc = async (...call) => (call[0] === 'profile.get' ? { ...((await rpc(...call)) as object), worn: undefined } as never : rpc(...call));
+      throw new HubSdkError('unauthorized', 'The login token has run out', 401);
+    }
+    return { ...profile, worn: undefined } as never;
   };
   const init = await sdk.init(GAME);
-  const read = his === 'has no `worn`';
+  const read = his !== 'cannot be read';
   assert.deepEqual([init.playerId, init.worn, init.account, init.features], ['player-2', undefined, read ? known.account : undefined, read ? known.features : undefined], his);
   assert.equal((await sdk.getInventory!()).worn.game!.slots.trail ?? null, null, his);
 }

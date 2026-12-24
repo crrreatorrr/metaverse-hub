@@ -142,11 +142,11 @@ Most need a feature of the hub. After `init`, ask `sdk.supports?.('<feature>')`,
 
 **Goals and items:**
 
-- **Right after `init`, call `announceEarned(sdk, init, show, init.newItems ?? [])`.** When the answer to a goal got lost, `init` sends the goal again, and the item is in `init().items` before the game can ask. `newItems` names it, for this one page load. A game that passes its item's own id gets the line without this. A Relic that waited is only in `init().relics`, without a line.
+- **Right after `init`, call `announceEarned(sdk, init, show, init.newItems ?? [])`.** When the answer to a goal got lost, `init` sends the goal again, and the item is in `init().items` before the game can ask. `newItems` names it, for this one page load. A game that passes its item's own id gets the line without this. A Relic that waited is only in `init().relics`, without a line. An item whose goal was `too_soon`, and that comes later in the visit, is not named as new.
 - An item that the hub gives after the page was closed is not in `newItems`, and is never announced by itself. [items-rewards.md §10.1](contracts/items-rewards.md#101-you-earned-x) has the way around it.
 - `announceEarned` looks twice, the second time up to 6 seconds after the call. A test that nothing is announced must wait for that.
 - `init().worn` has ids only. Draw the looks at once, and leave a perk off in competitive play until `getInventory()` has answered.
-- An empty answer of `reportGoal` proves nothing. To find out whether the goal has just given the item, call `reportGoal` again, or the line can come a second time after a reload. Then call `announceEarned(sdk, init, show, ['pet_scrapjaw'])` with the item's own id, but only when `init().items` is not empty. An item from before is in `init().items`, and not in `newItems`.
+- An empty answer of `reportGoal` proves nothing. To find out whether the goal has just given the item, call `reportGoal` again. Without that, the line can come a second time on the next visit after a lost answer. Then call `announceEarned(sdk, init, show, ['pet_scrapjaw'])` with the item's own id, but only when `init().items` is not empty. An item from before is in `init().items`, and not in `newItems`.
 - No reward or goal goes out again by itself during a visit, with one exception: when `init` sent one too soon, everything that waits goes out once more. Make the same call again, with the same key, at the next save and at the browser's `online` event.
 - `equipItem` can reject with `session_closed` a moment before `onSessionState` says so: go by the error code. `equipText(result)` has the line for each refusal.
 - What `getInventory()` says is worn (`worn`, `shown`) is never older than the last `equipItem` that the hub has confirmed. So a panel may read at any time and draw what it gets. While the hub does not answer a change, the read waits up to five seconds longer.
@@ -169,6 +169,8 @@ Most need a feature of the hub. After `init`, ask `sdk.supports?.('<feature>')`,
 - A game opened without the hub plays on its own.
 
 Small differences that need no work are in the [changelog](../packages/hub-sdk/README.md), "Version 0.17.0": a portal ticket is not used when the browser says that another site sent it, a full Ticket cap no longer deletes a reward that `init` sends again, `submitScore` can answer the reason `guest` on HPOS10I's open board, and the rest of the page address keeps its exact text. All nine games give the SDK the hub's right address (`hubUrl`), so tickets from the plaza are accepted. With a wrong one the game opens without the account and says nothing.
+
+Four small faults are known and planned for 0.17.1. [sign-in-import.md §15.1](contracts/sign-in-import.md#151-known-in-sdk-0170-planned-for-0171) lists them, and what a game does until then.
 
 ## 5. Size
 

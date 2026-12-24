@@ -212,7 +212,7 @@ A page that **loads** after the login is gone (`signed_out`, `atLoad`) plays sta
 
 **When a later `init` on the same page finds the sign-out** (`ended` without `atLoad`), the game calls `attach(sdk, <the player before>)` again if it had called `hold()` for that `init`. The store then keeps new progress for that player. Without it, `pending` holds it in memory only.
 
-**A game asks `rewardWaits(error)`** in the `catch` of `reportEvent` and `earnTickets`. It is true exactly when the SDK keeps the reward and sends it later, by the rule the outbox itself uses. Codes are not enough: a lost connection rejects with a plain `TypeError`, without `code` or `details`, and the reward still waits. `waitingText(name, error)` has the line for the player: sign in to receive it, or it will be sent again. It says "The hub did not answer" only when that is so, and not after `too_soon`, `rate_limited` or `maintenance`. Where the browser refuses IndexedDB, the SDK can keep the reward only until the page closes, as in 0.16.1.
+**A game asks `rewardWaits(error)`** in the `catch` of `reportEvent` and `earnTickets`. It is true exactly when the SDK keeps the reward and sends it later, by the rule the outbox itself uses. Codes are not enough: a lost connection rejects with a plain `TypeError`, without `code` or `details`, and the reward still waits. `waitingText(name, error)` has the line for the player: sign in to receive it, or it will be sent again. It says "The hub did not answer" after a lost connection or a timeout, and also after other failures of the server that did come with an answer: `rpc_failed` with HTTP 429, 401 or 500, and `unauthorized`. After `too_soon`, `rate_limited` and `maintenance` it leaves that sentence out. That the reward is saved and will be sent again is true each time. Where the browser refuses IndexedDB, the SDK can keep the reward only until the page closes, as in 0.16.1.
 
 **A purchase must not happen by itself days later without the player knowing.** So the row of one that finds the session over is deleted. One that got no answer stays, as in 0.16.1: it may have worked, and the next `init` sends it with the same key. `rewardWaits(error)` tells the two apart. False: nothing was taken, and nothing will be. True: not decided. The game says "not confirmed", and tries again only with the same key and amount: while the first try waits, the SDK sends that one again under its key, whatever amount is asked for. When the browser cannot delete a refused row, the error says `details.queued: true`, so the answer is true then too. One limit of "false": after a try that was not confirmed it proves nothing, because another tab may have sent the row meanwhile. So the game shows the balance. Duel's `stillQueued` does not do this yet: it takes every `session_closed` for undecided.
 
@@ -222,7 +222,7 @@ A page that **loads** after the login is gone (`signed_out`, `atLoad`) plays sta
 |---|---|
 | `session_ticket_cap` on `tickets.earn` | Keeps the row for the player's next session, unless its amount alone is over the cap (200). Then it can never fit and is deleted |
 | `session_ticket_cap` or `daily_ticket_cap` on `session.event` | Deletes the row. The server stores that refusal under the key, so asking again cannot change it. The Relic or item is granted; only the Tickets are lost |
-| `too_soon` | Keeps it, and sends the waiting rows once more at the error's `retryAt`, counted on the hub's clock |
+| `too_soon` | Keeps it, and sends the waiting rows once more at the error's `retryAt`, counted on the hub's clock. An `init` that opens no other session does not change that time |
 | anything else | [registry-sdk-touch.md §4.2](registry-sdk-touch.md) |
 
 **A direct `earnTickets` that meets a full cap is not kept.** It rejects with `session_ticket_cap`, `rewardWaits(error)` is false, and the SDK drops the row, as in 0.16.1. A game that wants those Tickets keeps its own record and sends the **same key and amount** in the next session. That never pays twice, also when the SDK still has a row for that key.
@@ -266,7 +266,7 @@ Sign in must work without a pointer. A game that can be played with a controller
 
 **Two `init` calls at once,** or an `init` and a `redeemTicket`: when a new ticket has opened a session, or one `init` has found the session gone, a late answer to the other changes nothing. Of two tickets, the newer one that opened a session counts. A new session starts with nothing known about the player before.
 
-**When a new ticket is refused or gets no answer,** `init` rejects and the page keeps the session it had, as in 0.16.1. A ticket without an answer goes back into the address, so that a reload tries it again, but only when no newer ticket has arrived since. `sessionState()` and `supports()` then say what they said before. If the sign-out from that session had been noticed before, nothing is kept and the state is `none`: somebody else may be playing by then.
+**When a new ticket is refused or gets no answer,** `init` rejects and the page keeps the session it had, as in 0.16.1. A ticket without an answer goes back into the address, so that a reload tries it again, but only when no newer ticket has arrived since. `sessionState()` and `supports()` then say what they said before, and the timers for the 6 hours and for a waiting row go on. The same is true when a page that is open calls `init` without a ticket and the hub does not answer. If the sign-out from that session had been noticed before, nothing is kept and the state is `none`: somebody else may be playing by then.
 
 **The browser's Back** can show a page again as it was, with the account of that moment: after `signIn()`, or after another player has opened a game in the same tab. The game then loads the page again:
 
@@ -1192,3 +1192,14 @@ Small things that were left for after the merge. None of them loses a purchase, 
 | A purchase pressed again while the browser's storage does not answer | When the row is from an earlier visit and the storage was silent from the start of this one, the page does not know of it, so a refusal carries no `details.queued`. When a deletion takes longer than 2 s, `details.queued: true` is said although the row is gone in the end |
 | Two tabs of one game | A save that ends in one tab clears the "unsynced" mark for what the other tab has just played, so the other tab sends nothing when it closes. The next visit on this device sends it |
 | Back twice during a sign-up from a game | The second press leaves the page at once, and the log-in after the sign-up may not be stored. The player logs in with the new name and password |
+
+### 15.1 Known in SDK 0.17.0, planned for 0.17.1
+
+None of these loses a reward, a save or a session. A game that calls `init` once for each page load can meet only the last one.
+
+| When | What happens | Until then |
+|---|---|---|
+| The page loaded after the sign-out (`atLoad`), and the game calls `init` again without a ticket, or with one that is refused or gets no answer | The state is `none`, and `exit()` does nothing any more | After `atLoad`, call `init` again only with a new ticket, or offer a plain link to the hub |
+| The session has ended, and a later `init` opens no new one. A listener of `onSessionState` calls `exit()` when it hears of the ending again | The page goes to the hub, but `sessionState()` says `live`. It matters only when the browser shows that page again without loading it | `getSession()` is right: it is null |
+| Two `init` calls run at the same time and neither opens a session | When the session had ended, the state says `live`, and `supports()` says false, until the hub's next answer. When a waiting reward brought an item, `newItems` of neither call names it | Wait for the first `init`. The hub refuses a call on an ended session as always, and the reward waits |
+| The device's copy of the progress is emptied between the question and "Add it" (§5.3) | `accept()` can answer `'imported'` with nothing added, and the question does not come again | Do not empty that copy while the question is open |

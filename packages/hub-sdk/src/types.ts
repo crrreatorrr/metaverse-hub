@@ -85,9 +85,12 @@ export interface InitResult {
    */
   items?: string[];
   /**
-   * The ids in `items` that a waiting reward has just brought (0.17.0): this `init` sent it.
-   * `announceEarned(sdk, init, show, init.newItems ?? [])` tells the player. Absent when there are none, or nobody can
-   * tell. A Relic is in `relics` only.
+   * The items that a waiting reward has just brought (0.17.0): this `init` sent it.
+   * `announceEarned(sdk, init, show, init.newItems ?? [])` tells the player. Absent when there are none. They are in
+   * `items` too, unless this response has no `items`. A Relic is in `relics` only.
+   *
+   * After a lost answer it can name an item that the page before has shown already, when the game did not call
+   * `reportGoal` again there. An item whose reward was `too_soon`, and goes out later in the visit, is never in it.
    */
   newItems?: string[];
   /**

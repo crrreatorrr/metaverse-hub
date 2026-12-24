@@ -161,7 +161,7 @@ CREATE INDEX IF NOT EXISTS item_ledger_user ON game.item_ledger (user_id, seq DE
 
 - The default is set in its own statement so that old rows stay NULL. NULL means an older row, a purchase or an operator.
 - The default also labels Relic rows, without a change to `claim_event_relic`.
-- Before merging, count `admin_revoke` rows in production. No code writes them, but one made by hand would now read as +1. If there is any, stop and ask the owner.
+- Before the deploy, count `admin_revoke` rows in production. No code writes them, but one made by hand would now read as +1. If there is any, stop and ask the owner.
 
 **No row moves.** Relics stay only in `relic_claim`. Pending rows stay pending. `pets.buy` and `loadout.set_hub` work as before.
 
@@ -512,15 +512,16 @@ A goal may also be sent after a save was imported. It can only give an account-b
 
 When the hub is older than this migration, step 3 answers with an empty list. The next visit uses a new key and gets the item.
 
-**An event that waited on the device** goes out inside `init()`. When it gave something, the SDK reads the profile once more, so `init().items`, `relics` and `gates` have it, also when a cap refused its Tickets. The game does not send the goal again. If that second read fails, the next `init()` has it, in `items` only.
+**An event that waited on the device** goes out inside `init()`. When it gave something, the SDK reads the profile once more, so `init().items`, `relics` and `gates` have it, also when a cap refused its Tickets. The game does not send the goal again. If that second look fails, `init()` has the items that the answer to the event named. The next `init()` has the rest, such as the items that come with a Relic.
 
 **`init().newItems`** says which of the ids in `init().items` that event has just brought, because in `items` they look like old ones. The game shows them right after `init`: `announceEarned(sdk, init, show, init.newItems ?? [])`.
 
-- In it are the ids that the first look at the profile did not have, and those that the answer to a waiting event names. When the first try had reached the hub and only its answer got lost, the first look has the item already.
-- It is left out when nothing came, when one of the two looks failed or had no items, and when the hub did not answer one of the waiting rows in time. Then the item is in `items`, and the line does not come.
+- In it are the ids that the answer to a waiting event names, and those that the first look at the profile did not have. When the first try had reached the hub and only its answer got lost, the first look has the item already.
+- An item that an answer names is in it also when a look failed or had no items, and when the hub did not answer a later row in time. An item that no answer names is found only by comparing the two looks. When the first look failed or had no items, such an item is in `items` without a line. When the second look failed or had no items, or a row got no answer in time, only the next `init()` has it.
+- It is left out when nothing came. When neither look could be read, `newItems` is there and `items` is not. The call above works then too.
 - **A Relic is not in it.** It is in `init().relics`, and `announceEarned` does not show it. The items that come with the Relic are in `newItems`, but they never get a line of their own (§10.1).
-- **It can name an item that the page before has shown already.** That happens when the answer to a goal got lost and the game then showed the item by its own id, or after a match: the event still waits on the device, and the next `init()` sends it. So a game calls `reportGoal` again before it calls `announceEarned`. That delivers the event, and the line comes once.
-- It is there for one page load. The next `init()` has these ids in `items` only.
+- **It can name an item that the page before has shown already.** That happens when the answer to a goal got lost and the game then showed the item by its own id, or after a match: the event still waits on the device, and the next `init()` sends it. The line then comes a second time on the next visit. So a game calls `reportGoal` again before it calls `announceEarned`. That delivers the event, and the line comes once.
+- It is there for one page load. The next `init()` has these ids in `items` only. When two `init()` calls run at the same time, neither has it ([known in 0.17.0](sign-in-import.md#151-known-in-sdk-0170-planned-for-0171)).
 
 **An empty answer of `reportGoal` proves nothing.** It is also `[]` without a session, when the connection drops, on an older hub, and for an item that is already owned. To find out whether the goal has just given the item, call `reportGoal` again, which keeps its key, and then `announceEarned` with the item's own id, `announceEarned(sdk, init, show, ['pet_scrapjaw'])`: it asks the inventory, and shows the item when it is there and is new. An id in `init().newItems` is new too. For any other item from before this page it shows nothing: that one is in `init().items`. Call it only when `init().items` is not empty. Every account has the starters, so an empty list means that the hub could not read what is owned, and an old item would look new.
 
@@ -843,12 +844,13 @@ Every ending during the visit arrives as `session_closed`; `sessionState()` has 
 |---|---|
 | The connection drops while a goal is sent | `reportGoal` resolves with `[]`, and the SDK keeps the event. A game that calls both again on the same page, for example at the next menu, gets the item and the line. Otherwise the next visit delivers the event before `init` resolves, and the item is in `init.newItems`: the call right after `init` shows the line |
 | The hub gives the item after the page was closed, for example when its server judges a match late | The next visit has it in `init.items`, and nothing tells it from an old one. A game that expects a certain item remembers on the device that it waits for it, and leaves that id out: `announceEarned(sdk, { ...init, items: init.items.filter((id) => id !== waiting) }, show, [waiting])`, only when `init.items` is not empty. When `show` was called it forgets the mark. The People's Bitcoin does this |
+| `init` sent a waiting goal too early (`too_soon`), and the SDK sends it again later in the visit | `init` has answered by then, so nothing names the item as new. The next visit has it in `init.items`, as an old one. A game that expects a certain item calls `reportGoal` again and then `announceEarned` with the item's own id (§5.3) |
 | `init` could not read the profile | After a goal the line still comes. After a match it does not, because nobody can tell a new item from an old one |
 | The player leaves within the 6 seconds after a match | No line |
 
 - **A test that nothing is announced waits for the second look,** 4 seconds after the call for a goal and 6 seconds after the one for a match. Fake timers do. A test that looks earlier passes wrongly.
-- **Once:** what `init` listed (items and Relics, without `newItems`), or what was shown before in this page, is not shown again. So it is once per account, with nothing stored on the device. It comes twice only on two pages that are open at the same time, and after a lost answer when the game did not call `reportGoal` again (§5.3).
-- It does nothing offline, without a session, on a hub without `items.v1`, and when the session ends or another player comes while it waits. It compares the player with `init.playerId` before and after each read, because `redeemTicket` changes the player without an end of the session. An error of the hub never reaches the game.
+- **Once:** what `init` listed (items and Relics, without `newItems`), or what was shown before in this page, is not shown again. So it is once per account, with nothing stored on the device. It comes twice only on two pages that are open at the same time, and after a lost answer: on the next visit, when the game did not call `reportGoal` again (§5.3).
+- It does nothing offline, without a session, on a hub without `items.v1`, and when the session ends or another player comes while it waits. It compares the player with `init.playerId` before and after each read, because `redeemTicket` changes the player without an end of the session. So after `redeemTicket` a game calls `init` again, and passes that result: with the one from before, another player gets no line. An error of the hub never reaches the game.
 - A Relic is an item too. A game with its own Relic message skips `def.type === 'relic'`. The items that come with a Relic are never announced on their own.
 - The pets from before this release are items too: Honk and Spiral Sproto in HPOS10I, Mecha and Conehead Sproto in NOBU, Presidential Sproto in Duel. A game that already has a message for one of them skips it by `def.id`, or drops its own message. Else the player reads it twice.
 - It is in `@metaverse/hub-sdk/inventory`, in the root import, and on `HubSDK` for the games that load the classic script.
