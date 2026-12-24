@@ -38,7 +38,7 @@ try {
     ['hub-touch.iife.js', file(join(plain, 'dist/hub-touch.iife.js')), 14_000],
     ['registry.gen.js', file(join(plain, 'dist/registry.gen.js')), 4_000],
     ['a game\'s copy', folder(plain), 950_000],
-    ['a game\'s copy with the mock hub', folder(copy('mock', { withMock: true })), 1_300_000],
+    ['a game\'s copy with the mock hub', folder(copy('mock', { withMock: true })), 1_310_000],
     ['a game\'s copy with src/ (Sproto Fighter)', folder(copy('source', { source: true })), 1_500_000],
   ];
   for (const [what, bytes, limit] of rows) console.log(`${bytes > limit ? 'TOO LARGE' : 'ok       '} ${String(bytes).padStart(9)} of ${String(limit).padStart(9)}  ${what}`);

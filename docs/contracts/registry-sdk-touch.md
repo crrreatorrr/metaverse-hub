@@ -414,22 +414,22 @@ HPOS10I's scan bans the id and name of The People's Bitcoin and allows them only
 
 ### 7.4 Size limits
 
-`scripts/check-sdk-size.mjs`, in `npm test`. These are starting values with room to grow, not measured needs. A PR may raise one and says why.
+`scripts/check-sdk-size.mjs`, in `npm test`. These are starting values with room to grow, not measured needs. A PR may raise one and says why. The copy with the mock went from 1,300,000 to 1,310,000 with the last points of 0.17.0: it is for tests, and no player loads it.
 
 esbuild leaves out a comment above a statement, and keeps one inside an object literal, an array or a class. So a note about a method of the SDK object stands in the method's body, or every player downloads it.
 
-| What | 0.16.1, bytes | 2026-12-23 | Limit |
+| What | 0.16.1, bytes | 2026-12-24 | Limit |
 |---|---|---|---|
-| `hub-sdk.iife.js` | 267,527 | 311,906 | 320,000 |
-| the same, gzip level 9 | 62,131 | 74,892 | 75,000 |
-| the whole module from the root, minified, gzip level 9 | 46,732 | 55,612 | 60,000 |
-| `createHubSdk` alone from `/core`, minified, gzip level 9 | 14,206 | 18,348 | 20,000 |
+| `hub-sdk.iife.js` | 267,527 | 312,302 | 320,000 |
+| the same, gzip level 9 | 62,131 | 74,880 | 75,000 |
+| the whole module from the root, minified, gzip level 9 | 46,732 | 55,861 | 60,000 |
+| `createHubSdk` alone from `/core`, minified, gzip level 9 | 14,206 | 18,480 | 20,000 |
 | `/touch` with its imports, bundled | | 13,576 | 24,000 |
 | `hub-touch.iife.js`, minified | | 7,891 | 14,000 |
 | `registry.gen.js` | | 1,149 | 4,000 |
-| a game's copy | 707,089 | 935,516 | 950,000 |
-| the same with the mock hub | | 1,297,690 | 1,300,000 |
-| the same with `src/` (Fighter) | 1,068,417 | 1,430,416 | 1,500,000 |
+| a game's copy | 707,089 | 940,364 | 950,000 |
+| the same with the mock hub | | 1,302,427 | 1,310,000 |
+| the same with `src/` (Fighter) | 1,068,417 | 1,438,212 | 1,500,000 |
 
 ## 8. Touch and phones
 

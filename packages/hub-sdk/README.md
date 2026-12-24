@@ -10,6 +10,7 @@ What changes without a change in the game:
 - **Tickets from another site.** `init` and `redeemTicket` remove a portal ticket and do not redeem it when the browser says that another site sent the player. When it says nothing, the ticket is used as before. A game that passes an absolute `hubUrl` must name the host the plaza really runs on; the hub itself opens games from there.
 - **The rest of the address** stays as it was written when the ticket is taken out: `#t=…&level-3` leaves `#level-3`, not `#level-3=`.
 - **`getTicketBalance`** rejects with `session_closed` after a sign-out. 0.16.1 answered 0 Tickets once the login was refused. While saves go on, it gives the real balance.
+- **Two players in one tab.** When the browser's Back shows a page again and another player has opened a game in that tab since, `refreshSession()` no longer answers with that player's session, and the older page no longer replaces or removes it.
 - **Friends on the realtime client** call the hub. On a hub without `friends.v1` they reject with `unsupported`, not `not_implemented`.
 - **The built-in mock** (`createHubSdk()` with no server) refuses Tickets, events and the shop for the one game whose own server grants them, as the hub does.
 
@@ -23,6 +24,7 @@ What a game can use:
 - **Friends, parties and travel,** once the hub has `friends.v1` and `party.v1`: `socialFromSdk(sdk)`, `createSocial`, `runPartyArrival` (also in `/social`).
 - **`rpc(id, body)`** calls the hub on this session. Never use it for rewards: it does not queue.
 - **`init().waiting`:** how many rewards of this player and game wait on this device.
+- **`init().newItems`:** the items that a waiting reward has just brought. Show them with `announceEarned(sdk, init, show, init.newItems ?? [])`.
 - **Touch helpers** in `/touch`, and as the classic script `dist/hub-touch.iife.js`. See [Touch](#touch-optional).
 - **A whole hub for tests:** `createMockHub()` in `/mock`. A game's copy has it only when the vendor command was run with `--with-mock` or `--with-mock-module`. See [Testing with a mock hub](#testing-with-a-mock-hub).
 
@@ -116,7 +118,7 @@ Version 0.5.0 added the realtime client (`createRealtime`, `realtimeFromSdk`), a
 Progress belongs to the hub account that earned it, and follows that account to any device. Play outside a hub session keeps its own progress in the browser. Progress from one account never appears in another. Progress from play outside the hub moves into an account only when the game supplies `import` and the player says yes, once for each game and account (0.17.0, below).
 
 ```ts
-import { createProgressStore, hubVisitStarting, type ProgressModel } from '@metaverse/hub-sdk';
+import { beginHubVisit, createProgressStore, hubVisitStarting, type ProgressModel } from '@metaverse/hub-sdk';
 
 const model: ProgressModel<Save> = {
   empty: () => ({ cleared: [] }),
@@ -125,7 +127,8 @@ const model: ProgressModel<Save> = {
 };
 export const progress = createProgressStore({ key: 'my-game-progress-v1', model });
 
-// At startup, before init resolves:
+// At startup, before init resolves. `beginHubVisit` comes first: it removes a ticket that it refuses.
+beginHubVisit('my-game', { hubUrl });
 if (hubVisitStarting('my-game')) progress.hold();
 // When init resolves with a live session (sdk.getSession() is not null):
 await progress.attach(sdk, profile.playerId);
@@ -243,7 +246,7 @@ Against Nakama, earn, relic events, exchange, shop purchases, and shop sales are
 
 A different operation id is a new request. The relic itself is still earn-once: the server's primary key is `(player, relic)`, so a second boss event cannot grant Tinubu's Crown again.
 
-`earnTickets` records Tickets on the server. `exchange` turns Tickets into Verse at 10 to 1, at most 50 Verse per game per day, and returns a `receiptId` plus the Ticket `balance`. `spendTickets(shopId, itemId, packs, key)` buys `packs` at that shop's price per pack (`price * packs`). `sellItem(shopId, itemId, packs, key)` credits `sell_price * packs` through the same session cap (200) and daily earn window as `earnTickets`. A sale worth 0 Tickets returns `zero_value` and leaves the item, the wallet, and the cap untouched. A sale that does not fit the session cap is rejected entirely with `session_ticket_cap` and `sessionCapLeft`. A credit that does not fit today's earn window is rejected entirely with `daily_ticket_cap` and `dailyCapLeft`. The server does not partial-credit. A successful shop call returns `units` (`packs * pack_size`) and `balance`. An unknown shop item returns `unknown_item`. `getTicketBalance()` returns `{ balance, sessionCapLeft, dailyCapLeft, serverTime }` so the game can bank only what still fits. `serverTime` is epoch milliseconds from PostgreSQL `now()` on the Nakama server. `init` returns that clock after the portal ticket is swapped for a session, and again from `profile.get` when a saved session is reused. The in-memory mock fills it from `serverNow`, or from `now` when `serverNow` is omitted.
+`earnTickets` records Tickets on the server. `exchange` turns Tickets into Verse at 10 to 1, at most 50 Verse per game per day, and returns a `receiptId` plus the Ticket `balance`. The `receiptId` `noop` means that there is no hub session and nothing was exchanged. `spendTickets(shopId, itemId, packs, key)` buys `packs` at that shop's price per pack (`price * packs`). `sellItem(shopId, itemId, packs, key)` credits `sell_price * packs` through the same session cap (200) and daily earn window as `earnTickets`. A sale worth 0 Tickets returns `zero_value` and leaves the item, the wallet, and the cap untouched. A sale that does not fit the session cap is rejected entirely with `session_ticket_cap` and `sessionCapLeft`. A credit that does not fit today's earn window is rejected entirely with `daily_ticket_cap` and `dailyCapLeft`. The server does not partial-credit. A successful shop call returns `units` (`packs * pack_size`) and `balance`. An unknown shop item returns `unknown_item`. `getTicketBalance()` returns `{ balance, sessionCapLeft, dailyCapLeft, serverTime }` so the game can bank only what still fits. `serverTime` is epoch milliseconds from PostgreSQL `now()` on the Nakama server. `init` returns that clock after the portal ticket is swapped for a session, and again from `profile.get` when a saved session is reused. The in-memory mock fills it from `serverNow`, or from `now` when `serverNow` is omitted.
 
 ## API
 
@@ -257,7 +260,7 @@ init(gameId): Promise<{
   effects: Record<string, number | boolean | string>;
   ticketsCapLeft: number;
   serverTime: number;
-  // 0.17.0: features?, account?, worn?, waiting?
+  // 0.17.0: newItems?, features?, account?, worn?, waiting?
 }>
 
 reportEvent(eventId: string, data: object, key: string, opts?: { godMode?: boolean }): Promise<{ granted?: RelicId; tickets?: number }>
@@ -383,6 +386,7 @@ await sdk.init('nobu');
 ```
 
 - `createMockHub({ features: [] })` is an older hub. `hub.fail(rpc, …)` makes the next call fail, also with a lost answer.
+- `hub.enter(game, { graphics: 'low' })` and `hub.signIn(url, { graphics: 'low' })` are a plaza in Low graphics: `g=low` comes along, for `graphicsHint`.
 - `hub.fail(rpc, how, 0)` cancels what was planned for that call. A name the hub does not have throws.
 - `hub.network('offline')` cuts the connection of every game page, `'lost_answer'` loses every answer, `'up'` brings it back.
 - `createMockHub({ items: [{ id, uses }] })` adds catalog rows for a test, such as an 18+ item or a perk.
@@ -417,6 +421,8 @@ async function bossDefeated(godMode: boolean): Promise<void> {
   const granted = await reportGoal(sdk, init, 'openworld.boss_defeated', { godMode });
   await announceEarned(sdk, init, ({ text }) => toast(text), granted);
 }
+// The answer to a goal can get lost. `init` sends it again, and this says what it gave.
+void announceEarned(sdk, init, ({ text }) => toast(text), init.newItems ?? []);
 
 // The panel keeps its last good copy when a read fails. An empty catalog is a failed read too.
 async function refreshPanel(): Promise<void> {

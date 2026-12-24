@@ -457,6 +457,8 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     };
   }
 
+  const lowHint = (graphics?: 'high' | 'low'): string => (graphics === 'low' ? '&g=low' : '');
+
   const hub: MockHub = {
     client,
     get realtime() {
@@ -474,7 +476,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
       }
       if (opts.confirm) body.confirm = true;
       const { ticket } = await plaza(opts.player).rpc<{ ticket: string }>('portal.enter', body);
-      return `#t=${ticket}`;
+      return `#t=${ticket}${lowHint(opts.graphics)}`;
     },
 
     async signIn(url, opts = {}) {
@@ -482,9 +484,10 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
       const game = canonicalGameId(params.get('signin') ?? '');
       const state = params.get('state') ?? '';
       if (!game || !/^[A-Za-z0-9_-]{43}$/.test(state)) throw new Error(`The hub opens the plaza for "${url}": that is no sign-in request`);
-      if (opts.cancel) return `#signin=cancelled&state=${state}`;
+      const rest = `&state=${state}${lowHint(opts.graphics)}`;
+      if (opts.cancel) return `#signin=cancelled${rest}`;
       const { ticket } = await plaza(opts.player).rpc<{ ticket: string }>('portal.enter', { game, ranked: false });
-      return `#t=${ticket}&state=${state}`;
+      return `#t=${ticket}${rest}`;
     },
 
     fail(rpc, how, times = 1) {

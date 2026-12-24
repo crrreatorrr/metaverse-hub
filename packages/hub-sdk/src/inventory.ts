@@ -232,7 +232,7 @@ const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
  *   page has the result. It asks the hub 2 and 6 seconds later. It does nothing for guests: they win nothing in a match.
  * - After `reportGoal`, pass what that resolved with. It asks at once, for these items only. This works also when
  *   `init` could not read the profile.
- * - After `init`, pass `init.newItems`: what a waiting reward has just brought. The call after a match leaves those out.
+ * - After `init`, pass `init.newItems ?? []`: what a waiting reward has just brought. The call after a match leaves those out.
  *
  * What comes with a Relic is not announced, only the Relic. It does nothing offline, without a session, or on a hub without `items.v1`, and never rejects because of the hub.
  */

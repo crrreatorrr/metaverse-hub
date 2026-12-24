@@ -195,6 +195,8 @@ export interface MockEnterOptions {
   travel?: string;
   /** Leave another open game for this trip. */
   confirm?: boolean;
+  /** The plaza's own setting. In `low` it adds `g=low`, which `graphicsHint` reads. */
+  graphics?: 'high' | 'low';
 }
 
 export interface MockPageOptions {
@@ -241,7 +243,7 @@ export interface MockHub {
    * Plays the hub's sign-in screen. `url` is where `signIn()` sent the page. Returns the fragment
    * the hub sends the player back with. `player` signs in as that account; `cancel` presses Back.
    */
-  signIn(url: string, opts?: { player?: string; cancel?: boolean }): Promise<string>;
+  signIn(url: string, opts?: { player?: string; cancel?: boolean; graphics?: 'high' | 'low' }): Promise<string>;
   plaza(playerId?: string): MockPlaza;
   /**
    * The next `times` calls to `rpc` (default 1; `*` is any) fail this way. With 0, what was planned for `rpc` so

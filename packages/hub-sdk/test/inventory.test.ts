@@ -1319,6 +1319,19 @@ async function earnedNews(): Promise<void> {
       assert.deepEqual([again.init.newItems, quietNow.shown], [undefined, []], order);
     }
 
+    // The hub gave the item after the page was closed, so it looks like an old one. The way around it in the contract, §10.1.
+    const judged = signedIn();
+    await enter(judged, 'sproto-fighter');
+    for (const given of [false, true]) {
+      if (given) judged.player().give('fighter_duelist_title');
+      const { sdk: again, init: now } = await enter(judged, 'sproto-fighter');
+      const waited = watch({ sdk: again, init: { ...now, items: now.items!.filter((id) => id !== 'fighter_duelist_title') } }, ['fighter_duelist_title']);
+      await pass(0);
+      await pass(4_000);
+      await waited.done;
+      assert.deepEqual([now.newItems, waited.shown], [undefined, given ? ['You earned Duelist. Use it in the plaza.'] : []]);
+    }
+
     // An older hub, and the game on its own.
     const older = signedIn({ features: [] });
     const old = watch(await enter(older, 'sproto-racer'));

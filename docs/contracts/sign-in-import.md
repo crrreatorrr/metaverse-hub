@@ -259,11 +259,27 @@ Every game shows `SESSION_ENDED_TEXT` and a Sign in button that calls `signIn()`
 | `savesContinue: false`, the page was open | `device` | "Your hub session has ended. Your progress is kept on this device until you sign in. Sign in again to keep earning rewards." |
 | `savesContinue: false`, `atLoad: true` | `loaded` | "You are signed out of the hub. Sign in to continue with your account's progress. What you do before that stays on this device." |
 
-So the key is `savesContinue ? 'saved' : atLoad ? 'loaded' : 'device'`. `atLoad` says that the session was already gone when the page loaded. Nobody knows who sits there now, so the page shows the device's own save and not the account's. A page that had its session never gets `atLoad`, also when a second `init` finds the sign-out, or when a call found it before that `init`. Its rewards go on waiting for the player. A page that noticed the sign-out while it was open and is then reloaded has no session to lose: its state is `none`, and the game shows its normal Sign in button.
+So the key is `savesContinue ? 'saved' : atLoad ? 'loaded' : 'device'`. Three things only the game knows:
+
+- **Did its own last save arrive?** `saved` follows `savesContinue` alone, which says that the hub still takes saves. After a save that was refused, or that found no connection, "Your progress is saved" is not true. So the game waits for that save (`await store.flush()`), and shows `device` unless it arrived (`store.sync()` is `synced`).
+- **Does its own server keep the character?** In the online worlds of The People's Bitcoin `saved` is right also when `savesContinue` is false: nothing of that character is on the device.
+- **Who sees the button?** After the end of a session it says Sign in, for a guest too. "Create account" is for a guest whose session is live.
+
+Sign in must work without a pointer. A game that can be played with a controller or keys has it as a row in its menu as well as a button.
+
+`atLoad` says that the session was already gone when the page loaded. Nobody knows who sits there now, so the page shows the device's own save and not the account's. A page that had its session never gets `atLoad`, also when a second `init` finds the sign-out, or when a call found it before that `init`. Its rewards go on waiting for the player. A page that noticed the sign-out while it was open and is then reloaded has no session to lose: its state is `none`, and the game shows its normal Sign in button.
 
 **Two `init` calls at once,** or an `init` and a `redeemTicket`: when a new ticket has opened a session, or one `init` has found the session gone, a late answer to the other changes nothing. Of two tickets, the newer one that opened a session counts. A new session starts with nothing known about the player before.
 
 **When a new ticket is refused or gets no answer,** `init` rejects and the page keeps the session it had, as in 0.16.1. If the sign-out from that session had been noticed before, nothing is kept and the state is `none`: somebody else may be playing by then.
+
+**The browser's Back** can show a page again as it was, with the account of that moment: after `signIn()`, or after another player has opened a game in the same tab. The game then loads the page again:
+
+```js
+addEventListener('pageshow', (event) => { if (event.persisted) location.reload(); });
+```
+
+Until then the SDK keeps the two apart: no call of the older page uses the other player's session, writes over it or removes it. A new `init`, as after the reload, takes the session that the tab holds for this game, or none.
 
 `signIn()` brings the player back to the same place. `exit()` still goes to the plaza.
 
@@ -579,16 +595,16 @@ The words are the same in every game. The game draws the question, and puts it o
 
 | # | `accept()` | If it stops here |
 |---|---|---|
-| 1 | Reads the cloud save, the device copy and the `imported-by` mark as they are **now**, not as they were when the question opened, and runs `from()` on them. No cloud save to read, or the device copy went to another account meanwhile: `'failed'` | nothing changed |
+| 1 | Reads the cloud save, the device copy and the `imported-by` mark as they are **now**, not as they were when the question opened, and runs `from()` on them. No cloud save to read, the device copy went to another account meanwhile, or it is gone or cannot be read: `'failed'` | nothing changed |
 | 2 | Checks the size. Too large: `'failed'` | nothing changed |
 | 3 | Marks the device copy as added to this account, so that no other account is offered it. The browser cannot store that: `'failed'` | next visit asks again |
-| 4 | Writes the result to the cloud. Another device was quicker: again from step 1, with its save. Refused: takes the mark back, unless the account's copy here has it all by now (another tab added it), `'failed'`. No answer: keeps the result in the account's copy on this device, `'pending'` | next visit asks again, or records it without asking if the hub has it. After "no answer": sends it and records it, without asking |
+| 4 | Writes the result to the cloud. Another device was quicker: again from step 1, with its save. Refused: takes the mark back, unless the account's copy here has it all by now (another tab added it), `'failed'`. No answer: keeps the result in the account's copy on this device, `'pending'`. If the game has moved the store on during this step, it is `'pending'` too, but nothing is kept here: the question comes back if the hub has not got it | next visit asks again, or records it without asking if the hub has it. After "no answer": sends it and records it, without asking |
 | 5 | Writes the result into the account's copy on this device, and runs `from()` once more with both copies as they are now. Not null, or the player played on meanwhile: `'pending'` | next visit asks again if something is missing, else records it |
 | 6 | `account.import_decide {decision: 'imported'}`, then `'imported'` | `'pending'`; next visit sees there is nothing to add and records it, without asking |
 
-After `'failed'` nothing was added, and the player may press again. Doing it twice changes nothing. **The device copy is never changed or deleted.**
+`accept()` asks the hub first and can take a few seconds, so the game shows that something is happening. After `'failed'` nothing was added, and the player may press again. Doing it twice changes nothing. **The device copy is never changed or deleted.**
 
-Nothing that is too large ever gets into the account's copy on the device by an import: every later save would carry it and fail. Two devices of one account that were both offline can still have more together than fits; that is a matter of `toCloud`, with or without an import.
+The size is checked before anything is sent, so a refused import never gets into the account's copy on the device: every later save would carry it and fail. One case is left. When the write gets no answer, the result stays in that copy, and the next save merges it with what the cloud has by then. If another device has added much meanwhile, both together can be too large: `save_too_large`, and `sync()` is `error`. Two devices of one account that were both offline can still have more together than fits; that is a matter of `toCloud`, with or without an import.
 
 ### 5.4 What is stored where
 
@@ -636,6 +652,11 @@ from(device, account) {
   return canonical(next) === canonical(account) ? null : next; // canonical: JSON with sorted keys
 }
 ```
+
+It leaves two choices to each game:
+
+- **Two equal times:** keep the account's row. Otherwise the player named in that row changes, although nothing got better.
+- **What is worth a question:** marks for an intro or a tutorial alone are not. Give null when nothing else would come over.
 
 Each game tests over many generated saves, unequal playthroughs included:
 
@@ -1029,7 +1050,7 @@ SET LOCAL lock_timeout = DEFAULT;
 | `profile.get` | adds `account` and `session` with the states of §3.2, on the mock's clock |
 | `identity.v1` | `account.sign_out`, `account.mature_set`, and the three `account.reset_*` |
 | `import.v1` | `account.import_get`, `account.import_decide`. Only `imported` exists |
-| Sign-in | `hub.signIn(url, { player?, cancel? })` plays the hub's card and gives the fragment to come back with |
+| Sign-in | `hub.signIn(url, { player?, cancel?, graphics? })` plays the hub's card and gives the fragment to come back with. With `graphics: 'low'` it has `g=low` (§2.1), as `hub.enter(game, { graphics: 'low' })` |
 | Reset | As a hub with the flag off: `reset_status` answers `{ available: false }`, `reset_request` answers `reset_unavailable`, `reset_confirm` answers `reset_invalid`. The reset page is tested with the `memory` provider |
 | Sign-out | closes the session, sets the stamp, burns tickets. `atLoad`: `await hub.plaza().rpc('account.sign_out')`, then `createHubSdk(page.reload().env)` |
 | `portal_mature_gate` | off, as at release |
@@ -1145,8 +1166,8 @@ Tests that exist and must change:
 
 **Phase 3, per game:**
 
-1. Call `beginHubVisit(game, { hubUrl })` first, before anything reads the address.
-2. Show Sign in without a session, and Create account for a guest (`account.guest`). Both call `signIn()`.
+1. Call `beginHubVisit(game, { hubUrl })` first, before anything reads the address, `hubVisitStarting()` included.
+2. Show Sign in without a session or after its end, and Create account for a guest (`account.guest`) whose session is live. Both call `signIn()`.
 3. Show the ended message (§3.5).
 4. Supply `import` with its tests, or state that there is none.
 5. Arcade also sends what is left in its own queue, then removes that queue, and changes `index.html` (§2.4). Duel reads `details.queued`.

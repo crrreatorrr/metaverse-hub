@@ -721,6 +721,9 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
  * in the URL fragment, or a live session from earlier in this tab. Games call
  * `store.hold()` when it is true, before `init` resolves, so a moment of play before the
  * account is known never lands in the device copy.
+ *
+ * Call `beginHubVisit` first, always (0.17.0). This function says yes to any ticket in the address, also to one that
+ * `beginHubVisit` refuses and removes: the store would then hold for a visit that never starts.
  */
 export function hubVisitStarting(game: GameId, hash?: string, session?: KeyValue): boolean {
   const fragment = hash ?? (typeof location !== 'undefined' ? location.hash : '');

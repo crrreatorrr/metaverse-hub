@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { IDBFactory } from 'fake-indexeddb';
 import { createMockHub, type MockFailure, type MockHub } from '../src/entry/mock';
-import { GAME_IDS, HubEvent, HubSdkError, createHubSdk, usableHere, type GameId, type HubSdk, type HubSdkEnv } from '../src/index';
+import { GAME_IDS, HubEvent, HubSdkError, beginHubVisit, createHubSdk, usableHere, type GameId, type HubSdk, type HubSdkEnv } from '../src/index';
 import { SERVER_ONLY_GAME } from '../src/earnRules';
 import { HUB_FEATURES } from '../src/features';
 import { HUB_OUTBOX_DB_SCOPED, resetOutboxHandle } from '../src/live';
@@ -32,6 +32,24 @@ const codeOf = async (work: Promise<unknown>): Promise<string> => {
     return error instanceof HubSdkError ? error.code : `not a hub error: ${String(error)}`;
   }
 };
+
+// A plaza in Low graphics says so on every way into a game, as `apps/hub/src/travel.ts` does. In High it says nothing.
+{
+  freshBrowser();
+  const hub = createMockHub();
+  assert.match(await hub.enter('nobu', { graphics: 'low' }), /^#t=[^&]+&g=low$/);
+  assert.match(await hub.enter('nobu', { graphics: 'high' }), /^#t=[^&]+$/);
+  for (const cancel of [false, true]) {
+    const page = hub.page('nobu', { hash: '#level=3' });
+    createHubSdk(page.env).signIn!('nobu');
+    const back = await hub.signIn(page.left()!, { cancel, graphics: 'low' });
+    assert.match(back, cancel ? /^#signin=cancelled&state=[\w-]{43}&g=low$/ : /^#t=[^&]+&state=[\w-]{43}&g=low$/);
+    assert.doesNotMatch(await hub.signIn(page.left()!, { cancel }), /g=/);
+    const game = page.reload(back);
+    assert.equal(beginHubVisit('nobu', game.visit).kind, cancel ? 'cancelled' : 'signed_in');
+    assert.match(game.address(), cancel ? /#g=low&level=3$/ : /#t=[^&]+&g=low&level=3$/, 'and it is still there for `graphicsHint`');
+  }
+}
 
 // No browser call makes a Ticket of the server-only game, with every feature on or none.
 for (const features of [[...HUB_FEATURES], []]) {
