@@ -64,7 +64,7 @@
     "src/touch/rotate.ts": "e654176201465ae029166540af5e9d04d08812ae2519d0fd1ac001755cc5f55d",
     "src/touch/safeArea.ts": "8c3b60a65ca8a39aaf49573cc8cc83a4670d14203b300a661756a1095842d02b",
     "src/types.ts": "af35e12dd4b0a5fceeb59f9f6d941a7d26ea8fd9c4689df8beecd27a871f42f3",
-    "src/visit.ts": "8fe451a07d42733746d66b2c5b12ca831cc0754322060746fefc51b7932fbc9b"
+    "src/visit.ts": "f45e7d2feb52731c3bff49a8c5c3153defd59dbbde8dd51f64ea3032e4da01d2"
   },
-  "iifeSha256": "5a0800b9a96cc0520477f20d78556dc2e8c7a01246208dd570be797ba7967cc3"
+  "iifeSha256": "652b79c027cd45a5239ddb3b90f87bcfa6eba239433a06905cca37f2add5acd9"
 }

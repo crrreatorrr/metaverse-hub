@@ -109,3 +109,4 @@ The classic script grows from 267,527 to about 303,000 bytes, and from 62 to 73 
 2. `vendor/hub-sdk/VENDOR.md` names a commit on the hub's `main`, and not a trial.
 3. `git status --ignored vendor/hub-sdk` lists nothing as ignored, and no mock is in the published folder (§1).
 4. One visit by hand from the plaza into the game and back: a reward arrives, the save is there after a reload.
+5. A build with the real server key has no practice key of Nakama in it. In HPOS10I, NOBU, The People's Bitcoin, Duel, Fighter and Racer such a build fails by itself when a practice value is left; Open World follows. 0.17.0 adds none.

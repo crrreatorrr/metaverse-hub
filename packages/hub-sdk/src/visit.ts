@@ -240,7 +240,11 @@ export function visitEnvOf(env: HubSdkEnv, resolved: ResolvedEnv): HubVisitEnv {
     replaceUrl: (url) => {
       const end = url.includes('#') ? url.indexOf('#') : url.length;
       const address = url.slice(0, end);
-      if (page && address !== `${page.pathname}${page.search}`) window.history.replaceState(window.history.state, '', address + page.hash);
+      try {
+        if (page && address !== `${page.pathname}${page.search}`) window.history.replaceState(window.history.state, '', address + page.hash);
+      } catch {
+        // The browser refuses it (a sandboxed page). The ticket is worth more than the query.
+      }
       resolved.writeHash(url.slice(end));
     },
   };

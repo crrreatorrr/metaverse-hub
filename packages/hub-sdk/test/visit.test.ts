@@ -363,7 +363,7 @@ for (const how of ['init', 'redeemTicket'] as const) {
 }
 
 /** A browser page for the parts of the SDK that use `window` by themselves. */
-async function onPage<T>(address: string, referrer: string, test: (page: { address(): string }) => Promise<T>): Promise<T> {
+async function onPage<T>(address: string, referrer: string, fixed: boolean, test: (page: { address(): string }) => Promise<T>): Promise<T> {
   const scope = globalThis as unknown as { window?: unknown; document?: unknown };
   const at = { ...new URL(address, 'https://play.hub.test'), state: { game: 'own' } as unknown };
   const go = (url: string): void => {
@@ -376,7 +376,11 @@ async function onPage<T>(address: string, referrer: string, test: (page: { addre
     location: at, localStorage: store, sessionStorage: store,
     history: {
       get state() { return at.state; },
-      replaceState: (state: unknown, _title: string, url: string) => { at.state = state; go(url); },
+      replaceState(state: unknown, _title: string, url: string) {
+        if (fixed && !url.startsWith('#')) throw new Error('SecurityError');
+        at.state = state;
+        go(url);
+      },
     },
   };
   scope.document = { referrer };
@@ -390,22 +394,23 @@ async function onPage<T>(address: string, referrer: string, test: (page: { addre
   }
 }
 
-// A game that reads and writes only the fragment itself. After a sign-in, `init` puts its query back too.
-{
+// A game that reads and writes only the fragment itself. After a sign-in, `init` puts its query back too. Where the
+// browser lets nobody change the query, the player is still signed in.
+for (const fixed of [false, true]) {
   const hub = createMockHub();
   const device = hub.page(GAME, { search: '?room=ABCD', hash: '#level=3' });
   createHubSdk(device.env).signIn!(GAME);
   const back = await hub.signIn(device.left()!, { player: 'mika' });
-  await onPage(`/nobu/${back}`, 'https://hub.test/', async (page) => {
+  await onPage(`/nobu/${back}`, 'https://hub.test/', fixed, async (page) => {
     const { visit: _visit, ...env } = device.env;
     const sdk = createHubSdk({
       ...env,
       readHash: () => window.location.hash,
-      writeHash: (hash) => window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${hash}`),
+      writeHash: (hash) => window.history.replaceState(window.history.state, '', hash || '#'),
     });
     await sdk.init(GAME);
     assert.equal(sdk.getSession!()?.playerId, 'mika');
-    assert.equal(page.address(), '/nobu/?room=ABCD#level=3');
+    assert.equal(page.address(), fixed ? '/nobu/#level=3' : '/nobu/?room=ABCD#level=3');
   });
 }
 
