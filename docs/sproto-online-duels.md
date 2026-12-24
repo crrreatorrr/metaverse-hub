@@ -267,10 +267,10 @@ a match id counts; a repeat answers what that one did.
 | `{state: "unchanged", reason}` | `no_result`, `same_network`, or `not_saved` (only in `RATING`) |
 | `{state: "later"}` | Only in `OUTCOME`: the database did not take the rating at once. `RATING` follows |
 
-The result of the fight never waits for long: each lock is given up after a second, and `OUTCOME` then says
-`later`. The match tries again every second for half a minute; when the server stops, at once and then for as
-long as the match may still go on. Then each player gets `RATING {record}` with `changed`, or with `not_saved`
-when nothing was written. A player who
+The result of the fight does not wait for a lock: each one is given up after a second, and `OUTCOME` then says
+`later`. Only a database that does not answer at all holds `OUTCOME` up. The match tries again every second for
+half a minute. When the server stops, it tries at once, and then for about half of the time it has left. After
+that each player gets `RATING {record}` with `changed`, or with `not_saved` when nothing was written. A player who
 has left finds the rating in `fighter.ranked_check`.
 
 ### List
