@@ -54,7 +54,7 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 
 | File | Owner | Others |
 |---|---|---|
-| `src/live.ts`, `liveFeatures.ts`, `visit.ts`, `sessionState.ts`, `progress.ts`, `progressImport.ts`, `ticket.ts`, `storage.ts`, `env.ts`, `features.ts` | `hub-identity` | |
+| `src/live.ts`, `liveFeatures.ts`, `visit.ts`, `sessionState.ts`, `progress.ts`, `progressImport.ts`, `ticket.ts`, `storage.ts`, `env.ts`, `features.ts` | `hub-identity` | `hub-inventory`: what `getInventory` and `equipItem` do in `liveFeatures.ts` once a login has ended, and `lost` in `live.ts`, which they ask |
 | `src/index.ts`, `src/entry/core.ts`, `src/entry/progress.ts` | `hub-identity` | `hub-inventory`: `announceEarned`, `earnedText`, `EarnedItem` and `Worn` in `src/index.ts`, for the games that load the classic script |
 | `src/mock/hub.ts`, `core.ts`, `refuse.ts`, `types.ts`, `src/entry/mock.ts`, `contract/core.json`, `test/contract.test.ts`, `examples/sample-game/` | `hub-identity` | `hub-inventory`, `hub-social`: their own seeding call in `contract.test.ts`, their own steps in the sample game |
 | `src/mock/identity.ts`, `contract/identity.json`, `test/{visit,session-state,progress-import}.test.ts` | `hub-identity` | |
@@ -116,7 +116,8 @@ The boot steps are one line each, in two places: inventory's `sync` goes right a
 | `server/test/pg/game_ref.test.ts` | `hub-inventory` | An area whose boot step needs its own migration adds that call to `LATER_STEPS`. On a merge conflict, keep every entry |
 | `server/test/pg/samples.ts` (runs `contract/<area>.json` on the server's SQL) | `hub-inventory` | `hub-social`: short ids of other people in a sample |
 | `server/test/pg/rig.ts` | `hub-social`: a stand-in for Nakama's `user_edge` table | `hub-identity`: connections that can wait for each other's locks (`Pg.session()`), and Nakama's real column types for `users` |
-| `server/test/dup/identity.ts`, `server/test/pg/identity*.ts` | `hub-identity` | `hub-social` and `hub-inventory`: their own tables in the list of `pg/identity_erase.test.ts`. `hub-social`: the friend and direct chat in `dup/identity.ts`, which its hooks close to a session |
+| `server/test/dup/identity.ts`, `server/test/pg/identity*.ts` | `hub-identity` | `hub-social` and `hub-inventory`: their own tables in the list of `pg/identity_erase.test.ts`, and their own boot steps in `LATER_STEPS` of `pg/identity_upgrade.test.ts`. `hub-social`: the friend and direct chat in `dup/identity.ts`, which its hooks close to a session |
+| `server/test/pg/samples.test.ts`, `apps/hub/test/support/open-plaza.ts` | `hub-identity` | `hub-social` and `hub-inventory`: their own area in `AREAS`, and a stand-in for each of their names that the shell uses |
 | `server/test/unit/harness.ts` | `hub-identity`: fakes for `sessionLogout`, `sessionDisconnect`, `streamUserList`, `base64UrlDecode`, `secureRandomBytes`, `base16Encode`, and for social's `friendsAdd`, `friendsDelete`, `friendsBlock`, `streamCount`, all in its first small pull request | `hub-social` tells the owner, before that pull request, what its four must answer. Later changes go to the owner as a request |
 | `server/test/dup/{accounts,standalone}.ts` | `hub-identity`: `auth_at` in the four exact comparisons, and unlinking an email is now `account_claimed` | `hub-social`: the one `GET /v2/account` in each reads the database instead, because its new hook refuses that call |
 | `deploy/Caddyfile`, `deploy/systemd/metaverse-mail.service`, `scripts/mail-worker.mjs`, `scripts/mail/` | `hub-identity` | |

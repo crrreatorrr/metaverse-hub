@@ -500,6 +500,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
   const live = createLiveFeatures({
     resolved,
     active: () => active !== null,
+    lost: () => lost !== null,
     sid: () => active?.sid ?? null,
     verified: () => active !== null && isVerifiedVisit(active.game, active.ticket, resolved.session),
     call(id, body) {

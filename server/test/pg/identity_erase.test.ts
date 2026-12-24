@@ -32,6 +32,7 @@ const LIST: Record<string, Entry> = {
   // items and look
   item_owned: ['gone', 'user_id', 'ref_id'],
   item_owned_pending: ['gone', 'user_id', 'session_id'],
+  loadout: ['gone', 'user_id'],
   relic_claim_pending: ['gone', 'user_id', 'session_id'],
   // boards and reports
   score_best: ['gone', 'user_id'],
@@ -82,7 +83,7 @@ const LIST: Record<string, Entry> = {
   shooter_verification_worker: ['kept', 'account_id'],
 };
 /** Rows of §4.10 whose tables a later migration makes. That migration's area moves its line up, with the columns. */
-const LATER = ['loadout', 'social_prefs', 'friend_ask', 'party', 'party_member', 'party_invite', 'party_ask', 'party_seat', 'party_travel'];
+const LATER = ['social_prefs', 'friend_ask', 'party', 'party_member', 'party_invite', 'party_ask', 'party_seat', 'party_travel'];
 
 const words = (text: string | undefined): string[] => (text ?? '').split(' ').filter(Boolean);
 const lines = (rows: readonly string[]): string => rows.map((row) => `\n  ${row}`).join('');

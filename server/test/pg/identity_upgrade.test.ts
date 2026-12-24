@@ -6,10 +6,13 @@ import { addUser, count, freshPg, openGameSession, seedTickets, type Transform }
 
 const ALL = 'MIGRATIONS.concat(REGISTERED)';
 const PROBE = '9999_probe';
+/** Boot steps that need a later migration. */
+const LATER_STEPS = ['HubInventory.sync(nk, logger);'];
 /** The release whose newest migration is `last`, and the probe if there is one. */
 const upTo = (last: number): Transform => (source) => {
-  assert.equal(source.split(ALL).length, 2, `the built module has one: ${ALL}`);
-  return source.replace(ALL, () => `${ALL}.filter(function (m) { return migrationNumber(m.id) <= ${last} || m.id === "${PROBE}"; })`);
+  for (const text of [ALL, ...LATER_STEPS]) assert.equal(source.split(text).length, 2, `the built module has one: ${text}`);
+  return LATER_STEPS.reduce((text, step) => text.replace(step, ''), source)
+    .replace(ALL, () => `${ALL}.filter(function (m) { return migrationNumber(m.id) <= ${last} || m.id === "${PROBE}"; })`);
 };
 /** The release before 0091, and the one with it. Later migrations may change what is compared below. */
 const [release0090, release0091] = [upTo(90), upTo(91)];

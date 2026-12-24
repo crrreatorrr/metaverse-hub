@@ -767,8 +767,8 @@ Types: `packages/hub-sdk/src/inventory.ts` (sub-path `./inventory`) and `src/typ
 |---|---|
 | `supports('items.v1')` | the inventory and equipping. Check it before showing a panel |
 | `supports('rewards.v1')` | the new goals grant something. `reportGoal` does not need it |
-| `getInventory()` | Keeps the catalog between calls, so it is downloaded once per version. Rejects with `inventory_unavailable` or a network error; the panel then keeps its last copy. Without a session: an empty inventory |
-| `equipItem({target, slot, itemId})` | Picks `seq` itself, from the hub's clock: the first change of a page reads the inventory when nothing has read it yet. Resolves with `ok: false` and a `reason` for a refusal the player can meet. Without a session: `ok: false`, `no_session` |
+| `getInventory()` | Keeps the catalog between calls, so it is downloaded once per version. Rejects with `inventory_unavailable` or a network error; the panel then keeps its last copy. Without a session: an empty inventory. Once the login of this visit has ended: `session_closed`, on every call, as for a save. An empty answer would read as "you own nothing" |
+| `equipItem({target, slot, itemId})` | Picks `seq` itself, from the hub's clock: the first change of a page reads the inventory when nothing has read it yet. Resolves with `ok: false` and a `reason` for a refusal the player can meet. Without a session: `ok: false`, `no_session`. Once the login has ended it rejects with `session_closed` |
 | `init().worn` | what to draw at the start, with no extra call |
 | `reportGoal(sdk, init, goal, facts?)` | Does nothing when `init.items` already has the item. Does nothing with `godMode: true` in `facts`: that run does not count. Otherwise sends the event once per page load and resolves with the ids granted. **Never throws.** Without a session: `[]`. `facts` is what else the game knows, and goes out with the event data (§5.2) |
 | `announceEarned(sdk, init, show, granted?)` | "You earned X", once per item (§10.1) |

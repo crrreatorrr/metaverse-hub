@@ -12,7 +12,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { announceEarned, earnedText, reportGoal, usableHere, type GoalEvent, type ItemDef, type OwnedItem } from '../src/entry/inventory';
 import { createMockHub, type MockHub, type MockHubOptions } from '../src/entry/mock';
 import { HUB_FEATURES, type HubFeature } from '../src/features';
-import { HubSdkError, createHubSdk, type GameId, type HubSdk, type InitResult, type Worn } from '../src/index';
+import { HubSdkError, createHubSdk, type GameId, type HubSdk, type InitResult, type NakamaClient, type Worn } from '../src/index';
 import { GOALS, createInventoryClient } from '../src/inventory';
 import { resetOutboxHandle } from '../src/live';
 import { itemsArea } from '../src/mock/items';
@@ -484,6 +484,90 @@ async function changesOfOneAccount(): Promise<void> {
   assert.equal(calls[5]!.seq, 5_000);
 }
 
+/** A call waits for the profile, and meanwhile another player signs in on this page. It must not act for that player. */
+async function callOfThePlayerBefore(): Promise<void> {
+  const hub = newHub();
+  const [ann, bob] = [hub.player('ann'), hub.player('bob')];
+  for (const player of [ann, bob]) {
+    player.guest = false;
+    player.give('arc_the_remote');
+  }
+  const { env } = hub.page('sproto', { hash: await hub.enter('sproto', { player: 'ann' }) });
+  let reads = 0;
+  let release = (): void => assert.fail('the second read is on its way');
+  const client: typeof env.client = {
+    ...env.client!,
+    async rpc<T>(...call: Parameters<NakamaClient['rpc']>): Promise<T> {
+      if (call[0] === 'profile.get') {
+        reads += 1;
+        if (reads === 1) throw new TypeError('offline');
+        if (reads === 2) await new Promise<void>((go) => { release = go; });
+      }
+      return env.client!.rpc<T>(...call);
+    },
+  };
+  const sdk = createHubSdk({ ...env, client });
+  assert.equal((await sdk.init('sproto')).playerId, 'ann');
+  const waiting = [
+    sdk.equipItem!({ target: 'sproto', slot: 'bolt', itemId: 'arc_the_remote' }),
+    sdk.recordImport!('imported'),
+  ].map((call) => assert.rejects(call, isCode('no_session')));
+  env.writeHash!(await hub.enter('sproto', { player: 'bob' }));
+  assert.equal((await sdk.init('sproto')).playerId, 'bob');
+  release();
+  await Promise.all(waiting);
+  assert.deepEqual([hub.calls('loadout.equip'), hub.calls('account.import_decide')], [[], []]);
+}
+
+/** The player signed out elsewhere. An empty inventory would say "you own nothing", so every call rejects, not only the first. */
+async function loginThatEnded(): Promise<void> {
+  type Visited = Visit & { hub: MockHub };
+  const refused = async ({ sdk }: Visited, what: string): Promise<void> => {
+    for (const time of ['first', 'second']) {
+      await assert.rejects(sdk.getInventory!(), isCode('session_closed'), `${what}, ${time} read`);
+      await assert.rejects(sdk.equipItem!({ target: 'nobu', slot: 'raft', itemId: null }), isCode('session_closed'), `${what}, ${time} change`);
+    }
+  };
+  const visit = async (before?: (hub: MockHub) => void): Promise<Visited> => {
+    const hub = newHub();
+    hub.player().give('racer_racing_stripes');
+    before?.(hub);
+    return { hub, ...(await enter(hub, 'nobu')) };
+  };
+  // The refused token: the inventory itself finds out.
+  const revoked = await visit();
+  insideOf(revoked.hub).revokeTokens(revoked.hub.player().id);
+  await refused(revoked, 'tokens revoked');
+  // Another call has found out before.
+  const told = await visit();
+  await told.hub.plaza().rpc('account.sign_out');
+  await assert.rejects(told.sdk.earnTickets(5, 'level_end', 'k'), isCode('session_closed'));
+  await refused(told, 'the profile said it');
+  // `init` could not read the profile, so the inventory reads it first and finds out there.
+  const unread = await visit((hub) => hub.fail('profile.get', 'offline'));
+  await unread.hub.plaza().rpc('account.sign_out');
+  await refused(unread, 'the first profile says it');
+  // Without a session the answer is empty, as standalone: after the way back to the hub, and on a page that was
+  // loaded again after the login had ended.
+  const standalone = async (sdk: HubSdk, what: string): Promise<void> => {
+    assert.deepEqual((await sdk.getInventory!()).items, [], what);
+    assert.equal((await sdk.equipItem!({ target: 'nobu', slot: 'raft', itemId: null })).reason, 'no_session', what);
+  };
+  told.sdk.exit!();
+  await standalone(told.sdk, 'after exit');
+  for (const how of ['signed out', 'tokens revoked']) {
+    const hub = newHub();
+    const page = hub.page('nobu', { hash: await hub.enter('nobu') });
+    await createHubSdk(page.env).init('nobu');
+    if (how === 'signed out') await hub.plaza().rpc('account.sign_out');
+    else insideOf(hub).revokeTokens(hub.player().id);
+    const again = createHubSdk(page.reload().env);
+    await again.init('nobu');
+    assert.equal(again.getSession!(), null, how);
+    await standalone(again, `${how}, then loaded again`);
+  }
+}
+
 /** What a game adds to a goal goes along, and cannot change what the rule asks for. */
 async function factsOfAGoal(): Promise<void> {
   const hub = newHub();
@@ -923,6 +1007,8 @@ await equipFromTwoTabs();
 await catalogOncePerVersion();
 await wrongClock();
 await changesOfOneAccount();
+await loginThatEnded();
+await callOfThePlayerBefore();
 await factsOfAGoal();
 await earnedNews();
 await plazaLookInGames();

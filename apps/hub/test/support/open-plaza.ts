@@ -27,6 +27,7 @@ const console = { error: nothing };
 const hubAudio = { travelStart: nothing, travelFailed: nothing }, chat = { open: false }, plaza = null, content = {};
 const releasePointer = nothing, showRelics = nothing, showVerse = nothing, showOwnedPets = nothing, adoptServerPet = nothing;
 const showTripCard = nothing, bindAccount = nothing, launch = nothing, shownRelics = [], shownVerse = 0;
+const items = { reset: nothing }, readItemsAccess = nothing;
 const wipe = document.createElement('div'), hint = document.createElement('div');
 const ENTER_FADE_MS = 0, REFRESH_MARGIN_MS = 300_000;
 let traveling = false, matureOk = false, portalError = '', portalErrorAt = 0;

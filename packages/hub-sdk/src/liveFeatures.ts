@@ -12,6 +12,8 @@ export interface LiveLink {
   resolved: ResolvedEnv;
   /** Is there a hub session? */
   active(): boolean;
+  /** Did the login of this visit end? The page then has a player, but no session to ask with. */
+  lost(): boolean;
   /** The id of that session. It stays the same when the login is renewed. */
   sid(): string | null;
   /** Is this visit's origin proven (see `beginHubVisit`)? Import is not offered otherwise. */
@@ -222,7 +224,10 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
    */
   async function need<T>(feature: string, send: () => T | Promise<T>): Promise<T> {
     const asked = here();
+    const mine = visit;
     if (features === null) await ask();
+    // The answer said that the player signed out. That is not another player's visit.
+    if (mine === visit && !link.active()) return link.call<never>('profile.get', {});
     if (asked !== here()) throw new HubSdkError('no_session', 'The session of this call is over');
     if (!features?.includes(feature)) throw new HubSdkError('unsupported', `This hub does not have ${feature}`);
     return send();
@@ -272,13 +277,15 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
       await need('import.v1', () => link.call('account.import_decide', { decision }));
     },
 
+    // Empty is the answer without a session. When the login ends in the middle of a visit it would read as "you
+    // own nothing", so the call goes on and rejects with `session_closed`, as a save does.
     async getInventory() {
-      if (!link.active()) return noSessionInventory();
+      if (!link.active() && !link.lost()) return noSessionInventory();
       return need('items.v1', () => inventory.get());
     },
 
     async equipItem(input) {
-      if (!link.active()) return noSessionEquip(input);
+      if (!link.active() && !link.lost()) return noSessionEquip(input);
       return need('items.v1', () => inventory.equip(input));
     },
   };
