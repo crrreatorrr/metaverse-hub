@@ -142,9 +142,10 @@ function openedWith(ticket: string | null, navigation: HubVisitEnv['navigation']
   try {
     const page = navigation ?? (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined);
     if (!page) return true;
-    // The address may have changed while the page was loading. Not every browser keeps the fragment here.
+    if (page.type !== 'navigate') return false;
+    // The address may have changed while the page was loading. Not every browser keeps the fragment here, or even the address.
     const first = readHashParam(new URL(page.name).hash, 't');
-    return page.type === 'navigate' && (first === null || first === ticket);
+    return first === null || first === ticket;
   } catch {
     return true;
   }
