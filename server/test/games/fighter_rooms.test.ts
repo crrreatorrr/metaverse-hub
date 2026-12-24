@@ -47,8 +47,8 @@ function room(creator = A) {
   return { m, host, code: made.code!, matchId: made.matchId! };
 }
 /** The same with the friend in it. */
-function pair() {
-  const r = room();
+function pair(creator = A) {
+  const r = room(creator);
   assert.equal(use(B, r.code).matchId, r.matchId);
   const friend = user(B);
   assert.equal(enter(r.m, friend).accept, true);
@@ -151,6 +151,76 @@ function pair() {
   assert.deepEqual(cancels(m), []);
 }
 
+// ---- the place is kept for 30 s from the last time the friend knocked, and nothing ends the room in between
+{
+  // They ask again, because the first try hung.
+  const { m, code, matchId } = room();
+  use(B, code);
+  m.ticks(29 * SECOND);
+  assert.equal(use(B, code).matchId, matchId);
+  m.ticks(29 * SECOND);
+  assert.equal(enter(m, user(B)).accept, true);
+  // Asking again is for the one on the way. The creator's own code does not keep a place for the friend.
+  const other = room(C);
+  use(B, other.code);
+  other.m.ticks(20 * SECOND);
+  use(C, other.code);
+  other.m.ticks(11 * SECOND);
+  assert.deepEqual(plain(state(other.m).players), [C]);
+}
+{
+  // The creator is away for two minutes just as the friend comes in.
+  const { m, host, code, matchId } = room();
+  m.leave([host]);
+  m.ticks(118 * SECOND);
+  assert.equal(use(B, code).matchId, matchId);
+  m.ticks(5 * SECOND);
+  assert.equal(enter(m, user(B)).accept, true);
+  assert.deepEqual(cancels(m), []);
+  m.ticks(60 * SECOND);
+  assert.equal(state(m).phase, 'joining', 'and they wait for the creator');
+}
+{
+  // The friend does not come: the empty room closes then.
+  const { m, host, code } = room();
+  m.leave([host]);
+  m.ticks(118 * SECOND);
+  use(B, code);
+  m.ticks(29 * SECOND);
+  assert.equal(state(m).phase, 'joining');
+  m.ticks(2 * SECOND);
+  assert.equal(state(m).outcome?.reason, 'room_closed');
+}
+{
+  // The same, but the creator looked in meanwhile: their two minutes begin anew.
+  const { m, host, code } = room();
+  m.leave([host]);
+  m.ticks(118 * SECOND);
+  use(B, code);
+  const back = user(A, 'ada', 's2');
+  enter(m, back);
+  m.ticks(1);
+  m.leave([back]);
+  m.ticks(119 * SECOND);
+  assert.equal(state(m).phase, 'joining');
+  m.ticks(2 * SECOND);
+  assert.equal(state(m).outcome?.reason, 'room_closed');
+}
+{
+  // Let in on the last tick, and in the room one tick later.
+  const { m, host, code } = room();
+  use(B, code);
+  m.ticks(30 * SECOND);
+  const friend = user(B);
+  assert.equal(m.joinAttempt(friend, hub(B)).accept, true);
+  m.ticks(1);
+  assert.deepEqual(plain(state(m).players), [A, B]);
+  m.join([friend], hub(B));
+  assert.equal(codeRow(code), undefined);
+  m.loop([hello(host), hello(friend)]);
+  assert.equal(state(m).phase, 'playing');
+}
+
 // ---- how long a room waits
 {
   // Ten minutes for the friend.
@@ -188,6 +258,35 @@ function pair() {
   assert.equal(codeRow(code), undefined);
 }
 
+// ---- a deploy: nobody can use the code then, so a room that waits for its friend ends. One with both goes on.
+{
+  mod = server();
+  const drain = (rpc: string, body = {}) => assert.equal(mod.call<{ ok?: boolean }>(rpc, { userId: undefined, vars: null }, body).ok, true);
+  const begin = () => drain('maint.begin', { reason: 'deploy test', deadline: Math.floor(mod.clock!.now / 1000) + 1200 });
+  const hard = () => mod.call<{ hard: number }>('maint.live', { userId: undefined, vars: null }).hard;
+  const alone = room();
+  const both = pair(id(6));
+  const coming = room(C);
+  use(id(4), coming.code);
+  assert.equal(hard(), 3);
+  begin();
+  for (const { m } of [alone, both, coming]) m.ticks(2 * SECOND);
+  assert.deepEqual(cancels(alone.m), [['maintenance', A]]);
+  assert.equal(codeRow(alone.code), undefined);
+  assert.deepEqual([cancels(both.m), cancels(coming.m)], [[], []]);
+  alone.m.ticks(3 * SECOND);
+  assert.equal(hard(), 2, 'the deploy does not wait for it');
+  both.m.loop([hello(both.host), hello(both.friend)]);
+  assert.equal(state(both.m).phase, 'playing');
+  // The friend who was on the way may arrive. If they do not, the room waits for somebody who cannot come.
+  coming.m.ticks(30 * SECOND);
+  assert.deepEqual(cancels(coming.m), [['maintenance', C]]);
+  drain('maint.end');
+  const after = room(id(5));
+  after.m.ticks(5 * SECOND);
+  assert.equal(state(after.m).phase, 'joining');
+}
+
 // ---- leaving before the friend comes
 {
   const { m, host, code, matchId } = room();
@@ -202,7 +301,11 @@ function pair() {
   const friend = user(B);
   enter(m, friend);
   m.loop([hello(friend, 'vela')]);
-  assert.equal(state(m).phase, 'playing', 'they were ready before they left');
+  m.ticks(20 * SECOND);
+  assert.equal(state(m).phase, 'joining', 'they were ready before they left. The page that came back has not said so');
+  m.loop([hello(back, 'vela')]);
+  assert.equal(state(m).phase, 'playing');
+  assert.deepEqual(sent(m, OP.START)[0]!.body.fighters, ['vela', 'vela'], 'with the fighter of the new page');
 }
 {
   const { m, host, code } = room();
@@ -229,9 +332,23 @@ function pair() {
   m.leave([friend]);
   m.loop([hello(back)]);
   assert.equal(state(m).phase, 'joining');
-  enter(m, user(B, 'bea', 's2'));
+  // Two pages of one account: the newer one counts, and it is not ready yet.
+  const [tab, tab2] = [user(B, 'bea', 's2'), user(B, 'bea', 's3')];
+  enter(m, tab);
   m.ticks(1);
+  assert.equal(state(m).phase, 'joining');
+  enter(m, tab2);
+  m.loop([hello(tab, 'vela')]);
+  assert.equal(state(m).phase, 'joining');
+  m.loop([hello(tab2, 'vela')]);
   assert.equal(state(m).phase, 'playing');
+  // In the fight a new page changes nothing: it goes on, and the record still knows both fighters.
+  const again = user(B, 'bea', 's4');
+  enter(m, again);
+  mod.nk.sqlCalls.length = 0;
+  m.leave([again]);
+  m.ticks(10 * SECOND + 2);
+  assert.deepEqual(plain(mod.nk.sqlCalls.filter((call) => call.sql.includes('fighter_duel_record')).map((call) => call.args.slice(4, 8))), [['forfeit', 'room', 'rivet', 'vela']]);
 }
 
 // ---- one waiting room for each account
@@ -254,6 +371,48 @@ function pair() {
   create(B);
   assert.equal(state(other.m).phase, 'joining', 'the friend making a room does not end this one');
 }
+{
+  // Several requests at the same moment: one of them makes the room.
+  mod = server();
+  const make = mod.nk.matchCreate as (...args: unknown[]) => string;
+  const meanwhile: Answer[] = [];
+  mod.nk.matchCreate = (...args: unknown[]) => {
+    if (meanwhile.length < 3) meanwhile.push(create(A));
+    return make(...args);
+  };
+  const made = create(A);
+  mod.nk.matchCreate = make;
+  assert.equal(made.error, undefined);
+  assert.deepEqual(meanwhile.map((answer) => answer.error), ['rate_limited']);
+  assert.equal([...mod.nk.storage.keys()].filter((key) => key.includes('code:')).length, 1);
+  assert.equal(use(B, made.code).matchId, made.matchId);
+  assert.deepEqual([...mod.nk.storage.keys()].filter((key) => key.includes(A)), [], 'no row with the account stays behind');
+  // A request that failed does not stand in the way of the next one, and neither does one the server lost.
+  mod.nk.matchCreate = () => { throw new Error('no match'); };
+  assert.equal(create(C).error, 'room_failed');
+  mod.nk.matchCreate = make;
+  assert.equal(create(C).error, undefined);
+  const remove = mod.nk.storageDelete;
+  mod.nk.storageDelete = () => { throw new Error('database is down'); };
+  assert.equal(create(B).error, undefined);
+  mod.nk.storageDelete = remove;
+  const row = mod.nk.storage.get(`sproto_fighter/making/${B}`)!;
+  assert.deepEqual([row.permissionRead, row.permissionWrite], [0, 0]);
+  assert.equal(create(B).error, 'rate_limited');
+  later(11);
+  assert.equal(create(B).error, undefined);
+}
+{
+  // The server remembers an account's room for as long as one can wait: ten minutes, 30 s and two minutes.
+  mod = server();
+  const put = mod.nk.localcachePut as (key: string, value: unknown, ttl: number) => void;
+  const kept: number[] = [];
+  mod.nk.localcachePut = (key: string, value: unknown, ttl: number) => { if (key === `fighter:room:${A}`) kept.push(ttl); put(key, value, ttl); };
+  create(A);
+  mod.nk.localcachePut = put;
+  assert.equal(kept.length, 1);
+  assert.ok(kept[0]! > 751, String(kept));
+}
 
 // ---- slots, limits and trouble
 {
@@ -267,6 +426,30 @@ function pair() {
   mod.driver(rooms[4]!.matchId!).ticks(130 * SECOND);
   assert.equal(create(A).error, undefined, 'a room that is gone leaves its slot');
   assert.equal(create(B).error, 'busy');
+
+  // Every room is in use, and one is the caller's own: the new one takes its place at once.
+  const own = rooms[7]!;
+  assert.equal(create(id(107)).error, undefined);
+  assert.equal(use(B, own.code).error, 'room_not_found');
+  assert.equal(create(B).error, 'busy');
+  mod.driver(own.matchId!).ticks(3 * SECOND);
+  later(11);
+  assert.equal(create(B).error, 'busy', 'still twelve rooms');
+  // Their own, but in a fight: that one is not theirs to end, and the answer stays busy.
+  const fight = mod.driver(rooms[8]!.matchId!);
+  const [one, two] = [user(id(108)), user(C)];
+  enter(fight, one);
+  assert.equal(use(C, rooms[8]!.code).matchId, rooms[8]!.matchId);
+  enter(fight, two);
+  fight.loop([hello(one), hello(two)]);
+  assert.equal(create(id(108)).error, 'busy');
+  assert.equal(state(fight).phase, 'playing');
+  // Once it is over it is, although the match stays for two more seconds.
+  fight.leave([two]);
+  fight.ticks(10 * SECOND + 2);
+  assert.equal(state(fight).phase, 'done');
+  assert.equal(create(id(108)).error, undefined);
+  assert.equal(state(mod.driver(rooms[5]!.matchId!)).phase, 'joining', 'nobody else lost a room');
 
   // The server restarts: its matches are gone, the rows are not.
   const rows = [...mod.nk.storage];
@@ -293,12 +476,15 @@ function pair() {
 }
 {
   mod = server();
-  // The match cannot be made: no code stays behind, and the slot is free again after ten seconds.
+  // The match cannot be made: the room before stays, no code is left behind, and the slot is free again after ten seconds.
+  const before = room(B);
   const make = mod.nk.matchCreate;
+  const codes = () => [...mod.nk.storage.keys()].filter((key) => key.includes('code:')).length;
   mod.nk.matchCreate = () => { throw new Error('no match'); };
-  for (let i = 0; i < 12; i += 1) assert.equal(create(id(100 + i)).error, 'room_failed');
-  assert.deepEqual([...mod.nk.storage.keys()].filter((key) => key.includes('code:')), []);
+  for (const who of [B, ...Array.from({ length: 10 }, (_, i) => id(100 + i))]) assert.equal(create(who).error, 'room_failed');
   mod.nk.matchCreate = make;
+  assert.equal(codes(), 1);
+  assert.equal(use(C, before.code).matchId, before.matchId);
   assert.equal(create(A).error, 'busy');
   later(11);
   assert.equal(create(A).error, undefined);
@@ -374,7 +560,7 @@ function pair() {
   // Somebody who is not on the list.
   const quiet = pair();
   assert.equal(quiet.m.signal(`drop:${C}`), OK);
-  assert.equal(quiet.m.signal(`end:${B}`), OK);
+  assert.equal(quiet.m.signal(`end:${B}`), '{"ok":false,"error":"not_waiting"}', 'only the creator ends a room');
   for (const odd of ['', 'hello', A, `other:${A}`]) assert.equal(quiet.m.signal(odd), '{"ok":false,"error":"unknown_signal"}');
   quiet.m.ticks(5);
   assert.equal(state(quiet.m).phase, 'joining');

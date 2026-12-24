@@ -121,18 +121,23 @@ Both need the hub login or a Sproto Fighter game session. Guests may use them. R
 | `room_full` | Somebody else used the code and is on the way in |
 | `version_mismatch` | `sim` is not the server's simulation |
 | `maintenance` | A deploy is under way. `retryAt` says when to try again |
-| `rate_limited` | More than 5 rooms in a minute, or 8 codes in 10 seconds |
-| `busy`, `room_code_busy`, `room_failed` | All 12 rooms of the server are in use, or the room could not be made |
+| `rate_limited` | More than 5 rooms in a minute, or 8 codes in 10 seconds, or this account's room is just being made |
+| `busy`, `room_code_busy`, `room_failed` | All 12 rooms of the server are in use, or the room could not be made. A room the caller already has stays, except after `room_code_busy` or `room_failed` while all 12 were in use |
 | `unauthorized`, `wrong_scope`, `bad_json` | Not signed in, a session of another game, not a request |
 
+An account has one waiting room. A new one ends the one before, and takes its place when all 12 are in use.
+
 1. The creator joins the match by its id and shows the code. The page sends `HELLO` only when its player
-   is ready. Until the start, a later `HELLO` replaces the one before.
+   is ready. Until the start, a later `HELLO` replaces the one before. The fight can start at any moment
+   after it: there is no message that takes it back.
 2. The friend calls `fighter.room_join` and joins the match. The match id alone lets nobody in
-   (`not_a_player`). The place is kept for 30 s. If the friend does not arrive, it is free again and the
-   code still works. The code ends when the friend is in, or when the room ends.
+   (`not_a_player`). The place is kept for 30 s, counted anew each time the friend calls
+   `fighter.room_join`, and no time limit ends the room meanwhile. If the friend does not arrive, the
+   place is free again and the code still works. The code ends when the friend is in, or when the room ends.
 3. Each page sees the other player come and go in the match's presences.
-4. The fight starts with `START` when both are there and have sent `HELLO`. From then on it is a duel
-   like any other. Its record says `room`; a rematch from the matchmaker is a `quick` duel.
+4. The fight starts with `START` when both are there and have sent `HELLO` since they last joined. From
+   then on it is a duel like any other. Its record says `room`; a rematch from the matchmaker is a `quick`
+   duel.
 
 A room that has not started ends with `CANCEL {reason}`:
 
@@ -141,10 +146,12 @@ A room that has not started ends with `CANCEL {reason}`:
 | `join_timeout` | No friend after 10 minutes, or not both ready 120 s after the friend arrived |
 | `room_closed` | The creator made another room, or nobody was in the room for 120 s |
 | `player_left` | A player was taken off the list and is not in the room (`drop`, below) |
+| `maintenance` | A deploy began while the room had no second player. The code is refused then, and the deploy would wait for the room. A room with both players goes on |
 | `sim_mismatch`, `bad_fighter`, `fighter_locked`, `flood`, `server_error`, `server_shutdown` | As in every duel |
 
 Somebody who leaves before the start may come back, also after a reload. The page needs the match id for
-that, because the code has ended.
+that, because the code has ended. **A join before the start takes the player's `HELLO` back**, after a lost
+connection too: the page sends it again if its player was ready, or when they press Ready again.
 
 **For the server.** A match is a room when its parameters have `joinS`. Without it, a duel waits 30 s for
 its players, as ever, and `matchSignal` returns what it was sent.
@@ -159,10 +166,11 @@ its players, as ever, and `matchSignal` returns what it was sent.
 | --- | --- |
 | `admit:<user>` | Gives the second seat to this account. `{"ok":true}`, or `{"ok":false,"error":"room_full"}` or `"room_closed"` |
 | `drop:<user>` | Takes a player off the list. Before the start the room ends: at once, or when they leave if they are in it. After the start it changes nothing. Always `{"ok":true}` ([social-travel.md §7](contracts/social-travel.md)) |
-| `end:<user>` | Ends the waiting room that this player made |
+| `end:<user>` | Ends the waiting room that this player made. `{"ok":false,"error":"not_waiting"}` in a fight, and for anybody else |
 
 Codes and slots are rows in Nakama storage, collection `sproto_fighter`, which no client can read. They
 work as Sproto Racer's do. A slot is free again when its match is gone, so a restart needs no clean-up.
+While an account's room is being made, a row `making` of that account keeps a second one from being made.
 
 ## Records
 

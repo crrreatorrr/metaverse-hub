@@ -29,7 +29,7 @@ namespace FighterRooms {
   var LOOKUP_WINDOW_MS = 10000;
   var MAX_JSON = 2048;
 
-  // ---- storage: one row for each code and each slot, owned by the server
+  // ---- storage: one row for each code and each slot, owned by the server, and one of an account that is making a room
 
   function read(nk: nkruntime.Nakama, keys: string[]): nkruntime.StorageObject[] {
     var wanted: nkruntime.StorageReadRequest[] = [];
@@ -38,17 +38,33 @@ namespace FighterRooms {
   }
 
   /** With a version, the write succeeds only while the row still has it ("*": while there is no row). */
-  function write(nk: nkruntime.Nakama, key: string, value: { [key: string]: unknown }, version?: string): void {
-    var row: nkruntime.StorageWrite = { collection: COLLECTION, key: key, userId: SYSTEM_USER, value: value, permissionRead: 0, permissionWrite: 0 };
+  function write(nk: nkruntime.Nakama, key: string, value: { [key: string]: unknown }, version?: string, owner?: string): void {
+    var row: nkruntime.StorageWrite = { collection: COLLECTION, key: key, userId: owner || SYSTEM_USER, value: value, permissionRead: 0, permissionWrite: 0 };
     if (version !== undefined) row.version = version;
     nk.storageWrite([row]);
   }
 
-  function dropCode(nk: nkruntime.Nakama, code: string): void {
+  /** Removes a row. One that cannot be removed runs out: a code after its ten minutes, "making" after ten seconds. */
+  function drop(nk: nkruntime.Nakama, key: string, owner?: string): void {
     try {
-      nk.storageDelete([{ collection: COLLECTION, key: "code:" + code, userId: SYSTEM_USER }]);
+      nk.storageDelete([{ collection: COLLECTION, key: key, userId: owner || SYSTEM_USER }]);
     } catch (_e) {
-      /* already gone; one that is not leads nowhere after its ten minutes */
+      /* it runs out */
+    }
+  }
+
+  /**
+   * An account makes one room at a time. True when it is not making one already, and then nobody else gets
+   * true for it until the row is dropped. The row belongs to the account, so it would go with it.
+   */
+  function startMaking(nk: nkruntime.Nakama, userId: string): boolean {
+    var row = nk.storageRead([{ collection: COLLECTION, key: "making", userId: userId }])[0];
+    if (row && Date.now() - Number(row.value["at"] || 0) < SLOT_FRESH_MS) return false;
+    try {
+      write(nk, "making", { at: Date.now() }, row ? row.version : "*", userId);
+      return true;
+    } catch (_e) {
+      return false;
     }
   }
 
@@ -73,16 +89,16 @@ namespace FighterRooms {
     if (!row) return "";
     var matchId = String(row.value["matchId"] || "");
     if (matchId && Date.now() <= Number(row.value["expiresAt"]) && nk.matchGet(matchId)) return matchId;
-    dropCode(nk, code);
+    drop(nk, "code:" + code);
     return "";
   }
 
   /**
    * Takes one of the node's room slots, or answers -1 when all are taken. A slot is free again once its
    * match is gone, so a room that ends, a room that failed and a restart need no clean-up. The write only
-   * succeeds if nobody else took the slot first.
+   * succeeds if nobody else took the slot first. The slot of the match `ended` counts as free.
    */
-  function claimSlot(nk: nkruntime.Nakama): number {
+  function claimSlot(nk: nkruntime.Nakama, ended: string): number {
     var now = Date.now();
     var keys: string[] = [];
     for (var k = 0; k < MAX_ROOMS; k++) keys.push("slot:" + k);
@@ -93,7 +109,8 @@ namespace FighterRooms {
       var row = rows[keys[i]];
       if (row) {
         var matchId = String(row.value["matchId"] || "");
-        if (now - Number(row.value["at"] || 0) < SLOT_FRESH_MS || (matchId && nk.matchGet(matchId))) continue;
+        var over = !!ended && matchId === ended;
+        if (!over && (now - Number(row.value["at"] || 0) < SLOT_FRESH_MS || (matchId && nk.matchGet(matchId)))) continue;
       }
       try {
         write(nk, keys[i], { matchId: "", at: now }, row ? row.version : "*");
@@ -139,10 +156,20 @@ namespace FighterRooms {
     if (request.refused) return request.refused;
     var userId = String(ctx.userId);
     if (!HubRealtimeRpc.allow(nk, "fighter:room_create:" + userId, CREATE_MAX, CREATE_WINDOW_MS, Date.now())) return HubRpc.fail("rate_limited", "Too many rooms");
-    // One waiting room for each account: a new one ends the one before, so a room somebody walked away from holds no slot.
-    var last = nk.localcacheGet("fighter:room:" + userId);
-    if (last) signal(nk, String(last), "end:" + userId);
-    var slot = claimSlot(nk);
+    if (!startMaking(nk, userId)) return HubRpc.fail("rate_limited", "Your room is being made");
+    try {
+      return makeRoom(logger, nk, userId);
+    } finally {
+      drop(nk, "making", userId);
+    }
+  }
+
+  /** One waiting room for each account: the new one ends the one before, so a room somebody walked away from holds no slot. */
+  function makeRoom(logger: nkruntime.Logger, nk: nkruntime.Nakama, userId: string): string {
+    var last = String(nk.localcacheGet("fighter:room:" + userId) || "");
+    var slot = claimSlot(nk, "");
+    // Every room is in use: the caller's own, if it still waits, leaves its slot to the new one.
+    if (slot < 0 && last && signal(nk, last, "end:" + userId).ok === true) slot = claimSlot(nk, last);
     if (slot < 0) return HubRpc.fail("busy", "Every room is in use");
     var code = reserveCode(nk);
     if (!code) return HubRpc.fail("room_code_busy", "Could not allocate a room code");
@@ -152,13 +179,15 @@ namespace FighterRooms {
         players: JSON.stringify([userId]), wager: "0", sim: SPROTO_SIM_VERSION, waitS: String(WAIT_S), joinS: String(JOIN_S), code: code,
       });
     } catch (e) {
-      dropCode(nk, code);
+      drop(nk, "code:" + code);
       logger.error("sproto duel room not created: " + String(e));
       return HubRpc.fail("room_failed", "Could not create the room");
     }
     write(nk, "slot:" + slot, { matchId: matchId, at: Date.now() });
     write(nk, "code:" + code, { matchId: matchId, expiresAt: Date.now() + WAIT_S * 1000 });
-    nk.localcachePut("fighter:room:" + userId, matchId, WAIT_S + JOIN_S);
+    if (last) signal(nk, last, "end:" + userId);
+    // Remembered for longer than a room can wait: for the friend, for their arrival, and for both to be ready.
+    nk.localcachePut("fighter:room:" + userId, matchId, WAIT_S + HOLD_S + JOIN_S + 60);
     logger.info("sproto duel room created " + matchId);
     return JSON.stringify({ code: code, matchId: matchId });
   }
@@ -187,7 +216,7 @@ namespace FighterRooms {
     code: string;
     /** Tick the current wait began: the room's first tick, then the second player's arrival. */
     since: number;
-    /** Tick the second player used the code, until they arrive. Otherwise -1. */
+    /** Tick the second player last knocked, while they are on the way. Otherwise -1. */
     admitted: number;
     /** Tick from which nobody was here, or -1. */
     emptySince: number;
@@ -207,13 +236,22 @@ namespace FighterRooms {
   /** The code leads nowhere from now on. Never throws. */
   export function releaseCode(nk: nkruntime.Nakama, state: SprotoDuel.DuelState): void {
     if (!state.room || !state.room.code) return;
-    dropCode(nk, state.room.code);
+    drop(nk, "code:" + state.room.code);
     state.room.code = "";
   }
 
-  /** A player's socket is in. The second player of a room with a code starts the time to be ready. */
+  /** The second player used the code again, or was just let in: their place is kept for another HOLD_S. */
+  export function expect(state: SprotoDuel.DuelState, userId: string, tick: number): void {
+    if (state.room!.admitted >= 0 && userId === state.players[1]) state.room!.admitted = tick;
+  }
+
+  /**
+   * A player's socket is in. The second player of a room with a code starts the time to be ready. HELLO
+   * means "ready" here and can be minutes old, so a page that joins before the start has to say it itself.
+   */
   export function joined(nk: nkruntime.Nakama, state: SprotoDuel.DuelState, presence: nkruntime.Presence, tick: number): void {
     state.names[presence.userId] = HubMatch.cleanName(presence.username, 32);
+    if (state.phase === "joining") delete state.hello[presence.userId];
     if (state.room!.admitted < 0 || presence.userId !== state.players[1]) return;
     state.room!.admitted = -1;
     state.room!.since = tick;
@@ -224,7 +262,8 @@ namespace FighterRooms {
    * Signals from the server. `admit:<user>` gives the second place to somebody who has the code.
    * `drop:<user>` takes a player off the list before the start, which ends the room: at once, or when they
    * leave if they are in it (docs/contracts/social-travel.md §7). `end:<user>` ends the waiting room this
-   * player made. Answers why the signal was refused, or why the room ends now, if either is so.
+   * player made. It is refused in a fight. Answers why the signal was refused, or why the room ends now, if
+   * either is so.
    */
   export function hear(state: SprotoDuel.DuelState, data: string, tick: number): { error?: string; ends?: string } {
     var at = data.indexOf(":");
@@ -233,6 +272,7 @@ namespace FighterRooms {
     switch (data.slice(0, at)) {
       case "admit":
         if (state.phase === "done") return { error: "room_closed" };
+        expect(state, userId, tick);
         if (seat >= 0) return {};
         if (state.players.length > 1) return { error: "room_full" };
         state.players = [state.players[0], userId];
@@ -244,14 +284,15 @@ namespace FighterRooms {
         state.room!.dropped[userId] = true;
         return {};
       case "end":
-        return state.phase === "joining" && seat === 0 ? { ends: "room_closed" } : {};
+        if (seat !== 0 || state.phase === "playing") return { error: "not_waiting" };
+        return state.phase === "joining" ? { ends: "room_closed" } : {};
       default:
         return { error: "unknown_signal" };
     }
   }
 
   /** Why a room that has not started ends now, or "". */
-  export function over(state: SprotoDuel.DuelState, tick: number, tickRate: number): string {
+  export function over(nk: nkruntime.Nakama, state: SprotoDuel.DuelState, tick: number, tickRate: number): string {
     var room = state.room!;
     if (room.admitted >= 0 && tick - room.admitted > HOLD_S * tickRate) {
       // They used the code and never came. The place is free again, and the code still works.
@@ -263,11 +304,15 @@ namespace FighterRooms {
       if (state.present[state.players[i]]) here++;
       else if (room.dropped[state.players[i]]) return "player_left";
     }
-    var limit = state.players.length > 1 ? room.joinTicks : room.waitTicks;
-    if (room.admitted < 0 && tick - room.since > limit) return "join_timeout";
     if (here) room.emptySince = -1;
     else if (room.emptySince < 0) room.emptySince = tick;
-    else if (room.waitTicks && tick - room.emptySince > EMPTY_S * tickRate) return "room_closed";
+    // Somebody is on the way: whatever ends the room waits until they are here or their place is free.
+    if (room.admitted >= 0) return "";
+    var alone = state.players.length < 2;
+    if (tick - room.since > (alone ? room.waitTicks : room.joinTicks)) return "join_timeout";
+    if (!here && room.waitTicks && tick - room.emptySince > EMPTY_S * tickRate) return "room_closed";
+    // Nobody can use the code during a deploy, and the deploy waits for this match.
+    if (alone && tick % tickRate === 0 && Maint.on(nk)) return "maintenance";
     return "";
   }
 }

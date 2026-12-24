@@ -459,9 +459,10 @@ namespace SprotoDuel {
       };
       return { state: state, tickRate: TICK_RATE, label: JSON.stringify({ game: GAME_ID, wager: state.wager }) };
     },
-    matchJoinAttempt: function (_ctx, _logger, _nk, _dispatcher, _tick, state, presence) {
+    matchJoinAttempt: function (_ctx, _logger, _nk, _dispatcher, tick, state, presence) {
       if (state.phase === "done") return { state: state, accept: false, rejectMessage: "match_over" };
       if (seatOf(state, presence.userId) < 0) return { state: state, accept: false, rejectMessage: "not_a_player" };
+      if (state.room) FighterRooms.expect(state, presence.userId, tick);
       return { state: state, accept: true };
     },
     matchJoin: function (_ctx, _logger, nk, dispatcher, tick, state, joined) {
@@ -567,7 +568,7 @@ namespace SprotoDuel {
             });
           }
         } else {
-          var over = state.room ? FighterRooms.over(state, tick, TICK_RATE) : tick - state.createdTick > JOIN_TIMEOUT ? "join_timeout" : "";
+          var over = state.room ? FighterRooms.over(nk, state, tick, TICK_RATE) : tick - state.createdTick > JOIN_TIMEOUT ? "join_timeout" : "";
           if (over) cancel(nk, logger, dispatcher, ctx, tick, state, over, null);
         }
         return { state: state };
