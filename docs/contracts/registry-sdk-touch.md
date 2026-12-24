@@ -372,7 +372,7 @@ Then it:
 
 The new copy is made beside the old one and swapped in at the end. When a step fails, the old copy is left as it was.
 
-A run that is stopped from outside leaves its folder, `vendor/.hub-sdk-XXXXXX`. The next run removes it and says so. If it was stopped while it swapped the files in, the next run refuses, because the copy has uncommitted changes, and prints the two git commands that bring the old copy back.
+A run that is stopped from outside leaves its folder, `vendor/.hub-sdk-XXXXXX`. The next run removes it and says so. If it was stopped while it swapped the files in, the next run refuses, because the copy has uncommitted changes, and prints the two git commands that bring the old copy back. They throw away every other uncommitted change in that folder, notes in `VENDOR.md` too. A leftover with a file of the old copy that is not in the last commit is never removed: the command names it and stops.
 
 It never commits or pushes. At the end it says when the game's `.gitignore` would keep some of the files out of a commit, and how to add them. `scripts/vendor-sdk.test.mjs` tests the copy, the refusals about the two checkouts and the options, and `scripts/sdk-release.test.mjs` the refusals about the release.
 

@@ -2,7 +2,7 @@
 
 For the session that upgrades one game. Each game changes over on its own, in its own pull request. Until then 0.16.1 keeps working on the new hub, and games on both versions share their waiting rewards without paying one twice.
 
-**In short:** copy the SDK in, update what the game pins, look at one kind of call. Two places in game code change **before** the upgrade: NOBU's `bankCarry()` and the exchange in The People's Bitcoin (§2). One test of The People's Bitcoin changes with the upgrade. Everything new is optional and can come in later pull requests.
+**In short:** copy the SDK in, update what the game pins, look at one kind of call. Two places in game code change **before** the upgrade: NOBU's Ticket carry and the exchange in The People's Bitcoin (§2). One test of The People's Bitcoin changes with the upgrade. Everything new is optional and can come in later pull requests.
 
 The upgrade was tried on a copy of each game's `main` on 2026-12-23, with the checks that need no browser, server or Docker. With the edits in §2 all of them passed, except HPOS10I's word scan (two lines for the owner) and that one test.
 
@@ -75,7 +75,7 @@ No game had an unhandled rejection in the trial. NOBU and The People's Bitcoin c
 | HPOS10I | `canPay()` (`src/hub/hub_client.ts`) stops before it asks the SDK, so Tickets of later clears are lost after a sign-out, as before. The SDK would keep them |
 | Sproto Coop Battle | `reportStageClear` (`public/js/hub-link.js`) stops in the same way |
 | Sproto Arcade | Until its account work is merged, its own queue (`hub-link.js`) takes `session_ticket_cap` for final, and what is over the cap is lost, as before. With that work, a clear over the cap waits for the next visit under the same key |
-| NOBU | **Before the upgrade:** on `session_ticket_cap`, `bankCarry()` (`src/hub/hubBridge.js`) returns and leaves the carry under its key, with its amount ([sign-in-import.md §3.4](contracts/sign-in-import.md#34-rewards-and-spending-after-the-end)) |
+| NOBU | **Before the upgrade:** on `session_ticket_cap`, `bankCarry()` (`src/hub/hubBridge.js`) returns and leaves the carry under its key, with its amount. A level clear that was refused and becomes a carry (`flush`, `_addCarry`) keeps its key and amount too ([sign-in-import.md §3.4](contracts/sign-in-import.md#34-rewards-and-spending-after-the-end)) |
 | Fighter, Open World, Racer | Nothing to do |
 
 ## 3. What a game can use

@@ -54,17 +54,31 @@ export function hubProblem(hub = root, { allowUnmerged = false } = {}) {
   return 'This hub commit is not on origin/main. Merge it first, or use --allow-unmerged for a trial.';
 }
 
-/** The folders of runs that were stopped from outside. `half`: it had begun to replace the old copy, and has parts of it. */
+/**
+ * The folders of runs that were stopped from outside. `half`: it had begun to replace the old copy, and has parts of it
+ * in .old. `only`: the last commit does not have all of those, so they may be nowhere else.
+ */
 function leftovers(repo) {
   const vendor = join(repo, 'vendor');
   if (!existsSync(vendor)) return [];
-  return readdirSync(vendor).filter((name) => /^\.hub-sdk-\w{6}$/.test(name)).map((name) => ({ path: `vendor/${name}`, half: existsSync(join(vendor, name, '.old')) }));
+  const folders = readdirSync(vendor).filter((name) => /^\.hub-sdk-\w{6}$/.test(name));
+  if (!folders.length) return [];
+  let committed = [];
+  try {
+    committed = gitIn(repo)('ls-tree', '-r', '--name-only', 'HEAD', '--', 'vendor/hub-sdk').split('\n');
+  } catch {
+    // Not a repository, or nothing is committed yet.
+  }
+  return folders.map((name) => {
+    const old = join(vendor, name, '.old');
+    const half = existsSync(old);
+    return { path: `vendor/${name}`, half, only: half && filesIn(old).some((file) => !committed.includes(`vendor/hub-sdk/${file}`)) };
+  });
 }
 
-/** Removes them, and returns their names. Call it when `gameProblem` has found nothing: git has the old copy then. */
+/** Removes them, but not one that may have the only copy of something, and returns their names. */
 export function clearLeftovers(repo) {
-  const inGit = isRepository(repo);
-  const gone = leftovers(repo).filter(({ half }) => inGit || !half).map(({ path }) => path);
+  const gone = leftovers(repo).filter(({ only }) => !only).map(({ path }) => path);
   for (const path of gone) rmSync(join(repo, path), { recursive: true, force: true });
   return gone;
 }
@@ -81,18 +95,19 @@ function isRepository(dir) {
 /** Why the copy in `repo` may not be replaced now, or null. */
 export function gameProblem(repo) {
   const git = gitIn(repo);
-  const halfway = leftovers(repo).find(({ half }) => half);
-  if (!isRepository(repo)) {
-    // Nothing in it can be lost from a commit.
-    return halfway ? `A run of this command was stopped halfway: ${halfway.path} has parts of the old copy, in .old. Move them back or delete that folder.` : null;
-  }
+  const left = leftovers(repo);
+  const only = left.find((folder) => folder.only);
+  const rescue = only ? `A run of this command was stopped halfway: ${only.path} has parts of the old copy, in .old. Move them back or delete that folder.` : null;
+  // Not a repository: nothing in it can be lost from a commit.
+  if (!isRepository(repo)) return rescue;
   const inside = git('rev-parse', '--show-prefix');
   if (inside) return `${repo} is a folder inside the game's repository. Name the repository's own folder.`;
   const branch = git('rev-parse', '--abbrev-ref', 'HEAD');
   if (branch === 'main' || branch === 'master' || branch === 'HEAD') return `The game is on ${branch === 'HEAD' ? 'no branch' : branch}. Make a branch there first.`;
+  if (rescue) return rescue;
   if (!git('status', '--porcelain', '--', 'vendor/hub-sdk')) return null;
   const back = [`git -C "${repo}" checkout HEAD -- vendor/hub-sdk`, `git -C "${repo}" clean -fdq -- vendor/hub-sdk`];
-  return `The game has uncommitted changes in vendor/hub-sdk.${halfway ? ` A run of this command was stopped halfway. These lines bring the last commit's copy back:\n  ${back.join('\n  ')}` : ''}`;
+  return `The game has uncommitted changes in vendor/hub-sdk.${left.some(({ half }) => half) ? ` A run of this command was stopped halfway. These lines bring the last commit's copy back. They throw away every other change in that folder, your notes in VENDOR.md too:\n  ${back.join('\n  ')}` : ''}`;
 }
 
 /** Files of the copy that `git add` skips, because the game ignores a folder of that name and nobody has added them yet. */

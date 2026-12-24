@@ -235,9 +235,15 @@ try {
   leave(hub, 'vendor/hub-sdk/new.md');
   const halfway = gameProblem(hub);
   assert.match(halfway, /uncommitted changes in vendor\/hub-sdk.*stopped halfway/s);
+  assert.match(halfway, /throw away every other change in that folder, your notes in VENDOR\.md too:\n {2}git /);
   for (const [line] of halfway.matchAll(/^ {2}git .*$/gm)) execFileSync('sh', ['-c', line], { stdio: 'pipe' });
   assert.equal(gameProblem(hub), null, 'the lines it prints bring the old copy back');
   assert.equal(readFileSync(join(hub, 'vendor/hub-sdk/README.md'), 'utf8'), git(hub, 'show', 'HEAD:vendor/hub-sdk/README.md'));
+  // A file that git does not have, because the game ignores it, may be there and nowhere else.
+  leave(hub, 'vendor/.hub-sdk-Gh78Ij/.old/ignored.md');
+  assert.deepEqual(clearLeftovers(hub), ['vendor/.hub-sdk-Ef34Gh']);
+  assert.match(gameProblem(hub), /vendor\/\.hub-sdk-Gh78Ij has parts of the old copy/);
+  rmSync(join(hub, 'vendor/.hub-sdk-Gh78Ij'), { recursive: true });
   // Without git, those parts are all there is.
   leave(plain, 'vendor/.hub-sdk-Ij56Kl/.old/README.md');
   assert.deepEqual(clearLeftovers(plain), []);
