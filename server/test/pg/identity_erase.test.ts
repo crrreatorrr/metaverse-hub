@@ -50,6 +50,8 @@ const LIST: Record<string, Entry> = {
   party_ask: ['gone', 'from_user to_user'],
   party_travel: ['changed', 'leader_id', 'travel_id party_id'],
   party_seat: ['gone', 'user_id', 'travel_id sid'],
+  // checked results
+  result_check: ['changed', 'player_a player_b', 'id'],
   // money
   tickets_balance: ['kept', 'user_id'],
   tickets_ledger: ['kept', 'user_id', 'event_id ref_id'],
@@ -226,6 +228,11 @@ for (const [leader, member, party, trip, versus] of [[gone, guest, PARTY.gone, T
 pg.run(`INSERT INTO game.party_travel (travel_id, party_id, leader_id, game_id, room, enter_by, closed_at, closed_code)
     VALUES ($1::uuid, $2::uuid, $3::uuid, 'nobu', 'none', now() - interval '1 hour', now() - interval '1 hour', 'travel_expired');
   INSERT INTO game.party_seat (travel_id, user_id, state) VALUES ($1::uuid, $4::uuid, 'joined')`, [TRIP.old, PARTY.other, other, gone]);
+// Online matches that wait for their check, or had it: two between them, one in each seat, and one without the player.
+for (const [match, seat0, seat1, state] of [['c1', gone, other, 'waiting'], ['c2', other, gone, 'passed'], ['c3', other, third, 'waiting']] as const) {
+  pg.run(`INSERT INTO game.result_check (game_id, match_id, sim, player_a, player_b, title_a, title_b, said, record, state)
+    VALUES ('sproto-arcade', $1, '1', $2::uuid, $3::uuid, true, true, '{}', '{}', $4)`, [match, seat0, seat1, state]);
+}
 
 /** Which players' ids stand in which listed column. */
 const holders = (): Set<string> => new Set(pg.run(Object.entries(LIST).flatMap(([table, [, players]]) => words(players).map((column) => `
@@ -349,5 +356,12 @@ assert.deepEqual(mentions(gone).filter((table) => /^game\.(social|friend|party)/
 const { party } = ok<{ party: { partyId: string; leaderId: string; members: { userId: string }[]; travel?: { travelId: string } } }>(plaza(pg, guest, 'party.get'));
 assert.deepEqual([party.partyId, party.leaderId, party.members.map((member) => member.userId), party.travel?.travelId], [PARTY.gone, guest, [guest], TRIP.gone]);
 assert.equal(count(pg, 'SELECT 1 FROM game.party_seat WHERE travel_id = $1::uuid', [TRIP.other]), 2, 'the other party and its trip stay as they were');
+// Checked results: the match stays for the other player.
+assert.deepEqual(mentions(gone).filter((table) => table === 'game.result_check'), []);
+assert.deepEqual(pg.run('SELECT match_id, player_a, player_b, state FROM game.result_check ORDER BY match_id'), [
+  { match_id: 'c1', player_a: '', player_b: other, state: 'waiting' },
+  { match_id: 'c2', player_a: other, player_b: '', state: 'passed' },
+  { match_id: 'c3', player_a: other, player_b: third, state: 'waiting' },
+]);
 pg.audit();
 console.log(`pg identity erase ok (${Object.keys(LIST).length} tables with a uuid column, ${TABLES.length} tables searched)`);

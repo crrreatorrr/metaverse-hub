@@ -1,0 +1,35 @@
+# Checking finished matches (deploy/README.md, "Checking results"). No script installs, enables or
+# starts this unit: that is the owner's decision. It needs Node 22.13 or newer at /usr/bin/node.
+[Unit]
+Description=Check finished matches
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+# Mode 600, owned by root: systemd reads it before it gives up root.
+EnvironmentFile=/etc/metaverse/check.env
+ExecStart=/usr/bin/node @DEPLOY_ROOT@/../scripts/check-worker.mjs
+# An account of its own that can write nowhere but in /var/lib/metaverse-check, the copies of the check
+# files. systemd hands the worker that path as STATE_DIRECTORY.
+DynamicUser=yes
+StateDirectory=metaverse-check
+ProtectHome=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+# The games come first: behind everything else, and one core at most.
+Nice=10
+CPUWeight=20
+CPUQuota=100%
+# For the worker and its child together. When the kernel ends the child for it, the worker goes on.
+MemoryMax=768M
+OOMPolicy=continue
+# Exit 2 is a setting the worker refuses, and trying again does not mend it.
+Restart=always
+RestartSec=10
+RestartPreventExitStatus=2
+# SIGTERM goes to the worker alone, not to the child, and lets it finish the rows in hand: 122 s at most.
+KillMode=mixed
+TimeoutStopSec=150
+
+[Install]
+WantedBy=multi-user.target
