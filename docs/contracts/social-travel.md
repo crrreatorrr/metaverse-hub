@@ -993,6 +993,7 @@ The adapter is `SprotoArena.partyRoom`. A match with `joinS` is the room of a pa
 
 - `versions` is `{ v }`, from the same constant as the `v` in HELLO. The mock of SDK 0.17.0 lets a page without it in (§11), so the game's own test has to look at it.
 - A join that is refused with `match_over` goes on to `runPartyArrival` as `match_ended`, for the reason given in §7.2.
+- Before the start HELLO is due again after every join, also after the one that the SDK makes by itself when a lost connection is back (`onRejoin`).
 - A `START` before the page's own HELLO is a duel that already runs. The guest plays on. The host leaves and reports `match_over`.
 - From the arrival to the start up to 240 s can pass, more than the page waits for a match with a code.
 
