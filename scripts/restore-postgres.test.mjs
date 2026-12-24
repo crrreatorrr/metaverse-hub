@@ -283,6 +283,13 @@ for (const after of [(db) => db.join('id-900').play(), (db) => db]) {
     if (expected) assert.match(stderr, /^You expected 2\. Look for the others by name/m);
   }
 }
+// One of them was deleted while the game was live. The older dump does not know either of them, but one database that knows is enough.
+{
+  const { live, older, newer } = twice({ between: (db) => db.join('id-061', 'id-062'), after: (db) => db.delete('id-061') });
+  const { ids, stdout, stderr } = deletedSince([newer, live, older.copy()], { expected: 1 });
+  assert.deepEqual(ids, ['id-061'], stderr);
+  assert.match(stdout, kept('id-062'));
+}
 // Nobody played between the join and the dump, but somebody else joined. That is enough to know.
 {
   const live = start().join('id-061', 'id-062');
