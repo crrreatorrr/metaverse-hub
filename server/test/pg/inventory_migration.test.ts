@@ -73,7 +73,18 @@ for (const t of ['relic_claim', 'item_owned', 'item_owned_pending', 'item_ledger
 }
 
 // ---------------------------------------------------------------- the update
+/** hub-identity's function that deletes an account's rows, line by line. */
+const eraseLines = (): string[] => JSON.parse(pg.run("SELECT to_json(string_to_array(prosrc, E'\\n'))::text AS r FROM pg_proc WHERE proname = 'account_erase_run'")[0]!.r!) as string[];
+const eraseOf0091 = eraseLines();
 const mod = pg.reload();
+{
+  // 0092 replaces it, because a rollback to 0091 has nothing else that knows the loadout. One line more, and no other
+  // difference: when 0091 changes, this says that 0092 has to follow.
+  const mine = '  DELETE FROM game.loadout WHERE user_id = p_user;';
+  assert.equal(eraseOf0091.includes(mine), false);
+  assert.equal(eraseLines().filter((line) => line === mine).length, 1);
+  assert.deepEqual(eraseLines().filter((line) => line !== mine), eraseOf0091);
+}
 assert.deepEqual(errors(mod), []);
 assert.equal(pg.run("SELECT count(*) AS n FROM game.schema_migrations WHERE id = '0092_hub_inventory' AND NOT breaks_older")[0]!.n, '1');
 
@@ -149,6 +160,13 @@ assert.equal(pg.run("SELECT array_to_json(ARRAY(SELECT unnest(required_item_ids)
   for (const item of ['pet_moon_sproto', 'pet_sproto_pup', 'pet_honk_sproto']) {
     assert.deepEqual(fire(rolledBack, user, nine.find((rule) => rule.item === item)!, `back-${item}`).granted_items, [item]);
   }
+  // Somebody deletes the account meanwhile. That release only calls the SQL function, so the function knows the look.
+  const gone = player('gone_in_rollback');
+  pg.run(`INSERT INTO game.loadout (user_id, target, slots, seq) VALUES ($1::uuid, 'hub', '{"trail":null}'::jsonb, 1)`, [gone]);
+  pg.run('DELETE FROM users WHERE id = $1::uuid', [gone]);
+  const { HubIdentity } = rolledBack.global as unknown as { HubIdentity: { erase(nk: unknown, logger: unknown, userId: string): boolean } };
+  assert.equal(HubIdentity.erase(rolledBack.nk, rolledBack.logger, gone), true);
+  assert.equal(pg.run('SELECT count(*) AS n FROM game.loadout WHERE user_id = $1::uuid', [gone])[0]!.n, '0');
   assert.deepEqual(errors(pg.reload()), [], 'and the new one starts again after it');
 }
 pg.audit();

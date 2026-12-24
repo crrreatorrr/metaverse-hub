@@ -1,4 +1,4 @@
-import { RELICS, RELIC_INFO, ownsFourLights } from './core/relics';
+import { RELICS, RELIC_INFO } from './core/relics';
 import type { RelicId } from '@metaverse/hub-sdk';
 import { CONDOR_PET_ID, DEFAULT_PET_ID, GORILLA_PET_ID, isFreePet } from './v2/pets';
 import { CHARACTERS, DEFAULT_STAFF, STAFFS, STAFF_RELICS, holdsStaff, type CharacterId, type StaffId } from './config';
@@ -55,6 +55,8 @@ interface PetInfo {
   ownedFrom?: string;
   /** Owned whenever this Relic is claimed. */
   relic?: RelicId;
+  /** Nothing gives it today: only its owners see it. */
+  ownersOnly?: boolean;
 }
 
 /** Hub pet catalog, mirrored from `server/modules/src/pets.ts` and docs/m6-server-prep.md. */
@@ -72,8 +74,8 @@ const PETS: readonly PetInfo[] = [
   { id: 'pet_speed_sproto', name: 'Speed Sproto', from: 'Relic: HPOS10I Core', relic: 'hpos10i_core' },
   { id: 'pet_nobu', name: 'Nobu', from: "Relic: Cone's Tip", relic: 'cones_tip' },
   { id: 'pet_duelist_sproto', name: 'Duelist Sproto', from: "Relic: Archmage's Crown", relic: 'tinubu_crown' },
-  { id: 'pet_four_lights_sproto', name: 'Four Lights Sproto', from: 'Own all four Relics' },
-  { id: 'pet_baby_sproto', name: 'Baby Sproto', from: 'Your first Ticket exchange' },
+  { id: 'pet_four_lights_sproto', name: 'Four Lights Sproto', from: 'A gift from the hub', ownersOnly: true },
+  { id: 'pet_baby_sproto', name: 'Baby Sproto', from: 'A gift from the hub', ownersOnly: true },
   { id: 'pet_honk_sproto', name: 'Honk Sproto', from: 'HPOS10I: Retro Rush Hills, act 2' },
   { id: 'pet_spiral_sproto', name: 'Spiral Sproto', from: 'HPOS10I: Wizard Academy, act 2' },
   { id: 'pet_mecha_sproto', name: 'Mecha Sproto', from: 'NOBU: defeat the Bird' },
@@ -745,14 +747,12 @@ export function createMenu(options: MenuOptions): Menu {
     recall.hidden = !active;
     following.classList.toggle('on', Boolean(active));
     petGrid.replaceChildren();
-    const all = ownsFourLights(relics);
     const owned = (pet: PetInfo) =>
       isFreePet(pet.id) || Boolean(serverPets?.has(pet.id)) ||
-      (!serverPets && pet.relic ? relics.has(pet.relic) : false) ||
-      (!serverPets && pet.id === 'pet_four_lights_sproto' && all);
+      (!serverPets && pet.relic ? relics.has(pet.relic) : false);
     const deployable = (pet: PetInfo) => owned(pet) && options.deployablePets.includes(pet.id);
     const rank = (pet: PetInfo) => (pet.id === active ? 3 : deployable(pet) ? 2 : owned(pet) ? 1 : 0);
-    const sorted = [...PETS].sort((a, b) => rank(b) - rank(a));
+    const sorted = PETS.filter((pet) => owned(pet) || !pet.ownersOnly).sort((a, b) => rank(b) - rank(a));
     for (const pet of sorted) {
       const has = owned(pet);
       const on = pet.id === active;

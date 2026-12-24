@@ -29,7 +29,7 @@
     "src/mock/core.ts": "375595ca9fbd9a9af2e5fa0b8510a00df7ef267ee6a73578dcc883a4f5c2e2a1",
     "src/mock/hub.ts": "432c7a8beeb7026ad295d4adb6f6e323ffeb93f000230ec339cecd6cfde101c2",
     "src/mock/identity.ts": "02ddb6098520683d092d89fa3dc274699e4618bd7045b42e50895fcf13251554",
-    "src/mock/items.gen.ts": "c3732b9d4f23eb6757146eb8d1f2a15d00e2bd3ce7a3ddb7acc1b6cdefffb6ee",
+    "src/mock/items.gen.ts": "efced57b4cf1ed8a5f8b0e143e9de821553323633d3795723df443add3edc85e",
     "src/mock/items.ts": "188bb513317d87ab703d0ccbd5fd70a3fbb01c58f7ec615df4ab05949626b278",
     "src/mock/refuse.ts": "7ae0696c69483072fe17bebde1f980e062ea7c63ca93baa201c879fa6732d77a",
     "src/mock/social.ts": "6f66652250c7a94bf5442622ee383e324990d2dc170aedbe284fb1b21679f5bd",

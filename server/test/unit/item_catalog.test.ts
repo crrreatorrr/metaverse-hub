@@ -9,7 +9,7 @@ import { MATURE, SLOTS, problems, render } from '../../../scripts/build-items.mj
 import { loadModule, plain } from './harness';
 
 interface Item { id: string; name: string; type: string; sourceGame: string | null; starter?: boolean; mature?: boolean; howTo?: string; status?: string; maxQty?: number; accountBound?: boolean; art?: Record<string, string>; uses?: Record<string, { slot: string; kind: string; text: string }> }
-interface Rule { item: string; game: string; event: string; match: Record<string, unknown>; trust: string; requires?: string[]; dayLimit?: number }
+interface Rule { item: string; game: string; event: string; match: Record<string, unknown>; trust: string; requires?: string[]; dayLimit?: number; held?: boolean }
 interface Data { items: Item[]; fromRelic: Record<string, string[]>; rules: Rule[] }
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -57,6 +57,9 @@ const cases: [what: string, change: (copy: Data) => void, says: RegExp][] = [
   ['the same, when a second Relic retires', (c) => { for (const id of ['cones_tip', 'breakwater_coin']) item(c, id).status = 'retired'; }, /hpos_skin_nobu: it comes only with a retired Relic/],
   ['an empty match', (c) => { rule(c, 'hpos_speed_trail').match = {}; }, /empty match/],
   ['a stack without a day limit', (c) => { item(c, 'hpos_speed_trail').maxQty = 5; }, /needs a dayLimit/],
+  ['an item on offer that nothing gives', (c) => { delete item(c, 'pet_baby_sproto').status; item(c, 'pet_baby_sproto').howTo = 'Make your first Ticket exchange.'; }, /pet_baby_sproto: nothing gives this item/],
+  ['the same, when its only rule is held', (c) => { rule(c, 'pet_scrapjaw').held = true; }, /pet_scrapjaw: nothing gives this item/],
+  ['the same, when its only rule goes', (c) => { c.rules = c.rules.filter((one) => one.item !== 'pet_scrapjaw'); }, /pet_scrapjaw: nothing gives this item/],
   ['a rule for a game that is not live', (c) => { rule(c, 'hpos_speed_trail').game = 'sproto-shooter'; }, /not a live game/],
 ];
 for (const [what, change, says] of cases) assert.ok(broken(change).some((line) => says.test(line)), `${what}: ${JSON.stringify(broken(change))}`);

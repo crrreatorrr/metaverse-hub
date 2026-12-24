@@ -174,7 +174,11 @@ function start(over: Partial<World> = {}) {
   assert.equal(send(USER, 'sproto-fighter', 'e', 'k', [1]).error, 'bad_event');
   t.mod.nk.onSql(/game\.award_event\(/, () => { throw new Error('database is down'); });
   assert.equal(send(USER, 'sproto-fighter', 'e', 'k').error, 'award_failed');
-  assert.ok(t.mod.logger.lines.some((line) => line.level === 'error' && line.message.includes('award_failed')), 'and it is logged');
+  // Both callers go on without the item, so the log is the only place that says who missed it.
+  const said = (code: string) => t.mod.logger.lines.filter((line) => line.level === 'error' && line.message.includes(`item award ${code} user ${USER} event e`));
+  assert.equal(said('award_failed').length, 1, 'and it is logged, with the player');
+  assert.equal(said('bad_event').length, 3);
+  assert.equal(send(undefined, 'sproto-fighter', 'e', 'k').error, 'bad_game');
 }
 
 // ---------------------------------------------------------------- no catalog, no server
