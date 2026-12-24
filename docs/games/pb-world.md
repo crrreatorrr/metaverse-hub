@@ -72,6 +72,8 @@ the 45% rule. Buying and selling the pistol still loses 1 Ticket per item.
 
 100 players per world (soft 90 for overflow), 10 intents per tick, 8 messages per loop, 4 KB per message, 5 strikes to a kick, chat rate limits and mutes. All numbers are in PB's `src/config/balance.ts` (`NET`, `CHAT_NET`, `SOCIAL`, `TRADE`, `LOOT`), compiled into the bundle.
 
+The hub's own chat mute (`game.chat_mute`, see `server/README.md`) counts here too. The shell holds back typed chat (public, private, reply) of a muted account and answers "You're muted. Quick-chat still works." at most every 5 seconds; quick chat stays open. It reads the table only when a player types and remembers the answer for 5 seconds, so a new or lifted mute counts within that time. When the read fails, the last known answer stays, and a player without one may talk, as in the plaza.
+
 ## Refreshing the bundle
 
 From the PB repo: `npm run build:sim -- --out ../metaverse-hub/server/modules/vendor/pb-sim.js`, then rebuild the module (`npm run build`). The PB client and the bundle must come from the same PB commit: their `PB_SIM_VERSION` is a hash of PB's sim sources, and a mismatch is kicked with `sim_mismatch`.

@@ -19,6 +19,15 @@ namespace PbWorld {
   var ORPHAN_LOOPS = 300;
   /** Log loop timing this often (about 1 minute) while anyone is on. */
   var TIMING_LOOPS = 300;
+  /** How long the world remembers whether the hub has muted a player: the most a new or lifted mute takes to count. */
+  var MUTE_MEMORY_MS = 5000;
+  /** A muted player who types on is told so at most this often. */
+  var MUTE_ANSWER_MS = 5000;
+  /**
+   * What the host gets in place of a muted player's line: quick chat with a phrase that does not exist. The host
+   * says nothing to it, but still counts the message for its flood kick.
+   */
+  var MUTED_LINE = '{"ch":"quick","phrase":"-"}';
 
   export interface State {
     worldNo: number;
@@ -26,6 +35,8 @@ namespace PbWorld {
     host: PbSimWorldHost | null;
     /** Live Nakama presences by user id, for targeted sends and kicks. */
     presences: { [userId: string]: nkruntime.Presence };
+    /** The hub's chat mute of whoever typed here: its end (0 = none), when it was read, when the player was last told. */
+    mutes: { [userId: string]: { until: number; readAt: number; toldAt: number } };
     env: { nk: nkruntime.Nakama; logger: nkruntime.Logger };
     emptyLoops: number;
     /** Loop timing since the last log: count, total and worst ms. */
@@ -395,6 +406,50 @@ namespace PbWorld {
     return typeof stack === "string" && stack ? stack.slice(0, 1000) : String(e);
   }
 
+  /**
+   * The hub's chat mute (game.chat_mute) counts here as in the plaza. Returns the chat message to give the host: the
+   * player's own, or MUTED_LINE for a typed line of a muted account. Quick chat passes and never costs a read.
+   *
+   * HubChat.mutedUntil would answer up to 30 s late and hides a failed read, so the world reads the table itself, at
+   * most once per player and MUTE_MEMORY_MS. When that fails, the last known answer stays, so a mute given before the
+   * fault lasts until its end; a player the world knows nothing about may talk, as in the plaza: a database fault must
+   * not silence everyone.
+   */
+  function muteChecked(state: State, d: nkruntime.MatchDispatcher, sender: nkruntime.Presence, data: string): string {
+    var p = state.presences[sender.userId];
+    if (!p || p.sessionId !== sender.sessionId) return data; // Not in this world any more: the host ignores it.
+    var now = Date.now();
+    var mute = state.mutes[sender.userId];
+    var known = !!mute && now - mute.readAt < MUTE_MEMORY_MS;
+    if (known && mute.until <= now) return data;
+    try {
+      var body = JSON.parse(data) as { ch?: unknown } | null;
+      if (!body || body.ch === "quick") return data;
+    } catch (_e) {
+      return data; // Not JSON: the host refuses it.
+    }
+    if (!known) {
+      if (!mute) {
+        // Nakama keeps the state in Go and stores a copy of what is assigned, so the entry is read back to be changed.
+        state.mutes[sender.userId] = { until: 0, readAt: 0, toldAt: 0 };
+        mute = state.mutes[sender.userId];
+      }
+      mute.readAt = now;
+      try {
+        mute.until = HubChat.readMutedUntil(state.env.nk, sender.userId);
+      } catch (e) {
+        state.env.logger.warn("[pb_world " + state.worldNo + "] chat mute read failed " + String(e));
+      }
+      if (mute.until <= now) return data;
+    }
+    if (now - mute.toldAt >= MUTE_ANSWER_MS) {
+      mute.toldAt = now;
+      // The host's own words and form for its one-minute mute, so every page shows them.
+      d.broadcastMessage(PbSim.constants().OP.CHAT_OUT, JSON.stringify({ ch: "system", text: "You're muted. Quick-chat still works." }), [p], null, true);
+    }
+    return MUTED_LINE;
+  }
+
   /** A message the host threw on: the sender leaves (logout grace, then a save) and is kicked. */
   function kickAfterError(state: State, d: nkruntime.MatchDispatcher, host: PbSimWorldHost, sender: nkruntime.Presence, logger: nkruntime.Logger): void {
     try {
@@ -450,6 +505,7 @@ namespace PbWorld {
         matchId: ctx.matchId || "",
         host: null,
         presences: {},
+        mutes: {},
         env: { nk: nk, logger: logger },
         emptyLoops: 0,
         timing: { n: 0, total: 0, worst: 0 },
@@ -489,6 +545,7 @@ namespace PbWorld {
       for (var i = 0; i < presences.length; i++) {
         var p = state.presences[presences[i].userId];
         if (p && p.sessionId === presences[i].sessionId) delete state.presences[presences[i].userId];
+        if (!state.presences[presences[i].userId]) delete state.mutes[presences[i].userId];
       }
       host.leave(presences.map(bare));
       return { state: state };
@@ -503,7 +560,9 @@ namespace PbWorld {
         var m = messages[i];
         if (failed[m.sender.sessionId]) continue;
         try {
-          host.message(bare(m.sender), m.opCode, text(m.data, nk));
+          var data = text(m.data, nk);
+          if (m.opCode === PbSim.constants().OP.CHAT) data = muteChecked(state, d, m.sender, data);
+          host.message(bare(m.sender), m.opCode, data);
         } catch (e) {
           // Drop the message and remove only its sender; the host saves them after the logout grace.
           failed[m.sender.sessionId] = true;
