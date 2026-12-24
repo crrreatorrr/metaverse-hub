@@ -52,21 +52,20 @@ function exportsOf(repo, path) {
 }
 
 /**
- * The files a declaration or script in `files` imports that are not there. `strict` looks as Sproto Racer's Node
- * tests do: `.js` is added only to a name without a dot, so `./registry.gen` is taken for a whole file name.
+ * The files a declaration or script in `files` imports that are not there. Scripts are read as Sproto Racer's
+ * Node tests do: `.js` is added only to a name without a dot, so `./registry.gen` is taken for a whole file name.
  */
-function missingImports(files, strict = true) {
+function missingImports(files) {
   const missing = [];
   for (const [path, text] of Object.entries(files)) {
     if (!/\.(js|ts)$/.test(path) || /iife|third_party/.test(path)) continue;
     for (const [, target] of text.matchAll(/\b(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g)) {
       const at = join(path, '..', target);
-      if (path.endsWith('.js') && strict) {
+      if (path.endsWith('.js')) {
         if (files[/\.[a-z0-9]+$/i.test(target) ? at : `${at}.js`] === undefined) missing.push(`${path} → ${target}`);
         continue;
       }
-      const ends = path.endsWith('.js') ? ['.js', ''] : ['.d.ts', '.ts', '.js'];
-      if (!ends.some((end) => files[at + end] !== undefined || files[at.replace(/\.js$/, '') + end] !== undefined)) missing.push(`${path} → ${target}`);
+      if (!['.d.ts', '.ts', '.js'].some((end) => files[at + end] !== undefined || files[at.replace(/\.js$/, '') + end] !== undefined)) missing.push(`${path} → ${target}`);
     }
   }
   return missing;
@@ -114,7 +113,7 @@ try {
   copySdk(plain, { ...from, withMock: true });
   const mocked = read(join(plain, 'vendor/hub-sdk'));
   for (const path of ['dist/mock/hub.js', 'dist/mock/hub.d.ts', 'dist/entry/mock.js', 'dist/entry/mock.d.ts', 'dist/hub-mock.iife.js']) assert.ok(mocked[path], path);
-  assert.deepEqual(missingImports(mocked, false), []);
+  assert.deepEqual(missingImports(mocked), []);
   const names = exportsOf(plain, '@metaverse/hub-sdk/mock');
   for (const name of [...REALTIME_MOCK, 'createMockHub']) assert.ok(names.includes(name), name);
   assert.equal(JSON.stringify(JSON.parse(mocked['package.json'])), JSON.stringify(source));

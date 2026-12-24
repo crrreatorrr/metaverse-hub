@@ -7,7 +7,7 @@ import { freshPg, keepOpen } from './rig';
 import { difference, missingSeeds, play, type Sample } from './samples_kit';
 
 /** The areas the server has: packages/hub-sdk/contract/<area>.json. An area adds itself when its server is there. */
-const AREAS = ['core', 'identity', 'items'];
+const AREAS = ['core', 'core-0.16', 'identity', 'items'];
 /** Samples of a listed area that show the hub as it is once another area's server is there. They are played, and must fail until then. */
 const WAITING: Record<string, { area: string; why: string }> = {};
 
