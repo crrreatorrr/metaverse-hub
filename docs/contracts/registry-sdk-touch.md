@@ -362,6 +362,7 @@ It copies the released SDK from the hub checkout into the game. It refuses, and 
 - the hub has uncommitted changes in `packages/hub-sdk` or `scripts`, or its commit is not on `origin/main`. `--allow-unmerged` is for trials: it allows a commit that is not on `origin/main`, never uncommitted changes, and `VENDOR.md` then says so;
 - the classic script it builds does not match `SOURCE.pin.json`;
 - the game is on `main`, `master` or no branch, the path is a folder inside the game's repository, or the game has uncommitted changes in `vendor/hub-sdk`;
+- the game's `.gitignore` hides a file there that no commit has and that the new copy would delete or replace. The command names it. It passes over a `.DS_Store`, and over ignored files that no copy touches;
 - git cannot read the game's repository: it gives any error other than "not a git repository", or that one although there is a `.git`. Then nobody knows what a copy would destroy.
 
 **Copy from the release commit.** After the first change to `src/` that follows a release, the newest `main` is unreleased and the command refuses there. `git log -1 --first-parent --format=%H origin/main -- packages/hub-sdk/RELEASED.json` names the commit that brought the last release into `main`. A checkout of it without a branch is fine: `VENDOR.md` says `branch: main` for every commit on `origin/main`, unless `--branch` names another.
@@ -375,7 +376,7 @@ Then it:
 
 The new copy is made beside the old one and swapped in at the end. When a step fails, the old copy is left as it was.
 
-A run that is stopped from outside leaves its folder, `vendor/.hub-sdk-XXXXXX`. The next run removes it and says so. The file `.owner` in that folder holds the process id of its run. While that process is running, a second run refuses, and a folder without the file is somebody else's and is left alone. If a run was stopped while it swapped the files in, the next run refuses, because the copy has uncommitted changes, and prints the two git commands that bring the old copy back. They throw away every other uncommitted change in that folder, notes in `VENDOR.md` too. A leftover with a file of the old copy that is not in the last commit is never removed: the command names it and stops.
+A run that is stopped from outside leaves its folder, `vendor/.hub-sdk-XXXXXX`. The next run removes it and says so. The file `.owner` in that folder holds the process id of its run. While that process is running, a second run refuses, and a folder without the file is somebody else's and is left alone. If a run was stopped while it swapped the files in, the next run refuses, because the copy has uncommitted changes, and prints the git commands that bring the old copy back. They throw away every other uncommitted change in that folder, notes in `VENDOR.md` too. A leftover with a file of the old copy that is not in the last commit is never removed: the command names it and stops.
 
 It never commits or pushes. At the end it says when the game's `.gitignore` would keep some of the copied files out of a commit, and how to add them. Other ignored files, such as a `.DS_Store`, it leaves out of both. `scripts/vendor-sdk.test.mjs` tests the copy, the refusals about the two checkouts and the options, and `scripts/sdk-release.test.mjs` the refusals about the release.
 

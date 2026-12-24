@@ -412,6 +412,19 @@ for (const extra of ['', '&state=unknown', '&signin=cancelled']) {
   assert.equal(sdk.getSession!()?.playerId, 'player-1', extra);
 }
 
+// When the hub does not answer, `writeHash` gets the ticket back. A page that keeps it has it for the next `init`.
+{
+  const hub = createMockHub();
+  let kept = await hub.enter(GAME);
+  const { visit: _visit, ...env } = hub.page(GAME).env;
+  const sdk = createHubSdk({ ...env, readHash: () => kept, writeHash: (hash) => { kept = new URLSearchParams(hash.replace(/^#/, '')).has('t') ? hash : ''; } });
+  hub.fail('authenticateCustom', 'timeout');
+  await assert.rejects(sdk.init(GAME));
+  assert.equal(sdk.getSession!(), null);
+  await sdk.init(GAME);
+  assert.deepEqual([sdk.getSession!()?.playerId, kept], ['player-1', '']);
+}
+
 // A game with its own `readHash` asks twice on one page. The second ticket did not come from the hub.
 {
   const hub = createMockHub();
