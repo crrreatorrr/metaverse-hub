@@ -29,8 +29,10 @@ Everything else (code, tests, docs, the decisions in `docs/realtime.md` § Decis
 
 5. **Size the box with a load test on staging (not production):**
    ```bash
-   npm run load:plaza -- --bots 100 --seconds 120 --url https://<staging-host> --server-key <NAKAMA_SERVER_KEY>
+   npm run load:plaza -- --bots 100 --seconds 120 --url https://<staging-host> --test-server <staging-host> --server-key <NAKAMA_SERVER_KEY>
    ```
+   `--test-server` repeats the host on purpose: bots leave accounts behind and must never see the live server. For the plaza, worlds, coop matches and solo games together, see `docs/operations/load-test.md`.
+
    Targets: p95 download ≤ 16 KB/s, max ≤ 40 KB/s, upload ≤ 1 KB/s per bot, and Nakama CPU under ~70 % (`docker stats`). Bots fill world 1 to 90, then open world 2. If the plaza plus PB worlds go over ~70 % CPU, move to a CCX33. More than one node means Heroic Cloud / Nakama Enterprise (Nakama OSS does not cluster).
 
 6. **Play-test the plaza with real people** (two or more machines, ideally one guest and one account): see each other move, chat (`red:wave:hi`), `/ignore` and `/report`, walk into the Bar together, take a portal and come back to the same world, close a laptop lid for ~10 s and reopen (should rejoin). On a mid laptop with many players, the dev overlay (`npm run dev`, `?bots=99`) read ~165 draws with the 6 nearest players as full avatars in headless Chrome; if real hardware drops below ~55 fps, lower `NEAR_MAX` in `apps/hub/src/remotes.ts`.
