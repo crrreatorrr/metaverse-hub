@@ -7,7 +7,8 @@
 //      without uncommitted changes and on origin/main, and the game is on a branch with nothing uncommitted in the copy
 //   1. builds packages/hub-sdk into an empty dist, and checks the classic script against SOURCE.pin.json.
 //      Steps 2 to 5 are done beside the old copy and swapped in at the end, so a failure leaves the old one as it was.
-//      A run that is stopped from outside leaves its folder, vendor/.hub-sdk-XXXXXX. The next run removes it
+//      A run that is stopped from outside leaves its folder, vendor/.hub-sdk-XXXXXX. The next run removes it, and
+//      refuses while the run is still going: the file .owner in it has the process id. Without that file it is not ours
 //   2. replaces <repo>/vendor/hub-sdk/dist with dist/**/*.js and *.d.ts (no maps, sourceMappingURL stripped)
 //      and the classic scripts hub-sdk.iife.js and hub-touch.iife.js
 //   3. copies package.json, README.md and SOURCE.pin.json
@@ -22,7 +23,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { releaseProblem, sdkRoot, sourceHashes, writeIife, writeMockIife } from './build-sdk-iife.mjs';
@@ -62,14 +63,37 @@ export function hubProblem(hub = root, { allowUnmerged = false } = {}) {
   return 'This hub commit is not on origin/main. Merge it first, or use --allow-unmerged for a trial.';
 }
 
+/** The file in a run's folder that names its process. */
+const OWNER = '.owner';
+
+/** The process whose run made this folder, or null when no run did. */
+function ownerOf(folder) {
+  try {
+    const pid = Number(readFileSync(join(folder, OWNER), 'utf8'));
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // Another user's process is there too.
+    return error.code === 'EPERM';
+  }
+}
+
 /**
- * The folders of runs that were stopped from outside. `half`: it had begun to replace the old copy, and has parts of it
- * in .old. `only`: the last commit does not have all of those, so they may be nowhere else.
+ * The folders of other runs: `running`, or stopped from outside. `half`: it had begun to replace the old copy, and has
+ * parts of it in .old. `only`: the last commit does not have all of those, so they may be nowhere else.
  */
 function leftovers(repo) {
   const vendor = join(repo, 'vendor');
   if (!existsSync(vendor)) return [];
-  const folders = readdirSync(vendor).filter((name) => /^\.hub-sdk-\w{6}$/.test(name));
+  const folders = readdirSync(vendor).filter((name) => /^\.hub-sdk-\w{6}$/.test(name) && ownerOf(join(vendor, name)));
   if (!folders.length) return [];
   let committed = [];
   try {
@@ -80,13 +104,22 @@ function leftovers(repo) {
   return folders.map((name) => {
     const old = join(vendor, name, '.old');
     const half = existsSync(old);
-    return { path: `vendor/${name}`, half, only: half && filesIn(old).some((file) => !committed.includes(`vendor/hub-sdk/${file}`)) };
+    const pid = ownerOf(join(vendor, name));
+    return { path: `vendor/${name}`, pid, running: isRunning(pid), half, only: half && filesIn(old).some((file) => !committed.includes(`vendor/hub-sdk/${file}`)) };
   });
 }
 
-/** Removes them, but not one that may have the only copy of something, and returns their names. */
+/** What to say while another run is copying into this game, or null. `mine`: the folder of the run that asks. */
+function busyProblem(repo, mine = null) {
+  const other = leftovers(repo).find(({ path, running }) => running && path !== mine);
+  if (!other) return null;
+  const { path, pid } = other;
+  return `Another run of this command, process ${pid}, is copying into ${path}. Wait until it is done. If process ${pid} is something else by now, that run was stopped: ${other.half ? `${path}/.old has parts of the old copy, so move them back first, then ` : ''}delete ${path}.`;
+}
+
+/** Removes the folders of stopped runs, but not one that may have the only copy of something, and returns their names. */
 export function clearLeftovers(repo) {
-  const gone = leftovers(repo).filter(({ only }) => !only).map(({ path }) => path);
+  const gone = leftovers(repo).filter(({ running, only }) => !running && !only).map(({ path }) => path);
   for (const path of gone) rmSync(join(repo, path), { recursive: true, force: true });
   return gone;
 }
@@ -118,6 +151,8 @@ export function gameProblem(repo) {
 
 function repositoryProblem(repo) {
   const git = gitIn(repo);
+  const busy = busyProblem(repo);
+  if (busy) return busy;
   const left = leftovers(repo);
   const only = left.find((folder) => folder.only);
   const rescue = only ? `A run of this command was stopped halfway: ${only.path} has parts of the old copy, in .old. Move them back or delete that folder.` : null;
@@ -189,6 +224,10 @@ export function copySdk(repo, { branch, sha, withMock = false, mockScript = with
   mkdirSync(outDir, { recursive: true });
   const next = mkdtempSync(join(repo, 'vendor/.hub-sdk-'));
   try {
+    writeFileSync(join(next, OWNER), String(process.pid));
+    // Two runs may both have found nobody when they were asked to start.
+    const busy = busyProblem(repo, `vendor/${basename(next)}`);
+    if (busy) throw new Error(busy);
     const put = (path, text) => {
       mkdirSync(dirname(join(next, path)), { recursive: true });
       writeFileSync(join(next, path), text);
@@ -236,6 +275,8 @@ export function copySdk(repo, { branch, sha, withMock = false, mockScript = with
     }
     writeFileSync(join(next, 'VENDOR.md'), `${header}\n${rest ? `\n${rest}` : ''}`);
 
+    const lost = manifest.find((path) => !existsSync(join(next, path)));
+    if (lost) throw new Error(`${lost} is missing in ${next}, so something else has removed it. The old copy is as it was. Run the command again.`);
     swap(outDir, next, ['dist', 'package.json', 'README.md', 'SOURCE.pin.json', 'VENDOR.md', ...(hasSource ? ['src', 'scripts/copy-third-party.mjs'] : [])]);
   } finally {
     rmSync(next, { recursive: true, force: true });

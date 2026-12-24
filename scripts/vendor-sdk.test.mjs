@@ -47,6 +47,15 @@ function leave(repo, path) {
   writeFileSync(join(repo, path), 'left');
 }
 
+/** A process that has ended, as the owner of a folder that a stopped run left. */
+const gone = spawnSync(process.execPath, ['-e', '']).pid;
+
+/** A run's own folder below vendor/ with one file in it. */
+function leaveRun(repo, name, path, owner = gone) {
+  leave(repo, `vendor/${name}/${path}`);
+  writeFileSync(join(repo, 'vendor', name, '.owner'), String(owner));
+}
+
 /** What a game's page gets from one path of the package. Fails when a file that path needs was left out. */
 function exportsOf(repo, path) {
   const { outputFiles } = buildSync({
@@ -262,15 +271,19 @@ try {
   // --- A run that was stopped from outside leaves its folder. The next one removes it. ---
   assert.deepEqual(clearLeftovers(game('fresh')), []);
   assert.deepEqual(clearLeftovers(join(tmp, 'no-vendor-folder')), []);
-  leave(hub, 'vendor/.hub-sdk-Ab12Cd/dist/index.js');
-  leave(hub, 'vendor/.hub-sdk-notes/README.md');
+  leaveRun(hub, '.hub-sdk-Ab12Cd', 'dist/index.js');
+  // Somebody else's folders: they have no owner that this command wrote.
+  const foreign = ['.hub-sdk-0_16_1', '.hub-sdk-backup', '.hub-sdk-notes'];
+  for (const name of foreign) leave(hub, `vendor/${name}/README.md`);
+  leave(hub, 'vendor/.hub-sdk-backup/.old/README.md');
+  leave(hub, 'vendor/.hub-sdk-0_16_1/.owner');
   assert.deepEqual(clearLeftovers(hub), ['vendor/.hub-sdk-Ab12Cd']);
-  assert.deepEqual(readdirSync(join(hub, 'vendor')).sort(), ['.hub-sdk-notes', 'hub-sdk'], 'nothing else');
+  assert.deepEqual(readdirSync(join(hub, 'vendor')).sort(), [...foreign, 'hub-sdk'], 'nothing else');
   // Stopped while it put the new files in place: the folder has parts of the old copy. git has them too.
   git(hub, 'commit', '-qam', 'the new copy');
-  leave(hub, 'vendor/.hub-sdk-Ef34Gh/.old/README.md');
+  leaveRun(hub, '.hub-sdk-Ef34Gh', '.old/README.md');
   assert.deepEqual([gameProblem(hub), clearLeftovers(hub)], [null, ['vendor/.hub-sdk-Ef34Gh']]);
-  leave(hub, 'vendor/.hub-sdk-Ef34Gh/.old/README.md');
+  leaveRun(hub, '.hub-sdk-Ef34Gh', '.old/README.md');
   rmSync(join(hub, 'vendor/hub-sdk/README.md'));
   leave(hub, 'vendor/hub-sdk/new.md');
   const halfway = gameProblem(hub);
@@ -280,14 +293,44 @@ try {
   assert.equal(gameProblem(hub), null, 'the lines it prints bring the old copy back');
   assert.equal(readFileSync(join(hub, 'vendor/hub-sdk/README.md'), 'utf8'), git(hub, 'show', 'HEAD:vendor/hub-sdk/README.md'));
   // A file that git does not have, because the game ignores it, may be there and nowhere else.
-  leave(hub, 'vendor/.hub-sdk-Gh78Ij/.old/ignored.md');
+  leaveRun(hub, '.hub-sdk-Gh78Ij', '.old/ignored.md');
   assert.deepEqual(clearLeftovers(hub), ['vendor/.hub-sdk-Ef34Gh']);
   assert.match(gameProblem(hub), /vendor\/\.hub-sdk-Gh78Ij has parts of the old copy/);
   rmSync(join(hub, 'vendor/.hub-sdk-Gh78Ij'), { recursive: true });
   // Without git, those parts are all there is.
-  leave(plain, 'vendor/.hub-sdk-Ij56Kl/.old/README.md');
+  leaveRun(plain, '.hub-sdk-Ij56Kl', '.old/README.md');
   assert.deepEqual(clearLeftovers(plain), []);
   assert.match(gameProblem(plain), /vendor\/\.hub-sdk-Ij56Kl has parts of the old copy/);
+  rmSync(join(plain, 'vendor/.hub-sdk-Ij56Kl'), { recursive: true });
+
+  // --- A run that is still copying keeps its folder, and no second one starts beside it. ---
+  for (const repo of [hub, plain]) {
+    const copyBefore = read(join(repo, 'vendor/hub-sdk'));
+    leaveRun(repo, '.hub-sdk-Kl90Mn', 'dist/index.js', process.pid);
+    const busy = new RegExp(`Another run of this command, process ${process.pid}, is copying into vendor/\\.hub-sdk-Kl90Mn`);
+    assert.match(gameProblem(repo), busy);
+    assert.deepEqual(clearLeftovers(repo), []);
+    // Both had asked before either had a folder.
+    assert.throws(() => copySdk(repo, from), busy);
+    assert.deepEqual(read(join(repo, 'vendor/hub-sdk')), copyBefore);
+    assert.deepEqual(readdirSync(join(repo, 'vendor')).filter((name) => name !== 'hub-sdk' && !foreign.includes(name)), ['.hub-sdk-Kl90Mn']);
+    rmSync(join(repo, 'vendor/.hub-sdk-Kl90Mn'), { recursive: true });
+  }
+  assert.equal(gameProblem(hub), null);
+
+  // --- Something took a new file away before the swap: the old copy stays. ---
+  {
+    const before = read(join(plain, 'vendor'));
+    // `sha` is written into VENDOR.md, after the last other file.
+    const sha = { toString: () => {
+      const [mine] = readdirSync(join(plain, 'vendor')).filter((name) => name.startsWith('.hub-sdk-'));
+      rmSync(join(plain, 'vendor', mine, 'dist/live.js'));
+      return 'abc1234';
+    } };
+    assert.throws(() => copySdk(plain, { ...from, sha }), /dist\/live\.js is missing/);
+    assert.deepEqual(read(join(plain, 'vendor')), before);
+    assert.deepEqual(readdirSync(join(plain, 'vendor')), ['hub-sdk']);
+  }
 
   // The same classic script from any folder: esbuild writes paths into it.
   const elsewhere = spawnSync(process.execPath, [join(root, 'scripts/build-sdk-iife.mjs'), '--check'], { cwd: tmp, encoding: 'utf8' });
