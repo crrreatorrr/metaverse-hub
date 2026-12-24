@@ -397,7 +397,9 @@ namespace PartyTravel {
     for (var turn = 0; turn < TURNS; turn++) {
       seat = SocialCall.sql(call.nk, "SELECT game.party_arrival_read($1::uuid, $2::uuid)::text AS result", [call.who.userId, call.who.sid]) as unknown as Arrival | null;
       if (!seat) return { arrival: null };
-      if (seat.state === "failed") return answer(call, seat, "ended", { code: seat.code });
+      // A private room is told who is out of the party, and decides itself about somebody who was in it. A world knows
+      // nothing of parties, so here the trip ends for a joined seat too. It does not follow the world for them either.
+      if (seat.state === "failed" || (seat.room === "world" && seat.code === "removed")) return answer(call, seat, "ended", { code: seat.code });
       var adapter = seat.room === "none" ? null : adapterOf(seat.game);
       // With the game's switch off no new room opens. A room that runs goes on.
       if (!adapter || (!seat.matchId && !SocialCall.on(call.nk, adapter.flag, seat.leaderId, call.logger))) return answer(call, seat, "solo", {});

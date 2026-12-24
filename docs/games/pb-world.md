@@ -99,6 +99,7 @@ Up to six friends travel from the plaza into the same world ([social-travel.md Â
 
 - The first page to arrive gets the lowest world in which the players and the whole party are at most 90, from the same list as `pb.worlds`. The others are told the same one. After that everything is as in [Flow](#flow) from step 3 on: the world does not know who came with a party.
 - After a restart the trip leads into the match that its world has then. `was` in the registry says which number an old match had.
+- Whoever is not in the party any more plays on, but their page finds the world list after a reload. The plaza offers "Rejoin" only while the trip is open.
 
 ## Refreshing the bundle
 

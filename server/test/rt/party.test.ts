@@ -472,6 +472,14 @@ try {
     assert.ok(pages[2].mail.length > got, 'she still hears the world');
     for (const page of [pages[0], again, pages[2]]) assert.deepEqual(page.mail.filter((message) => message.opCode === WORLD.kick), []);
     assert.equal(await codeOf(enter(cat, party.travelId, true, BITCOIN)), 'not_on_travel');
+    // Not when her page loads again either: it shows the list of the worlds.
+    pages[2].rt.disconnect();
+    const cats = await load(cat, pages[2].token, pages[2].sid);
+    assert.deepEqual([await arriveInWorld(cats), cats.matchId], [{ result: 'failed', code: 'removed' }, null]);
+
+    // Ann calls the trip off. The world runs on, and the plaza offers no way back to it any more.
+    await ann.social.party.cancelTravel();
+    assert.deepEqual([(await ann.social.party.get())!.travel, (await listed()).matchId], [null, matchId]);
   });
 
   // Tests 26 and 26p, in the middle of three trips.

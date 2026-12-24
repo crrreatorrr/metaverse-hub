@@ -68,6 +68,21 @@ const hello = (matchId: string, ...who: string[]) => {
 };
 const kicks = (matchId: string) => pg.mod.driver(matchId).dispatcher.sent<{ reason: string }>(OP.kick).map(({ body }) => body.reason);
 
+/** The page as the SDK runs it. `tried`: the matches it was sent to. */
+async function sdkPage(who: string, sid: string, join: () => Promise<void> = () => Promise.resolve()) {
+  newMinute(pg);
+  const social = createSocial({
+    rpc: async <T>(rpc: string, body: object): Promise<T> => {
+      const answer = page<Refused>(pg, who, GAME, sid, rpc, body as Record<string, unknown>);
+      if (answer.error) throw new HubSdkError(answer.error, 'refused');
+      return answer as T;
+    },
+  });
+  const tried: string[] = [];
+  const result = await runPartyArrival(social, { versions: VERSIONS, join: ({ matchId }) => { tried.push(matchId); return join(); } });
+  return { result, tried };
+}
+
 /** A party of this many, and those named who have left the plaza for the world. */
 function trip(size: number, leaving = size) {
   const crew = people(size);
@@ -218,8 +233,8 @@ function trip(size: number, leaving = size) {
 }
 
 // ---- 20 and 23. kicked, blocked or gone from the party: nobody is put out of a public world, and none is told of them
-for (const how of ['is kicked', 'is blocked', 'leaves the party'] as const) {
-  const { crew, id, visit } = trip(3, 2);
+for (const how of ['is kicked', 'is blocked', 'leaves the party', 'blocks the leader'] as const) {
+  const { crew, id, sids, ready, visit } = trip(3, 2);
   const [ann, ben, cat] = crew as [string, string, string];
   const matchId = visit(ann);
   visit(ben);
@@ -227,6 +242,7 @@ for (const how of ['is kicked', 'is blocked', 'leaves the party'] as const) {
   const out = (who: string) => {
     if (how === 'is kicked') ok(plaza(pg, ann, 'party.set', { kick: who }));
     else if (how === 'is blocked') ok(plaza(pg, ann, 'friends.block', { userId: who }));
+    else if (how === 'blocks the leader') ok(plaza(pg, who, 'friends.block', { userId: ann }));
     else ok(plaza(pg, who, 'party.leave'));
   };
   const signals = nk.signals.length;
@@ -241,6 +257,18 @@ for (const how of ['is kicked', 'is blocked', 'leaves the party'] as const) {
   assert.deepEqual(come(matchId, cat, openGameSession(pg, cat, GAME)), { accept: true });
   // The one who is left travels on alone.
   assert.equal(party(ann)!.travel!.travelId, id);
+
+  // Ben's page loads again, with the session it had. It shows the list of the worlds, and joins none by itself.
+  const over = { result: { result: 'failed', code: 'removed' }, tried: [] };
+  assert.deepEqual(await sdkPage(ben, sids[ben]!), over, how);
+  assert.equal(ready(ann).matchId, matchId, how);
+  // After a restart he neither finds the next match of that world nor makes it. Ann does.
+  end(matchId);
+  const matches = nk.matches.size;
+  assert.deepEqual([await sdkPage(ben, sids[ben]!), matchOf(id), nk.matches.size], [over, matchId, matches], how);
+  const next = ready(ann).matchId!;
+  assert.notEqual(next, matchId, how);
+  assert.deepEqual([await sdkPage(ben, sids[ben]!), await sdkPage(ann, sids[ann]!)], [over, { result: { result: 'joined' }, tried: [next] }], how);
 }
 
 // ---- 21 and 22. nobody waits for a friend who stays, and one who comes late goes to the same world
@@ -264,19 +292,8 @@ for (const how of ['is kicked', 'is blocked', 'leaves the party'] as const) {
 for (const says of ['world_full', 'already_online'] as const) {
   const { crew, id, sids } = trip(2);
   const [ann, ben] = crew as [string, string];
-  const social = createSocial({
-    rpc: async <T>(rpc: string, body: object): Promise<T> => {
-      const answer = page<Refused>(pg, ben, GAME, sids[ben]!, rpc, body as Record<string, unknown>);
-      if (answer.error) throw new HubSdkError(answer.error, 'refused');
-      return answer as T;
-    },
-  });
-  const tried: string[] = [];
-  const result = await runPartyArrival(social, {
-    versions: VERSIONS,
-    join: ({ matchId }) => { tried.push(matchId); return Promise.reject(new HubSdkError(`match_rejected:${says}`, 'refused')); },
-  });
-  assert.deepEqual([result, tried], [{ result: 'failed', code: says }, [matchOf(id)]]);
+  const refuses = () => Promise.reject(new HubSdkError(`match_rejected:${says}`, 'refused'));
+  assert.deepEqual(await sdkPage(ben, sids[ben]!, refuses), { result: { result: 'failed', code: says }, tried: [matchOf(id)] });
   assert.deepEqual(seats(party(ann)), { [ann]: 'entered', [ben]: `failed:${says}` });
   assert.equal(party(ann)!.members.length, 2, 'the place in the party stays');
 }
@@ -343,6 +360,33 @@ for (const says of ['world_full', 'already_online'] as const) {
   const last = ready(cat).matchId!;
   assert.deepEqual([numberOf(last), matchOf(id)], [world, last]);
   void sids;
+}
+
+// ---- the trip is over, and its world runs on until the next restart. The plaza does not go on with it
+for (const how of ['by time', 'by the leader'] as const) {
+  const { crew, id, visit, ready } = trip(3);
+  const [ann, ben, cat] = crew as [string, string, string];
+  const matchId = visit(ann);
+  visit(ben);
+  hello(matchId, ann, ben);
+  // Everybody is back in the plaza. Cat's page has not said yet that she is there.
+  for (const who of [ann, ben]) pg.mod.driver(matchId).leave([socket(who)]);
+  assert.deepEqual(seats(party(ben)), { ...same('joined', [ann, ben]), [cat]: 'entered' }, 'the way back, while the trip is open');
+  if (how === 'by time') kept.run("UPDATE game.party_travel SET enter_by = now() - interval '1 second' WHERE travel_id = $1::uuid", [id]);
+  else assert.equal(ok<{ party: PartyView }>(plaza(pg, ann, 'party.travel', { cancel: true })).party.travel, null, 'the first press is enough');
+  for (const who of crew) assert.equal(party(who)!.travel, null, how);
+  assert.equal(numberOf(matchId), 1, 'the world runs');
+  // A page that is on its way still arrives.
+  assert.equal(visit(cat), matchId);
+  assert.equal(party(ann)!.travel, null, how);
+  // After a restart a page with a seat goes on in the world's next match. The plaza leads nobody there with this trip.
+  end(matchId);
+  const next = ready(cat).matchId!;
+  assert.equal(numberOf(next), 1);
+  end(next);
+  assert.equal(enter(ann, id, { confirm: true }).error, 'travel_closed');
+  // And the leader sets out again.
+  assert.notEqual(ok<{ party: PartyView }>(travel(ann)).party.travel!.travelId, id);
 }
 
 // ---- a deploy: no trip starts, none gets a world, and one whose world is gone waits for the end of it

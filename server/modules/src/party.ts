@@ -137,9 +137,10 @@ namespace HubParty {
       members.push(member);
       if (one.userId === me && one.blockedCode) blocked = { game: one.blockedGame, code: one.blockedCode };
     }
-    // Without an open trip: the newest one whose room still runs, to offer "Rejoin".
+    // Without an open trip: the newest one whose room still runs, to offer "Rejoin". Not one into a world, which runs
+    // on until the next restart, also when everybody is back.
     var trip = party.trip;
-    for (var c = 0; !trip && c < party.closed.length; c++) if (isAlive(nk, party.closed[c])) trip = party.closed[c];
+    for (var c = 0; !trip && c < party.closed.length; c++) if (party.closed[c].room !== "world" && isAlive(nk, party.closed[c])) trip = party.closed[c];
     var out: SocialCall.Json = {
       partyId: party.partyId,
       rev: party.rev,

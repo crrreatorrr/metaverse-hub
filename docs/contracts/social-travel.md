@@ -189,7 +189,7 @@ A call that exists keeps its code. A new one takes the code of the file it is bu
 - Only the leader invites. An invite from the leader takes that person off the party's kicked list, so a mistaken kick can be undone. A kicked account cannot come back through `open: 'friends'`.
 - `party.join` takes a friend who is in a party with `open: 'friends'` whose leader is also the caller's friend. A friend who hides their place (`presence: 'nobody'`) answers `invite_invalid`, or the join would tell what they hide.
 - `party.set` with a person who is not in the party, or with the leader's own id, changes nothing and answers the current view.
-- `PartyView.travel` is the open trip. Without one, it is the newest closed trip in which the caller's seat is `entered` or `joined`, not `removed`, and whose match still runs, so that "Rejoin" can be offered. Otherwise null.
+- `PartyView.travel` is the open trip. Without one, it is the newest closed trip in which the caller's seat is `entered` or `joined`, not `removed`, and whose match still runs, so that "Rejoin" can be offered. Never a closed trip into a public world ([§7.6](#76-the-peoples-bitcoin)). Otherwise null.
 - `PartyView.blocked` is only in the caller's own view, and goes away when the next trip starts.
 
 ### 4.5 Notifications
@@ -325,7 +325,7 @@ There is no timer job. `game.party_sweep` applies these rules when a member beat
 
 A seat is **live** when it is `joined`, or `held` before `enter_by`, or `entered` without a code, or `entered` with a code before `enter_by`. `enter_by` is 10 minutes after the trip starts. The roster is always the live seats, never everyone who was asked, and without the `held` seats of a trip that has closed.
 
-- **Leaving the party takes the seat.** A kick, a block, `party.leave`, joining another party, and being dropped set the account's `held` and `entered` seats to `failed` with code `removed`, in the same transaction. This covers every trip of that party, closed ones too, because a closed trip's room can still be running. A `joined` seat stays `joined` and gets the code `removed` as well: whoever is in the room plays on, also after a reload, and nothing leads back to it. There is no "Rejoin", `portal.enter` answers `not_on_travel`, and the other members see the seat as `failed`. The room gets a `drop` for it too.
+- **Leaving the party takes the seat.** A kick, a block, `party.leave`, joining another party, and being dropped set the account's `held` and `entered` seats to `failed` with code `removed`, in the same transaction. This covers every trip of that party, closed ones too, because a closed trip's room can still be running. A `joined` seat stays `joined` and gets the code `removed` as well: whoever is in the room plays on, also after a reload, and nothing leads back to it. In a public world the reload does not lead back either ([§7.6](#76-the-peoples-bitcoin)). There is no "Rejoin", `portal.enter` answers `not_on_travel`, and the other members see the seat as `failed`. The room gets a `drop` for it too.
 - **A room that already exists is told.** When a seat stops being live, or someone with a `joined` seat leaves the party, the server sends the room `drop:<userId>` (§7). Someone who is already in the room stays, but cannot come back after leaving. If the room does not confirm, the seat is marked with `drop_due`, and the party's next `game.party_sweep` tells it again, until it confirms or is over. A party that is gone has no sweep.
 - **A trip closes** when:
 
@@ -385,7 +385,7 @@ The refusals come in this order. "Rejoin" sends no `confirm` the first time, so 
 **The game page** calls `runPartyArrival` after `init()`. `party.arrival` then:
 
 1. Finds the seat by `ctx.userId` and `ctx.vars.sid`. No seat, or a declined one: null.
-2. A failed seat: `ended` with its code.
+2. A failed seat: `ended` with its code. In a public world also a `joined` seat with the code `removed` (§7.6).
 3. Room kind `none`: `solo`, whatever the trip's state.
 4. Compares the adapter's versions with `versions`. A difference or a missing key: the seat keeps `entered` and gets the code `version_mismatch`; the answer is the error with `want`. A reload keeps the session, so the next try works, and versions that fit clear the code.
 5. The trip has a match and `nk.matchGet` finds it: `ready`, with the match id and the names of the live seats.
@@ -417,7 +417,7 @@ The refusals come in this order. "Rejoin" sends no `confirm` the first time, so 
 | The adapter's flag goes off during a trip | no new room opens: `solo`. A room that runs goes on, and whoever is still on the way to it gets in. A flag that cannot be read answers `rpc_failed`, and the page asks again |
 | A member is late | a held seat can enter for 10 minutes. If the match no longer takes players, the seat fails with the game's code, and the party place stays |
 | Reload | the same `sid` and the same answer. The match takes the account back within its own time. Fighter does not after the start (§7) |
-| Tab closed | the plaza shows "Rejoin" while the seat is `entered` or `joined`. It binds the seat to a new session |
+| Tab closed | the plaza shows "Rejoin" while the seat is `entered` or `joined`. It binds the seat to a new session. For a public world only while the trip is open (§7.6) |
 | The first to arrive makes a room and disappears | the empty room closes. The next arrival makes another, up to 3 rooms per trip |
 | The leader leaves during a trip | the trip goes on. The new leader can cancel it or start another |
 | The leader cancels while members load | no room yet: null, and the page shows its normal menu. Room running: they still get in |
@@ -987,8 +987,10 @@ The adapter is `PbRpcs.partyRoom`, with the switch `party_peoples_bitcoin`. The 
 | Which world | the lowest number in which the players there and everybody with a live seat are at most 90. When there is none, the next number opens, as `pb.worlds` does it, up to 50 worlds. After that `check` answers `busy`: with the number of those who go when the trip starts, and with the live seats before the world is chosen |
 | When | the first page to arrive chooses for all. No place is kept. A world lets up to 100 in, so there is some room for whoever comes later |
 | Late | the same world, for as long as the trip leads there. If it is full by then, the seat fails with `world_full` |
-| `drop:<userId>` | not sent. The adapter confirms at once, and nobody is put out. Somebody who was kicked, blocked or has left the party has no way back through the trip. The list of the worlds stays open to them, as to everybody |
-| Restart | the world goes on in another match with the same number, and the trip follows it there, whoever has joined before. This holds for closed trips too, and does not count towards the three rooms. During a maintenance, or while no match can be made, the answer is `wait`. With the switch off the trip ends as any other: `room_ended` |
+| `drop:<userId>` | not sent. The adapter confirms at once, and nobody is put out |
+| Out of the party | kicked, blocked or gone: they play on, and the trip leads them there no more. `portal.enter` answers `not_on_travel`. A page that loads again gets `ended`, `removed`, also when its seat was `joined`, and before the trip follows a restart for it. In a private room the room decides about a reload; a world does not know that there is something to decide. The list of the worlds stays open to them, as to everybody |
+| "Rejoin" | only while the trip is open: until `enter_by`, or until the leader calls it off. A room ends when it is empty, but a world runs until the next restart. So a closed trip is not in `PartyView.travel`, and the plaza shows where everybody is and lets the leader travel again. Whoever wants back later takes the portal of the game |
+| Restart | the world goes on in another match with the same number, and the trip follows it there, whoever has joined before. This does not count towards the three rooms. An open trip follows from the plaza and from a page. A closed one follows only from a page that has its seat: `portal.enter` answers `travel_closed` when the match is gone. During a maintenance, or while no match can be made, the answer is `wait`. With the switch off the trip ends as any other: `room_ended` |
 | The ignore list | `party.arrival` makes the copy of [§10](#10-peoples-bitcoin-and-18) before each `ready`, because the page of a trip does not call `pb.worlds`. The rules of the copy are the same ones, so it waits while a world has the character |
 
 For the restart, a world's row in `pb_registry` keeps the ids of its last five matches (`was`). `follow` finds the number by them, and `PbRpcs.ensureWorld` answers with the match that this number has now, or makes it. `pb.worlds` uses the same function, so the list and the trips cannot lead into two matches of one number.
@@ -1000,6 +1002,9 @@ For the restart, a world's row in `pb_registry` keeps the ids of its last five m
 - `versions` is `{ proto: "1", sim }`, from the same constants as HELLO, as strings. The mock of SDK 0.17.0 lets a page without them in, so the game's own test has to look at it.
 - `already_online` is the last world, which still has the character for some seconds. The page's own join tries again for that long, inside the 60 s of `runPartyArrival`. Only the last refusal goes on, with its code: an error without a code would be taken for a lost connection.
 - The number of the world is in WELCOME. The answer of the hub does not have it.
+- A reload keeps the session, so it leads into the world of the trip again. "Main menu" also reloads, and means the list of the worlds. So with `takeMainMenuRequest` set the page does not call `runPartyArrival`, and shows the list. Once the player has asked for that, or has picked a world or offline play by hand, the page does not call it again in this session. "Rejoin" in the plaza opens a new session, and the trip counts again.
+- The panel for a lost connection has a "Main menu" that only reloads. It has to set the request as well, and needs a second button that leads back into the world.
+- `failed` with `removed` is somebody who is not in the party any more: the list of the worlds, without a word about an error.
 
 ## 8. Limits
 
@@ -1130,7 +1135,7 @@ One `MockArea` in `packages/hub-sdk/src/mock/social.ts`, part of `createMockHub(
 - `advance(ms)` applies §5.4 and §5.5: away, new leader, dropped, invites and trips that end.
 - `await mockArrival({ game, size, state? })` seeds a party that has just travelled to `game` and answers `{ hub, page, others, travelId }`. The game's test runs the real SDK on `page.env`, then `runPartyArrival`. `others` are the pages of the other members. `state` is what the first page is told: `ready` (default), `wait` for the first 10 s, `solo`, or `ended`.
 
-It does not copy: calls per minute, a game's gates, `maintenance`, `drop` messages (the mock's matches take no signal), Nakama's own notifications, a place known only from a socket (row 3 of §5.3), that a trip follows a public world into its next match (§7.6), and that a login is refused here after its `account.sign_out`. `hub.fail` gives a test any of those refusals.
+It does not copy: calls per minute, a game's gates, `maintenance`, `drop` messages (the mock's matches take no signal), Nakama's own notifications, a place known only from a socket (row 3 of §5.3), what is special about a trip into a public world (§7.6: it follows the world into its next match, ends for a `joined` seat with `removed`, and offers no "Rejoin" once it has closed), and that a login is refused here after its `account.sign_out`. `hub.fail` gives a test any of those refusals.
 
 **Samples:** `packages/hub-sdk/contract/social.json`, run against the mock and the server. This area adds these keys to `given`:
 
@@ -1233,16 +1238,17 @@ Each later adapter brings its own version of 20 to 24. Fighter is exempt from "r
 20p. The world is public: also somebody who is not of the party gets in. Everybody of the trip is told the same one, the lowest number with places for all of them, up to the last of 50 worlds and `busy`.
 21p. The switch without a row is off. Six friends, and one alone. A member who has not said that they are 18 or older: `mature_required`, no session, and they read of the others only "in a game".
 22p. Nobody waits for a friend who stays. One who comes late goes to the same world, also when it has more than 90. `world_full` and `already_online` show as a failed seat.
-23p. Kicked, blocked or gone from the party: nobody is put out, nothing is left to tell the world, and the trip leads them there no more.
+23p. Kicked, blocked, gone from the party, or out of it by a block of their own: nobody is put out, and nothing is left to tell the world. The trip leads them there no more: not by `portal.enter`, not when their page loads again, and not after a restart, in which they make no match either. The others go on.
+23p2. A trip that has closed, by time or by the leader, while its world runs: `travel` is null for everybody in the plaza at once, and the leader can travel again. A page with a seat still arrives.
 24p. `pb.worlds` and a visit without a party pass `server/test/unit/pb_worlds_pin.test.ts`, which was recorded before the change: every answer, message, kick, log line, storage and database call in order. The one difference is `was` in the row of a world that got a new match, and the test leaves it out.
-24p2. A restart, with people in the world, on the way and in the plaza, also after `enter_by` and for a closed trip: the same number again. In a maintenance: `wait`. With the switch off: `room_ended`.
+24p2. A restart, with people in the world, on the way and in the plaza, also after `enter_by`: the same number again. For a closed trip only from a page that has its seat. In a maintenance: `wait`. With the switch off: `room_ended`.
 24p3. The ignore list is copied before `ready`, once, never while a world has the character, and a copy that fails keeps nobody from arriving.
 
 **Live stack** (`server/test/rt/party.test.ts`)
 
 25. Two accounts: request, accept, invite, travel to Coop Battle, same match id. One reloads and is back in the match.
 25f. The same with Sproto Fighter, up to the result: a reload before the start, a stranger with the match id, two others in the queue, and `drop` for a friend who is in the room and for one who never comes.
-25p. The same with The People's Bitcoin: three friends in one world, with a character each, a reload, a stranger in the same world, a kick that puts nobody out.
+25p. The same with The People's Bitcoin: three friends in one world, with a character each, a reload, a stranger in the same world, a kick that puts nobody out and whose player a reload does not lead back, and no "Rejoin" after a cancel.
 26. Stop and start the server: the party is still there with the same leader.
 26p. The same with a trip into a world: it goes on in the next match of that number.
 
