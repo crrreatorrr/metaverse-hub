@@ -182,6 +182,47 @@ export function earnedText(def: ItemDef, targetNames: Readonly<Record<string, st
   return `You earned ${def.name}. Use it in ${places.length ? `${places.join(', ')} and ` : ''}${last}.`;
 }
 
+/** The hub did answer: not now. */
+const NOT_NOW: readonly unknown[] = ['too_soon', 'rate_limited', 'maintenance'];
+
+/** The line for a reward that `rewardWaits(error)` says is kept. `name` is what the player earned, such as "Marina Anchor". */
+export function waitingText(name: string, error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'session_closed') return `Your ${name} is saved. Sign in to receive it.`;
+  return `${NOT_NOW.includes(code) ? '' : 'The hub did not answer. '}Your ${name} is saved and will be sent again.`;
+}
+
+/** The words for an item in a game's own menu, and for a list that is not there yet. `failed`: only when there is no last copy to show. */
+export const ITEM_TEXT = Object.freeze({
+  worn: 'Worn',
+  owned: 'Owned',
+  locked: 'Locked',
+  loading: 'Loading your items…',
+  failed: 'Your items could not be loaded.',
+});
+
+/** What `equipItem` refuses with: the `reason` of an answer, or the `code` of an error. The plaza uses the same words, except for the end of the session: there a reload helps. */
+const REFUSED: Readonly<Record<string, string>> = {
+  not_owned: 'That item is not on this account, so nothing changed.',
+  bad_slot: 'That item cannot be worn there, so nothing changed.',
+  stale_seq: 'This was changed on another screen. Here is what is saved now.',
+  no_session: 'You are not connected to the hub, so nothing changed.',
+  session_closed: 'Your hub session has ended, so nothing changed. Sign in again.',
+  unsupported: 'The hub does not have items yet, so nothing changed.',
+  rate_limited: 'That was too many changes at once, so this one was not saved. Wait a minute.',
+};
+
+/**
+ * The line for what `equipItem` answered or rejected with, or an empty text when the change is saved. Anything it does
+ * not know, a lost connection above all, reads as "no answer": the hub may have saved the change.
+ */
+export function equipText(result: unknown): string {
+  const { ok, reason, code } = (result ?? {}) as { ok?: unknown; reason?: unknown; code?: unknown };
+  if (ok === true) return '';
+  const why = String(reason ?? code);
+  return Object.prototype.hasOwnProperty.call(REFUSED, why) ? REFUSED[why]! : 'The hub did not answer, so this change may not be saved.';
+}
+
 /** The items each SDK need not announce any more, by player: owned when the game started, or announced since. */
 const known = new WeakMap<object, Map<string, Set<string>>>();
 
@@ -194,12 +235,13 @@ const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
  *   page has the result. It asks the hub 2 and 6 seconds later. It does nothing for guests: they win nothing in a match.
  * - After `reportGoal`, pass what that resolved with. It asks at once, for these items only. This works also when
  *   `init` could not read the profile.
+ * - After `init`, pass `init.newItems ?? []`: what a waiting reward has just brought. The call after a match leaves those out.
  *
  * What comes with a Relic is not announced, only the Relic. It does nothing offline, without a session, or on a hub without `items.v1`, and never rejects because of the hub.
  */
 export async function announceEarned(
   sdk: Pick<HubSdk, 'supports' | 'getInventory' | 'onSessionState' | 'getSession'>,
-  init: Pick<InitResult, 'playerId' | 'items' | 'relics' | 'otherRelics' | 'account'>,
+  init: Pick<InitResult, 'playerId' | 'items' | 'newItems' | 'relics' | 'otherRelics' | 'account'>,
   show: (item: EarnedItem) => void,
   granted?: readonly string[],
 ): Promise<void> {
@@ -210,8 +252,9 @@ export async function announceEarned(
   known.set(sdk, players);
   const old = players.get(init.playerId) ?? new Set<string>();
   players.set(init.playerId, old);
+  const { items: had = [], newItems = [] } = init;
   // `init.items` leaves Relics out; the inventory has them.
-  for (const id of [...(init.items ?? []), ...init.relics, ...(init.otherRelics ?? [])]) old.add(id);
+  for (const id of [...had.filter((item) => !newItems.includes(item)), ...init.relics, ...(init.otherRelics ?? [])]) old.add(id);
 
   let ended = false;
   const off = sdk.onSessionState?.((state) => {
@@ -230,7 +273,7 @@ export async function announceEarned(
       if (over()) return;
       if (!inventory) continue;
       const { defs, items, targetNames, worn } = inventory;
-      const fromHere = (def: ItemDef): boolean => (granted ? granted.includes(def.id) : def.sourceGame === worn.game?.target);
+      const fromHere = (def: ItemDef): boolean => (granted ? granted.includes(def.id) : def.sourceGame === worn.game?.target && !newItems.includes(def.id));
       for (const { id, from } of items) {
         const def = defs.get(id);
         if (!def || !fromHere(def) || old.has(id)) continue;
@@ -442,6 +485,8 @@ export function createInventoryClient(options: InventoryClientOptions): Inventor
         if (skew !== null) sentLast.set(target, seq);
         try {
           const answer = await options.call<EquipResponse>('loadout.equip', { v: 1, target, slot, itemId, seq });
+          // A 200 with nothing in it does not say whether the change is saved.
+          if (typeof answer.ok !== 'boolean') throw new HubSdkError('rpc_failed', 'The hub sent an empty answer', 502);
           if (same()) note(answer);
           return answer;
         } catch (error) {

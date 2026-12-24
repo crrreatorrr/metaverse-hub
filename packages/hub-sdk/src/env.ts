@@ -32,7 +32,11 @@ export interface HubSdkEnv {
   assign?: (url: string) => void;
   releasePointer?: () => void;
   clearBeforeUnload?: () => void;
-  /** Tests (0.17.0): the page's address and referrer, as given to `beginHubVisit`. */
+  /**
+   * How this page was opened (0.17.0), the same object as for `beginHubVisit`. Leave it out in most games: the SDK
+   * reads the browser's address and referrer. Pass it when the page takes the ticket out of its address before the
+   * SDK has loaded: `location` as it was then, and `replaceUrl`. The ticket itself still comes through `readHash`.
+   */
   visit?: HubVisitEnv;
 }
 
@@ -81,13 +85,20 @@ function defaultEnv(): Required<
 
 export function resolveHubEnv(env: HubSdkEnv): ResolvedEnv {
   const browser = typeof window !== 'undefined' ? defaultEnv() : null;
+  const writeHash = env.writeHash ?? browser?.writeHash ?? (() => undefined);
   return {
     hubUrl: env.hubUrl ?? browser?.hubUrl ?? '/hub/',
     local: env.local ?? browser?.local ?? memoryKeyValue(),
     session: env.session ?? browser?.session ?? memoryKeyValue(),
     now: env.now ?? browser?.now ?? (() => Date.now()),
     readHash: env.readHash ?? browser?.readHash ?? (() => ''),
-    writeHash: env.writeHash ?? browser?.writeHash ?? (() => undefined),
+    writeHash: (hash) => {
+      try {
+        writeHash(hash);
+      } catch {
+        // The browser refuses to change the address (a sandboxed page, or too many changes). The session is worth more.
+      }
+    },
     assign: env.assign ?? browser?.assign ?? (() => undefined),
     releasePointer: env.releasePointer ?? browser?.releasePointer ?? (() => undefined),
     clearBeforeUnload: env.clearBeforeUnload ?? browser?.clearBeforeUnload ?? (() => undefined),

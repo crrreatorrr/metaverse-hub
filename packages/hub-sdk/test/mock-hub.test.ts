@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { IDBFactory } from 'fake-indexeddb';
 import { createMockHub, type MockFailure, type MockHub } from '../src/entry/mock';
-import { GAME_IDS, HubEvent, HubSdkError, createHubSdk, type GameId, type HubSdk, type HubSdkEnv } from '../src/index';
+import { GAME_IDS, HubEvent, HubSdkError, beginHubVisit, createHubSdk, usableHere, type GameId, type HubSdk, type HubSdkEnv } from '../src/index';
 import { SERVER_ONLY_GAME } from '../src/earnRules';
 import { HUB_FEATURES } from '../src/features';
 import { HUB_OUTBOX_DB_SCOPED, resetOutboxHandle } from '../src/live';
@@ -32,6 +32,24 @@ const codeOf = async (work: Promise<unknown>): Promise<string> => {
     return error instanceof HubSdkError ? error.code : `not a hub error: ${String(error)}`;
   }
 };
+
+// A plaza in Low graphics says so on every way into a game, as `apps/hub/src/travel.ts` does. In High it says nothing.
+{
+  freshBrowser();
+  const hub = createMockHub();
+  assert.match(await hub.enter('nobu', { graphics: 'low' }), /^#t=[^&]+&g=low$/);
+  assert.match(await hub.enter('nobu', { graphics: 'high' }), /^#t=[^&]+$/);
+  for (const cancel of [false, true]) {
+    const page = hub.page('nobu', { hash: '#level=3' });
+    createHubSdk(page.env).signIn!('nobu');
+    const back = await hub.signIn(page.left()!, { cancel, graphics: 'low' });
+    assert.match(back, cancel ? /^#signin=cancelled&state=[\w-]{43}&g=low$/ : /^#t=[^&]+&state=[\w-]{43}&g=low$/);
+    assert.doesNotMatch(await hub.signIn(page.left()!, { cancel }), /g=/);
+    const game = page.reload(back);
+    assert.equal(beginHubVisit('nobu', game.visit).kind, cancel ? 'cancelled' : 'signed_in');
+    assert.match(game.address(), cancel ? /#g=low&level=3$/ : /#t=[^&]+&g=low&level=3$/, 'and it is still there for `graphicsHint`');
+  }
+}
 
 // No browser call makes a Ticket of the server-only game, with every feature on or none.
 for (const features of [[...HUB_FEATURES], []]) {
@@ -169,6 +187,22 @@ for (const storage of ['IndexedDB', 'no IndexedDB']) {
   await assert.rejects(call('not-a-login', 'k'), { status: 503 });
 }
 
+// A planned failure can be cancelled, one RPC at a time or all of them.
+{
+  const hub = createMockHub();
+  const { token } = await hub.client.authenticateCustom!(`t:${(await hub.enter('nobu')).slice(3)}`, false, { game: 'nobu' });
+  const fails = (rpc: string): Promise<boolean> => hub.client.rpc(rpc, { game: 'nobu' }, { token }).then(() => false, () => true);
+  const plan = (): void => { for (const rpc of ['profile.get', 'tickets.balance', '*']) hub.fail(rpc, 'offline', 3); };
+  plan();
+  assert.equal(await fails('profile.get'), true);
+  hub.fail('profile.get', 'timeout', 0);
+  hub.fail('*', 'offline', 0);
+  assert.deepEqual([await fails('profile.get'), await fails('tickets.balance')], [false, false], '* cancels everything');
+  plan();
+  hub.fail('profile.get', 'offline', 0);
+  assert.deepEqual([await fails('tickets.balance'), await fails('profile.get')], [true, true], 'what was planned for * is still there');
+}
+
 // A hub from before 0.17.0: no new fields, and the new functions are missing as they are on that hub.
 {
   freshBrowser();
@@ -271,6 +305,91 @@ for (const storage of ['IndexedDB', 'no IndexedDB']) {
   }
   const hub = createMockHub({ HubSdkError: OtherError as unknown as typeof HubSdkError });
   await assert.rejects(hub.plaza().rpc('tickets.earn', {}), (e) => e instanceof OtherError && e.code === 'not_game_session');
+}
+
+// A failure planned for a call that does not exist would never come, and the test would pass without testing anything.
+{
+  const hub = createMockHub({ features: [] });
+  for (const wrong of ['equipItem', 'loadout.equp', '', 'toString', 'racer']) {
+    assert.throws(() => hub.fail(wrong, 'offline'), /has no function/, wrong);
+    assert.throws(() => hub.fail(wrong, 'offline', 0), /has no function/, wrong);
+  }
+  // The functions of a feature that is off are known: how a page meets an older hub is worth a test.
+  // So are a game's own, which the mock does not have: `sdk.rpc` can call them, and a planned refusal comes.
+  for (const known of ['*', 'racer.room_create', 'tickets.earn', 'loadout.equip', 'account.import_get', 'party.travel', 'sessionRefresh', 'authenticateCustom']) hub.fail(known, 'offline');
+}
+
+// One switch for the network of the game pages. The plaza still reaches the hub.
+{
+  freshBrowser();
+  const hub = createMockHub();
+  const sdk = await open(hub, 'hpos10i');
+  const other = await open(hub, 'nobu');
+  hub.fail('tickets.earn', { error: 'rate_limited' });
+  hub.network('offline');
+  for (const page of [sdk, other]) assert.match(await codeOf(page.loadSave!()), /Failed to fetch/);
+  assert.match(await codeOf(sdk.earnTickets(5, 'level_end', 'k1')), /Failed to fetch/);
+  await hub.plaza().rpc('profile.get');
+  const arriving = createHubSdk(hub.page('nobu', { hash: await hub.enter('nobu') }).env);
+  assert.match(await codeOf(arriving.init('nobu')), /Failed to fetch/, 'a ticket needs the hub too');
+  const guest = (await hub.client.authenticateDevice('a-new-device')) as { refreshToken?: string };
+  await hub.client.sessionRefresh!(guest.refreshToken!);
+  hub.network('up');
+  await other.loadSave!();
+  assert.equal(await codeOf(sdk.earnTickets(5, 'level_end', 'k1')), 'rate_limited', 'a planned failure waited for the connection');
+
+  const next = await open(hub, 'hpos10i');
+  assert.equal(hub.player().tickets.hpos10i, 5, 'the reward went out at the next start');
+  hub.network('lost_answer');
+  assert.match(await codeOf(next.earnTickets(7, 'level_end', 'k2')), /Failed to fetch/);
+  assert.equal(hub.player().tickets.hpos10i, 12, 'the hub did the work');
+  hub.network('up');
+  await next.earnTickets(7, 'level_end', 'k2');
+  assert.equal(hub.player().tickets.hpos10i, 12, 'and the same key pays once');
+
+  hub.network('offline');
+  hub.reset();
+  assert.ok((await open(hub, 'hpos10i')).getSession!(), 'a reset brings the network back');
+}
+
+// A test's own catalog rows act like the hub's: a perk, and an 18+ item with a use in the game.
+{
+  freshBrowser();
+  const game = 'sproto-open-world';
+  const hub = createMockHub({
+    items: [
+      { id: 'test_perk', uses: { [game]: { slot: 'trail', kind: 'perk', text: 'You run faster.' } } },
+      { id: 'test_mature', name: 'Test Coat', mature: true, uses: { [game]: { slot: 'outfit', kind: 'look', text: 'A coat.' } } },
+    ],
+  });
+  const player = hub.player();
+  for (const id of ['test_perk', 'test_mature']) player.give(id);
+  const sdk = await open(hub, game);
+  const read = await sdk.getInventory!();
+  const perk = read.defs.get('test_perk')!;
+  assert.deepEqual([perk.name, perk.type, perk.status, perk.mature, read.defs.get('test_mature')?.name], ['test_perk', 'wearable', 'live', false, 'Test Coat']);
+  assert.deepEqual([usableHere(perk, game, false)?.kind, usableHere(perk, game, true)], ['perk', null]);
+  assert.deepEqual(read.items.filter(({ id }) => id.startsWith('test_')).map(({ id }) => id), ['test_perk'], 'the 18+ item waits for the yes');
+  assert.equal((await sdk.equipItem!({ target: game, slot: 'trail', itemId: 'test_perk' })).ok, true);
+  assert.equal((await sdk.equipItem!({ target: game, slot: 'outfit', itemId: 'test_mature' })).ok, true);
+  assert.deepEqual((await sdk.getInventory!()).shown.outfit, undefined);
+  player.matureOk = true;
+  assert.deepEqual((await sdk.getInventory!()).shown, { ...read.shown, trail: 'test_perk', outfit: 'test_mature' });
+  assert.notEqual(read.catalogVersion, (await (await open(createMockHub(), game)).getInventory!()).catalogVersion);
+
+  const row = { id: 'x', uses: {} };
+  assert.throws(() => createMockHub({ items: [{ ...row, id: 'pet_scrapjaw' }] }), /already has/);
+  assert.throws(() => createMockHub({ storyBosses: [{ game: 'nobu', boss: 'cone' }] }), /nobu has no story bosses, only sproto and sproto-fighter/);
+  assert.throws(() => createMockHub({ storyBosses: [{ game: 'sproto', boss: 'test_boss', itemId: 'pet_scrapjow' }] }), /no item "pet_scrapjow"/);
+  assert.throws(() => createMockHub({ items: [row, row] }), /already has/);
+  assert.throws(() => createMockHub({ items: [{ ...row, id: 'Test-Hat' }] }), /no item id/);
+  const plain = await (await open(createMockHub({ items: [{ ...row, name: undefined, status: undefined }] }), game)).getInventory!();
+  assert.deepEqual([plain.defs.get('x')?.name, plain.defs.get('x')?.status], ['x', 'live'], 'left out and undefined are the same');
+  assert.throws(() => createMockHub({ items: [{ id: 'x', uses: { nobbu: { slot: null, kind: 'key', text: '' } } as never }] }), /no game "nobbu"/);
+  assert.throws(() => createMockHub({ items: [{ ...row, status: 'open' as never }] }), /no status "open"/);
+  assert.throws(() => createMockHub({ items: [{ id: 'x', uses: { hub: { slot: 'pet', kind: 'look', text: '' } } }] }), /hub has no slot "pet"/);
+  assert.throws(() => createMockHub({ items: [{ id: 'x', uses: { nobu: { slot: 'hat', kind: 'look', text: '' } } }] }), /nobu has no slot "hat", only raft, trail/);
+  for (const def of (await sdk.getInventory!()).defs.values()) if (!def.id.startsWith('test_')) assert.doesNotThrow(() => createMockHub({ items: [{ ...def, id: 'copy' }] }), def.id);
 }
 
 assert.ok(GAME_IDS.includes(SERVER_ONLY_GAME));

@@ -69,8 +69,8 @@ function onChange(cb: (on: boolean) => void): () => void {
 }
 
 /**
- * Fullscreen for a page or an element. iPhone Safari has none for elements, so `available()` is false
- * there: hide the button. `toggle` never throws, and works only inside a tap or a key press.
+ * Fullscreen for a page or an element. Safari on a phone has none for elements, so `available()` is
+ * false there: hide the button. `toggle` never throws, and works only inside a tap or a key press.
  */
 export const fullscreen: {
   available(): boolean;

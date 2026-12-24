@@ -167,6 +167,49 @@ async function theSessionEnds(): Promise<void> {
   next.leave();
 }
 
+/** Signed out in the plaza while the game is open. What the player does then is still the account's. */
+async function signedOutWhilePlaying(): Promise<void> {
+  const hub = createMockHub({ player: { name: 'Ann' } });
+  const page = hub.page(GAME, { hash: await hub.enter(GAME) });
+  const game = await startGame(browser(hub, page));
+  await game.clearLevel(1);
+  await game.progress.flush();
+  await hub.plaza().rpc('account.sign_out');
+  await game.clearLevel(2);
+  await game.clearLevel(3);
+  await game.progress.flush();
+  assert.match(game.notice ?? '', /kept on this device until you sign in/);
+  assert.deepEqual(game.progress.owner(), { kind: 'account', playerId: hub.player().id });
+  assert.deepEqual(hub.player().save(GAME).data, { cleared: [1] }, 'the hub hears nothing more');
+  assert.equal(hub.player().tickets[GAME], 20);
+
+  game.signIn();
+  const back = await stopped(game, await startGame(browser(hub, page.reload(await hub.signIn(page.left()!)))));
+  assert.deepEqual(back.progress.get().cleared, [1, 2, 3], 'everything is there');
+  assert.equal(back.question, null, 'and nothing had to be asked');
+  assert.deepEqual(hub.player().save(GAME).data, { cleared: [1, 2, 3] });
+  assert.equal(hub.player().tickets[GAME], 60, 'the rewards waited too');
+  await stopped(back, null);
+}
+
+/** Signed out in the plaza, and then the game's page loads: nobody knows who sits there, so it plays on the device. */
+async function signedOutBeforeThePageLoads(): Promise<void> {
+  const hub = createMockHub({ player: { name: 'Ann' } });
+  const page = hub.page(GAME, { hash: await hub.enter(GAME) });
+  const first = await startGame(browser(hub, page));
+  await first.clearLevel(1);
+  await first.progress.flush();
+  await hub.plaza().rpc('account.sign_out');
+
+  const next = await stopped(first, await startGame(browser(hub, page.reload())));
+  assert.match(next.notice ?? '', /^You are signed out of the hub\. .*What you do before that stays on this device\.$/);
+  assert.equal(next.account, null);
+  assert.deepEqual(next.progress.get().cleared, [], "the last player's progress is not shown");
+  await next.clearLevel(2);
+  assert.deepEqual(next.progress.owner(), { kind: 'device' });
+  assert.deepEqual(hub.player().save(GAME).data, { cleared: [1] });
+}
+
 async function anOlderHub(): Promise<void> {
   const hub = createMockHub({ features: [] });
   hub.page(GAME).env.local?.setItem('sample-game:story', JSON.stringify({ cleared: [1] }));
@@ -205,6 +248,8 @@ await finishedLongAgo();
 await wearing();
 await friendsTravelTogether();
 await theSessionEnds();
+await signedOutWhilePlaying();
+await signedOutBeforeThePageLoads();
 await anOlderHub();
 await publishedBundle();
 console.log('hub-sdk sample game ok');
