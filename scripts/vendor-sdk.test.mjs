@@ -317,6 +317,17 @@ try {
     rmSync(join(repo, 'vendor/.hub-sdk-Kl90Mn'), { recursive: true });
   }
   assert.equal(gameProblem(hub), null);
+  {
+    // A real run, seen by a second one while it writes VENDOR.md.
+    let seen;
+    const sha = { toString: () => {
+      seen = [gameProblem(plain), clearLeftovers(plain)];
+      return 'abc1234';
+    } };
+    copySdk(plain, { ...from, sha });
+    assert.match(seen[0], new RegExp(`Another run of this command, process ${process.pid}, is copying`));
+    assert.deepEqual(seen[1], []);
+  }
 
   // --- Something took a new file away before the swap: the old copy stays. ---
   {
