@@ -281,7 +281,8 @@ export function createSocial(options: SocialOptions): HubSocial {
 
   async function listed(feature: SocialFeature): Promise<boolean> {
     if (!options.supports || met.has(feature)) return true;
-    if (!(await options.supports(feature))) return false;
+    // The hub itself may have answered meanwhile.
+    if (!(await options.supports(feature))) return met.has(feature);
     met.add(feature);
     return true;
   }
@@ -407,6 +408,8 @@ export function createSocial(options: SocialOptions): HubSocial {
   let runs = 0;
   let timer: unknown = null;
   let nextAt = 0;
+  /** It was started, and ended because this hub does not seem to have friends. */
+  let unlisted = false;
 
   interface Beat {
     party?: PartyView | null;
@@ -434,13 +437,21 @@ export function createSocial(options: SocialOptions): HubSocial {
     } catch (error) {
       if (run !== mine) return;
       // A hub that never had friends on this page is older, or does not list them.
-      if (isOver(error) || (isMissing(error) && !had)) return halt();
+      unlisted = isMissing(error) && !had;
+      if (isOver(error) || unlisted) return halt();
     }
     if (run !== mine) return;
     nextAt = timers.now() + every;
     timer = timers.set(() => void beat(), every);
     // In a test or a script, a waiting heartbeat must not keep the process alive.
     (timer as { unref?: () => void } | null)?.unref?.();
+  }
+
+  function begin(): void {
+    unlisted = false;
+    if (!run && typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
+    run = ++runs;
+    void beat();
   }
 
   /** A phone stops the timers of a hidden page: beat as soon as it is back. One that still waits for its answer counts no more. */
@@ -537,6 +548,7 @@ export function createSocial(options: SocialOptions): HubSocial {
         const answer = await ask<{ arrival?: PartyArrival | null }>('party.arrival', versions ? { versions } : {});
         // Parties are only there with friends. The report and the heartbeat that follow must go out too.
         met.add('party.v1').add('friends.v1');
+        if (unlisted) begin();
         return answer.arrival ?? null;
       } catch (error) {
         if (isMissing(error) || (codeOf(error) === 'unsupported' && !(await listed('party.v1')))) return null;
@@ -550,12 +562,11 @@ export function createSocial(options: SocialOptions): HubSocial {
     start(opts) {
       shard = opts?.shard;
       listen();
-      if (!run && typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
-      run = ++runs;
-      void beat();
+      begin();
     },
     stop() {
       halt();
+      unlisted = false;
       deafen?.();
       deafen = null;
     },

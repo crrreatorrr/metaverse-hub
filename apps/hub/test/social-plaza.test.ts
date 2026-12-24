@@ -195,7 +195,7 @@ Object.assign(FakeElement.prototype, {
   assert.match(shell, /createSocialScreens\(\{[\s\S]*?clicked: \(\) => focusFromPointer && !usingPad,/);
   assert.match(shell, /createChat\(\{[\s\S]*?onEscape: \(\) => social\.answerTrip\(\),/);
   assert.match(shell, /createChat\(\{[\s\S]*?onBlocked: \(userId\) => overheads\.hide\(userId\),/);
-  assert.match(shell, /createSocialScreens\(\{[\s\S]*?windowOpen: \(\) => menu\.open \|\| chat\.open \|\| accountPanel\(\)\?\.hidden === false,/);
+  assert.match(shell, /createSocialScreens\(\{[\s\S]*?windowOpen: \(\) => menu\.open \|\| chat\.open \|\| guide\.helpOpen \|\| accountPanel\(\)\?\.hidden === false,/);
   // Nor can it lay out a page. The browser runs look at the result; this keeps the rules from getting lost.
   const styles = readFileSync(new URL('../src/social/social.css', import.meta.url), 'utf8');
   assert.match(styles, /#app:has\(\.guide-confirm:not\(\[hidden\]\)\) > \.trip-card \{\s*visibility: hidden;/, 'the question has the screen');

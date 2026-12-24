@@ -69,7 +69,7 @@ Types: `packages/hub-sdk/src/social.ts`, sub-path `@metaverse/hub-sdk/social`.
 - On a hub that never had `friends.v1` or `party.v1` on this page, `arrival()` answers null, `start()` does nothing, and the other methods reject with `unsupported`.
 - `unsupported` has two meanings, and `isMissing(error)` tells them apart. True: this hub does not have friends and parties. The SDK throws that one itself, with status 404. False: the hub answered it, because a switch was off at that moment. The next call may go through, so nothing gives up for good: the heartbeat goes on, `runPartyArrival` asks again, and the plaza reads its list again.
 - Once a page has seen a feature, it asks the hub itself and not its own list any more. That list can be read again in a moment in which the hub cannot read a switch, and then it has no friends in it.
-- `arrival()` always asks the hub, also when the page's list has no parties: the list may come from such a moment, and the party waits for this player. When both say that there are none, the answer is null. While the hub cannot read its switch, it still answers null at once to a player who came alone (§4), so only a player with a seat waits.
+- `arrival()` always asks the hub, also when the page's list has no parties: the list may come from such a moment, and the party waits for this player. When both say that there are none, the answer is null. While the hub cannot read its switch, it still answers null at once to a player who came alone (§4), so only a player with a seat waits. When the hub answers, a heartbeat that `start()` could not begin for want of a feature begins then: a page calls `start()` first.
 - When the SDK knows of no feature at all, `socialFromSdk` reads `profile.get` once more before it says so ([registry-sdk-touch.md §3.2](registry-sdk-touch.md)). Otherwise one lost request in `init` would keep a player out of their party's room.
 
 ### 3.1 Heartbeat and pushes
@@ -859,7 +859,7 @@ Once an hour, claimed through `game.maint_sweep` (name `social`) the way `sweepE
 
 Trips, invites and parties are deleted one party at a time, each in its own transaction (`game.party_clean`), after `pg_try_advisory_xact_lock(hashtextextended('party:' || party_id::text, 0))`. A party whose lock is taken waits for the next hour. The conditions are read again under the lock.
 
-Nakama stores its own friend notices for good, with the sender's id and name. No page of ours reads them: a page hears the live ones and reads the list when it opens. So the clean-up deletes them all, and the name of a deleted account is gone from other people's inboxes after about a day. The table has no index for this. The run holds no lock that an account deletion or a party needs.
+Nakama stores its own friend notices for good, with the sender's id and name. No page of ours reads them: a page hears the live ones and reads the list when it opens. So the clean-up deletes them all, and the name of a deleted account is gone from other people's inboxes after about a day. The table has no index for this. It is one statement, the last of the run; deleting an account waits for it, a party does not.
 
 `social_prefs` is never cleaned up. A missing row means the defaults, so deleting one would quietly reopen a closed setting. Nothing is deleted by `created_at` of a party: a party can be in use for days.
 

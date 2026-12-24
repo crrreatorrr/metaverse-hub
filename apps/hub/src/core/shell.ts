@@ -561,7 +561,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     },
     saidMature() { matureOk = true; },
     busy: () => covered({ gate, guide, content, feedback, traveling }),
-    windowOpen: () => menu.open || chat.open || accountPanel()?.hidden === false,
+    windowOpen: () => menu.open || chat.open || guide.helpOpen || accountPanel()?.hidden === false,
     // The controller moves the focus by script.
     clicked: () => focusFromPointer && !usingPad,
     clearScreen() {

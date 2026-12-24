@@ -861,10 +861,11 @@ async function heartbeat(): Promise<void> {
   let answer: () => object | Promise<object> = fine;
   const beats: [number, object][] = [];
   let listed = true;
+  let supports = (): boolean | Promise<boolean> => listed;
   const socket = { heard: new Set<(news: { code: number; content: unknown }) => void>() };
   const page = (): HubSocial => createSocial({
     timers: clock,
-    supports: () => listed,
+    supports: () => supports(),
     realtime: {
       onNotification(cb: (news: { code: number; content: unknown }) => void) {
         socket.heard.add(cb);
@@ -995,6 +996,44 @@ async function heartbeat(): Promise<void> {
   older.start();
   await clock.advance(200 * SECOND);
   assert.deepEqual([beats.splice(0).length, clock.pending(), heard.size], [1, 0, 0]);
+  assert.equal(await older.arrival(), null);
+  await settle();
+  assert.deepEqual([beats.length, clock.pending(), heard.size], [0, 0, 0], 'and the question about a trip starts nothing there');
+
+  // The list was read while the hub could not read its switches. The page has started its heartbeat, as the guide says,
+  // and then asks for its room: the hub answers, so the player must not turn "away" in the middle of the game.
+  answer = fine;
+  listed = false;
+  const unlucky = page();
+  unlucky.start({ shard: 'hub-3' });
+  await settle();
+  assert.deepEqual([beats.length, clock.pending(), heard.size], [0, 0, 0]);
+  await unlucky.arrival();
+  await clock.advance(45 * SECOND);
+  assert.deepEqual([beats.splice(0).map(([, body]) => body), clock.pending(), heard.size], [[{ shard: 'hub-3' }, { shard: 'hub-3' }], 1, 1]);
+  await unlucky.arrival();
+  await settle();
+  assert.equal(beats.length, 0, 'one heartbeat, however often the page asks');
+  unlucky.stop();
+  // The same when the list takes longer than the answer about the trip.
+  let tell = (_: boolean): void => {};
+  supports = () => new Promise((done) => (tell = done));
+  const slow = page();
+  slow.start();
+  await slow.arrival();
+  tell(false);
+  await settle();
+  assert.deepEqual([beats.splice(0).length, clock.pending(), heard.size], [1, 1, 1]);
+  slow.stop();
+  // Stopped before the hub answered: it stays stopped.
+  supports = () => false;
+  const ended = page();
+  ended.start();
+  await settle();
+  ended.stop();
+  await ended.arrival();
+  await clock.advance(100 * SECOND);
+  assert.deepEqual([beats.length, clock.pending(), heard.size], [0, 0, 0]);
   Reflect.deleteProperty(globalThis, 'document');
 }
 
