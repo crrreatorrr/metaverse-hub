@@ -515,6 +515,9 @@ namespace HubRpc {
     HubIdentity.requireLogin(ctx, nk);
     sweepExpiredTickets(nk);
     HubIdentity.sweepErasures(nk, logger);
+    // >>> area: checks
+    HubChecks.sweep(nk, logger);
+    // <<< area: checks
     var body = parse(payload);
     var game = text(body, "game");
     if (!GameRegistry.canOpenSession(game)) return fail("bad_game", "Unknown game");

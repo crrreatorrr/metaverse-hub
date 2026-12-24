@@ -10,7 +10,8 @@ export function missing(what: string): HubSdkError {
 }
 
 /**
- * This hub does not have friends and parties, for as long as the page is open: it is older, or does not list them.
+ * As far as this page knows, this hub does not have friends and parties: it is older, or does not list them.
+ * `arrival()` may still find parties later on the same page, and then the other calls go out too.
  * Any other `unsupported` comes from a hub whose switch is off at this moment. The next call may go through.
  */
 export function isMissing(error: unknown): boolean {
