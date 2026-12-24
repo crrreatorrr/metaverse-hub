@@ -1,7 +1,9 @@
 // Friends' requests, parties and party travel (migration 0093, docs/contracts/social-travel.md §6). The
 // hub's own file; it sits in games/ only so it registers through HubSchema.register like the other
 // numbered files. New tables and functions, three flags that start off, and the clean-up's row in
-// maint_sweep. No existing table changes.
+// maint_sweep. No existing table changes. One older function does: game.account_erase_run, which 0092
+// replaced before. The next migration that replaces it has to start from the text in this file, or its
+// call of game.social_erase is lost.
 //
 // The JavaScript runtime has no transaction across statements, so every change with more than one step
 // is one function here, and the RPCs only call these. Locks are transaction-level advisory locks, always
