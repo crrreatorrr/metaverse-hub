@@ -8,10 +8,9 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { buildSync } from 'esbuild';
-import { requireReleased, sdkRoot } from './build-sdk-iife.mjs';
+import { isStarted, requireReleased, sdkRoot } from './build-sdk-iife.mjs';
 
 export function writeTouchIife(outfile, { minify = false } = {}) {
   const { version } = JSON.parse(readFileSync(join(sdkRoot, 'package.json'), 'utf8'));
@@ -33,7 +32,7 @@ export function writeTouchIife(outfile, { minify = false } = {}) {
   });
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (isStarted(import.meta.url)) {
   const args = process.argv.slice(2);
   const at = args.indexOf('--out');
   const out = at >= 0 ? args[at + 1] : undefined;

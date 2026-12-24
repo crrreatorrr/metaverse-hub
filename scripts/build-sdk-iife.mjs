@@ -13,7 +13,7 @@
 // game could keep the copy. --unreleased is for tests and local play.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -134,6 +134,12 @@ export function pinDocument(iifeSha256) {
   };
 }
 
+/** Was the script at `url` started, not imported? Its path may lead through a link: node resolves that for `url` only. */
+export function isStarted(url) {
+  const started = process.argv[1];
+  return Boolean(started) && existsSync(started) && realpathSync(started) === realpathSync(fileURLToPath(url));
+}
+
 function fail(message) {
   console.error(message);
   process.exit(1);
@@ -144,7 +150,7 @@ const outFlag = args.indexOf('--out');
 const mockFlag = args.indexOf('--mock-out');
 const check = args.includes('--check');
 const write = args.includes('--write');
-const isMain = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+const isMain = isStarted(import.meta.url);
 
 if (isMain && (outFlag >= 0 || args.includes('--pack'))) requireReleased(args);
 

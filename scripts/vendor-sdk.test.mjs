@@ -229,6 +229,14 @@ try {
     assert.match(stderr, /usage: /);
   }
 
+  // --- Through a link the scripts do their work too. macOS has one: /tmp. They did nothing and said that all was well. ---
+  const link = join(tmp, 'link');
+  symlinkSync(root, link);
+  const linked = (script, ...args) => spawnSync(process.execPath, [join(link, 'scripts', script), ...args], { encoding: 'utf8' });
+  assert.equal(linked('vendor-sdk.mjs', join(tmp, 'no-such-game'), '--branch', 'main', '--with-mock').status, 2);
+  assert.match(linked('build-sdk-iife.mjs', '--check').stdout, /pin ok/);
+  assert.match(linked('build-touch-iife.mjs').stderr, /usage: /);
+
   // --- Sproto Coop Battle ignores every folder called dist, and added the files of 0.16.1 by force. ---
   git(hub, 'switch', '-q', 'sdk');
   commit(hub, '.gitignore', 'dist/\n.DS_Store\n');
@@ -252,6 +260,34 @@ try {
   execFileSync('git', ['init', '-q', scripts]);
   leave(scripts, 'vendor/hub-sdk/scripts/copy-third-party.mjs');
   assert.match(hiddenNote(scripts, ['scripts/copy-third-party.mjs']), /hides 1 of these.* add -f vendor\/hub-sdk\/scripts\/copy-third-party\.mjs$/s);
+
+  // --- git's status says nothing about a file that the game ignores. The copy would delete it. ---
+  {
+    const repo = game('own-files', { '.gitignore': 'dist/\n*.log\n.DS_Store\n', 'vendor/hub-sdk/README.md': 'the copy', 'vendor/hub-sdk/src/index.ts': 'the copy' });
+    git(tmp, 'init', '-q', '-b', 'sdk', repo);
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-qm', 'the copy');
+    assert.equal(gameProblem(repo), null);
+    for (const path of ['vendor/hub-sdk/dist/own patch.js', 'vendor/hub-sdk/src/own.log']) {
+      leave(repo, path);
+      const problem = gameProblem(repo);
+      assert.ok(problem?.includes(`"${path}"`), `${path}: ${problem}`);
+      assert.match(problem, /ignores .* would delete/);
+      rmSync(join(repo, path));
+    }
+    // The copy leaves the first alone, and nobody misses the second.
+    for (const path of ['vendor/hub-sdk/own.log', 'vendor/hub-sdk/dist/.DS_Store']) leave(repo, path);
+    assert.equal(gameProblem(repo), null);
+    // A run that was stopped halfway has put its new files there. The lines that bring the old copy back remove them too.
+    leaveRun(repo, '.hub-sdk-Mn12Op', '.old/README.md');
+    leave(repo, 'vendor/hub-sdk/dist/new.js');
+    writeFileSync(join(repo, 'vendor/hub-sdk/README.md'), 'the new copy');
+    const lines = gameProblem(repo).split('\n').slice(1);
+    for (const line of lines) execFileSync('sh', ['-c', line], { stdio: 'pipe' });
+    assert.equal(gameProblem(repo), null, lines.join('\n'));
+    assert.equal(readFileSync(join(repo, 'vendor/hub-sdk/README.md'), 'utf8'), 'the copy');
+    assert.ok(existsSync(join(repo, 'vendor/hub-sdk/own.log')));
+  }
 
   // --- A copy that cannot be finished puts the old one back, and leaves nothing beside it. ---
   if (process.getuid?.() !== 0) {

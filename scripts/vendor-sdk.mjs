@@ -26,7 +26,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { releaseProblem, sdkRoot, sourceHashes, writeIife, writeMockIife } from './build-sdk-iife.mjs';
+import { isStarted, releaseProblem, sdkRoot, sourceHashes, writeIife, writeMockIife } from './build-sdk-iife.mjs';
 import { writeTouchIife } from './build-touch-iife.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -149,6 +149,12 @@ export function gameProblem(repo) {
   }
 }
 
+/** The files in the copy that the game ignores and no commit has. git's status says nothing about them. */
+const ignoredFiles = (repo) => gitIn(repo)('ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', 'vendor/hub-sdk').split('\0').filter(Boolean);
+
+/** Does a new copy delete or replace this file? Finder's own files are nobody's work. */
+const isReplaced = (path) => /^vendor\/hub-sdk\/((dist|src)\/|(README|VENDOR)\.md$|package\.json$|SOURCE\.pin\.json$|scripts\/copy-third-party\.mjs$)/.test(path) && basename(path) !== '.DS_Store';
+
 function repositoryProblem(repo) {
   const git = gitIn(repo);
   const busy = busyProblem(repo);
@@ -163,15 +169,20 @@ function repositoryProblem(repo) {
   const branch = git('rev-parse', '--abbrev-ref', 'HEAD');
   if (branch === 'main' || branch === 'master' || branch === 'HEAD') return `The game is on ${branch === 'HEAD' ? 'no branch' : branch}. Make a branch there first.`;
   if (rescue) return rescue;
-  if (!git('status', '--porcelain', '--untracked-files=all', '--', 'vendor/hub-sdk')) return null;
+  const changed = git('status', '--porcelain', '--untracked-files=all', '--', 'vendor/hub-sdk');
+  const hidden = ignoredFiles(repo).filter(isReplaced);
+  if (!changed && !hidden.length) return null;
   const back = [`git -C "${repo}" checkout HEAD -- vendor/hub-sdk`, `git -C "${repo}" clean -fdq -- vendor/hub-sdk`];
-  return `The game has uncommitted changes in vendor/hub-sdk.${left.some(({ half }) => half) ? ` A run of this command was stopped halfway. These lines bring the last commit's copy back. They throw away every other change in that folder, your notes in VENDOR.md too:\n  ${back.join('\n  ')}` : ''}`;
+  // What the game ignores needs a line of its own, which leaves out the files that no copy touches.
+  if (hidden.length) back.push(`git -C "${repo}" clean -fdqx -- vendor/hub-sdk/dist vendor/hub-sdk/src`);
+  const what = changed ? 'The game has uncommitted changes in vendor/hub-sdk.' : `The game ignores ${hidden.length} of its files in vendor/hub-sdk, "${hidden[0]}" for one, and no commit has them. A new copy would delete them. Commit them with \`git add -f\`, move them away or delete them.`;
+  return `${what}${left.some(({ half }) => half) ? ` A run of this command was stopped halfway. These lines bring the last commit's copy back. They throw away every other change in that folder, your notes in VENDOR.md too:\n  ${back.join('\n  ')}` : ''}`;
 }
 
 /** What to say when `git add` skips some of the copied `files`, because the game ignores a folder of that name and nobody has added them yet. Or null. */
 export function hiddenNote(repo, files) {
   if (!isRepository(repo)) return null;
-  const ignored = new Set(gitIn(repo)('ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', 'vendor/hub-sdk').split('\0'));
+  const ignored = new Set(ignoredFiles(repo));
   const hidden = [...files, 'VENDOR.md'].map((file) => `vendor/hub-sdk/${file}`).filter((path) => ignored.has(path));
   if (!hidden.length) return null;
   // `dist` and `src` are replaced whole, so nothing else is in them.
@@ -322,4 +333,4 @@ function main(args) {
   if (hidden) console.log(`\n${hidden}`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) main(process.argv.slice(2));
+if (isStarted(import.meta.url)) main(process.argv.slice(2));
