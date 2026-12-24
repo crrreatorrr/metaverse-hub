@@ -2,7 +2,7 @@
 
 For the session that upgrades one game. Each game changes over on its own, in its own pull request. Until then 0.16.1 keeps working on the new hub, and games on both versions share their waiting rewards without paying one twice.
 
-**In short:** copy the SDK in, update what the game pins, look at one kind of call. No other game code has to change, and one test in The People's Bitcoin does. Everything new is optional and can come in later pull requests.
+**In short:** copy the SDK in, update what the game pins, look at one kind of call. Of the game code, only NOBU's `bankCarry()` has to change (§2), and one test in The People's Bitcoin. Everything new is optional and can come in later pull requests.
 
 The upgrade was tried on a copy of each game's `main` on 2026-12-23, with the checks that need no browser, server or Docker. With the edits in §2 all of them passed, except HPOS10I's word scan (two lines for the owner) and that one test.
 
@@ -56,7 +56,7 @@ This is the one change in behaviour that a game's code can notice. A session can
 - **Do not call the progress store's `release()` when `signed_out` comes while the page is open.** The progress stays with the account and goes up after the next sign-in. After `release()` it goes to the device, and an account that has already imported once never gets it. A page that loads after the sign-out (`atLoad`, §3) does call `release()`, as for every visit without a session: held progress is lost without it.
 - A direct `earnTickets` over the session's cap is still refused and not kept, also when the SDK had a waiting row with that key. A game with its own record keeps the key and the amount until a call has succeeded, and sends them again in the next session. That never pays twice.
 
-No game had an unhandled rejection in the trial. These are worth a small change, in the upgrade or later:
+No game had an unhandled rejection in the trial. NOBU must change one thing first. The others are worth a small change, in the upgrade or later:
 
 | Game | Now |
 |---|---|
@@ -65,7 +65,8 @@ No game had an unhandled rejection in the trial. These are worth a small change,
 | HPOS10I | `canPay()` (`src/hub/hub_client.ts`) stops before it asks the SDK, so Tickets of later clears are lost after a sign-out, as before. The SDK would keep them |
 | Sproto Coop Battle | `reportStageClear` (`public/js/hub-link.js`) stops in the same way |
 | Sproto Arcade | Its own queue takes `session_ticket_cap` for final (`hub-link.js`), so what is over the cap is lost, as before |
-| NOBU, Fighter, Open World, Racer | Nothing to do |
+| NOBU | **Before the upgrade:** `bankCarry()` (`src/hub/hubBridge.js`) moves a carry to a new key when the cap is full, and then both keys can be paid. This happens on 0.16.1 too, and more often on 0.17.0. On `session_ticket_cap` it must return and leave the carry under its key ([sign-in-import.md §3.4](contracts/sign-in-import.md#34-rewards-and-spending-after-the-end)) |
+| Fighter, Open World, Racer | Nothing to do |
 
 ## 3. What a game can use
 
