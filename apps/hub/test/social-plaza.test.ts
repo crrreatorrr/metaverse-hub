@@ -171,7 +171,7 @@ Object.assign(FakeElement.prototype, {
   const shell = readFileSync(new URL('../src/core/shell.ts', import.meta.url), 'utf8');
   assert.match(shell, /createSocialScreens\(\{[\s\S]*?busy: \(\) => covered\(\{ gate, guide, content, feedback, traveling \}\),/);
   assert.match(shell, /createSocialScreens\(\{[\s\S]*?saidMature\(\) \{ matureOk = true; \},/);
-  assert.match(shell, /createSocialScreens\(\{[\s\S]*?clicked: \(\) => focusFromPointer,/);
+  assert.match(shell, /createSocialScreens\(\{[\s\S]*?clicked: \(\) => focusFromPointer && !usingPad,/);
   assert.match(shell, /createChat\(\{[\s\S]*?onEscape: \(\) => social\.answerTrip\(\),/);
 }
 

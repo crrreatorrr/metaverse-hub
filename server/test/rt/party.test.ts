@@ -288,7 +288,10 @@ try {
     const after = (await cat.social.party.get())!;
     assert.deepEqual(after.members.map((one) => one.userId).sort(), [ben.id, cat.id, dan.id].sort());
     assert.ok([ben.id, cat.id, dan.id].includes(after.leaderId), 'a member leads');
-    assert.deepEqual(seats(after), same('joined', ...crew), 'who is in the room stays in it');
+    assert.deepEqual(seats(after), { ...same('joined', ben, cat, dan), [ann.id]: 'failed:removed' }, 'the others see that the leader left');
+    // The room keeps the one who left, and the game goes on.
+    const got = pages[0]!.mail.length;
+    await until('the running match, for the one who left', () => pages[0]!.mail.length > got);
     const next = crew.find((one) => one.id === after.leaderId)!;
     assert.equal((await again.social.arrival(VERSIONS))?.matchId, matchId, 'the trip still leads to the same room');
 

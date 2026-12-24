@@ -233,6 +233,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
     tabs,
     screens: () => screens,
     waiting: (tab) => (tab === 'friends' ? people?.requests ?? 0 : tab === 'party' ? invites?.all.length ?? 0 : 0),
+    clicked: host.clicked,
     opening: host.clearScreen,
     moved,
   });

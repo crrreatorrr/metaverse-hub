@@ -208,6 +208,15 @@ namespace HubChat {
     nk.localcachePut("guest:" + userId, "0", ACCOUNT_CACHE_S);
   }
 
+  /** Mute end in epoch ms (0 = not muted), read from game.chat_mute now. Throws when the read fails. */
+  export function readMutedUntil(nk: nkruntime.Nakama, userId: string): number {
+    var rows = nk.sqlQuery(
+      "SELECT COALESCE(floor(extract(epoch FROM max(until)) * 1000), 0)::bigint::text AS until FROM game.chat_mute WHERE user_id = $1::uuid AND until > now()",
+      [userId],
+    );
+    return rows && rows.length ? Number(rows[0].until) || 0 : 0;
+  }
+
   /** Mute end in epoch ms (0 = not muted). game.chat_mute, cached 30 s. */
   export function mutedUntil(nk: nkruntime.Nakama, logger: nkruntime.Logger, userId: string): number {
     var key = "mute:" + userId;
@@ -215,11 +224,7 @@ namespace HubChat {
     if (typeof cached === "string" && cached !== "" && isFinite(Number(cached))) return Number(cached);
     var until = 0;
     try {
-      var rows = nk.sqlQuery(
-        "SELECT COALESCE(floor(extract(epoch FROM max(until)) * 1000), 0)::bigint::text AS until FROM game.chat_mute WHERE user_id = $1::uuid AND until > now()",
-        [userId],
-      );
-      if (rows && rows.length) until = Number(rows[0].until) || 0;
+      until = readMutedUntil(nk, userId);
     } catch (e) {
       logger.warn("chat mute lookup failed " + String(e));
     }

@@ -24,7 +24,6 @@ const text = (words: string, look = ''): HTMLElement => el('p', `social-text ${l
 
 function personRow(c: Screens, who: Someone, status: string, buttons: HTMLElement[], look = '', mark = false): HTMLElement {
   const item = el('li', `social-row ${look}`.trim());
-  item.dataset.row = who.userId;
   const names = el('span', 'social-who');
   const name = el('span', 'social-name', who.name);
   if (mark) name.prepend(leaderMark());
@@ -80,7 +79,7 @@ export function oldOf(c: Screens, tab: Tab, view: View): Old | null {
   const friends = c.people?.loaded ? c.old('friends') : null;
   const shown = view.at === 'person'
     ? (c.people?.of(view.who.userId)?.state === 0 ? friends : memberOf(c.party, view.who.userId) ? c.old('party') : null)
-    : view.at !== 'main' || tab === 'settings' ? null : tab === 'friends' ? friends : c.old('party') ?? (invitesFriends(c) ? friends : null);
+    : view.at !== 'main' || tab === 'settings' ? null : tab === 'friends' ? friends : (c.party ? c.old('party') : null) ?? (invitesFriends(c) ? friends : null);
   return shown ?? (c.old('friends') === 'login' ? 'login' : null);
 }
 
@@ -159,7 +158,6 @@ function invitePart(c: Screens, invites: PartyInvite[]): Node[] {
   if (!invites.length) return [];
   return [part('Invites', list(invites.map((one) => {
     const item = el('li', 'social-row asks');
-    item.dataset.row = one.inviteId;
     const names = el('span', 'social-who');
     names.append(el('span', 'social-name', inviteText(one)), el('span', 'social-place', sizeText(one.size)));
     const off = c.pending(`answer:${one.inviteId}`);
