@@ -3,5 +3,5 @@
   "compilerOptions": {
     "allowImportingTsExtensions": true
   },
-  "include": ["mixed.ts", "plaza-bots.ts", "coop-bots.ts"]
+  "include": ["mixed.ts", "plaza-bots.ts", "coop-bots.ts", "open-world-bots.ts"]
 }
