@@ -449,6 +449,7 @@ for (const end of ['declined', 'taken back', 'blocked again'] as const) {
     heard(me);
     assert.deepEqual(add(other, me), { state: 0 });
     seen.push(row(me, other)?.state, heard(me), edges(me, other));
+    assert.deepEqual(pg.run('SELECT 1 AS found FROM game.friend_ask WHERE hidden AND from_user = $1::uuid', [me]), [], 'the clean-up would keep a hidden row for good');
     assert.deepEqual([newest(me), newest(other)], [['the other', 'third'], ['the other', 'third']], how);
     // And afterwards.
     ok(plaza(pg, other, 'friends.remove', { userId: me }));
