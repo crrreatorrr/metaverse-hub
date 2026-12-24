@@ -200,6 +200,8 @@ export interface ChatOptions {
   onClose: (sent: boolean) => void;
   /** Another player's live line, for their overhead bubble. */
   onRemoteLine?: (senderId: string, parsed: ParsedChat) => void;
+  /** The account blocks this player now: what they are saying over their head goes as well. */
+  onBlocked?: (userId: string) => void;
   /** Esc in the open box. True: the plaza had something more urgent for it, and the box stays open. */
   onEscape?: () => boolean;
 }
@@ -599,7 +601,9 @@ export function createChat(options: ChatOptions): Chat {
       return ignored.has(userId) || blocked.has(userId);
     },
     setBlocked(ids: ReadonlySet<string>) {
+      const before = blocked;
       blocked = ids;
+      for (const id of ids) if (!before.has(id)) options.onBlocked?.(id);
       for (const item of Array.from(log.children) as HTMLElement[]) {
         const from = said.get(item);
         if (!from) continue;

@@ -183,8 +183,9 @@ export interface PartyGameAdapter {
   /** The versions the game's server room checks, for example Coop's `protocol` and `fingerprint`. */
   versions: Record<string, string>;
   /**
-   * Join the match and show the game's own lobby. Throw `HubSdkError` with the server's reason. After 60 s
-   * the seat is given back, and the room does not let a page in that comes later.
+   * Join the match and show the game's own lobby. Throw `HubSdkError` with the server's reason. It is called
+   * again after a lost connection, so connect anew each time. After 60 s the seat is given back, and the room does
+   * not let a page in that comes later.
    */
   join(arrival: PartyArrival & { state: 'ready'; matchId: string }): Promise<void>;
 }
@@ -196,10 +197,12 @@ const BEAT_MS = 45_000;
 const ARRIVAL_GIVE_UP_MS = 30_000;
 const ARRIVAL_RETRY_MS = 2_000;
 /** A game keeps a player's last match for a few seconds after they leave it. */
-const JOIN_GIVE_UP_MS = 20_000;
+const LAST_MATCH_MS = 20_000;
 const JOIN_RETRY_MS = 2_000;
 /** A party's room waits this long for its players. */
 const JOIN_LIMIT_MS = 60_000;
+/** The connection was lost on the way, or the hub is busy. The seat is still there. */
+const JOIN_AGAIN: readonly unknown[] = ['rt_disconnected', 'rt_timeout', 'rt_connect_failed', 'rt_closed', 'timeout', 'rate_limited', undefined];
 /** The party hears how it went. The player does not wait for that. */
 const REPORT_WAIT_MS = 2_000;
 
@@ -222,11 +225,11 @@ function codeOf(error: unknown): string {
   return /^[a-z0-9_]{1,40}$/.test(plain) ? plain : 'failed';
 }
 
-/** This page can never beat again: its session or login is over, or the hub has no such function. */
-function isOver(error: unknown): boolean {
-  if ((error as { status?: unknown } | null)?.status === 401 || isMissing(error)) return true;
-  return ['session_closed', 'unauthorized', 'no_session'].includes(codeOf(error));
-}
+/**
+ * The session or login of this page is over. A plain HTTP 401 does not say that: the access token is too old, and
+ * its renewal can fail for a reason that passes.
+ */
+const isOver = (error: unknown): boolean => ['session_closed', 'unauthorized', 'no_session'].includes(codeOf(error));
 
 interface Listeners<T> {
   on(listener: (value: T) => void): Unsubscribe;
@@ -270,13 +273,32 @@ export function createSocial(options: SocialOptions): HubSocial {
   const inviteGone = listeners<string>();
   const friendsChanged = listeners<void>();
 
-  async function call<T>(feature: SocialFeature, id: string, body: object): Promise<T> {
-    if (options.supports && !(await options.supports(feature))) throw missing(feature);
+  /**
+   * What the hub had at some time on this page. From then on the hub itself is asked: the page's list may have been
+   * read again in a moment in which the hub could not read the switch, and such a list has no friends in it.
+   */
+  const met = new Set<SocialFeature>();
+
+  async function listed(feature: SocialFeature): Promise<boolean> {
+    if (!options.supports || met.has(feature)) return true;
+    if (!(await options.supports(feature))) return false;
+    met.add(feature);
+    return true;
+  }
+
+  async function ask<T>(id: string, body: object): Promise<T> {
     try {
       return await options.rpc<T>(id, body);
     } catch (error) {
       throw asUnsupported(error);
     }
+  }
+
+  async function call<T>(feature: SocialFeature, id: string, body: object): Promise<T> {
+    if (!(await listed(feature))) throw missing(feature);
+    const answer = await ask<T>(id, body);
+    met.add(feature);
+    return answer;
   }
 
   // --- The party ---
@@ -356,7 +378,7 @@ export function createSocial(options: SocialOptions): HubSocial {
     reading = false;
   }
 
-  options.realtime?.onNotification(({ code, content }) => {
+  function hear({ code, content }: { code: number; content: unknown }): void {
     if (FRIENDS_CHANGED.includes(code)) friendsChanged.tell();
     else if (code === PARTY_TRAVEL) void readSoon();
     else if (code === PARTY_CHANGED) {
@@ -367,14 +389,20 @@ export function createSocial(options: SocialOptions): HubSocial {
       if (invite) noteInvite(invite, true);
       else void readSoon();
     }
-  });
+  }
+
+  let deafen: Unsubscribe | null = null;
+  function listen(): void {
+    deafen ??= options.realtime?.onNotification(hear) ?? null;
+  }
+  listen();
 
   // --- The heartbeat ---
 
   let shard: string | undefined;
   let every = BEAT_MS;
   let requests: number | null = null;
-  /** The current `start()`, or 0 when stopped. An answer for an earlier one is dropped. */
+  /** The heartbeat that counts, or 0 when stopped. An answer for an earlier one is dropped. */
   let run = 0;
   let runs = 0;
   let timer: unknown = null;
@@ -389,6 +417,7 @@ export function createSocial(options: SocialOptions): HubSocial {
 
   async function beat(): Promise<void> {
     const mine = run;
+    const had = met.has('friends.v1');
     if (timer !== null) timers.clear(timer);
     timer = null;
     nextAt = timers.now() + every;
@@ -404,7 +433,8 @@ export function createSocial(options: SocialOptions): HubSocial {
       if (requests !== before) friendsChanged.tell();
     } catch (error) {
       if (run !== mine) return;
-      if (isOver(error)) return stop();
+      // A hub that never had friends on this page is older, or does not list them.
+      if (isOver(error) || (isMissing(error) && !had)) return halt();
     }
     if (run !== mine) return;
     nextAt = timers.now() + every;
@@ -413,12 +443,14 @@ export function createSocial(options: SocialOptions): HubSocial {
     (timer as { unref?: () => void } | null)?.unref?.();
   }
 
-  /** A phone stops the timers of a hidden page: beat as soon as it is back. */
+  /** A phone stops the timers of a hidden page: beat as soon as it is back. One that still waits for its answer counts no more. */
   function onVisible(): void {
-    if (run && document.visibilityState === 'visible' && timers.now() >= nextAt) void beat();
+    if (!run || document.visibilityState !== 'visible' || timers.now() < nextAt) return;
+    run = ++runs;
+    void beat();
   }
 
-  function stop(): void {
+  function halt(): void {
     if (!run) return;
     run = 0;
     if (timer !== null) timers.clear(timer);
@@ -429,9 +461,10 @@ export function createSocial(options: SocialOptions): HubSocial {
   // --- Friends ---
 
   const rest = createFriends((id, body) => call('friends.v1', id, body));
-  const changing = async (change: Promise<void>): Promise<void> => {
-    await change;
+  const changing = async <T>(change: Promise<T>): Promise<T> => {
+    const answer = await change;
     friendsChanged.tell();
+    return answer;
   };
 
   return {
@@ -459,9 +492,18 @@ export function createSocial(options: SocialOptions): HubSocial {
         if (!current) await readSoon();
       },
       async respond(inviteId, accept) {
-        const { party } = await askParty('party.respond', { inviteId, accept });
-        dropInvite(inviteId);
-        return party;
+        try {
+          const { party } = await askParty('party.respond', { inviteId, accept });
+          dropInvite(inviteId);
+          return party;
+        } catch (error) {
+          if (codeOf(error) === 'invite_invalid') {
+            dropInvite(inviteId);
+            // A newer one from the same person may have taken its place, and its push was lost.
+            void readSoon();
+          }
+          throw error;
+        }
       },
       join: async (friendId) => (await askParty('party.join', { friendId })).party!,
       async leave() {
@@ -490,10 +532,14 @@ export function createSocial(options: SocialOptions): HubSocial {
 
     async arrival(versions) {
       try {
-        const answer = await call<{ arrival?: PartyArrival | null }>('party.v1', 'party.arrival', versions ? { versions } : {});
+        // The hub is asked even when this page's list has no parties. The list may be from a moment in which the hub
+        // could not read the switch, and the others are waiting for a player who came with them.
+        const answer = await ask<{ arrival?: PartyArrival | null }>('party.arrival', versions ? { versions } : {});
+        // Parties are only there with friends. The report and the heartbeat that follow must go out too.
+        met.add('party.v1').add('friends.v1');
         return answer.arrival ?? null;
       } catch (error) {
-        if (isMissing(error)) return null;
+        if (isMissing(error) || (codeOf(error) === 'unsupported' && !(await listed('party.v1')))) return null;
         throw error;
       }
     },
@@ -503,11 +549,16 @@ export function createSocial(options: SocialOptions): HubSocial {
 
     start(opts) {
       shard = opts?.shard;
+      listen();
       if (!run && typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
       run = ++runs;
       void beat();
     },
-    stop,
+    stop() {
+      halt();
+      deafen?.();
+      deafen = null;
+    },
     onParty: partyChanged.on,
     onInvite: invited.on,
     onInviteGone: inviteGone.on,
@@ -548,8 +599,9 @@ function within<T, L>(work: Promise<T>, ms: number, late: L, timers: SocialTimer
 
 /**
  * Brings a player who came with a party into its room. Call it after `init()`, at every page load.
- * Never throws, and always ends. Unless the result is `joined`, show the game's normal menu: the
- * session is still open.
+ * Never throws, and always ends: `none` as soon as the hub says that there is no trip, or does not have parties.
+ * It asks for a room for up to 30 s and tries to get into it for up to 60 s, also after a lost connection or while
+ * the hub cannot answer. Unless the result is `joined`, show the game's normal menu: the session is still open.
  */
 export async function runPartyArrival(social: HubSocial, adapter: PartyGameAdapter, timers: SocialTimers = realTimers): Promise<PartyArrivalResult> {
   const giveUpAt = timers.now() + ARRIVAL_GIVE_UP_MS;
@@ -598,8 +650,10 @@ export async function runPartyArrival(social: HubSocial, adapter: PartyGameAdapt
   /** Null: this page is in the room. Else why not. */
   async function joinRoom(arrival: PartyArrival & { state: 'ready'; matchId: string }): Promise<string | null> {
     const joiningAt = timers.now();
+    let busyAt: number | null = null;
     for (;;) {
       let code = 'timeout';
+      let until = 0;
       try {
         const join = async (): Promise<'joined'> => {
           await adapter.join(arrival);
@@ -608,8 +662,11 @@ export async function runPartyArrival(social: HubSocial, adapter: PartyGameAdapt
         if (await within(join(), JOIN_LIMIT_MS - (timers.now() - joiningAt), 'late' as const, timers) === 'joined') return null;
       } catch (error) {
         code = codeOf(error);
+        if (code === 'already_in_match') until = (busyAt ??= timers.now()) + LAST_MATCH_MS;
+        else if (JOIN_AGAIN.includes((error as { code?: unknown } | null)?.code)) until = joiningAt + JOIN_LIMIT_MS;
       }
-      if (code !== 'already_in_match' || timers.now() - joiningAt >= JOIN_GIVE_UP_MS) return code;
+      const next = timers.now() + JOIN_RETRY_MS;
+      if (next > until || next >= joiningAt + JOIN_LIMIT_MS) return code;
       await wait(JOIN_RETRY_MS);
     }
   }

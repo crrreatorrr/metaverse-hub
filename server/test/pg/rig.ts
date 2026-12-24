@@ -113,6 +113,7 @@ const NAKAMA_STUBS = `
   CREATE TABLE storage (collection text, key text, user_id uuid, value jsonb, version text, read int, write int,
     create_time timestamptz DEFAULT now(), update_time timestamptz DEFAULT now(), PRIMARY KEY (collection, key, user_id));
   CREATE TABLE user_device (id text PRIMARY KEY, user_id uuid);
+  CREATE TABLE notification (id uuid PRIMARY KEY, user_id uuid, subject varchar(255), content jsonb, code smallint, sender_id uuid, create_time timestamptz DEFAULT now());
   CREATE TABLE user_edge (source_id uuid NOT NULL, position bigint NOT NULL, update_time timestamptz NOT NULL DEFAULT now(),
     destination_id uuid NOT NULL, state smallint NOT NULL DEFAULT 0, metadata jsonb NOT NULL DEFAULT '{}',
     PRIMARY KEY (source_id, state, position), UNIQUE (source_id, destination_id));`;

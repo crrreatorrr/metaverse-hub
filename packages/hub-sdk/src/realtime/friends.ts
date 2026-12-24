@@ -39,7 +39,7 @@ export function createFriends(rpc: HubRpc): SocialFriends {
       return answer.friends ?? [];
     },
     async add(target) {
-      await call('friends.add', { ...target });
+      return call('friends.add', { ...target });
     },
     async remove(userId) {
       await call('friends.remove', { userId });

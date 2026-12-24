@@ -476,6 +476,18 @@ for (const [n, fails] of [() => { throw new Error('the match is busy'); }, () =>
   assert.equal(arrive(...three!).arrival!.state, 'ready');
   flag("state = 'on', allowlist = '{}'");
   assert.equal(ok<{ party: PartyView }>(travel(next[0]!)).party.travel!.room, 'private');
+
+  // The switch of parties itself cannot be read. Whoever has a seat asks again, and whoever came alone plays at once.
+  const alone = people(1)[0]!;
+  const own = openGameSession(pg, alone, 'sproto-coop-battle');
+  for (const key of ['flag:social_friends', 'flag:social_party']) nk.localcache.delete(key);
+  db.sqlQuery = (sql, args) => {
+    if (args?.[0] === 'social_party') throw new Error('the database is away');
+    return real(sql, args);
+  };
+  assert.deepEqual([arrive(...three!).error, arrive(alone, own)], ['rpc_failed', { arrival: null }]);
+  db.sqlQuery = real;
+  assert.equal(arrive(...three!).arrival!.state, 'ready');
 }
 
 // An account that is deleted in a trip: gone from the party, the seat and the room, and safe to repeat.

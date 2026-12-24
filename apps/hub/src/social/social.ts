@@ -23,8 +23,8 @@ import { createTripCard, isTyping, type TripCard } from './trip';
 import type { PlazaSocket, SocialHost, SocialSession } from './types';
 import './social.css';
 
-/** The plaza waits this long for the party's answer before it picks an instance without it. */
-const PARTY_WAIT_MS = 1000;
+/** The plaza waits this long for the party, which decides about the instance, and for the blocks, which the chat needs. */
+const KNOWN_WAIT_MS = 1000;
 /** The hub takes one invite a minute for the same person (§4.1). */
 const INVITE_AGAIN_MS = 60_000;
 
@@ -35,7 +35,7 @@ const realTimers: SocialTimers = {
 };
 
 export interface SocialScreens {
-  /** Who plays. Ends what an earlier player had. Resolves when the party is known, or after a second. */
+  /** Who plays. Ends what an earlier player had. Resolves when the party and the blocks are known, or after a second. */
   open(session: SocialSession): Promise<void>;
   /** Signed out, or another player on this page. */
   close(): void;
@@ -187,7 +187,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
   // ---------- The parts
 
   const tabs: Tab[] = [...(has('friends.v1') ? ['friends' as const] : []), ...(has('party.v1') ? ['party' as const] : []), ...(has('friends.v1') ? ['settings' as const] : [])];
-  const people: People | null = has('friends.v1') ? createPeople({ social, timers, visible, changed: peopleChanged }) : null;
+  const people: People | null = has('friends.v1') ? createPeople({ me, social, timers, visible, changed: peopleChanged }) : null;
 
   const screens: Screens = {
     me,
@@ -381,6 +381,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
 
   const offs: Unsubscribe[] = [];
   if (people) {
+    host.chat.setBlocked(people.blocked);
     offs.push(social.onFriends(() => people.news()));
     host.chat.onSpeaker((userId, name, line) => {
       if (userId !== me) panel.show('friends', { at: 'person', who: { userId, name, ...(line ? { line } : {}) } });
@@ -407,16 +408,18 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
   window.addEventListener('pageshow', onReturn);
   offs.push(() => document.removeEventListener('visibilitychange', onVisible), () => window.removeEventListener('pageshow', onReturn));
 
-  /** The party and the waiting invites. A guest has neither. */
-  const known: Promise<void> = has('party.v1') && !guest
-    ? new Promise((done) => {
-      const timer = timers.set(done, PARTY_WAIT_MS);
-      void social.party.get().catch(() => undefined).then(() => {
-        timers.clear(timer);
-        done();
-      });
-    })
-    : Promise.resolve();
+  /** The party and the waiting invites, which a guest does not have, and whom the player blocks. */
+  const first: Promise<unknown>[] = [
+    ...(has('party.v1') && !guest ? [social.party.get().catch(() => undefined)] : []),
+    ...(people ? [people.known] : []),
+  ];
+  const known = new Promise<void>((done) => {
+    const timer = timers.set(done, KNOWN_WAIT_MS);
+    void Promise.all(first).then(() => {
+      timers.clear(timer);
+      done();
+    });
+  });
 
   // Before the plaza has a place for the player, and also when it never finds one: without a beat a
   // member turns "Away" with the page open. A guest is in no party.
@@ -472,8 +475,12 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       // B runs, so the banner that counts down has a button of its own.
       if (tripCard?.up === 'count' && frame.pressed(PAD.Y)) return tripCard.back();
       if (!root) return false;
-      if (frame.pressed(PAD.B)) this.back();
-      else if (root === panel.root && frame.pressed(PAD.MENU)) panel.close();
+      // B closes what is open, one after the other. The trip card is the last: a seat that is given back is gone.
+      if (frame.pressed(PAD.B)) {
+        if (panel.open) panel.back();
+        else if (host.windowOpen()) return false;
+        else this.back();
+      } else if (root === panel.root && frame.pressed(PAD.MENU)) panel.close();
       else {
         if (frame.nav) host.padFocus.move(root, frame.nav);
         if (frame.pressed(PAD.A)) host.padFocus.activate(root);

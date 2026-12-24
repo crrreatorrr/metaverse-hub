@@ -337,6 +337,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     onRemoteLine(senderId, parsed) {
       overheads.show(senderId, parsed);
     },
+    onBlocked: (userId) => overheads.hide(userId),
     // A trip that is about to start does not wait for the box to close.
     onEscape: () => social.answerTrip(),
   });
@@ -553,6 +554,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     },
     saidMature() { matureOk = true; },
     busy: () => covered({ gate, guide, content, feedback, traveling }),
+    windowOpen: () => menu.open || chat.open || accountPanel()?.hidden === false,
     // The controller moves the focus by script.
     clicked: () => focusFromPointer && !usingPad,
     clearScreen() {
@@ -568,7 +570,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     padFocus,
     usingPad: () => usingPad,
   });
-  /** Settles once the party is known, or after a second: the plaza then asks for the leader's instance. */
+  /** Settles once the party and the blocks are known, or after a second: the plaza then asks for the leader's instance, and the chat for its history. */
   let partyKnown: Promise<void> = Promise.resolve();
   const accountButton = document.querySelector<HTMLButtonElement>('#account-signout');
   accountButton?.addEventListener('click', () => social.close());

@@ -583,6 +583,47 @@ for (const how of ['declined', 'taken back', 'friends no more', 'blocked while i
   ok(plaza(pg, ann, 'friends.block', { userId: friends[5] }));
 }
 
+// What a broken game page uses up is its own. The player still blocks, unfriends, declines and reports in the plaza.
+{
+  const [ann, ben, cat] = [person(pg, 'own_ann'), person(pg, 'own_ben'), person(pg, 'own_cat')];
+  makeFriends(pg, ann, ben);
+  add(cat, ann);
+  const sid = openGameSession(pg, ann, 'nobu');
+  const nobody = '00000000-0000-4000-8000-00000000dead';
+  for (const [rpc, times, body] of [
+    ['friends.block', 31, { userId: nobody }],
+    ['friends.remove', 301, { userId: nobody }],
+    ['social.report', 11, { userId: ben, reason: 'spam' }],
+  ] as const) {
+    const answers = Array.from({ length: times }, () => page<Refused>(pg, ann, 'nobu', sid, rpc, body).error);
+    assert.equal(answers.at(-1), 'rate_limited', rpc);
+    assert.notEqual(answers[0], 'rate_limited', rpc);
+  }
+  ok(plaza(pg, ann, 'friends.remove', { userId: cat }));
+  ok(plaza(pg, ann, 'friends.remove', { userId: ben }));
+  ok(plaza(pg, ann, 'friends.block', { userId: ben }));
+  ok(plaza(pg, ann, 'social.report', { userId: ben, reason: 'spam' }));
+  ok(plaza(pg, ann, 'chat.report', { messageId: 'm1', channelId: 'Raum', userId: ben, reason: 'spam' }));
+}
+
+// Two people ask each other in the same moment, and Nakama gets both requests at once: it keeps the first one, and the
+// second caller finds a request that waits for them. Both asked, so they are friends.
+{
+  const [ann, ben] = [person(pg, 'moment_ann'), person(pg, 'moment_ben')];
+  const nk = friendCalls(pg);
+  const real = nk.friendsAdd;
+  let calls = 0;
+  nk.friendsAdd = (from, name, to, ...rest) => {
+    calls += 1;
+    // Ann's request lands in the middle of Ben's, which then changes nothing.
+    if (calls === 1) real(ann, 'moment_ann', [ben], ...rest);
+    else real(from, name, to, ...rest);
+  };
+  assert.deepEqual(add(ben, ann), { state: 0 });
+  nk.friendsAdd = real;
+  assert.deepEqual([calls, edges(ann, ben)], [2, ['a0', 'b0']]);
+}
+
 // Saying no to many people is not held up by the limit for taking back and unfriending, nor the other way round.
 {
   const ann = person(pg, 'many_ann');
@@ -953,23 +994,28 @@ for (const where of ['plaza', 'game'] as const) {
   const rows = () => pg.run(`SELECT 'ask ' || CASE WHEN hidden THEN 'hidden' ELSE 'plain' END || ' ' || (now()::date - asked_at::date) AS v FROM game.friend_ask WHERE from_user = $1::uuid
     UNION ALL SELECT 'invite ' || (now()::date - asked_at::date) FROM game.party_ask WHERE from_user = $1::uuid
     UNION ALL SELECT 'login ' || login_at FROM game.social_signed_out WHERE user_id = $1::uuid
+    UNION ALL SELECT 'notice ' || code || ' ' || (now()::date - create_time::date) FROM notification WHERE sender_id = $1::uuid
     UNION ALL SELECT 'party' FROM game.party WHERE leader_id = $1::uuid ORDER BY v`, [cat]).map((one) => one.v);
   pg.run(`INSERT INTO game.friend_ask (from_user, to_user, asked_at, hidden) VALUES ($1::uuid, $2::uuid, now() - interval '2 days', true), ($1::uuid, $3::uuid, now() - interval '2 days', false),
       ($1::uuid, $1::uuid, now(), false);
     INSERT INTO game.party_ask (from_user, to_user, asked_at) VALUES ($1::uuid, $2::uuid, now() - interval '2 days'), ($1::uuid, $2::uuid, now());
     INSERT INTO game.social_signed_out (user_id, login_at, signed_out_at) VALUES ($1::uuid, 1, now() - interval '91 days'), ($1::uuid, 2, now() - interval '89 days')`, [cat, ann, ben]);
+  // Nakama's own notices, with the sender's name. Those of others are not ours to delete.
+  pg.run(`INSERT INTO notification (id, user_id, subject, code, sender_id, create_time) SELECT gen_random_uuid(), $2::uuid, 'clean_cat', c.code, $1::uuid, now() - d.days * interval '1 day'
+    FROM (VALUES (-2), (-3), (-9), (-1), (7)) c (code), (VALUES (0), (2)) d (days)`, [cat, ann]);
   lost();
   const all = rows();
-  assert.equal(all.length, 8);
+  assert.equal(all.length, 18);
   pg.run("UPDATE game.maint_sweep SET ran_at = now() - interval '59 minutes' WHERE name = 'social'");
   beat();
   assert.deepEqual(rows(), all, 'not yet');
   pg.run("UPDATE game.maint_sweep SET ran_at = now() - interval '61 minutes' WHERE name = 'social'");
   beat();
-  assert.deepEqual(rows(), ['ask hidden 2', 'ask plain 0', 'invite 0', 'login 2']);
+  const kept = ['ask hidden 2', 'ask plain 0', 'invite 0', 'login 2', 'notice -1 0', 'notice -1 2', 'notice -2 0', 'notice -3 0', 'notice 7 0', 'notice 7 2', 'notice -9 0'];
+  assert.deepEqual(rows().sort(), [...kept].sort());
   lost();
   beat();
-  assert.deepEqual(rows(), ['ask hidden 2', 'ask plain 0', 'invite 0', 'login 2', 'party']);
+  assert.deepEqual(rows().sort(), [...kept, 'party'].sort());
   pg.run('DELETE FROM game.party WHERE leader_id = $1::uuid', [cat]);
 
   // With the switches off there is no beat, but signing out still stores a row. So that cleans up as well.
@@ -979,7 +1025,7 @@ for (const where of ['plaza', 'game'] as const) {
   newMinute(pg);
   assert.equal(plaza<Refused>(pg, ann, 'social.beat').error, 'unsupported');
   ok(plaza(pg, ann, 'account.sign_out'));
-  assert.deepEqual(rows(), ['ask hidden 2', 'ask plain 0', 'invite 0', 'login 2']);
+  assert.deepEqual(rows().sort(), [...kept].sort());
   pg.run("UPDATE game.server_flags SET state = 'on' WHERE key IN ('social_friends', 'social_party')");
   cache.clear();
 }

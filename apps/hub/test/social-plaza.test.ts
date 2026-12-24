@@ -8,6 +8,7 @@ import { HubSdkError, createMockRealtimeServer, type ChatChannel, type ChatMessa
 import { transformSync } from 'esbuild';
 import { createChat, type ChatConnection } from '../src/chat';
 import { connectPlaza } from '../src/net/plaza';
+import { createOverheads } from '../src/overheads';
 import { covered } from '../src/social/cover';
 import { initialDwell, stepPortalDwell } from '../src/travel';
 import { FakeElement, installFakeDom } from './support/fake-dom';
@@ -33,6 +34,7 @@ Object.assign(FakeElement.prototype, {
 {
   const doc = installFakeDom();
   const heard: string[] = [];
+  const hushed: string[] = [];
   /** The plaza has something that takes the next Esc. */
   let urgent = false;
   const onEscape = (): boolean => {
@@ -40,7 +42,7 @@ Object.assign(FakeElement.prototype, {
     urgent = false;
     return taken;
   };
-  const chat = createChat({ name: () => 'me', onOpen() {}, onClose() {}, onEscape, onOthers: (_sender: unknown, parsed: { text: string }) => heard.push(parsed.text) } as unknown as Parameters<typeof createChat>[0]);
+  const chat = createChat({ name: () => 'me', onOpen() {}, onClose() {}, onEscape, onBlocked: (userId: string) => hushed.push(userId), onOthers: (_sender: unknown, parsed: { text: string }) => heard.push(parsed.text) } as unknown as Parameters<typeof createChat>[0]);
   const line = (senderId: string, name: string, text: string) => ({ senderId, messageId: `${senderId}-${text}`, username: name, content: { text } }) as unknown as ChatMessage;
   let deliver: (message: ChatMessage) => void = () => {};
   const channel = {
@@ -67,6 +69,9 @@ Object.assign(FakeElement.prototype, {
   chat.setBlocked(new Set(['cat']));
   assert.ok(!seen().includes('hello there') && !seen().includes('old greeting'));
   assert.ok(seen().includes('my own line'));
+  assert.deepEqual(hushed, ['bob', 'cat']);
+  chat.setBlocked(new Set(['cat', 'dan']));
+  assert.deepEqual(hushed, ['bob', 'cat', 'dan'], 'once for each');
   chat.setBlocked(new Set());
   assert.ok(seen().includes('hello there'));
   deliver(line('bob', 'Bob', 'back again'));
@@ -158,6 +163,22 @@ Object.assign(FakeElement.prototype, {
   assert.equal(named.length, 0);
 }
 
+// ---------- What a player is saying over their head, when they are blocked
+
+{
+  const { hud } = installFakeDom();
+  const overheads = createOverheads(hud as unknown as HTMLElement);
+  const words = (): string[] => hud.findAll('overhead').filter((node) => !node.hidden).map((node) => node.textContent);
+  const says = (text: string) => ({ color: 'cyan', effect: null, text }) as const;
+  overheads.show('bob', says('mean words'));
+  overheads.show('cat', says('hello'));
+  overheads.hide('bob');
+  overheads.hide('dan');
+  assert.deepEqual(words(), ['hello']);
+  overheads.show('bob', says('sorry'));
+  assert.deepEqual(words().sort(), ['hello', 'sorry'], 'after an unblock they are heard again');
+}
+
 // ---------- What lies over the trip card
 
 {
@@ -173,6 +194,14 @@ Object.assign(FakeElement.prototype, {
   assert.match(shell, /createSocialScreens\(\{[\s\S]*?saidMature\(\) \{ matureOk = true; \},/);
   assert.match(shell, /createSocialScreens\(\{[\s\S]*?clicked: \(\) => focusFromPointer && !usingPad,/);
   assert.match(shell, /createChat\(\{[\s\S]*?onEscape: \(\) => social\.answerTrip\(\),/);
+  assert.match(shell, /createChat\(\{[\s\S]*?onBlocked: \(userId\) => overheads\.hide\(userId\),/);
+  assert.match(shell, /createSocialScreens\(\{[\s\S]*?windowOpen: \(\) => menu\.open \|\| chat\.open \|\| accountPanel\(\)\?\.hidden === false,/);
+  // Nor can it lay out a page. The browser runs look at the result; this keeps the rules from getting lost.
+  const styles = readFileSync(new URL('../src/social/social.css', import.meta.url), 'utf8');
+  assert.match(styles, /#app:has\(\.guide-confirm:not\(\[hidden\]\)\) > \.trip-card \{\s*visibility: hidden;/, 'the question has the screen');
+  const low = styles.slice(styles.indexOf('@media (max-height: 499px)'));
+  assert.match(low, /^[^@]*@media[^{]*\{[^@]*html\[data-touch\] \.party-bar \{[^}]*flex-direction: row-reverse;/, 'the next step is beside the head, and not over Jump');
+  assert.match(low, /^[^@]*@media[^{]*\{[^@]*html\[data-touch\]\[data-keyboard="open"\] \.social-head \{\s*display: none;/, 'room for the field');
 }
 
 // ---------- The friends panel and the ways into a game

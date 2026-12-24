@@ -48,10 +48,10 @@ export interface TripOptions {
   /** "Rejoin", and the seat may still be in use: may the game close there? */
   mayTakeOver(): Promise<boolean>;
   visible(): boolean;
-  /** Something lies over the card. */
+  /** Another window has the keys, and may lie over the card. */
   busy(): boolean;
   /** Where the player is writing something: the trip waits until they are done, says so, and takes no focus. */
-  typing(): keyof typeof WAIT_TEXTS | null;
+  typing(): Exclude<keyof typeof WAIT_TEXTS, 'window'> | null;
   /** What has the focus got it from a click or a tap. */
   clicked(): boolean;
   /** The part around this button that is drawn again as a whole, with a new button for the old one. */
@@ -110,6 +110,7 @@ export function createTripCard(options: TripOptions): TripCard {
   let stopped = false;
   let secondsNode: HTMLElement | null = null;
   let lineNode: HTMLElement | null = null;
+  let keyNode: HTMLElement | null = null;
 
   const say = (seconds: number): string => String(Math.max(1, seconds));
 
@@ -165,6 +166,7 @@ export function createTripCard(options: TripOptions): TripCard {
     const parts: HTMLElement[] = [title];
     secondsNode = null;
     lineNode = null;
+    keyNode = null;
     root.setAttribute('role', now.kind === 'count' ? 'status' : 'alertdialog');
     root.setAttribute('aria-label', title.textContent ?? '');
     if (now.kind === 'count') {
@@ -173,11 +175,11 @@ export function createTripCard(options: TripOptions): TripCard {
       secondsNode.setAttribute('aria-hidden', 'true');
       lineNode = el('span', '');
       line.append(secondsNode, lineNode);
-      count(now);
       const no = answer('Stay here', 'no', leave);
-      const key = el('span', 'trip-key key-help', options.usingPad() ? 'Y' : 'Esc');
-      key.setAttribute('aria-hidden', 'true');
-      no.append(key);
+      keyNode = el('span', 'trip-key key-help', options.usingPad() ? 'Y' : 'Esc');
+      keyNode.setAttribute('aria-hidden', 'true');
+      no.append(keyNode);
+      count(now);
       row.append(no);
       parts.push(line);
     } else if (now.kind === 'mature') {
@@ -195,11 +197,14 @@ export function createTripCard(options: TripOptions): TripCard {
 
   /** The seconds that are left, or why they stand still. */
   function count(now: Card & { kind: 'count' }): void {
-    if (!secondsNode || !lineNode) return;
-    const writes = options.typing();
-    secondsNode.hidden = writes !== null;
+    if (!secondsNode || !lineNode || !keyNode) return;
+    const busy = options.busy();
+    const waits = busy ? 'window' : options.typing();
+    secondsNode.hidden = waits !== null;
     secondsNode.textContent = say(Math.ceil(now.left / 1000));
-    const words = writes ? WAIT_TEXTS[writes] : now.trip.room === 'none' ? 'Everyone plays their own run.' : 'Get ready!';
+    // The key is for the other window.
+    keyNode.hidden = busy;
+    const words = waits ? WAIT_TEXTS[waits] : now.trip.room === 'none' ? 'Everyone plays their own run.' : 'Get ready!';
     // The card is read out when it changes, so only a change is written.
     if (lineNode.textContent !== words) lineNode.textContent = words;
   }

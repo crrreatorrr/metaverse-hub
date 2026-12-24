@@ -3,7 +3,8 @@
 How to use it. The exact rules, answers and limits are in [contracts/social-travel.md](contracts/social-travel.md).
 
 Everything here is switched off until the owner turns on three rows in `game.server_flags`. With a switch
-off, its RPCs answer `unsupported`, a game's page finds no party, and the plaza shows no button for it.
+off, its RPCs answer `unsupported`, a game's page finds no party, and a plaza page that is loaded then shows no
+button for it.
 
 | Switch | Opens |
 | --- | --- |
@@ -43,7 +44,8 @@ if (social) {
 - `social.onParty` tells an open game page that the party goes somewhere else. "Go" calls `hub.exit()`,
   "Stay here" calls `social.party.stay(travelId)`.
 - When `join` finds that the room is over (`match_ended` or `match_not_found`), `runPartyArrival` asks the hub
-  again. When it finds that you are still in your last match (`already_in_match`), it tries again.
+  again. When it finds that you are still in your last match (`already_in_match`), or the connection is lost on
+  the way, it calls `join` again: open a new connection there each time.
 - `runPartyArrival` always ends: after 30 s without a room, and after 60 s in `join`. In a room that starts
   its match, `join` should return when the player is in the lobby, not when the match begins.
 - A game page cannot invite, kick, lead or start a trip. That is for the plaza.
@@ -112,6 +114,8 @@ UPDATE game.server_flags SET state = 'off', updated_at = now() WHERE key = 'soci
 - The server follows a switch within 10 seconds. A page that is open learns it when it is loaded again:
   until then the friends screen of an old plaza page stays, and its buttons answer that it does not work now.
   A party goes from the screen with the next beat, and the chat says "You are not in the party any more."
+- An open page goes on asking. When the switch is on again, its heartbeat and its lists come back by
+  themselves. A page that was loaded while the switch was off has to be loaded again.
 - Friends, blocks and parties stay in the database. When it was off for more than 30 minutes, a party falls
   apart with the first member who is back: the others count as gone.
 - Rooms that run go on. A page that is still on its way to one tries for 30 seconds and shows its normal menu.
