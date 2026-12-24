@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { IDBFactory } from 'fake-indexeddb';
 import { createMockHub, type MockFailure, type MockHub, type MockHubOptions } from '../src/entry/mock';
-import { HubSdkError, createHubSdk, reportGoal, rewardWaits, waitingText, type GameId, type HubSdk, type InitResult } from '../src/index';
+import { HubSdkError, announceEarned, createHubSdk, reportGoal, rewardWaits, waitingText, type GameId, type HubSdk, type InitResult } from '../src/index';
 import { resetOutboxHandle } from '../src/live';
 
 const realWarn = console.warn;
@@ -339,21 +339,60 @@ for (const how of ['offline', 'lost_answer'] as const) {
 }
 // A Relic that waited: its items are new. The Relic itself is in `relics`, as always.
 assert.deepEqual((await delivered(async (_hub, read) => read())).init.newItems?.sort(), ['duel_staff_nobu', 'hpos_skin_nobu', 'pb_summon_nobu', 'pet_nobu']);
-// The first look had no items, or the second one has none: nobody can tell what is new.
-for (const empty of [1, 2]) {
+// The answer to the event names the item. That is enough when one of the two looks failed or had no items.
+const LOOKS = ['the first look is empty', 'the first look fails', 'the second look is empty', 'the second look fails', 'both looks fail', 'the next row gets no answer'] as const;
+for (const how of LOOKS) {
   const hub = fresh();
   const { sdk, init } = await visit(hub, 'nobu');
+  hub.player().give('hpos_speed_trail');
   hub.fail('session.event', 'offline');
+  await reportGoal(sdk, init, 'nobu.kennel_complete');
+  hub.fail('tickets.earn', 'offline');
+  await caught(sdk.earnTickets(5, 'level_end', 'second'));
+  const page = hub.page('nobu', { hash: await hub.enter('nobu') });
+  const { rpc } = page.env.client!;
+  const looks = how.startsWith('the first') ? [1] : how.startsWith('the second') ? [2] : how === 'both looks fail' ? [1, 2] : [];
+  let reads = 0;
+  page.env.client!.rpc = async (id, body, opts) => {
+    if (id === 'tickets.earn' && how === 'the next row gets no answer') throw new HubSdkError('timeout', 'No answer');
+    if (id !== 'profile.get' || !looks.includes(reads += 1)) return rpc(id, body, opts);
+    if (!how.endsWith('empty')) throw new TypeError('Failed to fetch');
+    return { ...((await rpc(id, body, opts)) as object), items: [] } as never;
+  };
+  const nextSdk = createHubSdk(page.env);
+  const next = await nextSdk.init('nobu');
+  assert.deepEqual(next.newItems, ['pet_kennel_pup'], how);
+  // Without any look nobody knows what this account has, and a list of one item would say that it has nothing else.
+  if (how === 'both looks fail') assert.equal('items' in next, false);
+  else assert.deepEqual(['pet_kennel_pup', 'hpos_speed_trail'].map((id) => next.items!.filter((item) => item === id).length), [1, 1], `${how}: in the list, once`);
+  const lines: string[] = [];
+  await announceEarned(nextSdk, next, ({ def }) => lines.push(def.id), next.newItems ?? []);
+  assert.deepEqual(lines, ['pet_kennel_pup'], how);
+}
+// A look that has items is right about them: what the hub has taken back since is not told. An answer that names no
+// item tells nothing without the first look, because every other item would seem new.
+{
+  const hub = fresh();
+  const { sdk, init } = await visit(hub, 'nobu');
+  hub.fail('session.event', 'lost_answer');
   await reportGoal(sdk, init, 'nobu.kennel_complete');
   const page = hub.page('nobu', { hash: await hub.enter('nobu') });
   const { rpc } = page.env.client!;
-  let reads = 0;
   page.env.client!.rpc = async (id, body, opts) => {
-    const answer = await rpc(id, body, opts);
-    return id === 'profile.get' && (reads += 1) === empty ? { ...(answer as object), items: [] } as never : answer as never;
+    const answer = (await rpc(id, body, opts)) as { items?: string[] };
+    return (id === 'profile.get' ? { ...answer, items: answer.items!.filter((item) => item !== 'pet_kennel_pup') } : answer) as never;
   };
   const next = await createHubSdk(page.env).init('nobu');
-  assert.deepEqual([reads, 'newItems' in next, next.items!.length > 0], [2, false, true], `look ${empty} was empty`);
+  assert.deepEqual(['newItems' in next, next.items!.includes('pet_kennel_pup')], [false, false]);
+}
+{
+  const hub = fresh();
+  const { sdk } = await visit(hub, 'nobu');
+  hub.fail('session.event', 'offline');
+  await caught(sdk.reportEvent('nobu.boss_defeated', { boss: 'cone' }, 'cone'));
+  hub.fail('profile.get', 'offline');
+  const { init } = await visit(hub, 'nobu');
+  assert.deepEqual([init.relics.includes('cones_tip'), init.items!.includes('pet_nobu'), 'newItems' in init], [true, true, false]);
 }
 
 // Data that is not JSON is never stored, so nothing waits.

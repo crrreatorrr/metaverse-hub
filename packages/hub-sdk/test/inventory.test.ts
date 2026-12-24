@@ -1659,7 +1659,9 @@ async function refusedInWords(): Promise<void> {
   nothing = false;
   assert.equal((await page.equipItem!({ ...pet, itemId: null })).ok, true, 'the next change is newer all the same');
   await hub.enter('nobu');
-  await assert.rejects(page.equipItem!(pet), isCode('session_closed'));
+  const ended = await page.equipItem!(pet).catch((error: unknown) => error);
+  assert.ok(isCode('session_closed')(ended));
+  assert.equal(equipText(ended), 'Your hub session has ended, so nothing changed. Sign in again.');
 
   assert.match(equipText({ ok: false, reason: 'stale_seq' }), /changed on another screen/);
   assert.match(equipText(await createHubSdk(hub.page(target).env).equipItem!(pet)), /not connected/);

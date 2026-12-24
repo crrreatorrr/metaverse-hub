@@ -576,18 +576,18 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
   }
 
   /**
-   * Is what this tab keeps this player's, or nothing? After the browser's Back it can be another player's: they
-   * opened a game here after this page. That session is theirs to write and to remove.
+   * Is what this tab keeps this session, or nothing? After the browser's Back it can be a newer one, also another
+   * player's: a game was opened here after this page. That page needs it for a reload.
    */
-  function tabIsOf({ playerId }: LiveSession): boolean {
-    return GAME_IDS.every((game) => (readCached(game)?.playerId ?? playerId) === playerId);
+  function tabIsOf({ sid }: LiveSession): boolean {
+    return GAME_IDS.every((game) => (readCached(game)?.sid ?? sid) === sid);
   }
 
   function forgetCached(session: LiveSession): void {
     if (tabIsOf(session)) resolved.session.removeItem(sessionKey(session.game));
   }
 
-  /** `opened`: the tab is this session's, whoever it had before. Otherwise only when it is this player's already. */
+  /** `opened`: the tab is this session's, whatever it had before. Otherwise only when it keeps no other one. */
   function writeCached(session: LiveSession, opened = false): void {
     active = session;
     if (opened || tabIsOf(session)) {
@@ -617,17 +617,16 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
   let shownItems: string[] | undefined;
   let shownGates: HubGateView[] | undefined;
 
+  /** The item ids in an answer of the hub. */
+  function itemIds(value: unknown): string[] {
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && id !== '' && !id.includes('/')) : [];
+  }
+
   /** Copy items and gates. Drop any missing-item list a payload might carry. */
   function readInventory(profile: { items?: unknown; gates?: unknown }): void {
     shownItems = undefined;
     shownGates = undefined;
-    if (Array.isArray(profile.items)) {
-      const items: string[] = [];
-      for (const id of profile.items) {
-        if (typeof id === 'string' && id && !id.includes('://') && !id.includes('/')) items.push(id);
-      }
-      shownItems = items;
-    }
+    if (Array.isArray(profile.items)) shownItems = itemIds(profile.items);
     if (!Array.isArray(profile.gates)) return;
     const gates: HubGateView[] = [];
     for (const row of profile.gates) {
@@ -828,6 +827,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
   const RENEW_TIMER_AHEAD_MS = 600_000;
   let renewTimer: ReturnType<typeof setTimeout> | null = null;
   let resendTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When that one is due, on this page's clock, and for which session. */
+  let resendDue: { sid: string; at: number } | null = null;
 
   function clearRenew(): void {
     if (renewTimer !== null) clearTimeout(renewTimer);
@@ -837,14 +838,25 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
   function clearResend(): void {
     if (resendTimer !== null) clearTimeout(resendTimer);
     resendTimer = null;
+    resendDue = null;
+  }
+
+  /** Stops that timer while an `init` is on its way. The returned function sets it again when the page still has the session. */
+  function holdResend(): () => void {
+    const due = resendDue;
+    clearResend();
+    return () => {
+      if (due && !resendDue && active?.sid === due.sid) scheduleResend(active, due.at - resolved.now());
+    };
   }
 
   /** `init` was too early for a waiting row: sends the waiting rows once more, `waitMs` from now. */
   function scheduleResend(session: LiveSession, waitMs: number): void {
     clearResend();
     if (waitMs > LONGEST_RETRY_MS || typeof setTimeout !== 'function') return;
+    resendDue = { sid: session.sid, at: resolved.now() + waitMs };
     resendTimer = setTimeout(() => {
-      resendTimer = null;
+      clearResend();
       if (active === session && !live.isOver()) void drain(session.game, true).catch((error: unknown) => warnRow('waiting rewards were not sent', error));
     }, Math.max(0, waitMs) + 1000);
     (resendTimer as { unref?: () => void }).unref?.();
@@ -993,16 +1005,16 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
    * `midVisit`, from the timer, the game is already playing on it, so it stays there too.
    *
    * Returns the latest `retryAt` of this session's rows that were too early (`too_soon`), or 0, and in `gave` the
-   * items that the answers name. Null: no row gave this account anything.
+   * items that the answers name. Null: no row gave this account anything. `silent`: the hub has stopped answering.
    */
-  async function drain(game: GameId, midVisit = false): Promise<{ retryAt: number; gave: string[] | null }> {
+  async function drain(game: GameId, midVisit = false): Promise<{ retryAt: number; gave: string[] | null; silent: boolean }> {
     let retryAt = 0;
     let gave: string[] | null = null;
     let gaveTo: string | null = null;
     /** The answer to a row, or the refusal of its Tickets, gave this account a Relic or an item. */
     const note = (row: OutboxRecord, answer: unknown): void => {
       const { granted, granted_items: items, relic_granted: relic } = (answer ?? {}) as Record<string, unknown>;
-      const named = Array.isArray(items) ? items : [];
+      const named = itemIds(items);
       const given = typeof granted === 'string' || relic === true || named.length > 0;
       const user = tokenUser(row.token);
       if (!given || !active || user !== tokenUser(active.token)) return;
@@ -1057,36 +1069,38 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         warnRow(`outbox row ${queued.key} failed`, error);
       }
     }
-    // A hub that has stopped answering is not asked again now.
-    return { retryAt, gave: timedOut || !active || gaveTo !== tokenUser(active.token) ? null : gave };
+    return { retryAt, gave: !active || gaveTo !== tokenUser(active.token) ? null : gave, silent: timedOut };
   }
 
   /**
    * A waiting row has just given something, so what the profile said at the start is out of date: items, what
-   * comes with a Relic, gates. Without an answer the next `init` has it.
+   * comes with a Relic, gates. Without an answer the next `init` has the rest. A `silent` hub is not asked now.
    *
-   * Returns the items that are news: they were not in the first look, or an answer has `named` them. After a lost
-   * answer the first look has the item already, and no page has heard of it. Without a first look nobody can tell.
+   * Returns the items that are news: the ones that an answer has `named`, and the ones that were not in the first look.
+   * After a lost answer the first look has the item already, and no page has heard of it.
    */
-  async function readAgain(named: string[]): Promise<string[]> {
+  async function readAgain(named: string[], silent: boolean): Promise<string[]> {
     const session = active;
     if (!session) return [];
-    const profile = await client.rpc<{ relics?: unknown; items?: unknown; gates?: unknown }>('profile.get', {}, { token: session.token }).catch(() => null);
-    if (!profile || active !== session) return [];
-    // It may also say that the player has signed out meanwhile, or opened another game.
-    live.read(profile);
+    const profile = silent ? null : await client.rpc<{ relics?: unknown; items?: unknown; gates?: unknown }>('profile.get', {}, { token: session.token }).catch(() => null);
     if (active !== session) return [];
-    // Added to what is known, never taken away: a game's own test hub may answer with its first profile again.
-    session.relics = [...new Set([...session.relics, ...asRelics(profile.relics)])];
-    session.otherRelics = [...new Set([...(session.otherRelics ?? []), ...otherRelicIds(profile.relics)])];
-    // Empty lists are the hub's answer when it could not read them.
     const [items, gates] = [shownItems, shownGates];
-    readInventory(profile);
-    const news = items?.length ? (shownItems ?? []).filter((id) => !items.includes(id) || named.includes(id)) : [];
-    if (!shownItems?.length) shownItems = items;
-    if (!shownGates?.length) shownGates = gates;
-    writeCached(session);
-    return news;
+    if (profile) {
+      // It may also say that the player has signed out meanwhile, or opened another game.
+      live.read(profile);
+      if (active !== session) return [];
+      // Added to what is known, never taken away: a game's own test hub may answer with its first profile again.
+      session.relics = [...new Set([...session.relics, ...asRelics(profile.relics)])];
+      session.otherRelics = [...new Set([...(session.otherRelics ?? []), ...otherRelicIds(profile.relics)])];
+      readInventory(profile);
+      if (!shownGates?.length) shownGates = gates;
+      writeCached(session);
+      // Empty lists are the hub's answer when it could not read them.
+      if (shownItems?.length) return shownItems.filter((id) => named.includes(id) || (items?.length && !items.includes(id)));
+    }
+    // The answers are all there is. Without a first look the list stays away: one item in it would say "and nothing else".
+    shownItems = items?.length ? [...new Set([...items, ...named])] : items;
+    return [...new Set(named)];
   }
 
   /** Counts the tickets that were sent, and the newest one that has opened a session. */
@@ -1200,7 +1214,6 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     let serverTime = 0;
     shownItems = undefined;
     shownGates = undefined;
-    clearResend();
     const before = lost;
     lost = null;
     ended = null;
@@ -1274,6 +1287,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
             dead = deadSession(error);
           }
         }
+        /** What the page asked for on the way was answered for the session it had, which can be another player's. */
+        const other = active?.sid !== current.sid;
         if (replaced()) {
           // Nothing to do.
         } else if (dead) {
@@ -1286,16 +1301,17 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
           current.relics = asRelics(loaded.relics);
           current.otherRelics = otherRelicIds(loaded.relics);
           readInventory(loaded);
-          // Asked before the id is corrected: the tab still has the old one.
-          const ours = tabIsOf(current);
           if (loaded.playerId) current.playerId = loaded.playerId;
           if (typeof loaded.ticketsCapLeft === 'number') current.ticketsCapLeft = loaded.ticketsCapLeft;
           serverTime = clockMs(loaded.serverTime);
-          writeCached(current, ours);
+          if (other) live.forget();
+          writeCached(current);
           live.read(loaded);
         } else {
           // Offline or a server hiccup: the token may still be good. The next init retries.
+          if (other) live.forget();
           active = current;
+          scheduleRenew(current);
         }
       }
     }
@@ -1304,8 +1320,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     if (active) live.opened();
     // The device's clock may be wrong: only the time between two hub answers counts.
     const clockAhead = serverTime ? serverTime - resolved.now() : 0;
-    const { retryAt, gave } = await drain(game);
-    const newItems = gave ? await readAgain(gave) : [];
+    const { retryAt, gave, silent } = await drain(game);
+    const newItems = gave ? await readAgain(gave, silent) : [];
     if (!active) return standalone(serverTime);
     if (retryAt) scheduleResend(active, retryAt - clockAhead - resolved.now());
     const result = live.decorate(withInventory(profileOf(active, serverTime)));
@@ -1328,10 +1344,12 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       const game = canonicalGameId(gameId);
       if (!game) throw new HubSdkError('bad_game', `Unknown game "${gameId}"`);
       const loaded = live.begin();
+      const sendAgain = holdResend();
       try {
         return await load(game);
       } finally {
         loaded();
+        sendAgain();
       }
     },
 

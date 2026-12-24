@@ -94,6 +94,8 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
   /** Did the last answer say anything about the session? The hub leaves it out when it could not read it. */
   let told = false;
   let watching = false;
+  /** What was known when the last `init` began. */
+  let kept: { sid: string | null; state: HubSessionState; features: string[] | null; account?: HubAccountView; worn?: Look } | null = null;
   const listeners = new Set<(state: HubSessionState) => void>();
   const inventory = createInventoryClient({ call: (id, body) => link.call(id, body), now: () => link.resolved.now(), session: () => link.sid() });
 
@@ -300,7 +302,16 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     },
   };
 
+  /** The page has a session. When `init` got no answer about it, and it is the one from before, all that was known stays. */
   function opened(): void {
+    if (state.status === 'none' && kept?.sid === link.sid()) {
+      features ??= kept.features;
+      account ??= kept.account;
+      worn ??= kept.worn;
+      const { state: was } = kept;
+      setState(was);
+      if (was.status === 'live' && was.leaseUntil) watchLease(was.leaseUntil);
+    }
     if (state.status === 'none') setState({ status: 'live' });
     watchPage(true);
   }
@@ -322,21 +333,15 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
       visit += 1;
       if (!loading && (link.active() || link.lost())) had = true;
       loading = !had;
-      const kept = { sid: link.sid(), state, features, account, worn };
+      kept = { sid: link.sid(), state, features, account, worn };
       forget();
       const mine = visit;
       return () => {
         // From here on an ending comes in the middle of a visit. A newer `init` is still on its way.
         if (mine !== visit) return;
         loading = false;
-        if (state.status !== 'none' || !link.active()) return;
-        // The new ticket was refused or got no answer. The page keeps the session it had, and what is known about it.
-        if (kept.sid === link.sid()) {
-          ({ features, account, worn } = kept);
-          setState(kept.state);
-          if (kept.state.status === 'live' && kept.state.leaseUntil) watchLease(kept.state.leaseUntil);
-        }
-        opened();
+        // The new ticket was refused or got no answer. The page keeps the session it had.
+        if (link.active()) opened();
       };
     },
     forget,

@@ -1105,6 +1105,32 @@ for (const theirs of [GAME, 'hpos10i'] as const) {
   }
 }
 
+// Ann opened two games in this tab, or one twice, and Back shows the first page. It leaves the newer session alone: a
+// reload of the newer page needs it.
+for (const theirs of [GAME, 'hpos10i'] as const) {
+  for (const how of ['the token', 'exit()'] as const) {
+    const hub = newHub();
+    const first = await enter(hub);
+    const page = hub.page(theirs, { hash: await hub.enter(theirs) });
+    page.env.session = first.page.env.session;
+    const second = await open(page, theirs);
+    const stored = (): string | null => page.env.session!.getItem(`hub:${theirs}:session`);
+    const newer = stored();
+    assert.ok(newer);
+    if (how === 'the token') {
+      hub.advance(NEARLY_OVER);
+      assert.ok(await first.sdk.refreshSession!());
+    } else {
+      first.sdk.exit!();
+    }
+    assert.equal(stored(), newer, `${theirs}: ${how}`);
+    const reloaded = second.page.reload();
+    reloaded.env.session = first.page.env.session;
+    const again = await open(reloaded, theirs);
+    assert.deepEqual([again.init.playerId, again.sdk.sessionState!().status], ['player-1', 'live'], `${theirs}: ${how}`);
+  }
+}
+
 // The tab has an older id for Ann. Her page corrects it, and stores that.
 {
   const { page } = await enter(newHub());
@@ -1421,6 +1447,105 @@ for (const how of ['refused', 'no answer'] as const) {
   assert.equal(tab.sdk.sessionState!().status, 'live');
   hub.advance(1500);
   await until(() => tab.sdk.sessionState!().status === 'ended', 'the clock says that the session is over');
+}
+
+// `init` once more without a ticket, and the hub does not answer. It is the same session, so all that is known stays.
+for (const before of ['live', 'expired'] as const) {
+  const hub = newHub();
+  const tab = await enter(hub);
+  if (before === 'expired') {
+    hub.advance(6 * HOUR);
+    await over(earn(tab, 'r1'), { queued: true, waiting: 1 });
+  }
+  const was = tab.sdk.sessionState!();
+  hub.network('offline');
+  const again = await tab.sdk.init(GAME);
+  hub.network('up');
+  assert.deepEqual([again.playerId, again.features, again.account], ['player-1', tab.init.features, tab.init.account], before);
+  assert.deepEqual([tab.sdk.sessionState!(), tab.sdk.supports!('items.v1')], [was, true], before);
+  if (before === 'live') assert.deepEqual(await earn(tab, 'r2'), { balance: 5, capped: false });
+  else await over(earn(tab, 'r2'), { queued: true, waiting: 2 });
+}
+// Its two timers go on: the end of the 6 hours, and the renewal 10 minutes before the login token runs out.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.advance(6 * HOUR - 1500);
+  hub.network('offline');
+  await tab.sdk.init(GAME);
+  hub.advance(1500);
+  await until(() => tab.sdk.sessionState!().status === 'ended', 'the clock says that the session is over');
+}
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.advance(2 * HOUR - 10 * MINUTE - 2500);
+  hub.network('offline');
+  await tab.sdk.init(GAME);
+  hub.network('up');
+  const renewed = hub.calls('sessionRefresh').length;
+  await until(() => hub.calls('sessionRefresh').length > renewed, 'the token is renewed in time');
+}
+
+// A waiting row was too early, and its time is set. An `init` that opens no other session does not take that away.
+for (const how of ['a refused ticket', 'no answer to the ticket', 'no ticket and no answer'] as const) {
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.fail('tickets.earn', 'offline');
+  await assert.rejects(earn(tab, 'r1'));
+  hub.fail('tickets.earn', { error: 'too_soon', retryAt: hub.now() + 300 });
+  const again = await reload(tab);
+  assert.equal(again.init.waiting, 1, how);
+  if (how !== 'no ticket and no answer') again.page.env.writeHash!('#t=not-a-ticket');
+  if (how !== 'a refused ticket') hub.network('offline');
+  if (how === 'no ticket and no answer') await again.sdk.init(GAME);
+  else await assert.rejects(again.sdk.init(GAME));
+  hub.network('up');
+  await until(() => tickets(hub) === 5, `${how}: the row is sent at its time`);
+  again.sdk.exit('return');
+}
+// Another session has opened: the old one's time says nothing about it.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.fail('tickets.earn', 'offline');
+  await assert.rejects(earn(tab, 'r1'));
+  hub.fail('tickets.earn', { error: 'too_soon', retryAt: hub.now() + 300 }, 2);
+  const again = await reload(tab);
+  again.page.env.writeHash!(await hub.enter(GAME, { player: 'player-2' }));
+  await again.sdk.init(GAME);
+  const sent = hub.calls('tickets.earn').length;
+  assert.deepEqual(await rows(), ['r1']);
+  await wait(1700);
+  assert.equal(hub.calls('tickets.earn').length, sent);
+}
+
+// After Back, `init` on Ann's page takes Bob's session from the tab. On the way the page still asks for hers. What the
+// hub leaves out about him, or cannot say at all, is not told with her answer.
+for (const his of ['has no `worn`', 'cannot be read'] as const) {
+  const hub = newHub({ player: { name: 'Ann', guest: false } });
+  hub.player().give('hpos_speed_trail');
+  const env = envOf(hub.page(GAME, { hash: await hub.enter(GAME) }));
+  const sdk = createHubSdk(env);
+  await sdk.init(GAME);
+  await sdk.equipItem!({ target: GAME, slot: 'trail', itemId: 'hpos_speed_trail' });
+  const bob = hub.page(GAME, { hash: await hub.enter(GAME, { player: 'player-2' }) });
+  bob.env.session = env.session;
+  const { init: known } = await open(bob);
+  const { rpc } = env.client!;
+  let first = true;
+  env.client!.rpc = async (id, body, opts) => {
+    if (id !== 'profile.get' || !first) return rpc(id, body, opts);
+    first = false;
+    const profile = { ...((await rpc(id, body, opts)) as object), worn: undefined };
+    assert.ok((await sdk.getInventory!()).worn.game!.slots.trail);
+    if (his === 'cannot be read') throw new TypeError('Failed to fetch');
+    return profile as never;
+  };
+  const init = await sdk.init(GAME);
+  const read = his === 'has no `worn`';
+  assert.deepEqual([init.playerId, init.worn, init.account, init.features], ['player-2', undefined, read ? known.account : undefined, read ? known.features : undefined], his);
+  assert.equal((await sdk.getInventory!()).worn.game!.slots.trail ?? null, null, his);
 }
 
 // `redeemTicket` opens a session, and the profile cannot be read: the session is live all the same.
