@@ -280,6 +280,7 @@ interface InventoryAnswer {
 }
 
 export interface InventoryClient {
+  /** Never older than the player's last change: it waits for the changes that are under way. */
   get(): Promise<Inventory>;
   equip(input: EquipInput): Promise<EquipResponse>;
   /** Another account may sign in: drop what is known about this one. The catalog is the same for all. */
@@ -294,6 +295,9 @@ export interface InventoryClientOptions {
   session?(): string | null;
 }
 
+/** A read asks at most this often. A player who goes on changing things does not keep it waiting for ever. */
+const READ_ROUNDS = 3;
+
 /** `inventory.get` and `loadout.equip`. Keeps the catalog, so it is sent once per version. */
 export function createInventoryClient(options: InventoryClientOptions): InventoryClient {
   let version = '';
@@ -301,9 +305,11 @@ export function createInventoryClient(options: InventoryClientOptions): Inventor
   let targetNames: Readonly<Record<string, string>> = {};
   /** Counts `forget`, so nothing of one account reaches the next. */
   let visit = 0;
-  /** Target to the highest `seq` the hub has stored, and to the last one sent: a change must be newer than both. */
-  const stored = new Map<string, number>();
+  /** The newest row of each target that an answer has brought, and the last `seq` sent: a change must be newer than both. */
+  const stored = new Map<string, WornRow>();
   const sentLast = new Map<string, number>();
+  /** The session these two are about. */
+  let holder: string | null = null;
   /** Hub clock minus this page's clock. Null: not known. The hub refuses a `seq` that is old, or a day ahead. */
   let skew: number | null = null;
   /** Changes go out one after the other: sent together, the older one could arrive last and be refused. */
@@ -318,6 +324,11 @@ export function createInventoryClient(options: InventoryClientOptions): Inventor
   function caller(): () => boolean {
     const mine = visit;
     const asked = sessionNow();
+    if (asked !== null && asked !== holder) {
+      stored.clear();
+      sentLast.clear();
+      holder = asked;
+    }
     return () => {
       const now = sessionNow();
       return mine === visit && (now === null || now === asked);
@@ -326,8 +337,34 @@ export function createInventoryClient(options: InventoryClientOptions): Inventor
 
   const overForThem = (): HubSdkError => new HubSdkError('no_session', 'The session of this call is over');
 
-  function note(row: { target: string; seq: number } | null | undefined): void {
-    if (row && Number.isSafeInteger(row.seq)) stored.set(row.target, Math.max(stored.get(row.target) ?? 0, row.seq));
+  function note(row: WornRow | null | undefined): void {
+    if (!row || !Number.isSafeInteger(row.seq) || row.seq < (stored.get(row.target)?.seq ?? 0)) return;
+    stored.set(row.target, { target: row.target, slots: { ...row.slots }, seq: row.seq, updatedAt: row.updatedAt });
+  }
+
+  /** The row itself, or a newer one that another answer has brought. */
+  function newest(row: WornRow): WornRow {
+    const known = stored.get(row.target);
+    return known && known.seq > row.seq ? { ...known, slots: { ...known.slots } } : row;
+  }
+
+  /** Puts the newer rows into an answer, and what they change about the look. */
+  function upToDate(answer: Inventory): Inventory {
+    const { hub, game, games } = answer.worn;
+    const before = game ?? hub;
+    const own = newest(before);
+    const shown = { ...answer.shown };
+    for (const [slot, itemId] of Object.entries(own.slots)) {
+      if (itemId === before.slots[slot]) continue;
+      if (itemId === null) delete shown[slot];
+      else shown[slot] = itemId;
+    }
+    const worn: Worn = { hub: newest(hub), game: game && own };
+    if (games) {
+      const added = [...stored.values()].filter((row) => row.target !== 'hub' && row.seq > 0 && !games.some(({ target }) => target === row.target));
+      worn.games = [...games, ...added].map(newest);
+    }
+    return { ...answer, worn, shown };
   }
 
   async function ask(known: string): Promise<InventoryAnswer> {
@@ -341,8 +378,8 @@ export function createInventoryClient(options: InventoryClientOptions): Inventor
     return answer;
   }
 
-  async function get(): Promise<Inventory> {
-    const same = caller();
+  /** One read. A change reads like this too, from inside the queue. */
+  async function read(same: () => boolean): Promise<Inventory> {
     let answer = await ask(version);
     // The hub left the catalog out for a version this page does not hold: ask for all of it.
     if (answer.catalogVersion !== version) {
@@ -355,6 +392,23 @@ export function createInventoryClient(options: InventoryClientOptions): Inventor
     return { catalogVersion: version, defs, targetNames, matureOk: answer.matureOk === true, items: answer.items, worn: answer.worn, shown: readLook(answer.shown) };
   }
 
+  /**
+   * Every change puts a new promise into `queue`. The same one before the question and after the answer says that
+   * no change was under way meanwhile. Otherwise the answer may be from before it, and the hub is asked again.
+   */
+  async function get(): Promise<Inventory> {
+    const same = caller();
+    for (let round = 1; ; round += 1) {
+      const last = round === READ_ROUNDS;
+      const changes = queue;
+      await changes;
+      if (!same()) throw overForThem();
+      if (changes !== queue && !last) continue;
+      const answer = await read(same);
+      if (changes === queue || last) return upToDate(answer);
+    }
+  }
+
   return {
     get,
 
@@ -362,9 +416,9 @@ export function createInventoryClient(options: InventoryClientOptions): Inventor
       const same = caller();
       const sent = queue.then(async () => {
         // This page's clock can be days off, so the hub says the time first. Without an answer, this clock has to do.
-        if (same() && skew === null) await get().catch(() => undefined);
+        if (same() && skew === null) await read(same).catch(() => undefined);
         if (!same()) throw overForThem();
-        const seq = Math.max(stored.get(target) ?? 0, sentLast.get(target) ?? 0, Math.floor(options.now() + (skew ?? 0)) - 1) + 1;
+        const seq = Math.max(stored.get(target)?.seq ?? 0, sentLast.get(target) ?? 0, Math.floor(options.now() + (skew ?? 0)) - 1) + 1;
         // Before the answer: it can get lost, and the next change must still be newer. Not from this page's own
         // clock: one that is days ahead would spoil every later change.
         if (skew !== null) sentLast.set(target, seq);
