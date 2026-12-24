@@ -255,6 +255,8 @@ An area is one `MockArea` in `src/mock/<area>.ts`: `identity.ts`, `items.ts` and
 
 `player.give(itemId)` hands over a Relic or an item as the hub's server would. It is the only way to get an item that only the server may grant.
 
+`createMockHub({ storyBosses: [{ game, boss, itemId }] })` adds story bosses that the mock does not know. One is missing in Sproto Duel, because its id is a real person's name (§7.3). On the hub it pays 20 Tickets and gives `pet_presidential_sproto`. Without the option, a win over it gives nothing in the mock: no Tickets and `granted_items: []`. A story boss added without `itemId` gives its Tickets only.
+
 ### 5.3 People's Bitcoin Tickets
 
 A browser can never make them, here or on the live hub. The live hub enforces it without a flag from the merge of `claude/p0-pb-server-only` (§11).
@@ -264,7 +266,7 @@ A browser can never make them, here or on the live hub. The live hub enforces it
 
 ### 5.4 Where it may be
 
-- Only in the `/mock` sub-path. For Arcade and Coop Battle there is a classic script, global `HubSDKMock`. A game's copy has neither unless the vendor command ran with `--with-mock` (§7.1). Without the option, `/mock` still has what it had in 0.16.1: `createMockRealtimeServer` and `mockLabelMatches`.
+- Only in the `/mock` sub-path. For Arcade and Coop Battle there is a classic script, global `HubSDKMock`. A game's copy has neither unless the vendor command ran with `--with-mock`, or with `--with-mock-module` for the sub-path alone (§7.1). Without the option, `/mock` still has what it had in 0.16.1: `createMockRealtimeServer` and `mockLabelMatches`.
 - Load that script after `hub-sdk.iife.js`. The SDK checks the class of an error, so the mock refuses with `HubSDK.HubSdkError`. For any other SDK copy, pass that copy's class: `createMockHub({ HubSdkError })`. One hub has one class.
 - For tests and local play. A game's published build never contains it. `npm run build` checks the hub's own build, and `node scripts/check-prod-bundle.mjs <folder>` checks a game's, however it loads the SDK. `scripts/fetch-game-web.mjs` checks each game build it installs, and `deploy/scripts/check-dist-secrets.sh` each build before it is published, `deploy-game.sh` included. So a published folder must not have a copy of the vendored `dist/` in it either: only the SDK files the pages load.
 - There is one mock server. An area does not write a second one.
