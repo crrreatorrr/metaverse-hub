@@ -2,6 +2,7 @@ import { MOCK_EARN_RULES, MOCK_SESSION_CAP, SERVER_ONLY_GAME } from '../earnRule
 import { HubEvent, relicForEvent } from '../events';
 import { encodeSave } from '../save';
 import {
+  HPOS_ACT_TIME,
   MOCK_TICKET_EARN_CAP,
   NOBU_TRIAL_CEIL_MS,
   NOBU_TRIAL_FLOOR_MS,
@@ -39,8 +40,6 @@ interface CoreState {
 const ASCENDING = new Set(['hpos10i_act_time', 'nobu_trial_time']);
 /** The boards a page may post to, each from its own game. */
 const BOARD_GAME: Partial<Record<string, GameId>> = { hpos10i_act_time: 'hpos10i', nobu_trial_time: 'nobu', pb_total_xp: SERVER_ONLY_GAME };
-/** The one act HPOS10I's board takes, in seconds. The same numbers as `server/modules/src/leaderboard.ts`. */
-const ACT_TIME = { zone: 'z1_retro_rush_hills', act: 1, least: 23, most: 1800 };
 /** A Duel boss win shorter than this many seconds does not count: `server/modules/src/games/sproto_boss_claim.ts`. */
 const SHORTEST_BOSS_FIGHT = 15;
 /** The most characters of JSON the hub reads. Every other body: the default of `sized`. */
@@ -325,8 +324,8 @@ export function coreRpcs(host: CoreHost): Record<string, MockRpc> {
         if (!Number.isInteger(value)) throw refuse('bad_score', 'Time must be whole milliseconds');
         if (value < (NOBU_TRIAL_FLOOR_MS as Record<string, number>)[variant]! || value > NOBU_TRIAL_CEIL_MS) throw refuse('implausible_score', 'Time is out of bounds');
       } else if (boardId === 'hpos10i_act_time') {
-        if (meta.zone !== ACT_TIME.zone || meta.act !== ACT_TIME.act) throw refuse('bad_variant', 'Unknown act');
-        if (value < ACT_TIME.least || value > ACT_TIME.most) throw refuse('implausible_score', 'Time is out of bounds');
+        if (meta.zone !== HPOS_ACT_TIME.zone || meta.act !== HPOS_ACT_TIME.act) throw refuse('bad_variant', 'Unknown act');
+        if (value < HPOS_ACT_TIME.least || value > HPOS_ACT_TIME.most) throw refuse('implausible_score', 'Time is out of bounds');
         // From the plaza the time goes on the open list, and only for an account.
         if (!session.ranked && ctx.player.guest) return { accepted: false, reason: 'guest' };
         if (!session.ranked) variant = 'open';

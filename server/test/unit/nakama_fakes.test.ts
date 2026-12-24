@@ -2,7 +2,7 @@
 // (server/runtime_javascript_nakama.go and core_friend.go at v3.41.0). A fake that is kinder than
 // the server lets a call pass here that throws in production.
 import assert from 'node:assert/strict';
-import { loadModule, plain, type LoadedModule } from './harness';
+import { loadModule, plain, signToken, type LoadedModule } from './harness';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -16,7 +16,6 @@ const load = () => {
   for (const [userId, username] of [[A, 'ann'], [B, 'bob']] as const) mod.nk.accounts.set(userId, { user: { userId, username } });
   return mod;
 };
-const jwt = (claims: unknown) => ['{"alg":"HS256"}', JSON.stringify(claims), 'signature'].map((part) => Buffer.from(part, 'utf8').toString('base64url')).join('.');
 const nkOf = (mod: LoadedModule) => mod.nk as unknown as Record<string, Fn>;
 const state = (mod: LoadedModule, from: string, to: string) => mod.nk.friends.get(from)?.friends.find((f) => f.user.userId === to)?.state;
 const codes = (mod: LoadedModule, user: string) => mod.nk.notifications.filter((n) => n.userId === user).map((n) => n.code);
@@ -25,16 +24,33 @@ const codes = (mod: LoadedModule, user: string) => mod.nk.notifications.filter((
 {
   const mod = load();
   const nk = nkOf(mod);
-  const own = jwt({ uid: A });
+  const exp = Math.floor(Date.now() / 1000) + 600;
+  const access = signToken('session', { uid: A, exp });
+  const refresh = signToken('refresh', { uid: A, exp });
   nk.sessionLogout!(A);
-  nk.sessionLogout!(A, own, own);
-  assert.deepEqual(mod.nk.logouts, [{ userId: A, token: '', refreshToken: '' }, { userId: A, token: own, refreshToken: own }]);
-  // Nakama reads the token: junk and somebody else's are both refused, and nobody is logged out.
-  assert.throws(() => nk.sessionLogout!(A, 'junk'), /session token invalid/);
-  assert.throws(() => nk.sessionLogout!(A, jwt({ uid: B })), /session token invalid/);
-  assert.throws(() => nk.sessionLogout!(A, own, 'junk'), /refresh token invalid/);
-  assert.equal(mod.nk.logouts.length, 2);
+  nk.sessionLogout!(A, access, refresh);
+  nk.sessionLogout!(A, '', refresh);
+  nk.sessionLogout!(A.toUpperCase(), access);
+  assert.deepEqual(mod.nk.logouts.map((l) => [l.userId, l.token, l.refreshToken]), [[A, '', ''], [A, access, refresh], [A, '', refresh], [A, access, '']]);
+  // Nakama reads a token it is given. When it refuses one, nobody is logged out.
+  const bad: [string, (kind: 'session' | 'refresh') => string][] = [
+    ['junk', () => 'junk'],
+    ["somebody else's", (kind) => signToken(kind, { uid: B, exp })],
+    ['the other kind', (kind) => (kind === 'session' ? refresh : access)],
+    ['run out', (kind) => signToken(kind, { uid: A, exp: exp - 601 })],
+    ['without exp', (kind) => signToken(kind, { uid: A })],
+    ['exp as text', (kind) => signToken(kind, { uid: A, exp: String(exp) as unknown as number })],
+    ['without the signature', (kind) => signToken(kind, { uid: A, exp }).replace(/\.[^.]*$/, '')],
+  ];
+  for (const [what, token] of bad) {
+    assert.throws(() => nk.sessionLogout!(A, token('session')), /^Error: failed to logout: session token invalid$/, what);
+    assert.throws(() => nk.sessionLogout!(A, access, token('refresh')), /^Error: failed to logout: refresh token invalid$/, what);
+  }
+  assert.throws(() => nk.sessionLogout!(A, 'junk', 'junk'), /session token invalid/, 'the access token is read first');
+  assert.throws(() => nk.sessionLogout!(A, 'junk', 5), /refresh token to be a string/, 'and the types before either');
+  assert.equal(mod.nk.logouts.length, 4);
   assert.throws(() => nk.sessionLogout!('nobody'), /valid user id/);
+  assert.throws(() => nk.sessionLogout!(''), /expects a user id/);
   assert.throws(() => nk.sessionLogout!(A, null), /token to be a string/, 'null is not undefined there');
 
   // The server tracks a socket in its owner's own stream as hidden (socket_ws.go).
@@ -50,7 +66,21 @@ const codes = (mod: LoadedModule, user: string) => mod.nk.notifications.filter((
   assert.equal(nk.streamCount!({ mode: 0, subject: B }), 0);
   assert.equal(nk.streamCount!({ mode: 1, subject: A }), 0, 'the mode is part of the stream');
   assert.throws(() => nk.streamCount!({ mode: 0, subject: 'nobody' }), /valid identifier/);
-  assert.throws(() => nk.streamUserList!(undefined), /stream object/);
+  assert.equal(nk.streamCount!({ mode: 0, subject: A.toUpperCase() }), 2);
+  assert.throws(() => nk.streamUserList!(undefined), /expects stream object/);
+  for (const what of [null, [], 'text']) assert.throws(() => nk.streamCount!(what), /expects a stream object/);
+  // A key that is there counts, whatever its value. Only one that is left out is no part of the stream.
+  assert.equal(nk.streamCount!({}), 0);
+  for (const value of [undefined, null, 5]) {
+    assert.throws(() => nk.streamCount!({ mode: 0, subject: value }), /stream subject must be a string/);
+    assert.throws(() => nk.streamCount!({ mode: 0, subject: A, subcontext: value }), /stream subcontext must be a string/);
+    assert.throws(() => nk.streamCount!({ mode: 0, subject: A, label: value }), /stream label must be a string/);
+  }
+  for (const value of [undefined, null, '0', 1.5]) assert.throws(() => nk.streamUserList!({ mode: value, subject: A }), /stream mode must be a number/);
+  assert.throws(() => nk.streamCount!({ mode: '0', subject: 5, subcontext: 5, label: 5 }), /mode/, 'in this order');
+  assert.throws(() => nk.streamCount!({ subject: 5, subcontext: 5, label: 5 }), /subject/);
+  assert.throws(() => nk.streamCount!({ subcontext: 5, label: 5 }), /subcontext/);
+  for (const flags of [[null], [1], [true, null]]) assert.throws(() => nk.streamUserList!({ mode: '0' }, ...flags), /expects boolean/, 'the flags are read before the stream');
 
   nk.sessionDisconnect!(S1);
   assert.equal(nk.streamCount!(stream), 1);
@@ -104,6 +134,58 @@ const codes = (mod: LoadedModule, user: string) => mod.nk.notifications.filter((
   assert.deepEqual(codes(mod, B), [-2, -9], 'nothing to remove, nothing to tell');
   assert.deepEqual(mod.nk.friendCalls.map((c) => c.call), ['add', 'add', 'add', 'delete', 'delete']);
   assert.equal(mod.nk.friendCalls[0]!.username, 'ann');
+}
+
+// ---- friends: the list
+{
+  const mod = load();
+  const nk = nkOf(mod);
+  const id = (n: number) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`;
+  for (let n = 1; n <= 8; n += 1) mod.nk.accounts.set(id(n), { user: { userId: id(n), username: `f${n}` } });
+  const ask = (n: number) => nk.friendsAdd!(A, 'ann', [id(n)], [], {});
+  const answer = (n: number) => nk.friendsAdd!(id(n), `f${n}`, [A], [], {});
+  const block = (n: number) => nk.friendsBlock!(A, 'ann', [id(n)]);
+  ask(1); answer(1); ask(2); ask(6); ask(3); ask(7); answer(7); answer(6); answer(4); block(5); ask(8); block(3);
+  type List = { friends: { user: { username: string }; state: number }[]; cursor?: string };
+  const list = (...args: unknown[]) => nk.friendsList!(...args) as List;
+  const names = (found: List) => found.friends.map((f) => `${f.state}${f.user.username}`).join(' ');
+
+  // By state, then by when the row was made: 6 was asked before 7 and accepted after it, 3 was asked before 5 was blocked.
+  const all = '0f1 0f6 0f7 1f2 1f8 2f4 3f3 3f5';
+  for (const args of [[], [undefined, undefined, undefined], [null, null, null], [1000], [8, -1, '']]) assert.equal(names(list(A, ...args)), all);
+  assert.equal(names(list(A.toUpperCase())), all);
+  assert.deepEqual([0, 1, 2, 3].map((s) => names(list(A, 100, s))), ['0f1 0f6 0f7', '1f2 1f8', '2f4', '3f3 3f5']);
+  assert.deepEqual(plain(list(B)), { friends: [] });
+  assert.deepEqual(plain(list('99999999-9999-4999-8999-999999999999')), { friends: [] }, 'an account that does not exist has an empty list');
+
+  // Pages. The cursor names the next row, so it is there only when one follows.
+  const first = list(A, 3);
+  assert.equal(names(first), '0f1 0f6 0f7');
+  assert.equal(names(list(A, 3, undefined, first.cursor)), '1f2 1f8 2f4');
+  assert.equal(names(list(A, 100, null, first.cursor)), '1f2 1f8 2f4 3f3 3f5');
+  assert.equal('cursor' in list(A, 8), false);
+  assert.equal(typeof list(A, 7).cursor, 'string');
+  const inState = list(A, 1, 0);
+  assert.equal(names(list(A, 1, 0, inState.cursor)), '0f6');
+  assert.equal(names(list(A, 100, -1, inState.cursor)), '0f6 0f7 1f2 1f8 2f4 3f3 3f5');
+  assert.throws(() => list(A, 1, 3, inState.cursor), /friend cursor invalid/, 'a cursor of another state');
+  assert.throws(() => list(A, 3, 0, first.cursor), /friend cursor invalid/);
+  assert.throws(() => list(A, 100, undefined, 'junk'), /^Error: error while trying to list friends for a user: friend cursor invalid$/);
+  nk.friendsDelete!(A, 'ann', [id(6)]);
+  assert.equal(names(list(A, 100, 0, inState.cursor)), '0f7', 'the row it names may be gone');
+  nk.friendsDelete!(A, 'ann', [id(2)]);
+  ask(2);
+  assert.equal(names(list(A, 100, 1)), '1f8 1f2', 'asked anew is a new row');
+
+  // What the server refuses, in its order: user, limit, state, cursor.
+  for (const user of [undefined, null, 5]) assert.throws(() => list(user), /expects string/);
+  assert.throws(() => list(''), /expects a user ID string/);
+  assert.throws(() => list('ann', 0, 9, 5), /user ID to be a valid identifier/);
+  for (const limit of [0, -1, 1001]) assert.throws(() => list(A, limit, 9, 5), /limit to be 1-1000/);
+  for (const limit of [1.5, '5', true]) assert.throws(() => list(A, limit), /expects number/);
+  for (const other of [-2, 4]) assert.throws(() => list(A, 100, other, 5), /state to be 0-3/);
+  for (const other of [1.5, '0']) assert.throws(() => list(A, 100, other), /expects number/);
+  assert.throws(() => list(A, 100, 0, 5), /expects string/);
 }
 
 // ---- friends: blocks
@@ -162,6 +244,26 @@ const codes = (mod: LoadedModule, user: string) => mod.nk.notifications.filter((
   nk.friendsBlock!(A, 'ann', null, null);
   assert.throws(() => nk.friendsAdd!(A, 'ann', undefined, undefined, {}), /no valid ID/);
   assert.deepEqual(mod.nk.friendCalls, []);
+}
+
+// ---- before-hooks of a request without a body: null comes in, and only a throw counts
+{
+  const mod = loadModule({ noInit: true });
+  const got: unknown[][] = [];
+  const hook = (...args: unknown[]) => {
+    got.push(args);
+    return { userId: B };
+  };
+  for (const id of ['registerBeforeGetAccount', 'registerBeforeDeleteAccount', 'registerBeforeGetUsers']) mod.initializer[id]!(hook);
+  const run = (id: string) => mod.before(id, { userId: A }, { ids: [A] });
+  for (const id of ['registerBeforeGetAccount', 'registerBeforeDeleteAccount']) assert.equal(run(id), undefined, `${id}: its answer is ignored`);
+  assert.deepEqual(got.map((args) => [args.length, args[3]]), [[4, null], [4, null]]);
+  assert.deepEqual(run('registerBeforeGetUsers'), { userId: B }, 'any other hook may change the request');
+  assert.deepEqual(got[2]![3], { ids: [A] });
+  mod.initializer.registerBeforeDeleteAccount!(() => {
+    throw new Error('not now');
+  });
+  assert.throws(() => mod.before('registerBeforeDeleteAccount', { userId: A }), /not now/);
 }
 
 console.log('nakama_fakes: ok');

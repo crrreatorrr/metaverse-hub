@@ -10,7 +10,7 @@ const hub = { userId: USER, vars: { scope: 'hub' } };
 const game = { userId: USER, vars: { scope: 'game', game: 'nobu', sid: SID, ranked: '0' } };
 
 let created = 0;
-mod.nk.onSql('game.recovery_create', () => {
+mod.nk.onSql('game.recovery_create_checked(', () => {
   created += 1;
   return [{ result: '{}' }];
 });
@@ -24,7 +24,7 @@ for (const rpc of ['recovery.create', 'recovery.redeem']) assert.ok(mod.register
 
 // A game session is refused before any code is made or read.
 assert.equal(mod.call<{ error?: string }>('recovery.create', game, {}).error, 'not_hub_session');
-assert.equal(created, 0, 'a game session never reaches recovery_create');
+assert.equal(created, 0, 'a game session never reaches recovery_create_checked');
 assert.equal(
   mod.call<{ error?: string }>('recovery.redeem', game, { code: '0000-0000-0000-0000', deviceId: 'device-123' }).error,
   'not_hub_session',

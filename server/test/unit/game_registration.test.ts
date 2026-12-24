@@ -181,7 +181,7 @@ const gameSession = (game: string) => ({ userId: USER, vars: { scope: 'game', ga
   for (const game of [...ADDED, ...LATER, ...RACER, 'vcoin', 'sproto']) {
     const opened = mod.call('portal.enter', hub, { game, ranked: false }) as { ticket?: string; error?: string };
     assert.ok(opened.ticket, `${game} ${JSON.stringify(opened)}`);
-    const insert = mod.nk.sqlCalls.filter((call) => call.kind === 'exec' && call.sql.includes('INSERT INTO game.auth_ticket')).at(-1);
+    const insert = mod.nk.sqlCalls.filter((call) => call.sql.startsWith('SELECT game.portal_ticket_store(')).at(-1);
     assert.equal(insert?.args[2], game);
   }
 }

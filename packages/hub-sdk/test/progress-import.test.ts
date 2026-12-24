@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createMockHub, type MockHub, type MockPage, type MockPageOptions } from '../src/entry/mock';
 import { HUB_FEATURES } from '../src/features';
-import { createHubSdk, createProgressStore, type GameId, type HubSdk, type ImportOffer, type ProgressImport, type ProgressModel, type ProgressStore } from '../src/index';
+import { IMPORT_TEXT, createHubSdk, createProgressStore, type GameId, type HubSdk, type ImportOffer, type ProgressImport, type ProgressModel, type ProgressStore } from '../src/index';
 
 const GAME: GameId = 'nobu';
 const KEY = 'nobu-progress';
@@ -294,6 +294,137 @@ for (const how of ['offline', 'lost_answer'] as const) {
   visit.store.release();
   assert.equal(await offer.accept(), 'failed');
   assert.deepEqual([cloud(hub), stored(visit, `${KEY}:imported-by`), decided(hub)], [null, null, 0]);
+}
+
+// Another player arrives on the same page while a call waits: Ann's answer is never written down for Bob.
+for (const how of ['the call waits, then init', 'init is under way, then the call', 'the call waits, then redeemTicket'] as const) {
+  const hub = createMockHub();
+  hub.player('ann');
+  hub.player('bob');
+  const page = hub.page(GAME, { hash: await hub.enter(GAME, { player: 'ann' }) });
+  /** One answer that is on its way until `arrive` is called. */
+  const late = () => {
+    let arrive = () => {};
+    const gate = new Promise<void>((done) => (arrive = done));
+    return { gate, arrive };
+  };
+  const [profile, login] = [late(), late()];
+  const held: Record<string, Promise<void> | undefined> = {};
+  const answered = async <T>(id: string, answer: Promise<T>): Promise<T> => {
+    const gate = held[id];
+    delete held[id];
+    await gate;
+    return answer;
+  };
+  const real = page.env.client!;
+  const sdk = createHubSdk({
+    ...page.env,
+    client: {
+      ...real,
+      authenticateCustom: (...args) => answered('login', real.authenticateCustom!(...args)),
+      rpc: <T>(...args: Parameters<typeof real.rpc>) => answered(args[0], real.rpc<T>(...args)),
+    },
+  });
+  const player = (): string => sdk.getSession!()!.playerId;
+  // Ann's profile could not be read, so her first call asks for it.
+  hub.fail('profile.get', 'offline', 1);
+  await sdk.init(GAME);
+  const ann = player();
+  held['profile.get'] = profile.gate;
+  const annSays = () => sdk.recordImport!('imported').then(() => 'recorded', (error: { code?: string }) => error.code);
+  let call: Promise<string | undefined>;
+  if (how === 'init is under way, then the call') {
+    page.env.writeHash!(await hub.enter(GAME, { player: 'bob' }));
+    held.login = login.gate;
+    const init = sdk.init(GAME);
+    await new Promise((done) => setTimeout(done, 5));
+    assert.equal(player(), ann, "Ann's session is still the one in use");
+    call = annSays();
+    login.arrive();
+    await init;
+  } else {
+    call = annSays();
+    page.env.writeHash!(await hub.enter(GAME, { player: 'bob' }));
+    await (how === 'the call waits, then init' ? sdk.init(GAME) : sdk.redeemTicket({ game: GAME }));
+  }
+  const bob = player();
+  assert.notEqual(bob, ann);
+  // Bob's own answer goes through.
+  await sdk.recordImport!('imported');
+  profile.arrive();
+  assert.equal(await call, 'no_session', how);
+  assert.deepEqual(hub.calls('account.import_decide').map((sent) => sent.userId), [bob], how);
+}
+
+// The same with both answers in one task: whichever comes first, by however little, Ann's call is sent for Ann or not at all.
+await Promise.all(Array.from({ length: 360 }, async (_, i) => {
+  const hub = createMockHub();
+  hub.player('ann');
+  hub.player('bob');
+  const page = hub.page(GAME, { hash: await hub.enter(GAME, { player: 'ann' }) });
+  const real = page.env.client!;
+  let steps: Record<string, number> = {};
+  const after = async <T>(id: string, answer: Promise<T>): Promise<T> => {
+    const value = await answer;
+    for (let n = steps[id] ?? 0; n > 0; n -= 1) await null;
+    return value;
+  };
+  const sdk = createHubSdk({
+    ...page.env,
+    client: {
+      ...real,
+      authenticateCustom: (...args) => after('login', real.authenticateCustom!(...args)),
+      rpc: <T>(...args: Parameters<typeof real.rpc>) => after(args[0], real.rpc<T>(...args)),
+    },
+  });
+  hub.fail('profile.get', 'offline', 1);
+  const ann = (await sdk.init(GAME)).playerId;
+  page.env.writeHash!(await hub.enter(GAME, { player: 'bob' }));
+  steps = { 'profile.get': i % 30, login: Math.floor(i / 30) };
+  const init = sdk.init(GAME);
+  await null;
+  await sdk.recordImport!('imported').catch(() => undefined);
+  await init;
+  const sent = hub.calls('account.import_decide').map((call) => call.userId);
+  assert.ok(sent.every((player) => player === ann), `Ann ${i % 30} steps late, Bob ${Math.floor(i / 30)}`);
+}));
+
+// --- §5.2: the words. ---
+assert.equal(
+  IMPORT_TEXT.question({ accountName: 'kenji', summary: ['3 levels', '12 dogs'] }),
+  'Add progress from this device to kenji? 3 levels, 12 dogs. You can do this once for each game. If you choose Not mine, we will not ask again on this device.',
+);
+assert.ok(IMPORT_TEXT.question({ accountName: 'kenji', summary: [] }).startsWith('Add progress from this device to kenji? You can'));
+assert.deepEqual([IMPORT_TEXT.accept, IMPORT_TEXT.decline], ['Add it', 'Not mine']);
+
+// --- §5.1: a wrapper that hides the two calls would never ask. The console says so, once. ---
+{
+  const warnings: string[] = [];
+  const real = console.warn;
+  console.warn = (...args: unknown[]) => void warnings.push(args.join(' '));
+  try {
+    const hub = newHub();
+    await playAlone(hub, ['1']);
+    const { sdk, store } = await signIn(hub);
+    const { playerId } = sdk.getSession!()!;
+    assert.deepEqual(warnings, [], 'the SDK itself');
+    const wrapper = { loadSave: () => sdk.loadSave!(), writeSave: sdk.writeSave!.bind(sdk), importStatus: () => sdk.importStatus!() };
+    await store.attach(wrapper, playerId);
+    await store.attach(wrapper, playerId);
+    assert.equal(await store.importOffer!(), null);
+    assert.equal(warnings.length, 1, warnings.join());
+    assert.match(warnings[0]!, /importStatus and recordImport/);
+    const without = createProgressStore<Save>({ key: 'no-import', model, storage: null });
+    stores.push(without);
+    await without.attach(wrapper, playerId);
+    // The SDK without a hub behind it, as in a game's own unit tests.
+    const alone = createProgressStore<Save>({ key: 'alone', model, storage: null, import: rules });
+    stores.push(alone);
+    await alone.attach(createHubSdk({ useMock: true }), 'p1');
+    assert.equal(warnings.length, 1, warnings.join());
+  } finally {
+    console.warn = real;
+  }
 }
 
 // --- §5.4: shared devices, and "Not mine". ---
