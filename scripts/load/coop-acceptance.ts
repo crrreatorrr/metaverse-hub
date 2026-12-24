@@ -1,7 +1,8 @@
 // H5 Coop readiness against a local Nakama. Not a public launch.
 //   docker compose -f server/docker-compose.yml up --build -d
 //   NAKAMA_URL=http://127.0.0.1:7350 npx tsx scripts/load/coop-acceptance.ts
-// NAKAMA_URL (or --url) is required: name the stack you just started (see target.ts).
+// NAKAMA_URL (or --url) is required: name the stack you just started (see target.ts). A host that is
+// not this computer also needs --test-server <host>: bots leave accounts behind, never use the live server.
 // Four seats (latency, reconnect), ten matches with the soak off (p95 gate
 // unchanged at 25 ms), a process restart, and the wallet-fault case C5 did
 // not run. Prints COOP_ACCEPTANCE as one JSON line.
