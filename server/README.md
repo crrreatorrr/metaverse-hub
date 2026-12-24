@@ -62,6 +62,8 @@ Cases are in `server/test/pg/inventory_*.test.ts` and `server/test/dup/inventory
 
 Sprotel's pet shelf (migration `0084_pet_ticket_store`): `pets.store {}` lists the pets sold for Tickets and `pets.buy { pet, price, key }` buys one from a hub session, debiting the catalog price from the account's game wallets (largest first) and writing the `item_owned` row. Pepe Bull costs 10 Tickets and is owned only this way. The migration turns the `pet_buying` flag on; to close the shelf, `UPDATE game.server_flags SET state = 'off', updated_at = now() WHERE key = 'pet_buying'`. Details are in `docs/follower-pets.md`; cases are in `server/test/pg/pet_store.test.ts`.
 
+Checked results (migration `0094_result_check`, `modules/src/checks.ts`): a queue for online matches that a worker plays again from their recorded inputs, with the RPCs `check.claim` and `check.done` for that worker only. The flags `check_arcade`, `check_duel` and `check_pays` are off. The calls, the limits and the counts for the owner are in `docs/contracts/result-checks.md`; cases are in `server/test/pg/result_checks.test.ts`.
+
 Three groups in `server/test/dup/gated.ts` stay pending until the matching code is present, then they run and must pass:
 
 - SDK outbox: export `HUB_OUTBOX_DB` (`hub-outbox`) and use `indexedDB` in `packages/hub-sdk/src/live.ts`.
