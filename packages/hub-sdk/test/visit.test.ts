@@ -358,6 +358,27 @@ for (const extra of ['', '&state=unknown', '&signin=cancelled']) {
   assert.equal(sdk.getSession!()?.playerId, 'player-1', extra);
 }
 
+// However a game hands the ticket over, one from another site opens no session. The second kind forgets it when it has been read.
+for (const once of [false, true]) for (const [referrer, player] of [['https://hub.test/', 'player-1'], ['https://evil.example/', undefined]] as const) {
+  const hub = createMockHub();
+  let kept = await hub.enter(GAME);
+  const { visit: _visit, ...env } = hub.page(GAME).env;
+  const browser = { document: { referrer }, window: { location: { host: 'play.hub.test', pathname: '/nobu/', search: '' } } };
+  for (const [name, value] of Object.entries(browser)) Object.defineProperty(globalThis, name, { configurable: true, value });
+  try {
+    const sdk = createHubSdk({
+      ...env,
+      hubUrl: 'https://hub.test/',
+      readHash: () => { const hash = kept; if (once) kept = ''; return hash; },
+      writeHash: () => { kept = ''; },
+    });
+    await sdk.init(GAME);
+    assert.equal(sdk.getSession!()?.playerId, player, `${referrer}, ${once ? 'read once' : 'until the first write'}`);
+  } finally {
+    for (const name of Object.keys(browser)) Reflect.deleteProperty(globalThis, name);
+  }
+}
+
 // The player's own session goes on, in another tab and in the tab the link opened in.
 {
   const hub = createMockHub();
