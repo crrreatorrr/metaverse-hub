@@ -6,17 +6,21 @@ import { GAME_IDS, TICKETS_PER_VERSE, VERSE_DAILY_CAP } from '@metaverse/hub-sdk
 import {
   WALLET_CLOSED_TEXT,
   WALLET_GAMES,
+  WALLET_OFFLINE_TEXT,
   WALLET_RATE_LINE,
   applyExchange,
   createExchangeKeys,
+  createOpenSends,
   exchangeErrorText,
   exchangeOffer,
   offerLabel,
   serverAnswered,
   settleWhenAnswered,
+  unconfirmedText,
   walletFromAnswer,
 } from '../src/wallet';
 import { HubSdkError } from '@metaverse/hub-sdk';
+import { Tab, pageScript } from './support/login-page';
 
 assert.deepEqual([TICKETS_PER_VERSE, VERSE_DAILY_CAP], [10, 50]);
 
@@ -134,6 +138,77 @@ for (const code of ['exchange_off', 'verse_cap', 'insufficient_tickets', 'below_
   await settleWhenAnswered(refused, 'nobu', 100, Promise.reject(new HubSdkError('verse_cap', 'cap'))).catch(() => undefined);
   await Promise.resolve();
   assert.notEqual(refused.keyFor('nobu', 100), rkey, 'a refusal is an answer');
+}
+
+// A send that may have gone through. A refused login leaves the key for the retry, but nothing was done with it.
+{
+  const http401 = new HubSdkError('rpc_failed', 'Auth token invalid', 401);
+  const lost = [new TypeError('offline'), new HubSdkError('timeout', 'slow'), new HubSdkError('rpc_failed', 'bad gateway', 502), new SyntaxError('html')];
+  const refused = [http401, new HubSdkError('unauthorized', 'unauthorized'), new HubSdkError('verse_cap', 'cap')];
+  const sends = createOpenSends();
+  const send = (key: string, error: Error) => sends.watch(key, Promise.reject(error)).catch(() => undefined);
+  for (const [at, error] of refused.entries()) {
+    await send(`refused-${at}`, error);
+    assert.equal(sends.has(`refused-${at}`), false, String(error));
+  }
+  for (const [at, error] of lost.entries()) {
+    await send(`lost-${at}`, error);
+    await send(`lost-${at}`, http401);
+    assert.equal(sends.has(`lost-${at}`), true, `${error}, then a refused login`);
+  }
+  assert.equal(sends.has('another key'), false);
+  assert.equal(sends.answer('lost-0'), undefined);
+  // It went through after all: the hub has said so, whatever became of the other sends.
+  await sends.watch('lost-0', Promise.resolve({ verse: 1 }));
+  assert.deepEqual(sends.answer('lost-0'), { verse: 1 });
+  assert.equal(sends.has('lost-0'), true, 'and it does not count as nothing');
+  // Still out, and then turned down after all.
+  let fail!: (error: Error) => void;
+  const slow = sends.watch('slow', new Promise<never>((_, reject) => { fail = reject; }));
+  await send('slow', http401);
+  assert.equal(sends.has('slow'), true, 'still with the hub');
+  fail(new HubSdkError('insufficient_tickets', 'no'));
+  await slow.catch(() => undefined);
+  assert.equal(sends.has('slow'), false, 'nothing was taken');
+  assert.equal(unconfirmedText('exchange', false), 'The hub has not confirmed the exchange yet. Sign in again, then try again. You will not pay twice.');
+  assert.equal(unconfirmedText('purchase', true), 'The hub has not confirmed the purchase yet. Try again. You will not pay twice.');
+}
+
+// The Wallet tab itself, on the small DOM of the login page. The exchange fails and the hub does not send the balances either:
+// the sentence says "Try again", so the button for the same offer stays.
+{
+  const tab = new Tab(undefined, await pageScript(`
+import { createMenu } from './menu';
+const nothing = () => undefined;
+globalThis.makeMenu = (wallet) => createMenu({
+  look: () => ({ character: 'king', name: '', staff: 'none', aura: 'none' }), sims: () => ({ list: [], speed: 1 }), simAct: () => '', moveStick: () => 'left',
+  // The Items tab asks for its store. A hub without items: it stays hidden.
+  items: { access: { supported: false }, onChange: nothing },
+  games: [], deployablePets: [], hiddenRelics: () => [], onOpen: nothing, onClose: nothing, lastGame: nothing, invertLook: nothing, otherPetsHidden: nothing, activePet: nothing, ...wallet,
+});`));
+  await tab.open();
+  const balances = { rows: [{ game: 'nobu', label: 'NOBU', balance: 14, verseCapLeft: 9 }], verse: 3, exchangeEnabled: true };
+  let state: typeof balances | null = balances;
+  const asked: unknown[] = [];
+  const menu = (globalThis as unknown as { makeMenu(wallet: object): { show(tab: string): void } }).makeMenu({
+    loadWallet: async () => state,
+    exchangeTickets: async (...offer: unknown[]) => { asked.push(offer); return { ok: false, text: 'Try again.' }; },
+  });
+  menu.show('wallet');
+  await tab.settle();
+  const part = (name: string) => tab.root.all().filter((node) => node.className.split(' ').includes(name));
+  const exchange = async () => { part('wallet-exchange')[0]!.emit('click'); await tab.settle(); };
+  assert.deepEqual(part('wallet-exchange').map((node) => node.visibleText), ['Exchange 10 for 1 Verse']);
+  state = null;
+  await exchange();
+  assert.equal(part('wallet-status')[0]!.visibleText, 'Try again.', 'why it failed stays up');
+  assert.deepEqual(part('wallet-exchange').map((node) => [node.visibleText, node.disabled]), [['Exchange 10 for 1 Verse', false]]);
+  await exchange();
+  assert.deepEqual(asked, [['nobu', 10], ['nobu', 10]], 'the same offer, so the same key');
+  // Opened again without an answer, the tab shows no old balances.
+  menu.show('wallet');
+  await tab.settle();
+  assert.deepEqual([part('wallet-exchange').length, part('wallet-status')[0]!.visibleText], [0, WALLET_OFFLINE_TEXT]);
 }
 
 console.log('wallet ok');
