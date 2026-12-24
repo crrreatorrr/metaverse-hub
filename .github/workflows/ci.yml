@@ -47,9 +47,15 @@ jobs:
         run: deploy/scripts/check-dist-secrets.sh --defaults-only apps/hub/dist
 
   economy-pg:
-    # The SQL and migration suite: Postgres only, no Nakama.
+    # The SQL and migration suite: Postgres only, no Nakama. The files are dealt out to parts that run at the
+    # same time (server/test/pg/parts.ts), each on its own runner with its own new Postgres.
+    name: economy-pg (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     services:
       postgres:
         image: postgres:16.8-alpine
@@ -69,6 +75,7 @@ jobs:
       - run: npm run test:pg
         env:
           HUB_PG_REQUIRED: '1'
+          PG_PART: ${{ matrix.part }}/${{ strategy.job-total }}
 
   dup-part:
     # The duplication suite, split so that the parts take about the same time (server/test/dup/parts.ts).
