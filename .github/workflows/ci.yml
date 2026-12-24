@@ -28,6 +28,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/check-coop-sim-version.mjs
+      - name: Caddy for the check of the Caddyfile
+        run: |
+          id=$(docker create "$(grep -om1 'caddy:[0-9][^ ]*' server/docker-compose.yml)")
+          docker cp "$id:/usr/bin/caddy" "$RUNNER_TEMP/caddy"
+          docker rm "$id"
+          "$RUNNER_TEMP/caddy" version
+          echo "CADDY_BIN=$RUNNER_TEMP/caddy" >> "$GITHUB_ENV"
       - run: npm test
       - run: npm run build
         env:
