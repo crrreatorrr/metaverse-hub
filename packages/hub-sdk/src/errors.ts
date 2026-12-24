@@ -4,17 +4,24 @@ export type HubSdkErrorDetails = Record<string, unknown>;
 /** Codes a later attempt of the same request can still pass (0.12.0). */
 const RETRYABLE_CODES = new Set(['timeout', 'rate_limited', 'too_soon', 'maintenance']);
 
+/**
+ * What the SDK rejects with.
+ *
+ * - `capLeft`: Tickets still allowed under the cap that rejected the call.
+ * - `details`: every other field of the server's error body (0.12.0), for example `verseCapLeft`, `relic_granted`,
+ *   `retryAt` or `tickets`. Absent when the body had none.
+ * - `retryable`: sending the same request again later may succeed (0.12.0): a request timeout (`timeout`),
+ *   `rate_limited`, `too_soon`, `maintenance`, or an HTTP 408, 429 or 5xx.
+ * - `retryAt`: `details.retryAt` as epoch milliseconds, when the server named one (seconds are converted).
+ *
+ * The text is here because comments inside a class stay in the classic script, which every player loads.
+ */
 export class HubSdkError extends Error {
   readonly code: string;
   readonly status?: number;
-  /** Tickets still allowed under the cap that rejected the call. */
   readonly capLeft?: number;
   readonly sessionCapLeft?: number;
   readonly dailyCapLeft?: number;
-  /**
-   * Every other field of the server's error body (0.12.0), for example `verseCapLeft`,
-   * `relic_granted`, `retryAt` or `tickets`. Absent when the body had none.
-   */
   readonly details?: HubSdkErrorDetails;
 
   constructor(
@@ -36,17 +43,12 @@ export class HubSdkError extends Error {
     if (details && Object.keys(details).length) this.details = details;
   }
 
-  /**
-   * True when sending the same request again later may succeed (0.12.0): a request timeout
-   * (`timeout`), `rate_limited`, `too_soon`, `maintenance`, or an HTTP 408, 429 or 5xx.
-   */
   get retryable(): boolean {
     if (RETRYABLE_CODES.has(this.code)) return true;
     const status = this.status;
     return status === 408 || status === 429 || (status !== undefined && status >= 500);
   }
 
-  /** `details.retryAt` as epoch milliseconds, when the server named one (seconds are converted). */
   get retryAt(): number | undefined {
     const raw = this.details?.retryAt;
     const value = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw;

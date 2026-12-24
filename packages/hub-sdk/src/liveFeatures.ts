@@ -12,7 +12,7 @@ export interface LiveLink {
   resolved: ResolvedEnv;
   /** Is there a hub session? */
   active(): boolean;
-  /** Did the login of this visit end? The page then has a player, but no session to ask with. */
+  /** Did the login of this page's player end? The page then has a player, but no session to ask with. */
   lost(): boolean;
   /** The id of that session. It stays the same when the login is renewed. */
   sid(): string | null;
@@ -20,7 +20,7 @@ export interface LiveLink {
   verified(): boolean;
   /** One RPC on the active session, with the token refresh. */
   call<T>(id: string, body: object): Promise<T>;
-  /** The hub said this login is over: drop the session, so nothing more is saved to it. */
+  /** The hub said this login is over: drop the session, so nothing more is saved to it. The game hears of it after that. */
   signedOut(): void;
 }
 
@@ -30,9 +30,9 @@ type LiveMembers = Required<
 
 export interface LiveFeatures {
   readonly members: LiveMembers;
-  /** A new `init` starts: forget what the last one learned. */
-  begin(): void;
-  /** Another login has started, with or without a new `init`: inventory calls of the one before end with `no_session`. */
+  /** A new `init` starts: forget what the last one learned. Call the answer when that `init` is through, in every case. */
+  begin(): () => void;
+  /** Another session begins, perhaps another player's, with or without a new `init`: nothing that is known about the one before counts, and its inventory calls end with `no_session`. */
   forget(): void;
   /** Takes one `profile.get` answer. */
   read(profile: object): void;
@@ -88,6 +88,8 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
   /** Did the last answer say anything about the session? The hub leaves it out when it could not read it. */
   let told = false;
   let watching = false;
+  /** What was known when the last `init` began. */
+  let kept: { sid: string | null; state: HubSessionState; features: string[] | null; account?: HubAccountView; worn?: Look } | null = null;
   const listeners = new Set<(state: HubSessionState) => void>();
   const inventory = createInventoryClient({ call: (id, body) => link.call(id, body), now: () => link.resolved.now(), session: () => link.sid() });
 
@@ -110,7 +112,8 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
 
   function end(reason: SessionEndReason, savesContinue: boolean): void {
     clearLease();
-    setState({ status: 'ended', reason, savesContinue });
+    // Saves have stopped and nothing is kept for the player: the session was over before this page had it.
+    setState({ status: 'ended', reason, savesContinue, ...(!savesContinue && !link.lost() ? { atLoad: true as const } : {}) });
   }
 
   /** At the 6 hour limit: ask the hub. Offline, the clock alone is enough to say it. */
@@ -139,8 +142,8 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     }
     const reason = typeof row.state === 'string' ? SERVER_REASONS[row.state] : undefined;
     if (reason === 'signed_out') {
-      end(reason, false);
       link.signedOut();
+      end(reason, false);
       return;
     }
     if (reason) {
@@ -166,7 +169,8 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     askedAt = link.resolved.now();
     features = readFeatures(body.features);
     if (body.account !== undefined) account = readAccount(body.account);
-    worn = body.worn === undefined ? undefined : readLook(body.worn);
+    // Left out when the hub could not read it: what it said before still counts.
+    if (body.worn !== undefined) worn = readLook(body.worn);
     readSession(body.session, body.serverTime);
   }
 
@@ -256,9 +260,10 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
 
     async setMatureOk(ok) {
       if (!link.active()) throw new HubSdkError('no_session', 'There is no hub session');
+      const asked = here();
       const answer = await need('identity.v1', () => link.call<{ matureOk?: unknown }>('account.mature_set', { ok }));
       const matureOk = answer.matureOk === true;
-      if (account) account = { ...account, matureOk };
+      if (account && asked === here()) account = { ...account, matureOk };
       return { matureOk };
     },
 
@@ -279,33 +284,66 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
       await need('import.v1', () => link.call('account.import_decide', { decision }));
     },
 
-    // Empty is the answer without a session. When the login ends in the middle of a visit it would read as "you
-    // own nothing", so the call goes on and rejects with `session_closed`, as a save does.
     async getInventory() {
+      // Empty is the answer without a session. When the login ends in the middle of a visit it would read as "you
+      // own nothing", so the call goes on and rejects with `session_closed`, as a save does.
       if (!link.active() && !link.lost()) return noSessionInventory();
       return need('items.v1', () => inventory.get());
     },
 
     async equipItem(input) {
       if (!link.active() && !link.lost()) return noSessionEquip(input);
-      return need('items.v1', () => inventory.equip(input));
+      const sid = link.sid();
+      try {
+        return await need('items.v1', () => inventory.equip(input));
+      } finally {
+        // An `init` that gets no answer must not show the look from before this.
+        if (sid === link.sid()) worn = undefined;
+        if (kept) kept.worn = undefined;
+      }
     },
   };
+
+  /** The page has a session. When `init` got no answer about it, and it is the one from before, all that was known stays. */
+  function opened(): void {
+    if (state.status === 'none' && kept?.sid === link.sid()) {
+      features ??= kept.features;
+      account ??= kept.account;
+      worn ??= kept.worn;
+      const { state: was } = kept;
+      setState(was);
+      if (was.status === 'live' && was.leaseUntil) watchLease(was.leaseUntil);
+    }
+    if (state.status === 'none') setState({ status: 'live' });
+    watchPage(true);
+  }
+
+  function forget(): void {
+    asking = null;
+    askedAt = 0;
+    features = null;
+    account = undefined;
+    worn = undefined;
+    inventory.forget();
+    clearLease();
+    setState(NONE);
+  }
 
   return {
     members,
     begin() {
       visit += 1;
-      asking = null;
-      askedAt = 0;
-      features = null;
-      account = undefined;
-      worn = undefined;
-      inventory.forget();
-      clearLease();
-      setState(NONE);
+      kept = { sid: link.sid(), state, features, account, worn };
+      forget();
+      const mine = visit;
+      return () => {
+        // The new ticket was refused or got no answer: the page keeps what it had. Not when a newer `init` is on its way.
+        if (mine !== visit) return;
+        if (link.active()) opened();
+        else if (link.lost() && state.status === 'none') end('signed_out', false);
+      };
     },
-    forget: inventory.forget,
+    forget,
     read,
     decorate(result) {
       if (features?.length) result.features = [...features];
@@ -313,10 +351,7 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
       if (worn) result.worn = { ...worn };
       return result;
     },
-    opened() {
-      if (state.status === 'none') setState({ status: 'live' });
-      watchPage(true);
-    },
+    opened,
     end,
     look,
     async closed() {

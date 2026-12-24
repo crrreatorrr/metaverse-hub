@@ -412,6 +412,19 @@ for (const extra of ['', '&state=unknown', '&signin=cancelled']) {
   assert.equal(sdk.getSession!()?.playerId, 'player-1', extra);
 }
 
+// When the hub does not answer, `writeHash` gets the ticket back. A page that keeps it has it for the next `init`.
+{
+  const hub = createMockHub();
+  let kept = await hub.enter(GAME);
+  const { visit: _visit, ...env } = hub.page(GAME).env;
+  const sdk = createHubSdk({ ...env, readHash: () => kept, writeHash: (hash) => { kept = new URLSearchParams(hash.replace(/^#/, '')).has('t') ? hash : ''; } });
+  hub.fail('authenticateCustom', 'timeout');
+  await assert.rejects(sdk.init(GAME));
+  assert.equal(sdk.getSession!(), null);
+  await sdk.init(GAME);
+  assert.deepEqual([sdk.getSession!()?.playerId, kept], ['player-1', '']);
+}
+
 // A game with its own `readHash` asks twice on one page. The second ticket did not come from the hub.
 {
   const hub = createMockHub();
@@ -468,6 +481,165 @@ for (const once of [false, true]) for (const [referrer, player] of [['https://hu
   const same = mine.page.reload(theirs);
   const sdk = createHubSdk({ ...same.env, visit: { ...same.visit, referrer: 'https://evil.example/' } });
   assert.deepEqual([(await sdk.init(GAME)).playerId, same.address()], ['player-1', '/nobu/']);
+}
+
+// A page that gives its first address as `visit`: a ticket that arrives later is judged by where the page came from.
+for (const referrer of ['https://evil.example/', '']) {
+  const hub = createMockHub();
+  const page = hub.page(GAME);
+  const sdk = createHubSdk({ ...page.env, visit: { ...page.visit, referrer, location: { ...page.visit.location! } } });
+  await sdk.init(GAME);
+  assert.equal(sdk.getSession!(), null);
+  page.env.writeHash!(await hub.enter(GAME));
+  await sdk.init(GAME);
+  assert.equal(sdk.getSession!() === null, referrer !== '', `from "${referrer}"`);
+  assert.equal(page.env.readHash!(), '', 'the ticket is out of the address');
+}
+// The page came from the hub, and the ticket did not come with it: whoever put it there, it is not verified.
+{
+  const hub = createMockHub();
+  const page = hub.page(GAME);
+  const shown: string[] = [];
+  // A `URL`, as `window.location`, has no fields of its own that a spread would copy.
+  const location = new URL('https://play.hub.test/nobu/?room=A');
+  const sdk = createHubSdk({ ...page.env, hubUrl: '/hub/', visit: { ...page.visit, location, referrer: 'https://hub.test/', navigation: undefined, replaceUrl: (url) => shown.push(url) } });
+  await sdk.init(GAME);
+  page.env.writeHash!(`${await hub.enter(GAME)}&signin=cancelled`);
+  await sdk.init(GAME);
+  assert.ok(sdk.getSession!());
+  assert.deepEqual(JSON.parse(page.env.session!.getItem(`hub:${GAME}:visit`)!).verified, false);
+  assert.equal(await sdk.importStatus!(), null);
+  assert.ok(shown.every((url) => url.startsWith('/nobu/?room=A#t=')) && shown.length === 1, String(shown));
+}
+
+/** A browser page for the parts of the SDK that use `window` by themselves. */
+async function onPage<T>(address: string, referrer: string, fixed: boolean | 'all', test: (page: { address(): string }) => Promise<T>): Promise<T> {
+  const scope = globalThis as unknown as { window?: unknown; document?: unknown };
+  const at = { ...new URL(address, 'https://play.hub.test'), state: { game: 'own' } as unknown };
+  const go = (url: string): void => {
+    const next = new URL(url, `https://play.hub.test${at.pathname}${at.search}${at.hash}`);
+    Object.assign(at, { host: next.host, pathname: next.pathname, search: next.search, hash: next.hash });
+  };
+  go(address);
+  const store = memoryKeyValue();
+  scope.window = {
+    location: at, localStorage: store, sessionStorage: store,
+    history: {
+      get state() { return at.state; },
+      replaceState(state: unknown, _title: string, url: string) {
+        if (fixed === 'all' || (fixed && !url.startsWith('#'))) throw new Error('SecurityError');
+        at.state = state;
+        go(url);
+      },
+    },
+  };
+  scope.document = { referrer };
+  try {
+    const result = await test({ address: () => `${at.pathname}${at.search}${at.hash}` });
+    assert.deepEqual(at.state, { game: 'own' }, "the game's own history state stays");
+    return result;
+  } finally {
+    delete scope.window;
+    delete scope.document;
+  }
+}
+
+// A game that reads and writes only the fragment itself. After a sign-in, `init` puts its query back too. Where the
+// browser lets nobody change the query, the player is still signed in.
+for (const fixed of [false, true]) {
+  const hub = createMockHub();
+  const device = hub.page(GAME, { search: '?room=ABCD', hash: '#level=3' });
+  createHubSdk(device.env).signIn!(GAME);
+  const back = await hub.signIn(device.left()!, { player: 'mika' });
+  await onPage(`/nobu/${back}`, 'https://hub.test/', fixed, async (page) => {
+    const { visit: _visit, ...env } = device.env;
+    const sdk = createHubSdk({
+      ...env,
+      readHash: () => window.location.hash,
+      writeHash: (hash) => window.history.replaceState(window.history.state, '', hash || '#'),
+    });
+    await sdk.init(GAME);
+    assert.equal(sdk.getSession!()?.playerId, 'mika');
+    assert.equal(page.address(), fixed ? '/nobu/#level=3' : '/nobu/?room=ABCD#level=3');
+  });
+}
+
+// The browser refuses every change of the address: a sandboxed page, or Safari after a hundred in half a minute. The
+// visit and the ticket count all the same, and a ticket from another site stays unused although it is still there.
+for (const more of ['', '&signin=cancelled', '&state=unknown']) for (const own of [false, true]) {
+  for (const [referrer, player] of [['https://hub.test/', 'player-1'], ['https://evil.example/', undefined]] as const) {
+    const what = `${referrer}${more}${own ? ', own writeHash' : ''}`;
+    const hub = createMockHub();
+    const { visit: _visit, readHash: _read, writeHash: _write, ...env } = hub.page(GAME).env;
+    await onPage(`/nobu/${await hub.enter(GAME)}${more}`, referrer, 'all', async () => {
+      const kind = player ? 'portal' : 'refused';
+      assert.equal(beginHubVisit(GAME, { hubUrl: 'https://hub.test/', session: env.session }).kind, kind, what);
+      const sdk = createHubSdk({ ...env, ...(own && { writeHash: (hash: string) => window.history.replaceState(null, '', hash || '#') }) });
+      for (let i = 0; i < 2; i += 1) {
+        await sdk.init(GAME);
+        assert.equal(sdk.getSession!()?.playerId, player, `${what}, ${i}`);
+      }
+    });
+  }
+}
+
+// A page gives its first address as `visit` and leaves reading the address to the SDK, or the other way round. A ticket
+// that arrives later is judged all the same: the page came from another site.
+for (const own of ['visit.location', 'visit.location and replaceUrl', 'readHash'] as const) {
+  const hub = createMockHub();
+  const theirs = await hub.enter(GAME, { player: 'mallory' });
+  const { visit: _visit, readHash: _read, writeHash: _write, ...env } = hub.page(GAME).env;
+  await onPage('/nobu/#level=3', 'https://evil.example/', false, async (page) => {
+    let kept = '';
+    const sdk = createHubSdk({
+      ...env,
+      hubUrl: 'https://hub.test/',
+      ...(own === 'readHash'
+        ? { visit: { referrer: 'https://evil.example/' }, readHash: () => kept, writeHash: (hash: string) => { kept = hash; } }
+        : {
+            visit: {
+              location: { host: 'play.hub.test', pathname: '/nobu/', search: '', hash: '#level=3' },
+              ...(own !== 'visit.location' && { replaceUrl: (url: string) => window.history.replaceState(window.history.state, '', url) }),
+            },
+            writeHash: (hash: string) => window.history.replaceState(window.history.state, '', hash || '#'),
+          }),
+    });
+    await sdk.init(GAME);
+    // The game has shown another place since.
+    window.history.replaceState(window.history.state, '', '/nobu/endless?room=B#level=4');
+    if (own === 'readHash') kept = theirs;
+    else window.location.hash = `${theirs}&level=4`;
+    await sdk.init(GAME);
+    assert.equal(sdk.getSession!(), null, own);
+    assert.deepEqual([hub.calls('authenticateCustom').length, readTicketParam(kept), page.address()], [0, null, '/nobu/endless?room=B#level=4'], own);
+  });
+}
+
+// A page that takes the ticket out of its address before the SDK has loaded, as Sproto Coop Battle does. It gives the
+// SDK the address as it arrived in `visit`, and the ticket through `readHash`. The ticket is never in the address again.
+for (const way of ['portal', 'signed_in'] as const) {
+  const hub = createMockHub();
+  const device = hub.page(GAME, { search: '?room=ABCD', hash: '#level=3' });
+  if (way === 'signed_in') createHubSdk(device.env).signIn!(GAME);
+  const arrived: string = way === 'signed_in' ? await hub.signIn(device.left()!) : await hub.enter(GAME);
+  let kept = arrived;
+  const shown: string[] = [];
+  const visit = {
+    ...device.visit,
+    referrer: 'https://hub.test/',
+    location: { host: 'play.hub.test', pathname: '/nobu/', search: '', hash: arrived },
+    replaceUrl(url: string) {
+      const at = new URL(url, 'https://play.hub.test');
+      kept = at.hash;
+      shown.push(`${at.pathname}${at.search}${at.hash.replace(/([#&])t=[^&]*&?/, '$1').replace(/^#$/, '')}`);
+    },
+  };
+  assert.equal(beginHubVisit(GAME, visit).kind, way);
+  const sdk = createHubSdk({ ...device.env, visit, readHash: () => kept, writeHash: (hash) => { kept = hash; } });
+  assert.ok((await sdk.init(GAME)).playerId);
+  assert.ok(sdk.getSession!(), way);
+  assert.equal(readTicketParam(kept), null, way);
+  assert.deepEqual(shown, way === 'signed_in' ? ['/nobu/?room=ABCD#level=3'] : [], way);
 }
 
 // sessionStorage is blocked: the state could not be checked, so the player enters through the plaza.
