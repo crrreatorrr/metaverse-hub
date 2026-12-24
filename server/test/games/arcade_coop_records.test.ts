@@ -41,7 +41,15 @@ function hub(opts: { flag?: 'on' | 'off'; add?: () => { result: string }[]; acco
     return [{ result: 'stored' }];
   });
   for (const n of opts.accounts ?? [1]) mod.nk.accounts.set(uid(n), { user: { userId: uid(n), username: `p${n}` }, email: `p${n}@example.test` });
-  return { mod, rows, kept: () => Object.keys(kept() ?? {}) };
+  return {
+    mod,
+    rows,
+    kept: () => Object.keys(kept() ?? {}),
+    /** How many ticks and fingerprints the recordings hold room for. */
+    held: () => (Object.values(kept() ?? {}) as { masks: Uint16Array[]; hashes: object }[]).reduce((sum, rec) => sum + rec.masks[0]!.length + rec.masks[1]!.length + Object.keys(rec.hashes).length, 0),
+    /** What the log says about matches that are not stored. */
+    missed: () => mod.logger.lines.filter((line) => line.message.includes('not recorded')).map((line) => `${line.level} ${line.message}`),
+  };
 }
 
 /** A room where both pages run SIM, with everything it stored. */
@@ -270,31 +278,79 @@ const tests: [string, () => void][] = [
     assert.deepEqual([rows.length, kept()], [1, []]);
   }],
 
-  ['a recording that gets too long is dropped, and the match goes on and pays', () => {
-    const { r, rows, kept } = room();
+  ['a recording that gets too long is given up, the match goes on and pays, and the log says so', () => {
+    const { r, rows, kept, held, missed } = room();
     r.start();
     let from = 5;
     // Another mask on every tick: 4 characters each at the least, so 64 KB last for 16,384 of them.
     const send = () => { r.m.loop([say(P(1), OP.INPUT, { from, frames: Array.from({ length: 32 }, (_, i) => 1 + (i % 2)) }), say(P(2), OP.INPUT, frames(from, 32, 4))]); from += 32; };
     while (from + 32 <= 16_000) send();
-    assert.deepEqual(kept(), [r.id]);
-    while (from <= 16_500) send();
-    assert.deepEqual(kept(), []);
+    assert.ok(held() > 32_000);
+    while (from <= 20_000) send();
+    r.m.loop([say(P(1), OP.HASH, { tick: 60, hash: 'a' })]);
+    assert.equal(held(), 0, 'nothing is kept any more');
+    assert.deepEqual(missed(), []);
     r.m.dispatcher.clear();
     r.m.loop(both(2, from - 1));
     assert.deepEqual(r.m.dispatcher.sent<{ status: string; rewards: { tickets: number } }>(OP.OUTCOME).map((sent) => [sent.body.status, sent.body.rewards.tickets]), [['clear', 20], ['clear', 20]]);
     r.ticks(60);
-    assert.deepEqual(rows, []);
+    assert.deepEqual([rows, kept()], [[], []]);
+    // In the words of the queue, which says the same of a record that it measures itself.
+    assert.deepEqual(missed(), [`warn result check: sproto-arcade ${r.id} not recorded: record of more than 65536 characters, cleared on tick ${from - 1}`]);
 
-    const hashes = room();
-    hashes.r.start();
-    for (let tick = 1; tick <= 1200; tick += 1) hashes.r.m.loop([say(P(1), OP.HASH, { tick, hash: 'f'.repeat(64) })]);
-    assert.deepEqual(hashes.kept(), [], 'hashes count too');
+    // One that would not have been stored anyway is not worth a line.
+    const lost = room();
+    lost.r.start();
+    for (let tick = 1; tick <= 1200; tick += 1) lost.r.m.loop([say(P(1), OP.HASH, { tick, hash: 'f'.repeat(64) })]);
+    assert.equal(lost.held(), 0, 'hashes count too');
+    lost.r.loop('a wipe', say(P(1), OP.RESULT, clear(2, 1200, { status: 'wipe' })), say(P(2), OP.RESULT, clear(2, 1200, { status: 'wipe' })));
+    lost.r.ticks(60);
+    assert.deepEqual([lost.missed(), lost.kept()], [[], []]);
 
     const far = room();
     far.r.start();
     for (let tick = 108_001; tick < 126_000; tick += 32) far.r.m.loop([say(P(1), OP.INPUT, { from: tick, frames: Array.from({ length: 32 }, (_, i) => i % 2) })]);
-    assert.deepEqual(far.kept(), [far.r.id], 'frames past the longest run take no room');
+    far.r.loop('results', ...both(2, 60));
+    far.r.ticks(60);
+    assert.deepEqual([far.rows.length, far.missed()], [1, []], 'frames past the longest run take no room');
+  }],
+
+  ['a clear that can give nobody the title is not stored', () => {
+    const outcomes = (r: ReturnType<typeof room>['r'], ...messages: Parameters<typeof r.m.loop>[0] & object) => {
+      r.m.dispatcher.clear();
+      r.m.loop(messages);
+      return r.m.dispatcher.sent<{ status: string; reason?: string; rewards: object }>(OP.OUTCOME).map((sent) => sent.body);
+    };
+    const idle = { status: 'clear', reason: 'afk', rewards: { tickets: 0, relics: [] } };
+
+    const two = room();
+    two.r.start();
+    two.r.m.loop([say(P(1), OP.INPUT, frames(5, 32, 0)), say(P(2), OP.INPUT, frames(5, 32, 0))]);
+    assert.deepEqual(plain(outcomes(two.r, ...both(2, 36))), [idle, idle]);
+    two.r.ticks(60);
+    assert.deepEqual([two.rows, two.kept(), two.missed()], [[], [], []], 'both idle');
+
+    const one = room();
+    one.r.start();
+    one.r.m.loop([say(P(1), OP.INPUT, frames(5, 32, 0)), say(P(2), OP.INPUT, frames(5, 32, 6))]);
+    one.r.leave(2);
+    one.r.ticks(450);
+    assert.deepEqual(plain(outcomes(one.r, say(P(1), OP.RESULT, clear(2, 36)))), [idle]);
+    one.r.ticks(60);
+    assert.deepEqual([one.rows, one.kept(), one.missed()], [[], [], []], 'the one who played is gone, the one who stayed was idle');
+  }],
+
+  ['the title does not hang on the Tickets: a seat whose pay is refused can earn it too', () => {
+    for (const refused of ['daily_ticket_cap', 'session_closed']) {
+      const { mod, r, rows } = room();
+      mod.nk.onSql(/game\.earn_tickets/, () => [{ result: JSON.stringify({ error: refused }) }]);
+      r.start().play(70);
+      r.m.dispatcher.clear();
+      r.m.loop(both(2, 70));
+      assert.deepEqual(plain(r.m.dispatcher.sent<{ rewards: object }>(OP.OUTCOME).map((sent) => sent.body.rewards)), Array(2).fill({ tickets: 0, relics: [], refused }));
+      r.ticks(60);
+      assert.deepEqual(rows.map((row) => row.title), [[true, true]], refused);
+    }
   }],
 
   ['a quick room only pairs pages of the same version, when they name one', () => {

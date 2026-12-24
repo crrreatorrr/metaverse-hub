@@ -23,7 +23,7 @@
 //   with the `data` strings joined in part order.
 //
 // The check (docs/contracts/result-checks.md): with the flag `check_arcade` on, a match of two pages of the same
-// game version, which they name as `sim` in HELLO, is written down while it runs. A clear that pays is stored
+// game version, which they name as `sim` in HELLO, is written down while it runs. A clear that counts is stored
 // when the match closes, long after its OUTCOME, and the check worker plays it again. The format is the game's:
 // docs/COOP-CHECK.md in its repository. No message depends on it.
 namespace ArcadeCoop {
@@ -290,7 +290,7 @@ namespace ArcadeCoop {
   var MAX_RUN_TICKS = 60 * 60 * 30;
   /** Pages send no frame for the first ticks, and both play empty ones there. */
   var INPUT_DELAY = 4;
-  /** A record of more characters than this is not stored (checks.ts), so it is not kept either. */
+  /** A record of more characters than this is not stored (checks.ts), so it is not kept either: see grow. */
   var MAX_RECORD = 64 * 1024;
 
   interface Recording {
@@ -309,8 +309,13 @@ namespace ArcadeCoop {
     rejoined: boolean;
     /** The characters it takes at least. */
     size: number;
-    /** By seat, once the match has paid: did it pay this one? null: it did not pay. */
-    paid: boolean[] | null;
+    /** More of them than the queue takes, so nothing is kept any more. */
+    tooLong: boolean;
+    /**
+     * By seat, once the match has ended with a clear that counts: it stayed and was not idle, so it can earn the
+     * title. That a cap or a closed session refused its Tickets does not matter. null: nothing to store.
+     */
+    title: boolean[] | null;
   }
 
   // Here and not in the match state, which Nakama copies. Each match has its own engine, so this holds one entry.
@@ -340,15 +345,21 @@ namespace ArcadeCoop {
         broken: [false, false],
         rejoined: false,
         size: 0,
-        paid: null,
+        tooLong: false,
+        title: null,
       };
     } catch (e) {
       logger.warn("arcade coop " + matchId + " is not recorded: " + String(e));
     }
   }
 
-  function dropRecording(matchId: string): void {
-    if (recordings) delete recordings[matchId];
+  /** Counts characters. Past the limit it lets go of what it holds; closeRecording says so in the log. */
+  function grow(rec: Recording, characters: number): void {
+    rec.size += characters;
+    if (rec.size <= MAX_RECORD) return;
+    rec.tooLong = true;
+    rec.masks = [new Uint16Array(0), new Uint16Array(0)];
+    rec.hashes = {};
   }
 
   /**
@@ -357,7 +368,7 @@ namespace ArcadeCoop {
    */
   function recordFrames(matchId: string, seat: number, from: number, frames: number[]): void {
     var rec = recordingOf(matchId);
-    if (!rec) return;
+    if (!rec || rec.tooLong) return;
     var masks = rec.masks[seat];
     var end = Math.min(from + frames.length, MAX_RUN_TICKS + 1);
     if (end > masks.length) {
@@ -366,25 +377,25 @@ namespace ArcadeCoop {
       masks.set(rec.masks[seat]);
       rec.masks[seat] = masks;
     }
+    var runs = 0;
     for (var tick = Math.max(1, from); tick < end; tick++) {
       if (masks[tick]) continue;
       var mask = frames[tick - from] + 1;
       masks[tick] = mask;
-      // Another run: "0,1," at least.
-      if (masks[tick - 1] !== mask) rec.size += 4;
+      if (masks[tick - 1] !== mask) runs++;
     }
-    if (rec.size > MAX_RECORD) dropRecording(matchId);
+    // Each is "0,1," at least.
+    grow(rec, runs * 4);
   }
 
   /** Copied when it arrives: the match forgets a pair once it has compared it. The first one of a seat counts. */
   function recordHash(matchId: string, seat: number, tick: number, hash: string): void {
     var rec = recordingOf(matchId);
-    if (!rec || tick < 1 || tick > MAX_RUN_TICKS) return;
+    if (!rec || rec.tooLong || tick < 1 || tick > MAX_RUN_TICKS) return;
     var row = rec.hashes[tick] || (rec.hashes[tick] = [null, null]);
     if (row[seat] !== null) return;
     row[seat] = hash;
-    if (row[1 - seat] !== hash) rec.size += hash.length + 4;
-    if (rec.size > MAX_RECORD) dropRecording(matchId);
+    if (row[1 - seat] !== hash) grow(rec, hash.length + 4);
   }
 
   /** The seat's connection is gone, or it joined again. */
@@ -425,13 +436,19 @@ namespace ArcadeCoop {
   }
 
   /**
-   * When the match closes, however it ended: hands a clear that paid to the check, and forgets the recording. Its
+   * When the match closes, however it ended: hands a clear that counts to the check, and forgets the recording. Its
    * players have their OUTCOME by then. Never throws.
    */
   function closeRecording(nk: nkruntime.Nakama, logger: nkruntime.Logger, matchId: string): void {
     var rec = recordingOf(matchId);
-    dropRecording(matchId);
-    if (!rec || !rec.paid) return;
+    if (recordings) delete recordings[matchId];
+    if (!rec || !rec.title) return;
+    if (rec.tooLong) {
+      // As HubChecks.add says it of a record that it measures itself.
+      var cleared = Math.max(rec.results[0] ? rec.results[0].tick : 0, rec.results[1] ? rec.results[1].tick : 0);
+      logger.warn("result check: " + GAME_ID + " " + matchId + " not recorded: record of more than " + String(MAX_RECORD) + " characters, cleared on tick " + String(cleared));
+      return;
+    }
     try {
       var dropped = [false, false];
       for (var i = 0; i < rec.drops.length; i++) dropped[rec.drops[i].seat] = true;
@@ -447,7 +464,7 @@ namespace ArcadeCoop {
         matchId: matchId,
         sim: rec.sim,
         players: rec.players,
-        title: rec.paid,
+        title: rec.title,
         said: { results: rec.results },
         record: {
           format: 1,
@@ -537,7 +554,7 @@ namespace ArcadeCoop {
       else if (god) reason = "god";
     }
     var payable = agree && first.status === "clear" && !reason && state.level >= 1 && state.level <= LEVELS;
-    var paid = [false, false];
+    var title = [false, false];
     for (var p = 0; p < present.length; p++) {
       var seat = present[p];
       var rewards: { tickets: number; relics: string[]; refused?: string } = { tickets: 0, relics: [] as string[] };
@@ -545,14 +562,14 @@ namespace ArcadeCoop {
       if (payable && !afkOk(seat)) seatReason = "afk";
       else if (payable) {
         rewards = paySeat(nk, logger, state, matchId, seat);
-        paid[seat.seat] = true;
+        title[seat.seat] = true;
       }
       var body: { [key: string]: unknown } = { status: status, rewards: rewards };
       if (seatReason) body.reason = seatReason;
       if (seat.present && seat.presence) send(dispatcher, OP.OUTCOME, body, [seat.presence]);
     }
     var rec = recordingOf(matchId);
-    if (rec && payable) rec.paid = paid;
+    if (rec && (title[0] || title[1])) rec.title = title;
     logger.info("arcade coop settled " + matchId + " level " + String(state.level) + " status " + status + (reason ? " reason " + reason : ""));
   }
 

@@ -60,10 +60,10 @@ HubChecks.add(nk, logger, {
 
 - **Which rooms:** both pages named the same game version in HELLO (`sim`, 16 hex digits), and `HubChecks.wanted` says yes at START. An older page names none, and its room is not written down.
 - **Where:** in the memory of the match's own script engine, not in the match state. It is gone when the match closes, however it ends. No message to the players depends on it: with the flag on they get what they get with it off.
-- **What is stored:** a clear that the hub paid, once, when the match closes. That is up to 2 seconds after both players have their OUTCOME. Everything else is forgotten: a wipe, a match that was called off, reports that do not agree.
-- **`title`:** the seats that this match paid. Not one that was dropped, and not one that was idle.
+- **What is stored:** a clear that counts, with at least one seat that can earn the title. Once, when the match closes: up to 2 seconds after both players have their OUTCOME. Everything else is forgotten: a wipe, a match that was called off, reports that do not agree, a clear with nobody but idle players.
+- **`title`:** in a clear that counts, the seats the hub pays: not one that was dropped, and not one that was idle. The title does not hang on the Tickets themselves. A seat whose Tickets were refused, by a daily limit or because its game session was closed, can still earn it.
 - **`rejoined`** is also true when a frame is missing from a seat that stayed, up to its clear.
-- **Too long:** a record that must pass 64 KB is dropped while the match still runs, and the match goes on. The game's scripted clears need about 3.8 characters a tick, so that is a match of a little under 5 minutes.
+- **Too long:** a record that must pass 64 KB is given up while the match still runs, and the match goes on. If it ends with a clear that would have been stored, the log says `result check: sproto-arcade <match> not recorded: record of more than 65536 characters, cleared on tick <n>`, so these can be counted. The game's scripted clears need about 3.8 characters a tick, so that is a match of a little under 5 minutes.
 - **Cost,** measured with a scripted clear of 227 seconds in Nakama's script engine (goja, the version in 3.41.0) on an Apple computer: about 0.06 s of processor time a match, so 4% of one core for 150 matches at once, and 0.25 MB of memory for each.
 
 `arcade.coop_quick` takes `sim` too. A page that sends it only gets a room of the same version: the room has it in its label. A page without it takes any room, as before.
