@@ -559,9 +559,9 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
   }
 
   function writeCached(session: LiveSession): void {
+    active = session;
     for (const game of GAME_IDS) resolved.session.removeItem(sessionKey(game));
     resolved.session.setItem(sessionKey(session.game), JSON.stringify(session));
-    active = session;
     lost = null;
     endedGame = null;
     scheduleRenew(session);
@@ -1040,7 +1040,11 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     if (state.status === 'ended' && state.atLoad) lost = null;
   }
 
-  async function rememberAuth(game: GameId, auth: CustomAuthResult, ticket: string): Promise<number> {
+  /** Counts the tickets that were sent, and the newest one that has opened a session. */
+  let redeems = 0;
+  let opened = 0;
+
+  async function rememberAuth(game: GameId, auth: CustomAuthResult, ticket: string, nth: number): Promise<number> {
     const vars = sessionVarsFromToken(auth.token);
     let relics: RelicId[] = [];
     let otherRelics: string[] = [];
@@ -1064,7 +1068,6 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       relics = asRelics(profile.relics);
       otherRelics = otherRelicIds(profile.relics);
       effects = flatEffects(profile.effects);
-      readInventory(profile);
       seen = profile;
       if (typeof profile.ticketsCapLeft === 'number') ticketsCapLeft = profile.ticketsCapLeft;
       if (profile.playerId) playerId = profile.playerId;
@@ -1072,11 +1075,12 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       serverTime = clockMs(profile.serverTime);
     } catch {
       // The session token is still valid. The next init can load the profile.
-      shownItems = undefined;
-      shownGates = undefined;
     }
-    if (!vars.sid) return serverTime;
+    // A newer ticket was faster: the page is that player's.
+    if (!vars.sid || nth < opened) return serverTime;
+    opened = nth;
     live.forget();
+    readInventory(seen ?? {});
     writeCached({
       game,
       playerId,
@@ -1097,6 +1101,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
   async function redeemCustom(game: GameId, ticket: string): Promise<RedeemedSession & { serverTime: number }> {
     const authenticateCustom = client.authenticateCustom;
     if (!authenticateCustom) throw new HubSdkError('auth_failed', 'Custom authentication is unavailable');
+    const nth = (redeems += 1);
     let auth: CustomAuthResult;
     try {
       auth = await authenticateCustom(`t:${ticket}`, false, { game });
@@ -1108,7 +1113,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       }
       throw error;
     }
-    const serverTime = await rememberAuth(game, auth, ticket);
+    const serverTime = await rememberAuth(game, auth, ticket, nth);
     return { token: auth.token, refreshToken: auth.refreshToken, serverTime };
   }
 
@@ -1182,7 +1187,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         let dead = false;
         let current = cached;
         /** Another call was faster: a ticket opened a new session, or an `init` found this one gone. That counts. */
-        const replaced = (): boolean => readCached(game)?.sid !== current.sid;
+        const replaced = (): boolean => active !== current && readCached(game)?.sid !== current.sid;
         const retryProfile = async (): Promise<void> => {
           try {
             profile = await loadProfile(current.token);

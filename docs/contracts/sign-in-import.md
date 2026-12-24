@@ -254,9 +254,11 @@ Every game shows `SESSION_ENDED_TEXT` and a Sign in button that calls `signIn()`
 | `savesContinue: false`, the page was open | `device` | "Your hub session has ended. Your progress is kept on this device until you sign in. Sign in again to keep earning rewards." |
 | `savesContinue: false`, `atLoad: true` | `loaded` | "You are signed out of the hub. Sign in to continue with your account's progress. What you do before that stays on this device." |
 
-So the key is `savesContinue ? 'saved' : atLoad ? 'loaded' : 'device'`. `atLoad` says that the session was already gone when the page loaded. Nobody knows who sits there now, so the page shows the device's own save and not the account's. A page that had its session never gets `atLoad`, also when a second `init` finds the sign-out, or when a call found it before that `init`. Its rewards go on waiting for the player.
+So the key is `savesContinue ? 'saved' : atLoad ? 'loaded' : 'device'`. `atLoad` says that the session was already gone when the page loaded. Nobody knows who sits there now, so the page shows the device's own save and not the account's. A page that had its session never gets `atLoad`, also when a second `init` finds the sign-out, or when a call found it before that `init`. Its rewards go on waiting for the player. A page that noticed the sign-out while it was open and is then reloaded has no session to lose: its state is `none`, and the game shows its normal Sign in button.
 
-**Two `init` calls at once,** or an `init` and a `redeemTicket`: when a new ticket has opened a session, or one `init` has found the session gone, a late answer to the other changes nothing. A new session starts with nothing known about the player before. When a new ticket is refused or gets no answer, the page keeps the session it had, as in 0.16.1. A page that noticed the sign-out while it was open and is then reloaded has no session to lose: its state is `none`, and the game shows its normal Sign in button.
+**Two `init` calls at once,** or an `init` and a `redeemTicket`: when a new ticket has opened a session, or one `init` has found the session gone, a late answer to the other changes nothing. Of two tickets, the newer one that opened a session counts. A new session starts with nothing known about the player before.
+
+**When a new ticket is refused or gets no answer,** `init` rejects and the page keeps the session it had, as in 0.16.1. If the sign-out from that session had been noticed before, nothing is kept and the state is `none`: somebody else may be playing by then.
 
 `signIn()` brings the player back to the same place. `exit()` still goes to the plaza.
 

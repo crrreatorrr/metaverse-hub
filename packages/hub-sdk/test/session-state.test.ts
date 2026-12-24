@@ -651,6 +651,48 @@ for (const by of ['init', 'redeemTicket'] as const) {
   }
 }
 
+// Two tickets on one page, and the older one is answered last: the page belongs to the newer one's player.
+for (const by of ['init', 'redeemTicket'] as const) {
+  const hub = newHub();
+  hub.player().give('pet_kennel_pup');
+  const env = envOf(hub.page(GAME, { hash: await hub.enter(GAME) }));
+  const late = holdBack(env, 'authenticateCustom');
+  const sdk = createHubSdk(env);
+  const first: Promise<InitResult | { token: string }> = by === 'init' ? sdk.init(GAME) : sdk.redeemTicket!({ game: GAME });
+  await late.there;
+  env.writeHash!(await hub.enter(GAME, { player: 'player-2' }));
+  await sdk.init(GAME);
+  late.go();
+  const older = await first;
+  if ('playerId' in older) assert.deepEqual([older.playerId, older.items?.includes('pet_kennel_pup')], ['player-2', false]);
+  assert.equal(sdk.getSession!()?.playerId, 'player-2', by);
+  await sdk.earnTickets(5, 'level_end', 'theirs');
+  assert.deepEqual([tickets(hub), hub.player('player-2').tickets[GAME]], [0, 5], by);
+}
+
+// The login is renewed while the page loads, and the browser takes no more data for this tab. The session stays all the same.
+for (const how of ['refused with an error', 'lost without a word'] as const) {
+  const hub = newHub();
+  const tab = await enter(hub);
+  const env = envOf(tab.page.reload());
+  const real = env.session!;
+  env.session = {
+    getItem: (key) => real.getItem(key),
+    removeItem: (key) => real.removeItem(key),
+    setItem: (key, value) => {
+      if (!key.endsWith(':session')) return real.setItem(key, value);
+      if (how.startsWith('refused')) throw new Error('QuotaExceededError');
+    },
+  };
+  hub.fail('profile.get', { error: 'unauthorized', status: 401 });
+  const sdk = createHubSdk(env);
+  const init = await sdk.init(GAME);
+  assert.equal(init.playerId, hub.player().id, how);
+  assert.equal(init.account !== undefined, how.startsWith('lost'), how);
+  await sdk.earnTickets(5, 'level_end', 'r1');
+  assert.equal(tickets(hub), 5, how);
+}
+
 // The page loaded after a sign-out and asks twice. The second answer comes first, and what it says stays.
 {
   const hub = newHub();

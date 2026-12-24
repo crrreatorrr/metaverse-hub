@@ -420,16 +420,16 @@ esbuild leaves out a comment above a statement, and keeps one inside an object l
 
 | What | 0.16.1, bytes | 2026-12-23 | Limit |
 |---|---|---|---|
-| `hub-sdk.iife.js` | 267,527 | 307,378 | 320,000 |
-| the same, gzip level 9 | 62,131 | 73,935 | 75,000 |
-| the whole module from the root, minified, gzip level 9 | 46,732 | 54,938 | 60,000 |
-| `createHubSdk` alone from `/core`, minified, gzip level 9 | 14,206 | 18,159 | 20,000 |
+| `hub-sdk.iife.js` | 267,527 | 307,462 | 320,000 |
+| the same, gzip level 9 | 62,131 | 73,977 | 75,000 |
+| the whole module from the root, minified, gzip level 9 | 46,732 | 54,943 | 60,000 |
+| `createHubSdk` alone from `/core`, minified, gzip level 9 | 14,206 | 18,204 | 20,000 |
 | `/touch` with its imports, bundled | | 13,576 | 24,000 |
 | `hub-touch.iife.js`, minified | | 7,891 | 14,000 |
 | `registry.gen.js` | | 1,149 | 4,000 |
-| a game's copy | 707,089 | 921,862 | 950,000 |
-| the same with the mock hub | | 1,283,389 | 1,300,000 |
-| the same with `src/` (Fighter) | 1,068,417 | 1,409,796 | 1,500,000 |
+| a game's copy | 707,089 | 922,177 | 950,000 |
+| the same with the mock hub | | 1,283,704 | 1,300,000 |
+| the same with `src/` (Fighter) | 1,068,417 | 1,410,347 | 1,500,000 |
 
 ## 8. Touch and phones
 
