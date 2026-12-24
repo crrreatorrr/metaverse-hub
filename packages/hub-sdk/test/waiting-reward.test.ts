@@ -192,6 +192,110 @@ for (const player of ['player-1', 'player-2']) {
   assert.deepEqual([init.playerId, init.relics.includes('cones_tip'), init.items!.includes('pet_nobu')], [hub.player().id, true, false]);
 }
 
+/** NOBU's first boss waits on the device. The next page load delivers it, and `second` stands in for its second look at the profile. */
+async function delivered(second: (hub: MockHub, read: () => Promise<unknown>, page: ReturnType<MockHub['page']>, sdk: () => HubSdk) => Promise<unknown>) {
+  const hub = fresh();
+  const { sdk } = await visit(hub, 'nobu');
+  hub.fail('session.event', 'offline');
+  await caught(sdk.reportEvent('nobu.boss_defeated', { boss: 'cone' }, 'cone'));
+  const page = hub.page('nobu', { hash: await hub.enter('nobu') });
+  const { rpc } = page.env.client!;
+  let reads = 0;
+  page.env.client!.rpc = (id, body, opts) => {
+    if (id === 'profile.get' && (reads += 1) === 2) return second(hub, () => rpc(id, body, opts), page, () => next) as never;
+    return rpc(id, body, opts);
+  };
+  const next: HubSdk = createHubSdk(page.env);
+  const init = await next.init('nobu');
+  assert.ok(reads >= 2);
+  return { hub, sdk: next, init };
+}
+// The player signs out before that second look: the page has no session, and says so.
+{
+  const { hub, sdk, init } = await delivered(async (it, read) => {
+    await it.plaza().rpc('account.sign_out');
+    return read();
+  });
+  assert.notEqual(init.playerId, hub.player().id);
+  assert.deepEqual(sdk.sessionState!(), { status: 'ended', reason: 'signed_out', savesContinue: false, atLoad: true });
+  await sdk.writeSave!({ level: 9 });
+  assert.equal(hub.calls('save.put').length, 0);
+}
+// Another player signs in on the page meanwhile: the answer is about the one before, and changes nothing.
+{
+  const { hub, sdk, init } = await delivered(async (it, read, page, now) => {
+    const answer = { ...((await read()) as object), account: { name: 'the player before', guest: false, matureOk: true } };
+    page.env.writeHash!(await it.enter('nobu', { player: 'player-2' }));
+    await now().redeemTicket!({ game: 'nobu' });
+    return answer;
+  });
+  await sdk.writeSave!({ level: 2 });
+  assert.deepEqual([hub.player('player-1').save('nobu').data, hub.player('player-2').save('nobu').data], [null, { level: 2 }]);
+  assert.notEqual(init.account?.name, 'the player before');
+}
+// The hub could not read the lists this time: it answers with empty ones, and what the first look said stays.
+{
+  const { init } = await delivered(async (_hub, read) => ({ ...((await read()) as object), items: [], gates: [] }));
+  assert.ok(init.relics.includes('cones_tip'));
+  assert.ok(init.items!.length > 0 && init.gates!.length > 0);
+}
+// A full cap refuses the Tickets, and the refusal says that the Relic was given all the same.
+{
+  const hub = fresh();
+  const { sdk } = await visit(hub, 'nobu');
+  hub.fail('session.event', 'offline');
+  await caught(sdk.reportEvent('nobu.boss_defeated', { boss: 'cone' }, 'cone'));
+  const page = hub.page('nobu', { hash: await hub.enter('nobu') });
+  const { rpc } = page.env.client!;
+  page.env.client!.rpc = async (id, body, opts) => {
+    if (id !== 'session.event') return rpc(id, body, opts);
+    await rpc(id, body, opts);
+    throw new HubSdkError('session_ticket_cap', 'session_ticket_cap', undefined, 0, undefined, 0, { relic_granted: true });
+  };
+  assert.ok((await createHubSdk(page.env).init('nobu')).relics.includes('cones_tip'));
+}
+// What another player's row gave is no reason to ask again, and a hub that stopped answering is not asked again.
+{
+  const hub = fresh();
+  const { sdk } = await visit(hub, 'nobu');
+  hub.fail('session.event', 'offline');
+  await caught(sdk.reportEvent('nobu.boss_defeated', { boss: 'cone' }, 'cone'));
+  await visit(hub, 'nobu', 'player-2');
+  assert.ok(hub.player().relics.includes('cones_tip'));
+  assert.equal(hub.calls('profile.get').length, 2);
+}
+{
+  const hub = fresh();
+  const { sdk } = await visit(hub, 'nobu');
+  for (const boss of ['cone', 'wall']) {
+    hub.fail('session.event', 'offline');
+    await caught(sdk.reportEvent('nobu.boss_defeated', { boss }, boss));
+  }
+  const page = hub.page('nobu', { hash: await hub.enter('nobu') });
+  const { rpc } = page.env.client!;
+  let sent = 0;
+  page.env.client!.rpc = async (id, body, opts) => {
+    if (id === 'session.event' && (sent += 1) === 2) throw new HubSdkError('timeout', 'No answer');
+    return rpc(id, body, opts);
+  };
+  const before = hub.calls('profile.get').length;
+  await createHubSdk(page.env).init('nobu');
+  assert.deepEqual([sent, hub.calls('profile.get').length - before], [2, 1]);
+}
+
+// Data that is not JSON is never stored, so nothing waits.
+{
+  const hub = fresh();
+  const { sdk } = await visit(hub, 'nobu');
+  const loop: Record<string, unknown> = {};
+  loop.self = loop;
+  for (const data of [loop, { score: 10n }]) {
+    const error = await caught(sdk.reportEvent('nobu.boss_defeated', data, 'bad'));
+    assert.deepEqual([(error as HubSdkError).code, rewardWaits(error)], ['bad_event', false]);
+  }
+  assert.deepEqual([hub.calls('session.event').length, (await visit(hub, 'nobu')).init.waiting], [0, undefined]);
+}
+
 // After the end of the session was noticed, a reward is not even tried, and still waits. A purchase does not.
 {
   const hub = createMockHub();

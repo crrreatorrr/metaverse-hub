@@ -470,6 +470,19 @@ for (const once of [false, true]) for (const [referrer, player] of [['https://hu
   assert.deepEqual([(await sdk.init(GAME)).playerId, same.address()], ['player-1', '/nobu/']);
 }
 
+// A page that gives its first address as `visit`: a ticket that arrives later is judged by where the page came from.
+for (const referrer of ['https://evil.example/', '']) {
+  const hub = createMockHub();
+  const page = hub.page(GAME);
+  const sdk = createHubSdk({ ...page.env, visit: { ...page.visit, referrer, location: { ...page.visit.location! } } });
+  await sdk.init(GAME);
+  assert.equal(sdk.getSession!(), null);
+  page.env.writeHash!(await hub.enter(GAME));
+  await sdk.init(GAME);
+  assert.equal(sdk.getSession!() === null, referrer !== '', `from "${referrer}"`);
+  assert.equal(page.env.readHash!(), '', 'the ticket is out of the address');
+}
+
 /** A browser page for the parts of the SDK that use `window` by themselves. */
 async function onPage<T>(address: string, referrer: string, fixed: boolean, test: (page: { address(): string }) => Promise<T>): Promise<T> {
   const scope = globalThis as unknown as { window?: unknown; document?: unknown };

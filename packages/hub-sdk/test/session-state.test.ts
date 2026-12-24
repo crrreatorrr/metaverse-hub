@@ -553,6 +553,36 @@ for (const how of ['a second init offline', 'a second init with a refused ticket
   assert.deepEqual(sdk.sessionState!(), { status: 'ended', reason: 'signed_out', savesContinue: false }, how);
 }
 
+// A second `init` on a page that has its session finds the sign-out: the page was open, so rewards wait for the player.
+for (const how of ['the hub says so', 'the login is refused'] as const) {
+  const hub = newHub();
+  const { sdk } = await enter(hub);
+  await hub.plaza().rpc('account.sign_out');
+  if (how === 'the login is refused') {
+    hub.fail('profile.get', { error: 'unauthorized', status: 401 });
+    hub.fail('sessionRefresh', { error: 'unauthorized', status: 401 });
+  }
+  const again = await sdk.init(GAME);
+  assert.equal(sdk.getSession!(), null, how);
+  assert.notEqual(again.playerId, hub.player().id, how);
+  assert.deepEqual(sdk.sessionState!(), { status: 'ended', reason: 'signed_out', savesContinue: false }, how);
+  await over(sdk.earnTickets(5, 'level_end', 'after'), { queued: true, waiting: 1 });
+  await enter(hub);
+  assert.equal(tickets(hub), 5, how);
+}
+// The first `init` had no connection. The page has the session all the same.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  const sdk = createHubSdk(envOf(tab.page.reload()));
+  hub.network('offline');
+  assert.equal((await sdk.init(GAME)).playerId, hub.player().id);
+  hub.network('up');
+  await hub.plaza().rpc('account.sign_out');
+  await sdk.init(GAME);
+  assert.deepEqual(sdk.sessionState!(), { status: 'ended', reason: 'signed_out', savesContinue: false });
+}
+
 // Two `init` calls at once: the first one's end is not the end of the second.
 {
   const hub = newHub();

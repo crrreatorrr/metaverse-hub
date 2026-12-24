@@ -139,8 +139,13 @@ function clockMs(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
+/** Data that cannot be stored cannot be sent either, so this is a final refusal and nothing waits. */
 function cloneBody(body: Record<string, unknown>): Record<string, unknown> {
-  return JSON.parse(JSON.stringify(body)) as Record<string, unknown>;
+  try {
+    return JSON.parse(JSON.stringify(body)) as Record<string, unknown>;
+  } catch {
+    throw new HubSdkError('bad_event', 'The data must be plain JSON');
+  }
 }
 
 /** How long an IndexedDB operation may stay silent before the page stops waiting for it (0.16.1). */
@@ -985,7 +990,10 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         if (own && session && row.token === session.token && deadSession(error)) {
           deadToken = session.token;
           if (active === session && !(await live.explain()) && active === session) {
-            if (!midVisit) dropActive();
+            if (!midVisit) {
+              dropActive();
+              lost = session;
+            }
             live.end('closed', midVisit);
           }
           continue;
@@ -1011,11 +1019,24 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     if (!session) return;
     const profile = await client.rpc<{ relics?: unknown; items?: unknown; gates?: unknown }>('profile.get', {}, { token: session.token }).catch(() => null);
     if (!profile || active !== session) return;
+    // It may also say that the player has signed out meanwhile, or opened another game.
+    live.read(profile);
+    if (active !== session) return;
     // Added to what is known, never taken away: a game's own test hub may answer with its first profile again.
     session.relics = [...new Set([...session.relics, ...asRelics(profile.relics)])];
     session.otherRelics = [...new Set([...(session.otherRelics ?? []), ...otherRelicIds(profile.relics)])];
+    // Empty lists are the hub's answer when it could not read them.
+    const [items, gates] = [shownItems, shownGates];
     readInventory(profile);
+    if (!shownItems?.length) shownItems = items;
+    if (!shownGates?.length) shownGates = gates;
     writeCached(session);
+  }
+
+  /** Signed out before this page loaded: it plays standalone. A page that had its session keeps rewards for the player. */
+  function forgetLost(): void {
+    const state = live.members.sessionState();
+    if (state.status === 'ended' && state.atLoad) lost = null;
   }
 
   async function rememberAuth(game: GameId, auth: CustomAuthResult, ticket: string): Promise<number> {
@@ -1190,6 +1211,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
           active = null;
           clearRenew();
           live.end('signed_out', false);
+          lost = current;
+          forgetLost();
         } else if (profile) {
           const loaded: Profile = profile;
           current.relics = asRelics(loaded.relics);
@@ -1207,15 +1230,17 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       }
     }
     // The session the refused ticket fell back on is gone too: answer as the refusal did.
-    if (refused && !active) throw refused;
+    if (refused && !active) {
+      forgetLost();
+      throw refused;
+    }
     if (active) live.opened();
     // The device's clock may be wrong: only the time between two hub answers counts.
     const clockAhead = serverTime ? serverTime - resolved.now() : 0;
     const { retryAt, gave } = await drain(game);
     if (gave) await readAgain();
     if (!active) {
-      // Signed out before this page loaded: play standalone, as after any session that is gone.
-      lost = null;
+      forgetLost();
       return standalone(serverTime);
     }
     if (retryAt) scheduleResend(active, retryAt - clockAhead - resolved.now());

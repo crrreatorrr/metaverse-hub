@@ -253,7 +253,16 @@ const pages = new WeakMap<HubSdkEnv, NonNullable<HubVisitEnv['location']>>();
 /** The page `init` and `signIn` act on: the browser's own, or what the caller's `HubSdkEnv` stands in for. */
 export function visitEnvOf(env: HubSdkEnv, resolved: ResolvedEnv): HubVisitEnv {
   const base: HubVisitEnv = { hubUrl: resolved.hubUrl, session: resolved.session, now: resolved.now };
-  if (env.visit) return { ...base, ...env.visit };
+  if (env.visit) {
+    const visit = { ...base, ...env.visit };
+    // The ticket comes through `readHash`. One that is not in the first address came later, and is judged on its own.
+    const hash = env.readHash && visit.location ? resolved.readHash() : '';
+    const ticket = readHashParam(hash, 't');
+    if (!visit.location || ticket === null || ticket === readHashParam(visit.location.hash, 't')) return visit;
+    const location = Object.assign(pages.get(env) ?? { ...visit.location }, { hash });
+    pages.set(env, location);
+    return { ...visit, location };
+  }
   if (!env.readHash && typeof window !== 'undefined') return base;
   const page = typeof window === 'undefined' ? null : window.location;
   const now = { host: page?.host ?? '', pathname: page?.pathname ?? '/', search: page?.search ?? '', hash: resolved.readHash() };

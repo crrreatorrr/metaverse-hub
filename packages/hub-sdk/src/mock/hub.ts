@@ -13,7 +13,7 @@ import { bytesToBase64Url } from '../ticket';
 import { canonicalGameId, isRelicId, type GameId, type SaveResult } from '../types';
 import { coreRpcs, type CoreHost } from './core';
 import { identityArea } from './identity';
-import { catalogOf, itemsArea, ownedItems } from './items';
+import { bossesOf, catalogOf, itemsArea, ownedItems } from './items';
 import { refuse, sized } from './refuse';
 import { makeFriends, socialArea } from './social';
 import type {
@@ -185,7 +185,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     get realtime() {
       return realtime;
     },
-    storyBosses: options.storyBosses ?? [],
+    storyBosses: bossesOf(options.storyBosses, catalog),
     catalog,
     now,
     nextId,

@@ -74,6 +74,8 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
   let state: HubSessionState = NONE;
   /** `init` is on its way, so a session that turns out to be gone was gone when the page loaded. */
   let loading = false;
+  /** This page has had a session, so one that a later `init` finds gone was not gone when the page loaded. */
+  let had = false;
   let leaseTimer: ReturnType<typeof setTimeout> | null = null;
   let asking: Promise<void> | null = null;
   /** Counts `init` calls. */
@@ -296,7 +298,8 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     members,
     begin() {
       visit += 1;
-      loading = true;
+      if (!loading && link.active()) had = true;
+      loading = !had;
       asking = null;
       askedAt = 0;
       features = null;
@@ -334,6 +337,7 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     isOver: () => state.status === 'ended',
     stop() {
       visit += 1;
+      loading = false;
       clearLease();
       watchPage(false);
       setState(NONE);

@@ -312,7 +312,8 @@ for (const storage of ['IndexedDB', 'no IndexedDB']) {
   for (const page of [sdk, other]) assert.match(await codeOf(page.loadSave!()), /Failed to fetch/);
   assert.match(await codeOf(sdk.earnTickets(5, 'level_end', 'k1')), /Failed to fetch/);
   await hub.plaza().rpc('profile.get');
-  await hub.enter('nobu');
+  const arriving = createHubSdk(hub.page('nobu', { hash: await hub.enter('nobu') }).env);
+  assert.match(await codeOf(arriving.init('nobu')), /Failed to fetch/, 'a ticket needs the hub too');
   const guest = (await hub.client.authenticateDevice('a-new-device')) as { refreshToken?: string };
   await hub.client.sessionRefresh!(guest.refreshToken!);
   hub.network('up');
@@ -360,6 +361,8 @@ for (const storage of ['IndexedDB', 'no IndexedDB']) {
 
   const row = { id: 'x', uses: {} };
   assert.throws(() => createMockHub({ items: [{ ...row, id: 'pet_scrapjaw' }] }), /already has/);
+  assert.throws(() => createMockHub({ storyBosses: [{ game: 'nobu', boss: 'cone' }] }), /nobu has no story bosses, only sproto and sproto-fighter/);
+  assert.throws(() => createMockHub({ storyBosses: [{ game: 'sproto', boss: 'test_boss', itemId: 'pet_scrapjow' }] }), /no item "pet_scrapjow"/);
   assert.throws(() => createMockHub({ items: [row, row] }), /already has/);
   assert.throws(() => createMockHub({ items: [{ ...row, id: 'Test-Hat' }] }), /no item id/);
   const plain = await (await open(createMockHub({ items: [{ ...row, name: undefined, status: undefined }] }), game)).getInventory!();

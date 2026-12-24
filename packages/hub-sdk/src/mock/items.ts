@@ -4,7 +4,7 @@ import { isGameId, type GameId, type HubGateView, type RelicId } from '../types'
 import { requireHub, sessionIsOpen } from './core';
 import { CATALOG, CATALOG_VERSION, FROM_RELIC, ITEM_RULES, SLOTS, STARTERS, TARGET_NAMES, type ItemRule } from './items.gen.js';
 import { refuse, sized } from './refuse';
-import type { MockArea, MockCtx, MockEvent, MockItem, MockOwned } from './types';
+import type { MockArea, MockCtx, MockEvent, MockItem, MockOwned, MockStoryBoss } from './types';
 
 /** The hub's catalog with a test's own rows. A row the real hub could not have is a mistake in the test, so it throws. */
 export function catalogOf(added: readonly MockItem[] = []): ReadonlyMap<string, ItemDef> {
@@ -57,6 +57,15 @@ const BOSSES: Partial<Record<GameId, { event: string; ids: readonly string[] }>>
     ids: ['sproto3215', 'sproto2616', 'sproto3152', 'rivet', 'sproto865', 'sproto943', 'nick', 'guest07', 'vela', 'vaudream'],
   },
 };
+
+/** The bosses a test adds. One that could never pay, or gives an item that is not there, is a mistake in the test. */
+export function bossesOf(added: readonly MockStoryBoss[] = [], catalog: ReadonlyMap<string, ItemDef>): readonly MockStoryBoss[] {
+  for (const { game, boss, itemId } of added) {
+    if (!BOSSES[game]) throw new Error(`"${boss}": ${game} has no story bosses, only ${Object.keys(BOSSES).join(' and ')}`);
+    if (itemId !== undefined && !catalog.has(itemId)) throw new Error(`"${boss}": there is no item "${itemId}"`);
+  }
+  return added;
+}
 
 interface PlazaPet {
   pet: string | null;
