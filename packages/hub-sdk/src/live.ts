@@ -1183,7 +1183,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
 
   /**
    * The items that this `init` names. Of calls that run at the same time, only the newest names any, also what another
-   * one has found, and each item is named once.
+   * one has found, and each item is named once. When that one is refused or brings another player, the items wait here
+   * for the next `init` of theirs: an older call cannot know, and is not held up for it.
    */
   function newsFor(nth: number, playerId: string, found: string[]): string[] {
     const { now, told } = brought.get(playerId) ?? { now: new Set<string>(), told: new Set<string>() };

@@ -39,7 +39,10 @@ export type ProgressOwner = { kind: 'device' } | { kind: 'pending' } | { kind: '
 /** Cloud state for an account: `local` (device or pending), `syncing`, `synced`, `offline` (will retry), `error` (will not). */
 export type ProgressSync = 'local' | 'syncing' | 'synced' | 'offline' | 'error';
 
-/** `getSession` tells the store when another player has signed in on the page (0.17.0): pass the SDK itself. */
+/**
+ * Pass the SDK itself. `getSession` tells the store when another player has signed in on the page (0.17.0). Without it the
+ * store cannot know, and its next save goes to whoever is signed in then.
+ */
 export type ProgressCloud = Pick<HubSdk, 'loadSave' | 'writeSave' | 'onBeforeExit' | 'importStatus' | 'recordImport' | 'getSession'>;
 
 export interface ProgressStoreOptions<T> {
@@ -170,6 +173,11 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
   let pushing: Promise<void> | null = null;
   /** Bumped on every owner change, so a push that outlives its account changes nothing. */
   let epoch = 0;
+  /**
+   * The SDK has refused something of this store because a player is on the way (`stillArriving`). From then on it needs their
+   * session: without one the SDK would answer an empty save, and without `getSession` it could be somebody else's.
+   */
+  let awaited = false;
   /** Bumped on every local change, so a push clears the unsynced mark only if nothing changed meanwhile. */
   let revision = 0;
   /**
@@ -274,21 +282,22 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
    */
   function otherPlayer(): boolean {
     const now = cloud?.getSession?.()?.playerId;
-    return owner.kind === 'account' && now !== undefined && now !== owner.playerId;
+    return owner.kind === 'account' && now !== owner.playerId && (now !== undefined || awaited);
   }
 
   function checkPlayer(): void {
-    if (otherPlayer()) throw new HubSdkError('session_closed', 'Another player has signed in on this page; this progress waits on the device for its own player');
+    if (otherPlayer()) throw new HubSdkError('session_closed', 'This page is not signed in as the player of this progress; it waits on the device for them');
   }
 
   /** The cloud copy of this store's player, as soon as the SDK acts for them. */
   async function readCloud(api: ProgressCloud, at: number): Promise<SaveResult> {
     for (;;) {
+      checkPlayer();
       try {
-        checkPlayer();
         return await api.loadSave!();
       } catch (error) {
-        if (!stillArriving(error)) throw error;
+        if (at !== epoch || !stillArriving(error)) throw error;
+        awaited = true;
         await new Promise((resolve) => setTimeout(resolve, ARRIVING_MS));
         if (at !== epoch) throw error;
       }
@@ -379,7 +388,9 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
   /** A cloud write failed: report it, and retry later unless a retry cannot fix it. */
   function failed(error: unknown): void {
     options.onError?.(error);
-    if (isFinal(error) && !stillArriving(error)) {
+    const arriving = stillArriving(error);
+    awaited ||= arriving;
+    if (isFinal(error) && (!arriving || otherPlayer())) {
       status = 'error';
       return;
     }
@@ -394,6 +405,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
 
   function moveTo(next: ProgressOwner): void {
     epoch += 1;
+    awaited = false;
     cloudVersion = undefined;
     keepaliveBody = null;
     offBeforeExit?.();

@@ -137,7 +137,7 @@ Most need a feature of the hub. After `init`, ask `sdk.supports?.('<feature>')`,
 **The import question:**
 
 - The game draws it, as text and never as HTML: a player chose the account name in it. **Let it ignore input for its first half second.** It opens without being asked for, and its answer cannot be undone.
-- The order at the start: `beginHubVisit`, `progress.hold()`, `init`, then `attach`, or `release` without a session. One exception, for a game that calls `init` again on an open page: when that finds the player signed out (`ended` without `atLoad`), call `attach` again with the player before. Give `attach` the SDK itself. A wrapper must pass on `importStatus` and `recordImport`, or there is no question.
+- The order at the start: `beginHubVisit`, `progress.hold()`, `init`, then `attach`, or `release` without a session. One exception, for a game that calls `init` again on an open page: when that finds the player signed out (`ended` without `atLoad`), call `attach` again with the player before. Give `attach` the SDK itself. A wrapper must pass on `importStatus` and `recordImport`, or there is no question, and `getSession`, or the store does not notice another player on the page.
 - **When `store.sync()` is `syncing`, call `await store.flush()` before `importOffer()`.** Something saved while the store was reading the cloud, such as a setting or a story scene, waits for the next push, and until then there is no question.
 - "Ask me later" only closes it. After "Add it", show `IMPORT_TEXT[await offer.accept()]`. `accept()` asks the hub first and can take a few seconds, so show that something is happening.
 - When another player is on the page, the store's `onError` gets `session_closed`. A game that calls `hold()` before each `init` never has to show that.
@@ -175,7 +175,7 @@ Most need a feature of the hub. After `init`, ask `sdk.supports?.('<feature>')`,
 
 Small differences that need no work are in the [changelog](../packages/hub-sdk/README.md), "Version 0.17.0": a portal ticket is not used when the browser says that another site sent it, a full Ticket cap no longer deletes a reward that `init` sends again, `submitScore` can answer the reason `guest` on HPOS10I's open board, and the rest of the page address keeps its exact text. All nine games give the SDK the hub's right address (`hubUrl`), so tickets from the plaza are accepted. With a wrong one the game opens without the account and says nothing.
 
-0.17.0 has eight small faults, seven of them only in a game that calls `init` more than once on a page. They are repaired in 0.17.1 (§7).
+0.17.0 has some small faults, most of them only in a game that calls `init` more than once on a page. They are repaired in 0.17.1 (§7).
 
 ## 5. Size
 
@@ -197,14 +197,18 @@ The classic script grows from 267,527 to about 318,000 bytes, and from 62 to 76 
 2. Update the same pins as in §2: version, hashes, notes. In HPOS10I the allowed lines may move again.
 3. Run the game's checks.
 
-All nine games copy it, each when it suits. None has to hurry: a game that calls `init` once for each page load could meet only one of the faults, the device's progress emptied while the import question is open.
+All nine games copy it, each when it suits. None has to hurry: a game that calls `init` once for each page load could meet only two of the faults. One is the device's progress emptied while the import question is open. The other is the next paragraph.
+
+**What a game can notice** with one `init` for each page load: when a waiting reward finds the session over, and the login is renewed on the way, `sessionState()` is `ended` right after `init`. 0.17.0 still said `live`. The login is renewed when less than five minutes of it are left, or when the device's clock is hours ahead. On a hub without `identity.v1`, `init` then answers without a session, as it always did without the renewal. A test of the game that expects `live` there has to expect `ended`.
 
 **What a game can notice** when it calls `init` again on an open page ([sign-in-import.md §15.1](contracts/sign-in-import.md#151-known-in-sdk-0170-repaired-in-0171) has every case):
 
 - After an ending, a second `init` that opens no session leaves the state `ended`, and `exit()` still goes to the hub. A plain link as a way around it can go.
 - While another player's session is on its way, `submitScore`, `getInventory`, `equipItem`, `setMatureOk` and `recordImport` reject with `session_closed` and `details.arriving: true`. Before, the first sent nothing without a word, and the others already used the new account. Call them again after that `init`.
-- A progress store may be attached before `init` is through. It waits.
-- `init().worn` and `newItems` are right when calls overlap.
+- A progress store may be attached before `init` is through. It waits. When no session comes of it, `sync()` is `error`, and the progress stays on the device for the player's next visit.
+- A store that got an object of the game's own needs `getSession` in it, to notice another player. Sproto Open World has such an object, without `getSession`. It calls `init` once for each page load, so nothing is wrong today.
+- `init().worn` is right when calls overlap, or absent.
+- Of calls that overlap, the newest names each new item, once. When that one is refused or brings another player, the item is in `newItems` only when the same player calls `init` again on this page. In 0.17.0 the older call named it.
 - `offer.accept()` can answer `failed` when another tab has emptied the device's progress meanwhile. `IMPORT_TEXT.failed` fits, and the player can be asked again.
 
 **On the mock hub,** a page that arrives with a party in Sproto Fighter must send `versions: { sim }`, as on the server. A test without it gets `version_mismatch`. The mock also knows ghosts of best runs now ([ghosts.md](contracts/ghosts.md)).

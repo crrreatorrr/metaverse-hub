@@ -156,19 +156,36 @@ for (const [how, again] of Object.entries(EMPTY_HANDED)) {
   });
 }
 
-// The waiting reward meets the ending. With a clock this far ahead the login is renewed for each call, also on the way.
-await check('an older hub closed the session, and the clock is hours ahead', async () => {
-  const hub = newHub({ features: [] });
-  const before = await enter(hub);
-  hub.fail('tickets.earn', 'offline');
-  await assert.rejects(before.sdk.earnTickets(5, 'level_end', 'r1'));
-  await hub.enter('sproto');
-  const page = before.page.reload();
-  page.env.now = () => hub.now() + 5 * HOUR;
-  const { sdk } = pageOf(hub, page);
-  await sdk.init(GAME);
-  assert.deepEqual(sdk.sessionState!(), { status: 'ended', reason: 'closed', savesContinue: false, atLoad: true });
-});
+// The first `init` of a page: its waiting reward meets the ending, and the login is renewed on the way. That happens for each
+// call when the clock is this far ahead, and with a right clock in the last minutes of the two hours that a login lasts.
+for (const renewed of ['the clock is hours ahead', 'the login is nearly over'] as const) {
+  for (const older of [true, false]) {
+    await check(`${older ? 'an older hub closed the session' : 'another game is opened while the page loads'}, and ${renewed}`, async () => {
+      const hub = newHub(older ? { features: [] } : {});
+      const before = await enter(hub);
+      hub.fail('tickets.earn', 'offline');
+      await assert.rejects(before.sdk.earnTickets(5, 'level_end', 'r1'));
+      const page = before.page.reload();
+      if (renewed === 'the clock is hours ahead') page.env.now = () => hub.now() + 5 * HOUR;
+      else hub.advance(2 * HOUR - 120_000);
+      const tab = pageOf(hub, page);
+      let opened = false;
+      const openOther = async (): Promise<void> => {
+        if (!opened) await hub.enter('sproto');
+        opened = true;
+      };
+      if (older) await openOther();
+      else ahead(tab, 'tickets.earn', openOther);
+      const { waiting } = await tab.sdk.init(GAME);
+      assert.ok(hub.calls('sessionRefresh').length > 0, 'the login was renewed');
+      assert.deepEqual(tab.sdk.sessionState!(), older ? { status: 'ended', reason: 'closed', savesContinue: false, atLoad: true } : { status: 'ended', reason: 'superseded', savesContinue: true });
+      assert.equal(waiting, older ? undefined : 1);
+      tab.sdk.exit('done');
+      await enter(hub);
+      assert.equal(hub.player().tickets[GAME], 5, 'the next visit brings it');
+    });
+  }
+}
 
 // --- A listener acts when it hears of the ending again. ---
 for (const act of ['exit', 'init'] as const) {
@@ -288,6 +305,38 @@ await check('the newer call is refused: the next one names the item', async () =
   assert.deepEqual(names(results), [1]);
 });
 
+for (const how of ['a ticket', 'the browser\'s Back'] as const) {
+  await check(`the newer call brings another player, by ${how}: the next one of the player before names the item`, async () => {
+    const tab = await pupWaits('offline');
+    const row = holdBack(tab, 'session.event');
+    const first = tab.sdk.init(GAME);
+    await row.there;
+    const his = how === 'a ticket' ? null : await openThere(tab, 'player-2');
+    if (!his) tab.env.writeHash!(await tab.hub.enter(GAME, { player: 'player-2' }));
+    // His session opens on this page only after the first call is through.
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    const { authenticateCustom, rpc } = tab.env.client!;
+    tab.env.client!.authenticateCustom = async (...call) => {
+      await gate;
+      return authenticateCustom!(...call);
+    };
+    const token = his?.sdk.getSession!()?.token;
+    tab.env.client!.rpc = (async (...call: Parameters<Call>) => {
+      if (token && call[2]?.token === token) await gate;
+      return rpc(...call);
+    }) as Call;
+    const second = tab.sdk.init(GAME);
+    row.go();
+    const results = [await first];
+    open();
+    results.push(await second);
+    tab.env.writeHash!(await tab.hub.enter(GAME));
+    results.push(await tab.sdk.init(GAME));
+    assert.deepEqual([results.map(({ playerId }) => playerId), names(results)], [['player-1', 'player-2', 'player-1'], [2]]);
+  });
+}
+
 // --- `equipItem` is answered while a later `init` is on its way. ---
 const putOn = (sdk: HubSdk, itemId: string | null = TRAIL): Promise<unknown> => sdk.equipItem!({ target: GAME, slot: 'trail', itemId });
 for (const how of ['the hub answered before the change', 'the hub does not answer', 'a new ticket of the same player'] as const) {
@@ -336,6 +385,34 @@ await check('a change that got no answer: the look is not known', async () => {
   hub.network('offline');
   assert.equal((await sdk.init(GAME)).worn, undefined);
 });
+// The hub leaves an 18+ item out of the row when the player has not said yes, or has taken it back in the plaza.
+const RAFT = 'test_raft_18';
+for (const said of ['yes', 'no', 'no, and the item list was open'] as const) {
+  await check(`an 18+ item in another slot, and the player says ${said}`, async () => {
+    const hub = newHub({ player: { matureOk: true }, items: [{ id: RAFT, mature: true, uses: { nobu: { slot: 'raft', kind: 'look', text: '' } } }] });
+    for (const id of [RAFT, TRAIL]) hub.player().give(id);
+    await (await enter(hub)).sdk.equipItem!({ target: GAME, slot: 'raft', itemId: RAFT });
+    const { sdk, init } = await enter(hub);
+    assert.deepEqual(init.worn, { raft: RAFT });
+    if (said === 'no, and the item list was open') await sdk.getInventory!();
+    if (said !== 'yes') await hub.plaza().rpc('account.mature_set', { ok: false });
+    await putOn(sdk);
+    hub.network('offline');
+    assert.deepEqual((await sdk.init(GAME)).worn, said === 'yes' ? { raft: RAFT, trail: TRAIL } : undefined);
+    hub.network('up');
+    assert.deepEqual((await sdk.init(GAME)).worn, said === 'yes' ? { raft: RAFT, trail: TRAIL } : { trail: TRAIL });
+  });
+}
+await check('what is worn in the plaza stays in the look, although the row of the game does not name it', async () => {
+  const hub = newHub();
+  for (const id of ['racer_racing_stripes', TRAIL]) hub.player().give(id);
+  await hub.plaza().rpc('loadout.equip', { v: 1, target: 'hub', slot: 'trail', itemId: TRAIL, seq: hub.now() });
+  const { sdk, init } = await enter(hub);
+  assert.deepEqual(init.worn, { trail: TRAIL });
+  await sdk.equipItem!({ target: GAME, slot: 'raft', itemId: 'racer_racing_stripes' });
+  hub.network('offline');
+  assert.deepEqual((await sdk.init(GAME)).worn, { raft: 'racer_racing_stripes', trail: TRAIL });
+});
 await check('changed on another device since: the hub has the newest look', async () => {
   const hub = newHub();
   hub.player().give(TRAIL);
@@ -347,38 +424,122 @@ await check('changed on another device since: the hub has the newest look', asyn
 });
 
 // --- A store is attached as soon as the state is `live`, while the `init` that brings its player still sends rewards. ---
-await check('a progress store attached while its player arrives', async () => {
+interface Level { level: number }
+interface Arrival { hub: MockHub; tab: Tab; errors: unknown[]; through(): Promise<InitResult>; newStore(): ProgressStore<Level>; unsynced(player: string): boolean }
+
+/** The page is `player-1`'s, and `player-2`'s session is on its way: that `init` still waits for the answer to a reward. */
+async function arrival(before?: (tab: Tab, newStore: () => ProgressStore<Level>) => Promise<void>): Promise<Arrival> {
   const hub = newHub();
   const tab = await enter(hub);
+  const errors: unknown[] = [];
+  const newStore = (): ProgressStore<Level> => createProgressStore({
+    key: 'progress',
+    storage: tab.page.env.local!,
+    pushDelayMs: HOUR,
+    retryDelayMs: 30,
+    model: { empty: () => ({ level: 0 }), normalize: (raw) => ({ level: Number((raw as Level | null)?.level) || 0 }), merge: (a, b) => (a.level > b.level ? a : b) },
+    onError: (error) => errors.push(error),
+  });
+  await before?.(tab, newStore);
   const his = await openThere(tab, 'player-2');
   await his.sdk.writeSave!({ level: 7 });
   hub.fail('tickets.earn', 'offline');
   await assert.rejects(his.sdk.earnTickets(5, 'level_end', 'waits'));
-  const errors: unknown[] = [];
-  const store: ProgressStore<{ level: number }> = createProgressStore({
-    key: 'progress',
-    storage: tab.page.env.local!,
-    pushDelayMs: HOUR,
-    model: { empty: () => ({ level: 0 }), normalize: (raw) => ({ level: Number((raw as { level?: number } | null)?.level) || 0 }), merge: (a, b) => (a.level > b.level ? a : b) },
-    onError: (error) => errors.push(error),
-  });
-  await store.attach(tab.sdk, tab.init.playerId);
-  let attached: Promise<void> | null = null;
-  tab.sdk.onSessionState!((state) => {
-    if (state.status === 'live') attached = store.attach(tab.sdk, tab.sdk.getSession!()!.playerId);
-  });
   const row = holdBack(tab, 'tickets.earn');
   const init = tab.sdk.init(GAME);
   await row.there;
+  const through = (): Promise<InitResult> => {
+    row.go();
+    return init;
+  };
+  return { hub, tab, errors, through, newStore, unsynced: (player) => tab.page.env.local!.getItem(`progress@${player}:unsynced`) === '1' };
+}
+
+await check('a progress store attached while its player arrives', async () => {
+  let attached: Promise<void> | null = null;
+  let store!: ProgressStore<Level>;
+  const { hub, errors, through } = await arrival(async ({ sdk }, newStore) => {
+    store = newStore();
+    await store.attach(sdk, sdk.getSession!()!.playerId);
+    sdk.onSessionState!((state) => {
+      if (state.status === 'live') attached = store.attach(sdk, sdk.getSession!()!.playerId);
+    });
+  });
   assert.ok(attached, 'the game has heard of him');
   await wait(150);
   assert.deepEqual([store.owner(), store.sync()], [{ kind: 'account', playerId: 'player-2' }, 'syncing']);
-  row.go();
-  assert.equal((await init).playerId, 'player-2');
+  assert.equal((await through()).playerId, 'player-2');
   await attached;
   assert.deepEqual([store.get(), store.sync(), errors], [{ level: 7 }, 'synced', []]);
   assert.equal(hub.player().save(GAME).data, null, 'nothing went to the player before');
 });
+
+// He leaves, or signs out, before that `init` is through. Nothing is saved then, and the store does not say that it is.
+for (const how of ['exit()', 'a sign-out'] as const) {
+  for (const closing of [false, true]) {
+    await check(`a progress store attached while its player arrives, then ${how}${closing ? ', and the page was hidden before' : ''}`, async () => {
+      const { hub, tab, through, newStore, unsynced } = await arrival(async ({ page }) => {
+        // From a visit whose last save did not arrive.
+        page.env.local!.setItem('progress@player-2', '{"level":9}');
+        page.env.local!.setItem('progress@player-2:unsynced', '1');
+      });
+      const store = newStore();
+      const attached = store.attach(tab.sdk, 'player-2');
+      if (closing) store.flushKeepalive();
+      await wait(10);
+      if (how === 'exit()') tab.sdk.exit('back');
+      else {
+        await signOut(hub, 'player-2');
+        await tab.sdk.rpc!('profile.get').catch(() => undefined);
+      }
+      assert.equal(tab.sdk.getSession!(), null);
+      await attached;
+      await through();
+      await wait(100);
+      assert.deepEqual([store.sync(), store.get(), unsynced('player-2')], ['error', { level: 9 }, true]);
+      assert.deepEqual(hub.player('player-2').save(GAME).data, { level: 7 });
+      // His next visit brings it to the cloud.
+      const next = await enter(hub, 'player-2');
+      await store.attach(next.sdk, 'player-2');
+      assert.deepEqual([store.sync(), unsynced('player-2'), hub.player('player-2').save(GAME).data], ['synced', false, { level: 9 }]);
+    });
+  }
+}
+
+// An object without `getSession` cannot say whose session it is: what it refuses while a player arrives stays refused.
+for (const refused of ['read', 'write', 'last save'] as const) {
+  await check(`the ${refused} of the player before is refused, through an object without getSession`, async () => {
+    let store!: ProgressStore<Level>;
+    let read: ReturnType<typeof holdBack> | null = null;
+    let sent: Promise<void> = Promise.resolve();
+    const { hub, through, unsynced } = await arrival(async (tab, newStore) => {
+      const { loadSave, writeSave, onBeforeExit } = tab.sdk;
+      store = newStore();
+      await store.attach({ loadSave, writeSave, onBeforeExit }, 'player-1');
+      store.update(() => ({ level: 42 }));
+      if (refused !== 'write') return;
+      // The hub has answered the read before the other player comes.
+      read = holdBack(tab, 'save.get');
+      sent = store.flush();
+      await read.there;
+    });
+    if (refused === 'read') sent = store.flush();
+    if (refused === 'write') read!.go();
+    if (refused === 'last save') assert.equal(store.flushKeepalive(), true);
+    await wait(10);
+    assert.equal((await through()).playerId, 'player-2');
+    await sent;
+    await wait(200);
+    // Played on, until the game moves the store.
+    store.update(() => ({ level: 43 }));
+    await store.flush();
+    assert.deepEqual(hub.player('player-2').save(GAME).data, { level: 7 }, 'his save is his own');
+    assert.deepEqual([store.sync(), store.get(), unsynced('player-1')], ['error', { level: 43 }, true]);
+    const back = await enter(hub);
+    await store.attach(back.sdk, 'player-1');
+    assert.deepEqual([store.sync(), hub.player().save(GAME).data], ['synced', { level: 43 }]);
+  });
+}
 
 // --- A waiting row was too early, and this device's clock is hours off. ---
 for (const off of [-5 * HOUR, 5 * HOUR]) {
@@ -589,6 +750,7 @@ async function walk(seed: number): Promise<void> {
       const named = results.filter((result) => result.playerId === player && result.newItems?.includes(PUP));
       assert.ok(named.length <= 1, say(`${player}'s item is named ${named.length} times`));
       assert.ok(named.every((result) => result.items!.includes(PUP)), say('an item is news, and not in the list'));
+      assert.ok(!named.length || hub.player(player).items.includes(PUP), say(`${player} is told of another player's item`));
       const all = [...results, ...elsewhere];
       const only = all.length > 0 && all.every((result) => result.playerId === player);
       if (only && !had.includes(player) && hub.player(player).items.includes(PUP)) assert.ok(all.some((result) => result.newItems?.includes(PUP)), say(`nobody was told of ${player}'s item`));

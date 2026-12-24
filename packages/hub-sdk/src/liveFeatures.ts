@@ -186,8 +186,12 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
 
   const asking = (): number => (moment += 1);
 
-  /** `look` with the player's own row in it. A slot the row does not name may show what is worn in the plaza. */
-  function withRow(look: Look, slots: Record<string, string | null>): Look {
+  /**
+   * `look` with the player's own row in it. A slot the row does not name may show what is worn in the plaza. Or it is an
+   * 18+ item that the hub hides since the look was sent: only the hub knows, so then the look is not known.
+   */
+  function withRow(look: Look, slots: Record<string, string | null>): Look | undefined {
+    if (Object.entries(look).some(([slot, itemId]) => !(slot in slots) && inventory.mayHide(itemId))) return undefined;
     const out = { ...look };
     for (const [slot, itemId] of Object.entries(slots)) {
       if (itemId) out[slot] = itemId;
