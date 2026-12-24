@@ -9,6 +9,7 @@ const HOUR = 3_600_000;
 const FULL = 'Your ignore list is full.';
 const PLAZA = 'Unblock players in the plaza, under Friends.';
 const HERE_ONLY = (name: string) => `${name} could not be blocked in the hub. They are ignored in this game only.`;
+const NO_FRIEND = (name: string) => `${name} is now blocked in every game, and no longer your friend.`;
 
 interface Named { id: string; name: string }
 interface Line { ch: string; text: string; from?: string; id?: string }
@@ -55,11 +56,12 @@ function hub(...people: string[]) {
     const n = edges(String(me)).filter((f) => f.state === 3).length;
     return list(of).filter((one) => names.has(one) && one !== me).map((one) => ({ id: one, state: edges(String(me)).find((f) => f.user.userId === one)?.state ?? -1, n }));
   });
-  nk.onSql(/AS stays FROM users/, ([me, of]) => {
+  nk.onSql(/AS stays FROM users/, ([me, of], sql) => {
     up('copy');
+    const states = /e\.state (?:=|IN) \(?([\d, ]+)/.exec(sql)![1]!.split(',').map(Number);
     return list(of).filter((one) => names.has(one) && one !== me).map((one) => ({
       id: one,
-      stays: edges(String(me)).some((f) => f.user.userId === one && f.state === 0) || parties.some((party) => party.includes(String(me)) && party.includes(one)),
+      stays: edges(String(me)).some((f) => f.user.userId === one && states.includes(f.state)) || parties.some((party) => party.includes(String(me)) && party.includes(one)),
     }));
   });
   nk.onSql('game.party_block(', () => { up('party'); return [{ result: '{}' }]; });
@@ -92,11 +94,15 @@ function hub(...people: string[]) {
       world(n).loop([{ sender: p, opCode: OP.HELLO, data: { proto: 1, sim } }]);
       world(n).ticks(1);
     },
-    /** Leaves, and stays away until the character is saved and gone. */
-    leave(who: string) {
+    /** The socket closes. The world keeps the character for ten seconds more. */
+    drop(who: string) {
       const seat = seats.get(who)!;
       world(seat.world).leave([seat.who]);
-      world(seat.world).ticks(60);
+    },
+    /** Leaves, and stays away until the character is saved and gone. */
+    leave(who: string) {
+      me.drop(who);
+      world(seats.get(who)!.world).ticks(60);
       assert.ok(!nk.storage.has(`pb_online/status/${id(who)}`), `${who} has left`);
     },
     /** One loop with these messages of one player. */
@@ -112,6 +118,10 @@ function hub(...people: string[]) {
     unignore: (who: string, name: string) => me.send(who, [OP.SOCIAL, { op: 'delIgnore', name }]),
     befriend: (who: string, name: string) => me.send(who, [OP.SOCIAL, { op: 'addFriend', name }]),
     texts: (who: string) => linesTo(who).map((line) => `${line.ch}: ${line.text}`),
+    /** Who has logged in or out, as the page was told since the last clear(). */
+    logins: (who: string) => linesTo(who).map((line) => line.text).filter((text) => text.includes('has logged')),
+    clear: () => drivers.forEach((d) => d.dispatcher.clear()),
+    worldsOf: (who: string) => me.lists(who)!.friends.map((one) => one.world),
     /** The last list of friends a page got. */
     lists: (who: string) => plain(world(seats.get(who)!.world).dispatcher.sent<Lists>(OP.SOCIAL_OUT).filter((b) => (b.to ?? []).some((p) => p.userId === id(who))).at(-1)?.body),
     ignores: (who: string) => plain(viewOf(who).player.social.ignores.map((one) => one.name)),
@@ -120,6 +130,11 @@ function hub(...people: string[]) {
     /** Whom this player has blocked in the hub. */
     blocks: (who: string) => edges(id(who)).filter((f) => f.state === 3).map((f) => names.get(f.user.userId)),
     row: (who: string) => plain(nk.storage.get(`pb_social/main/${id(who)}`)),
+    /** The names in the row: who is ignored in this game only, and who is the hub's. */
+    hereOnly: (who: string) => ((nk.storage.get(`pb_social/main/${id(who)}`)?.value.only ?? []) as string[]).map((one) => names.get(one)),
+    theHubs: (who: string) => ((nk.storage.get(`pb_social/main/${id(who)}`)?.value.hub ?? []) as string[]).map((one) => names.get(one)),
+    ignoresSaved: (who: string) => (nk.storage.get(`pb_character/main/${id(who)}`)!.value as { save: { player: { social: { ignores: Named[] } } } }).save.player.social.ignores.map((one) => one.name),
+    seat: (who: string) => seats.get(who)!.who,
     /** A saved character with these lists, as an earlier evening left it. */
     saved(who: string, lists: { ignores?: string[]; friends?: string[] }) {
       const key = `pb_character/main/${id(who)}`;
@@ -194,7 +209,7 @@ test('the ignores are copied once, before the first join', () => {
   h.open('Ann');
   assert.deepEqual(h.blocks('Ann'), ['Ben', 'Cat']);
   const row = h.row('Ann')!;
-  assert.deepEqual([row.value, row.permissionRead, row.permissionWrite], [{ only: [] }, 0, 0]);
+  assert.deepEqual([row.value, row.permissionRead, row.permissionWrite], [{ only: [], hub: [h.id('Ben'), h.id('Cat')] }, 0, 0]);
   assert.equal(h.nk.friendCalls.filter((one) => one.call === 'block').length, 1, 'one call for both');
   // The people it names are told nothing.
   assert.deepEqual(h.nk.notifications.filter((one) => one.userId !== h.id('Ann')), []);
@@ -202,16 +217,19 @@ test('the ignores are copied once, before the first join', () => {
   assert.deepEqual(h.ignores('Ann'), ['Ben', 'Cat']);
 });
 
-test('a second look copies nothing', () => {
+test('nobody is copied twice', () => {
   const h = hub('Ann', 'Ben', 'Cat');
   h.saved('Ann', { ignores: ['Ben'] });
   h.open('Ann');
-  h.saved('Ann', { ignores: ['Ben', 'Cat'] });
+  h.plaza.unblock('Ann', 'Ben');
   const calls = h.nk.friendCalls.length;
   h.open('Ann');
   h.open('Ann');
-  assert.equal(h.nk.friendCalls.length, calls);
-  assert.deepEqual(h.blocks('Ann'), ['Ben']);
+  assert.deepEqual([h.nk.friendCalls.length, h.blocks('Ann')], [calls, []]);
+  // Somebody new on the list, from a time when the game was alone, and still not the one from before.
+  h.saved('Ann', { ignores: ['Ben', 'Cat'] });
+  h.open('Ann');
+  assert.deepEqual([h.blocks('Ann'), h.theHubs('Ann')], [['Cat'], ['Ben', 'Cat']]);
 });
 
 test('a copy that stops before the marker is made again', () => {
@@ -226,7 +244,7 @@ test('a copy that stops before the marker is made again', () => {
   assert.deepEqual([h.blocks('Ann'), h.row('Ann')], [['Ben', 'Cat'], undefined]);
   h.nk.storageWrite = real;
   h.open('Ann');
-  assert.deepEqual([h.blocks('Ann'), h.row('Ann')!.value], [['Ben', 'Cat'], { only: [] }]);
+  assert.deepEqual([h.blocks('Ann'), h.hereOnly('Ann'), h.theHubs('Ann')], [['Ben', 'Cat'], [], ['Ben', 'Cat']]);
   // Also when it stops earlier: nobody is blocked, or the party could not be looked at.
   for (const part of ['copy', 'block', 'party']) {
     const other = hub('Ann', 'Ben');
@@ -236,7 +254,7 @@ test('a copy that stops before the marker is made again', () => {
     assert.equal(other.row('Ann'), undefined, part);
     other.down.clear();
     other.open('Ann');
-    assert.deepEqual([other.blocks('Ann'), other.row('Ann')!.value], [['Ben'], { only: [] }], part);
+    assert.deepEqual([other.blocks('Ann'), other.hereOnly('Ann'), other.theHubs('Ann')], [['Ben'], [], ['Ben']], part);
   }
 });
 
@@ -247,8 +265,7 @@ test('the copy leaves out the player, accounts that are gone, hub friends and th
   h.saved('Ann', { ignores: ['Ben', 'Ann', 'Gone', 'Cat', 'Dan'] });
   h.open('Ann');
   assert.deepEqual(h.blocks('Ann'), ['Ben']);
-  const only = [{ id: h.id('Cat'), name: 'Cat' }, { id: h.id('Dan'), name: 'Dan' }];
-  assert.deepEqual(h.row('Ann')!.value, { only });
+  assert.deepEqual(h.hereOnly('Ann'), ['Cat', 'Dan']);
   // They stay ignored in this game, also after another join.
   for (const round of [1, 2]) {
     h.join('Ann');
@@ -260,11 +277,11 @@ test('the copy leaves out the player, accounts that are gone, hub friends and th
 test('a character without lists, and none at all', () => {
   const h = hub('Ann', 'Ben');
   h.open('Ann');
-  assert.deepEqual(h.row('Ann')!.value, { only: [] });
   const calls = h.nk.friendCalls.length;
   h.nk.storage.set(`pb_character/main/${h.id('Ben')}`, { value: { save: { player: {} } }, version: 'v', permissionRead: 0, permissionWrite: 0 });
   h.open('Ben');
-  assert.deepEqual([h.row('Ben')!.value, h.nk.friendCalls.length], [{ only: [] }, calls]);
+  assert.deepEqual([h.row('Ann'), h.row('Ben'), h.nk.friendCalls.length], [undefined, undefined, calls]);
+  assert.deepEqual(h.mod.logger.lines.filter((line) => line.message.includes('pb_social')), []);
 });
 
 test('the copy does not count towards the thirty an hour', () => {
@@ -285,7 +302,7 @@ test('who does not fit into the hub list stays ignored here', () => {
   h.nk.friends.set(h.id('Ann'), { friends: crowd.map((name) => ({ user: { userId: h.id(name), username: name }, state: 3 })) });
   h.join('Ann');
   assert.equal(h.blocks('Ann').length, 500);
-  assert.deepEqual(h.row('Ann')!.value, { only: [{ id: h.id('Cat'), name: 'Cat' }] });
+  assert.deepEqual(h.hereOnly('Ann'), ['Cat']);
   assert.equal(h.ignores('Ann').length, 501);
   assert.equal(h.ignores('Ann')[0], 'Cat', 'first, because a saved list is cut at a hundred when it is loaded');
 });
@@ -357,13 +374,13 @@ test('a failed read never empties the list', () => {
   assert.deepEqual(h.errors(), []);
 });
 
-test('without the marker the hub only adds to the list', () => {
+test('while the copy or the row is missing the hub only adds to the list', () => {
   const h = hub('Ann', 'Ben', 'Cat');
   h.saved('Ann', { ignores: ['Ben'] });
   h.plaza.block('Ann', 'Cat');
   h.down.add('copy');
   h.join('Ann');
-  assert.equal(h.row('Ann'), undefined);
+  assert.deepEqual([h.hereOnly('Ann'), h.theHubs('Ann')], [[], ['Cat']], 'nobody has decided about Ben');
   assert.deepEqual(h.ignores('Ann'), ['Ben', 'Cat']);
   h.wait();
   assert.deepEqual(h.ignores('Ann'), ['Ben', 'Cat']);
@@ -641,7 +658,8 @@ test('thirty an hour: the next ones are ignored here only, also after a new join
   h.ignore('Ann', 'Many 30');
   assert.deepEqual([h.blocks('Ann').length, h.texts('Ann')], [30, [`system: ${HERE_ONLY('Many 30')}`]]);
   assert.ok(h.ignores('Ann').includes('Many 30'));
-  assert.deepEqual(h.row('Ann')!.value, { only: [{ id: h.id('Many 30'), name: 'Many 30' }] });
+  h.world(1).ticks(30); // The row is written every five seconds at most.
+  assert.deepEqual(h.hereOnly('Ann'), ['Many 30']);
   h.wait();
   h.leave('Ann');
   h.join('Ann');
@@ -684,7 +702,7 @@ test('a game page ends five hub friendships an hour, not more', () => {
   }
   assert.deepEqual(h.blocks('Ann').sort(), crowd.slice(0, 5));
   h.world(1).ticks(30); // The row is written every five seconds at most.
-  assert.deepEqual((h.row('Ann')!.value as { only: Named[] }).only.map((one) => one.name), crowd.slice(5));
+  assert.deepEqual(h.hereOnly('Ann'), crowd.slice(5));
   assert.equal(h.ignores('Ann').length, 7);
   h.ignore('Ann', 'Ben');
   assert.ok(h.blocks('Ann').includes('Ben'), 'strangers do not count');
@@ -693,14 +711,13 @@ test('a game page ends five hub friendships an hour, not more', () => {
 test('the game keeps a hundred of its own, and says when they are full', () => {
   const crowd = Array.from({ length: 101 }, (_, n) => `Own ${n}`);
   const h = hub('Ann', ...crowd);
-  h.open('Ann');
-  const only = crowd.slice(0, 100).map((name) => ({ id: h.id(name), name }));
-  h.nk.storage.set(`pb_social/main/${h.id('Ann')}`, { value: { only }, version: 'v', permissionRead: 0, permissionWrite: 0 });
+  h.saved('Ann', { ignores: crowd.slice(0, 100) });
+  h.nk.storage.set(`pb_social/main/${h.id('Ann')}`, { value: { only: crowd.slice(0, 100).map(h.id), hub: [] }, version: 'v', permissionRead: 0, permissionWrite: 0 });
   h.join('Ann');
   h.down.add('block');
   h.ignore('Ann', 'Own 100');
   assert.deepEqual([h.texts('Ann'), h.ignores('Ann').length], [[`system: ${FULL}`], 100]);
-  assert.equal((h.row('Ann')!.value as { only: Named[] }).only.length, 100);
+  assert.equal(h.hereOnly('Ann').length, 100);
 });
 
 test('"Del ignore" ends what is ignored here only, and names the plaza for the rest', () => {
@@ -712,7 +729,7 @@ test('"Del ignore" ends what is ignored here only, and names the plaza for the r
   assert.deepEqual([h.ignores('Ann'), h.blocks('Ann'), h.texts('Ann')], [['Cat', 'Ben', 'Dan'], ['Ben', 'Dan'], [`system: ${PLAZA}`]]);
   assert.deepEqual(h.lists('Ann')?.ignores ?? ['Cat', 'Ben', 'Dan'], ['Cat', 'Ben', 'Dan']);
   h.unignore('Ann', 'Cat');
-  assert.deepEqual([h.ignores('Ann'), h.texts('Ann'), h.row('Ann')!.value], [['Ben', 'Dan'], [], { only: [] }]);
+  assert.deepEqual([h.ignores('Ann'), h.texts('Ann'), h.hereOnly('Ann')], [['Ben', 'Dan'], [], []]);
   h.unignore('Ann', 'Nobody');
   assert.deepEqual([h.ignores('Ann'), h.texts('Ann')], [['Ben', 'Dan'], []]);
   h.leave('Ann');
@@ -732,7 +749,7 @@ test('the hub forgets nobody whom the game makes a friend', () => {
   h.befriend('Ann', 'Ben');
   assert.deepEqual([h.ignores('Ann'), h.gameFriends('Ann'), h.texts('Ann')], [['Cat', 'Ben'], [], [`system: ${PLAZA}`]]);
   h.befriend('Ann', 'Cat');
-  assert.deepEqual([h.ignores('Ann'), h.gameFriends('Ann'), h.row('Ann')!.value], [['Ben'], ['Cat'], { only: [] }]);
+  assert.deepEqual([h.ignores('Ann'), h.gameFriends('Ann'), h.hereOnly('Ann')], [['Ben'], ['Cat'], []]);
 });
 
 test('who was ignored here only and is blocked later is the hub\'s from then on', () => {
@@ -740,10 +757,10 @@ test('who was ignored here only and is blocked later is the hub\'s from then on'
   h.plaza.friends('Ann', 'Cat');
   h.saved('Ann', { ignores: ['Cat'] });
   h.join('Ann');
-  assert.deepEqual(h.row('Ann')!.value, { only: [{ id: h.id('Cat'), name: 'Cat' }] });
+  assert.deepEqual(h.hereOnly('Ann'), ['Cat']);
   h.plaza.block('Ann', 'Cat');
   h.wait();
-  assert.deepEqual([h.ignores('Ann'), h.row('Ann')!.value], [['Cat'], { only: [] }]);
+  assert.deepEqual([h.ignores('Ann'), h.hereOnly('Ann'), h.theHubs('Ann')], [['Cat'], [], ['Cat']]);
   h.plaza.unblock('Ann', 'Cat');
   h.wait();
   assert.deepEqual(h.ignores('Ann'), []);
@@ -762,12 +779,399 @@ test('the row is kept, also when a write fails or many come at once', () => {
   h.send('Ann', [OP.SOCIAL, { op: 'addIgnore', name: 'Ben' }], [OP.SOCIAL, { op: 'addIgnore', name: 'Cat' }], [OP.SOCIAL, { op: 'addIgnore', name: 'Dan' }]);
   assert.equal(h.ignores('Ann').length, 3);
   h.world(1).ticks(30);
-  assert.deepEqual((h.row('Ann')!.value as { only: Named[] }).only.map((one) => one.name), ['Ben', 'Cat', 'Dan']);
+  assert.deepEqual(h.hereOnly('Ann'), ['Ben', 'Cat', 'Dan']);
   assert.equal(writes, 2);
   h.unignore('Ann', 'Ben');
   h.unignore('Ann', 'Cat');
   h.leave('Ann');
-  assert.deepEqual((h.row('Ann')!.value as { only: Named[] }).only.map((one) => one.name), ['Dan']);
+  assert.deepEqual(h.hereOnly('Ann'), ['Dan']);
+});
+
+// ---------------------------------------------------------------- what goes wrong on the way
+
+test('a friend who blocks leaves the list as one who logs out, and comes back as one who logs in', () => {
+  for (const where of ['the plaza', 'the game'] as const) {
+    const h = hub('Ann', 'Ben', 'Cat', 'Dan');
+    h.saved('Ben', { friends: ['Ann', 'Cat', 'Dan'] });
+    for (const who of ['Ann', 'Ben', 'Cat']) h.join(who);
+    h.join('Dan', 2);
+    h.wait();
+    assert.deepEqual(h.worldsOf('Ben'), [1, 1, 2]);
+    h.clear();
+    if (where === 'the plaza') h.plaza.block('Ann', 'Ben');
+    else h.ignore('Ann', 'Ben');
+    h.drop('Cat');
+    h.send('Dan', [OP.SOCIAL, { op: 'filters', public: 'on', private: 'off', trade: 'on' }]);
+    h.wait();
+    assert.deepEqual([h.worldsOf('Ben'), h.logins('Ben')], [[null, null, null], ['Ann has logged out.', 'Cat has logged out.', 'Dan has logged out.']], where);
+    // While the block lasts, nothing more is said, whatever they do.
+    h.clear();
+    h.wait();
+    h.leave('Ann');
+    h.wait();
+    h.join('Ann', 2);
+    h.wait();
+    assert.deepEqual([h.worldsOf('Ben')[0], h.logins('Ben')], [null, []], where);
+    h.plaza.unblock('Ann', 'Ben');
+    h.wait();
+    assert.deepEqual([h.worldsOf('Ben')[0], h.logins('Ben')], [2, ['Ann has logged in.']], where);
+    h.clear();
+    h.wait();
+    assert.deepEqual(h.logins('Ben'), [], `${where}: once`);
+  }
+});
+
+test('a line comes together with the list that shows it', () => {
+  const h = hub('Ann', 'Ben');
+  h.saved('Ben', { friends: ['Ann'] });
+  h.join('Ann');
+  h.join('Ben');
+  h.wait();
+  h.plaza.block('Ann', 'Ben');
+  h.clear();
+  for (let loop = 0; loop < 160 && !h.logins('Ben').length; loop += 1) {
+    h.clear();
+    h.world(1).ticks(1);
+  }
+  const mine = h.world(1).dispatcher.broadcasts.filter((one) => (one.opCode === OP.CHAT_OUT || one.opCode === OP.SOCIAL_OUT) && one.presences?.some((p) => p.userId === h.id('Ben')));
+  assert.deepEqual(mine.map((one) => one.opCode), [OP.CHAT_OUT, OP.SOCIAL_OUT]);
+  assert.deepEqual(JSON.parse(mine[0]!.data), { ch: 'system', text: 'Ann has logged out.' });
+  assert.deepEqual(h.worldsOf('Ben'), [null]);
+});
+
+test('a time without blocks says nothing about friends, and forgets nothing', () => {
+  const h = hub('Ann', 'Ben', 'Cat', 'Dan', 'Eve');
+  h.saved('Ben', { friends: ['Ann', 'Cat', 'Dan', 'Eve'] });
+  for (const who of ['Ann', 'Ben', 'Cat', 'Dan']) h.join(who);
+  h.wait();
+  h.clear();
+  h.down.add('blocks');
+  h.wait();
+  h.leave('Cat');
+  h.join('Eve');
+  h.plaza.block('Dan', 'Ben');
+  h.wait();
+  assert.deepEqual([h.worldsOf('Ben'), h.logins('Ben')], [[null, null, null, null], []]);
+  h.down.clear();
+  h.wait();
+  assert.deepEqual([h.worldsOf('Ben'), h.logins('Ben')], [[1, null, null, 1], ['Cat has logged out.', 'Dan has logged out.', 'Eve has logged in.']]);
+});
+
+test('a block from before the switch goes on in the middle of the game', () => {
+  const h = hub('Ann', 'Ben', 'Cat');
+  h.saved('Ben', { friends: ['Ann', 'Cat'] });
+  h.plaza.block('Ann', 'Ben');
+  h.off.add(h.id('Ben'));
+  h.nk.localcache.clear();
+  for (const who of ['Ann', 'Ben', 'Cat']) h.join(who);
+  h.wait();
+  assert.deepEqual(h.worldsOf('Ben'), [1, 1]);
+  h.clear();
+  h.off.delete(h.id('Ben'));
+  h.wait(36);
+  assert.deepEqual([h.worldsOf('Ben'), h.logins('Ben')], [[null, 1], ['Ann has logged out.']]);
+});
+
+test('what the game changed alone while the switch was off stays', () => {
+  const h = hub('Ann', 'Ben', 'Cat', 'Dan', 'Eve');
+  h.plaza.friends('Ann', 'Cat');
+  h.saved('Ann', { ignores: ['Cat', 'Dan'] });
+  h.join('Ann');
+  assert.deepEqual(h.ignores('Ann'), ['Cat', 'Dan']);
+  h.off.add(h.id('Ann'));
+  h.wait(36);
+  h.ignore('Ann', 'Ben');
+  h.unignore('Ann', 'Cat');
+  assert.deepEqual([h.ignores('Ann'), h.blocks('Ann')], [['Dan', 'Ben'], ['Dan']]);
+  h.off.delete(h.id('Ann'));
+  h.wait(36);
+  assert.deepEqual(h.ignores('Ann').sort(), ['Ben', 'Dan'], 'on again, in the same world');
+  h.leave('Ann');
+  h.join('Ann');
+  assert.deepEqual([h.ignores('Ann').sort(), h.blocks('Ann')], [['Ben', 'Dan'], ['Dan', 'Ben']], 'the next visit makes a block of it');
+  // Off for a whole visit.
+  h.leave('Ann');
+  h.off.add(h.id('Ann'));
+  h.nk.localcache.clear();
+  h.join('Ann');
+  h.ignore('Ann', 'Eve');
+  h.leave('Ann');
+  h.off.delete(h.id('Ann'));
+  h.nk.localcache.clear();
+  h.join('Ann');
+  assert.deepEqual([h.ignores('Ann').sort(), h.blocks('Ann')], [['Ben', 'Dan', 'Eve'], ['Dan', 'Ben', 'Eve']]);
+});
+
+test('an ignore from before the world knows the switch stays', () => {
+  const h = hub('Ann', 'Ben');
+  h.open('Ann');
+  h.down.add('switch');
+  h.nk.localcache.clear();
+  h.join('Ann');
+  h.ignore('Ann', 'Ben');
+  assert.deepEqual([h.ignores('Ann'), h.blocks('Ann')], [['Ben'], []]);
+  h.down.clear();
+  h.wait(36);
+  assert.deepEqual(h.ignores('Ann'), ['Ben']);
+  h.wait();
+  assert.deepEqual(h.ignores('Ann'), ['Ben']);
+  h.leave('Ann');
+  h.join('Ann');
+  assert.deepEqual([h.ignores('Ann'), h.blocks('Ann')], [['Ben'], ['Ben']]);
+});
+
+/** Storage answers, but not for these rows. */
+function without(h: ReturnType<typeof hub>, call: 'storageRead' | 'storageWrite', times = Infinity): () => void {
+  const real = h.nk[call] as (rows: { collection: string }[]) => unknown;
+  let left = times;
+  h.nk[call] = (rows: { collection: string }[]) => {
+    if (rows.some((one) => one.collection === 'pb_social') && left-- > 0) throw new Error('storage is away');
+    return real(rows);
+  };
+  return () => { h.nk[call] = real; };
+}
+
+test('an ignore that the hub refuses stays, also when the row could not be read', () => {
+  const h = hub('Ann', 'Ben', 'Cat', 'Dan');
+  h.plaza.friends('Ann', 'Cat');
+  h.saved('Ann', { ignores: ['Cat', 'Dan'] });
+  h.open('Ann');
+  const back = without(h, 'storageRead');
+  h.join('Ann');
+  h.down.add('block');
+  h.ignore('Ann', 'Ben');
+  assert.deepEqual(h.texts('Ann'), [`system: ${HERE_ONLY('Ben')}`]);
+  h.unignore('Ann', 'Cat');
+  back();
+  h.wait();
+  h.down.clear();
+  assert.deepEqual(h.ignores('Ann').sort(), ['Ben', 'Dan']);
+  for (const visit of [1, 2]) {
+    h.leave('Ann');
+    h.join('Ann');
+    assert.deepEqual([h.ignores('Ann').sort(), h.blocks('Ann')], [['Ben', 'Dan'], ['Dan']], `only here, visit ${visit}`);
+  }
+});
+
+test('a row that is not written when the player leaves costs no ignore, and is written later', () => {
+  const h = hub('Ann', 'Ben', 'Cat');
+  h.join('Ann');
+  h.down.add('block');
+  h.ignore('Ann', 'Ben');
+  h.world(1).ticks(11);
+  const back = without(h, 'storageWrite');
+  h.ignore('Ann', 'Cat');
+  h.leave('Ann');
+  assert.deepEqual(h.hereOnly('Ann'), ['Ben']);
+  h.down.clear();
+  h.join('Ann');
+  assert.deepEqual(h.ignores('Ann').sort(), ['Ben', 'Cat']);
+  h.leave('Ann');
+  back();
+  h.world(1).ticks(30);
+  assert.deepEqual(h.ignoresSaved('Ann').sort(), ['Ben', 'Cat']);
+  // The same, and the player does not come back before the storage does.
+  const other = hub('Ann', 'Ben', 'Cat');
+  other.join('Ann');
+  other.down.add('block');
+  other.ignore('Ann', 'Ben');
+  other.world(1).ticks(11);
+  const again = without(other, 'storageWrite');
+  other.ignore('Ann', 'Cat');
+  other.leave('Ann');
+  again();
+  other.world(1).ticks(30);
+  assert.deepEqual(other.hereOnly('Ann'), ['Ben', 'Cat']);
+});
+
+test('nothing is copied while a world still has the character', () => {
+  for (const why of ['the switch was off', 'the copy failed'] as const) {
+    const h = hub('Ann', 'Ben', 'Cat');
+    h.saved('Ann', { ignores: ['Cat'] });
+    if (why === 'the switch was off') h.off.add(h.id('Ann'));
+    else h.down.add('copy');
+    h.nk.localcache.clear();
+    h.join('Ann');
+    h.unignore('Ann', 'Cat');
+    h.ignore('Ann', 'Ben');
+    h.off.clear();
+    h.down.clear();
+    h.nk.localcache.clear();
+    // The page is loaded again. What is saved is older than what the world has.
+    h.drop('Ann');
+    h.join('Ann');
+    assert.deepEqual([h.ignores('Ann'), h.blocks('Ann').includes('Cat')], [['Ben'], false], why);
+    h.wait();
+    h.leave('Ann');
+    h.join('Ann');
+    assert.deepEqual([h.ignores('Ann'), h.blocks('Ann')], [['Ben'], ['Ben']], why);
+  }
+  // The row of a world that has stopped does not hold for ever.
+  const h = hub('Ann', 'Ben');
+  h.saved('Ann', { ignores: ['Ben'] });
+  h.nk.storage.set(`pb_online/status/${h.id('Ann')}`, { value: { world: 1, matchId: 'gone', at: h.mod.clock!.now - 91_000, pf: 'on' }, version: 'v', permissionRead: 0, permissionWrite: 0 });
+  h.open('Ann');
+  assert.deepEqual(h.blocks('Ann'), ['Ben']);
+});
+
+test('the copy leaves a friend request of the player alone', () => {
+  const h = hub('Ann', 'Ben', 'Cat');
+  h.saved('Ann', { ignores: ['Ben', 'Cat'] });
+  h.nk.friends.set(h.id('Ann'), { friends: [{ user: { userId: h.id('Ben'), username: 'Ben' }, state: 1 }, { user: { userId: h.id('Cat'), username: 'Cat' }, state: 2 }] });
+  h.nk.friends.set(h.id('Ben'), { friends: [{ user: { userId: h.id('Ann'), username: 'Ann' }, state: 2 }] });
+  h.nk.friends.set(h.id('Cat'), { friends: [{ user: { userId: h.id('Ann'), username: 'Ann' }, state: 1 }] });
+  h.join('Ann');
+  assert.deepEqual([h.ignores('Ann'), h.blocks('Ann'), h.hereOnly('Ann')], [['Ben', 'Cat'], ['Cat'], ['Ben']]);
+  assert.equal(h.nk.friends.get(h.id('Ann'))!.friends.find((one) => one.user.userId === h.id('Ben'))!.state, 1, 'the request still waits');
+});
+
+test('an ignore that ends a hub friendship says so', () => {
+  const h = hub('Ann', 'Ben', 'Cat');
+  h.plaza.friends('Ann', 'Ben');
+  h.join('Ann');
+  h.ignore('Ann', 'Ben');
+  assert.deepEqual([h.blocks('Ann'), h.texts('Ann')], [['Ben'], [`system: ${NO_FRIEND('Ben')}`]]);
+  h.ignore('Ann', 'Cat');
+  assert.deepEqual([h.blocks('Ann'), h.texts('Ann')], [['Ben', 'Cat'], []], 'nothing about a stranger');
+});
+
+test('a message from another world with the same number has no wrong sender', () => {
+  const h = hub('Ann', 'Ben', 'Cat');
+  h.join('Ann');
+  h.join('Ben');
+  const far = (from: string, fromName: string, fromWorld: number, text: string) =>
+    assert.equal(h.world(1).signal(JSON.stringify({ t: 'pm', from, fromName, fromWorld, to: h.id('Ann'), text, quick: false })), 'ok');
+  const twin = '20000000-0000-4000-8000-000000000000';
+  h.clear();
+  far(twin, 'Dan', 1, 'one');
+  far(h.id('Cat'), 'Cat', 2, 'two');
+  far(twin, 'Ben', 1, 'three');
+  h.world(1).loop([{ sender: h.seat('Ben'), opCode: OP.CHAT, data: { ch: 'pm', to: 'Ann', text: 'four' } }]);
+  const lines = h.linesTo('Ann').map((line) => [line.text, line.id]);
+  assert.deepEqual(lines, [['one', undefined], ['two', h.id('Cat')], ['three', undefined], ['four', undefined]]);
+  h.pm('Ben', 'Ann', 'five');
+  assert.deepEqual(h.linesTo('Ann').map((line) => [line.text, line.id]), [['five', h.id('Ben')]], 'and later there is no doubt');
+});
+
+test('whom the player unblocks in the plaza stays unblocked, whenever the switch or the copy came', () => {
+  for (const why of ['the switch goes on during the game', 'the copy failed once', 'the hub blocks are older'] as const) {
+    const h = hub('Ann', 'Ben', 'Cat');
+    h.saved('Ann', { ignores: ['Cat'] });
+    if (why === 'the copy failed once') h.down.add('copy');
+    else h.off.add(h.id('Ann'));
+    h.nk.localcache.clear();
+    if (why === 'the hub blocks are older') h.plaza.block('Ann', 'Ben');
+    h.join('Ann');
+    h.off.clear();
+    h.down.clear();
+    h.wait(36);
+    if (why !== 'the hub blocks are older') h.ignore('Ann', 'Ben');
+    assert.deepEqual([h.blocks('Ann'), h.ignores('Ann')], [['Ben'], ['Cat', 'Ben']], why);
+    h.leave('Ann');
+    h.plaza.unblock('Ann', 'Ben');
+    for (const visit of [1, 2]) {
+      h.join('Ann');
+      assert.deepEqual([h.blocks('Ann'), h.ignores('Ann')], [['Cat'], ['Cat']], `${why}, visit ${visit}`);
+      h.leave('Ann');
+    }
+  }
+});
+
+test('the switch goes off in the middle of the game', () => {
+  const h = hub('Ann', 'Ben', 'Cat', 'Dan');
+  h.plaza.friends('Ann', 'Cat');
+  h.saved('Ann', { ignores: ['Cat'] });
+  h.join('Ann');
+  h.off.add(h.id('Ann'));
+  h.nk.localcache.clear();
+  // A change in the plaza makes the world read again before its next round.
+  h.plaza.block('Dan', 'Ann');
+  h.unignore('Ann', 'Cat');
+  assert.deepEqual([h.world(1).dispatcher.kicks, h.errors(), h.ignores('Ann')], [[], [], []]);
+  h.ignore('Ann', 'Ben');
+  assert.deepEqual([h.ignores('Ann'), h.blocks('Ann'), h.texts('Ann')], [['Ben'], [], []], 'the game alone, from the first ignore on');
+  // The same for a private message and for a list of friends.
+  const other = hub('Ann', 'Ben', 'Cat');
+  other.saved('Ann', { friends: ['Ben'] });
+  other.join('Ann');
+  other.join('Ben');
+  other.off.add(other.id('Ann'));
+  other.nk.localcache.clear();
+  other.plaza.block('Cat', 'Ann');
+  other.pm('Ann', 'Ben', 'hello');
+  assert.deepEqual([other.texts('Ben'), other.errors()], [['pm_in: hello'], []]);
+  other.wait();
+  assert.deepEqual(other.worldsOf('Ann'), [1]);
+});
+
+test('blocks that fail slowly are asked for once, not once per player', () => {
+  const people = Array.from({ length: 12 }, (_, n) => `Player ${n}`);
+  const h = hub(...people);
+  for (const one of people) h.saved(one, { friends: people.filter((other) => other !== one) });
+  for (const one of people) h.join(one);
+  h.wait();
+  let reads = 0;
+  h.nk.onSql(/json_agg.*FROM user_edge/s, () => {
+    reads += 1;
+    h.mod.clock!.now += 1100;
+    throw new Error('blocks are out of reach');
+  });
+  let most = 0;
+  let all = 0;
+  const from = h.mod.clock!.now;
+  for (let loop = 0; loop < 300; loop += 1) {
+    reads = 0;
+    h.world(1).loop(people.map((who) => ({ sender: h.seat(who), opCode: OP.CHAT, data: { ch: 'pm', to: 'Player 0', text: `${who} ${loop}` } })).slice(0, loop % 5 ? 0 : 12));
+    most = Math.max(most, reads);
+    all += reads;
+  }
+  assert.ok(most <= 2, `${most} reads in one loop`);
+  assert.ok(all > 1 && all * 1100 < (h.mod.clock!.now - from) / 3, `${all} reads take most of the time`);
+});
+
+test('a block that fails slowly is not tried again at once, also when the blocks can be read', () => {
+  const people = Array.from({ length: 8 }, (_, n) => `Player ${n}`);
+  const h = hub(...people, 'Ben');
+  for (const one of people) h.join(one);
+  let tries = 0;
+  h.nk.onSql(/^SELECT u\.id::text AS id, COALESCE\(e\.state, -1\)/, () => {
+    tries += 1;
+    h.mod.clock!.now += 2000;
+    throw new Error('blocks cannot be written');
+  });
+  h.world(1).loop(people.map((who) => ({ sender: h.seat(who), opCode: OP.SOCIAL, data: { op: 'addIgnore', name: 'Ben' } })));
+  assert.equal(tries, 1, 'one for all of them');
+  for (const one of people) assert.deepEqual(h.ignores(one), ['Ben'], one);
+  // And they are tried again when the time has passed.
+  h.world(1).ticks(60);
+  h.ignore('Player 1', 'Player 2');
+  assert.equal(tries, 2);
+});
+
+test('a block that is there is not called a refusal', () => {
+  const h = hub('Ann', 'Ben', 'Cat');
+  h.join('Ann');
+  h.down.add('party');
+  h.ignore('Ann', 'Ben');
+  assert.deepEqual([h.blocks('Ann'), h.ignores('Ann'), h.texts('Ann')], [['Ben'], ['Ben'], []]);
+  h.world(1).ticks(30);
+  assert.deepEqual(h.hereOnly('Ann'), []);
+  // And a block that cannot be seen at once is one all the same.
+  h.down.clear();
+  h.down.add('blocks');
+  h.nk.localcache.set(`soc:f:${h.id('Ann')}`, JSON.stringify({ at: h.nk.localcache.get(`soc:m:counts:${h.id('Ann')}`), ids: [] }));
+  h.ignore('Ann', 'Cat');
+  assert.deepEqual([h.blocks('Ann'), h.ignores('Ann').sort(), h.texts('Ann')], [['Ben', 'Cat'], ['Ben', 'Cat'], []]);
+});
+
+test('"already on your list" changes no list, however long it is', () => {
+  const crowd = Array.from({ length: 120 }, (_, n) => `Block ${n}`);
+  const h = hub('Ann', 'Ben', ...crowd);
+  h.saved('Ann', { friends: ['Block 110', 'Ben'] });
+  h.nk.friends.set(h.id('Ann'), { friends: crowd.map((name) => ({ user: { userId: h.id(name), username: name }, state: 3 })) });
+  h.join('Ann');
+  h.ignore('Ann', 'Block 110');
+  assert.deepEqual([h.texts('Ann'), h.ignores('Ann').length, h.gameFriends('Ann')], [['system: Block 110 is already on your list.'], 120, ['Block 110', 'Ben']]);
 });
 
 // ---------------------------------------------------------------- the switch
@@ -780,7 +1184,7 @@ test('a world that closes writes the rows that still wait', () => {
     h.ignore('Ann', 'Ben');
     h.world(1).ticks(11);
     h.ignore('Ann', 'Cat');
-    const only = () => (h.row('Ann')!.value as { only: Named[] }).only.map((one) => one.name);
+    const only = () => h.hereOnly('Ann');
     assert.deepEqual(only(), ['Ben'], 'the second one waits');
     if (how === 'shutdown') h.world(1).terminate(5);
     else {

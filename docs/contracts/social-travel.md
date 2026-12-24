@@ -1048,7 +1048,7 @@ COPY modules/lua/social_hooks.lua /nakama/data/modules/social_hooks.lua
 | Today, in the game | Then |
 |---|---|
 | One-sided friends list | the player picks people to send hub requests to. Never automatic, because hub friends need consent. This has its own allowance of 50 per account, once, outside the hourly limit. The limit of 50 waiting requests still holds |
-| Ignore list | **done:** copied to hub blocks once, silently. After that the list is the hub's blocks, and who is ignored in this game only |
+| Ignore list | **done:** copied to hub blocks, each person once, silently. After that the list is the hub's blocks, and who is ignored in this game only |
 | Private filter on / friends / off | stays in the game. The hub setting `dms` cannot take its place: it has no value for "everyone", it starts at `friends`, and only the plaza may set it |
 | Private messages | stay in the game. **Done:** they check hub blocks, both ways, and so do trade requests |
 | No reports | `social.report` |

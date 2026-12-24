@@ -49,7 +49,7 @@ namespace PbWorld {
     return "world-" + n;
   }
 
-  function isVersionError(e: unknown): boolean {
+  export function isVersionError(e: unknown): boolean {
     return String(e).toLowerCase().indexOf("version") >= 0;
   }
 
@@ -489,7 +489,7 @@ namespace PbWorld {
    */
   function closeAfterError(state: State, d: nkruntime.MatchDispatcher, nk: nkruntime.Nakama, host: PbSimWorldHost, logger: nkruntime.Logger): void {
     try {
-      state.social.closing(state.env);
+      state.social.closing(room(state));
       dispatch(state, d, host.shutdown());
       return;
     } catch (e) {
@@ -566,7 +566,7 @@ namespace PbWorld {
         if (p && p.sessionId === presences[i].sessionId) delete state.presences[presences[i].userId];
         if (state.presences[presences[i].userId]) continue;
         delete state.mutes[presences[i].userId];
-        state.social.left(state.env, presences[i].userId);
+        state.social.left(room(state), presences[i].userId);
       }
       host.leave(presences.map(bare));
       return { state: state };
@@ -625,7 +625,7 @@ namespace PbWorld {
     },
     matchTerminate: function (_ctx, logger, nk, d, _tick, state) {
       var host = hostOf(state, nk, logger);
-      state.social.closing(state.env);
+      state.social.closing(room(state));
       dispatch(state, d, host.shutdown());
       return { state: state };
     },
@@ -633,7 +633,7 @@ namespace PbWorld {
       var host = hostOf(state, nk, logger);
       // A delivered PM or a kick goes out with the next loop.
       var answer = host.signal(data);
-      state.social.came(data, answer);
+      state.social.came(room(state), data, answer);
       return { state: state, data: answer };
     },
   };

@@ -13,23 +13,31 @@ const { nk } = pg.mod;
 const sim = (pg.mod.global.PbSim as { version: string }).version;
 interface Named { id: string; name: string }
 
-const [ann, ben, cat, dan, eve] = ['ann', 'ben', '<cat>', 'dan', 'eve'].map((name) => person(pg, name)) as [string, string, string, string, string];
+const [ann, ben, cat, dan, eve, fay] = ['ann', 'ben', '<cat>', 'dan', 'eve', 'fay'].map((name) => person(pg, name)) as [string, string, string, string, string, string];
 const sid = new Map([ann, ben].map((id) => [id, openGameSession(pg, id, GAME)]));
 const open = (id: string) => pg.mod.call<{ worlds: { matchId: string }[] }>('pb.worlds', gameCtx(id, GAME, sid.get(id)!)).worlds;
 const blocks = (me: string) => pg.run('SELECT destination_id::text AS id FROM user_edge WHERE source_id = $1::uuid AND state = 3', [me]).map((one) => one.id!).sort();
 const row = (id: string) => plain(nk.storage.get(`pb_social/main/${id}`)?.value);
 
-// The copy: a stranger is blocked, a hub friend and a member of the party stay in the game, and so does the friendship.
+// The copy: a stranger is blocked, also one who has asked the player. A hub friend, a member of the party and somebody whom
+// the player has asked stay in the game, and so do the friendship, the party and the request.
 makeFriends(pg, ann, dan);
 makeParty(pg, [ann, eve]);
-for (const one of [ben, cat, dan, eve]) sentTo(pg, one);
-const ignores = [ben, uuid(9), ann, dan, cat, eve].map((id, n) => ({ id, name: `name ${n}` }));
+for (const [from, to] of [[ann, fay], [ben, ann]] as const) {
+  setEdge(pg, from, to, 1);
+  setEdge(pg, to, from, 2);
+}
+const state = (from: string, to: string) => pg.run('SELECT state FROM user_edge WHERE source_id = $1::uuid AND destination_id = $2::uuid', [from, to]).map((one) => Number(one.state));
+for (const one of [ben, cat, dan, eve, fay]) sentTo(pg, one);
+const gone = uuid(9);
+const ignores = [ben, gone, ann, dan, cat, eve, fay].map((id, n) => ({ id, name: `name ${n}` }));
 nk.storage.set(`pb_character/main/${ann}`, { value: { save: { player: { social: { ignores } } } }, version: 'v', permissionRead: 0, permissionWrite: 0 });
 open(ann);
 assert.deepEqual(blocks(ann), [ben, cat].sort());
-assert.deepEqual(row(ann), { only: [{ id: dan, name: 'name 3' }, { id: eve, name: 'name 5' }] });
+assert.deepEqual(row(ann), { only: [dan, eve, fay], hub: [ben, gone, ann, cat] });
+assert.deepEqual([state(ann, dan), state(dan, ann), state(ann, fay), state(fay, ann)], [[0], [0], [1], [2]]);
 assert.equal(pg.run('SELECT 1 AS x FROM game.party_member WHERE user_id IN ($1::uuid, $2::uuid)', [ann, eve]).length, 2);
-for (const one of [ben, cat, dan, eve]) assert.deepEqual(sentTo(pg, one), []);
+for (const one of [ben, cat, dan, eve, fay]) assert.deepEqual(sentTo(pg, one), []);
 open(ann);
 assert.deepEqual(blocks(ann), [ben, cat].sort());
 
@@ -42,9 +50,8 @@ for (const p of seats) world.join([p], gameCtx(p.userId, GAME, sid.get(p.userId)
 const host = (world.state as { host: { viewOf(id: string): { player: { social: { ignores: Named[] } } } } }).host;
 const list = (id: string) => plain(host.viewOf(id).player.social.ignores);
 assert.deepEqual(list(ben), []);
-assert.deepEqual(list(ann).slice(0, 2), [{ id: dan, name: 'name 3' }, { id: eve, name: 'name 5' }]);
-assert.deepEqual(new Set(list(ann).slice(2).map((one) => `${one.id} ${one.name}`)), new Set([`${ben} ben`, `${cat} cat`]));
-assert.equal(list(ann).length, 4);
+assert.deepEqual(new Set(list(ann).map((one) => `${one.id} ${one.name}`)), new Set([`${ben} ben`, `${cat} cat`]));
+assert.equal(list(ann).length, 2);
 
 // A message to somebody who has blocked the sender, and an unblock in the plaza.
 world.loop(seats.map((sender) => ({ sender, opCode: 1, data: { proto: 1, sim } })));
@@ -54,14 +61,16 @@ const texts = () => world.dispatcher.sent<{ ch: string; text: string }>(104).map
 assert.deepEqual(texts(), ['system: ann is currently offline.']);
 ok(plaza(pg, ann, 'friends.unblock', { userId: ben }));
 world.ticks(150);
-assert.deepEqual(list(ann).slice(2), [{ id: cat, name: 'cat' }]);
+assert.deepEqual(list(ann), [{ id: cat, name: 'cat' }]);
 world.dispatcher.clear();
 world.loop([{ sender: seats[1]!, opCode: 3, data: { ch: 'pm', to: 'ann', text: 'hello again' } }]);
 assert.deepEqual(texts(), ['pm_in: hello again', 'pm_out: hello again']);
 // An ignore in the game, by the id of somebody in the world, is a block with everything that belongs to it.
 world.loop([{ sender: seats[0]!, opCode: 5, data: { op: 'addIgnore', name: 'ben', id: `p:${ben}` } }]);
 assert.deepEqual(blocks(ann), [ben, cat].sort());
-assert.deepEqual(list(ann)[2], { id: ben, name: 'ben' });
+assert.deepEqual(list(ann)[0], { id: ben, name: 'ben' });
+world.ticks(30);
+assert.deepEqual(row(ann), { only: [], hub: [cat, ben] });
 assert.deepEqual(pg.mod.logger.lines.filter((line) => /pb_social/.test(line.message)), []);
 
 // How long the one query of a full world takes, with few blocks and with the most there can be. No limit is asserted.
