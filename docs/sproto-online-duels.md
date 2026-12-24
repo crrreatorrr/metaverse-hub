@@ -10,7 +10,7 @@ the winner takes the 20-Ticket pot. Tickets have no real-money value.
 | --- | --- |
 | `server/modules/src/sproto_duel.ts` | `sproto_duel` match handler and the matchmaker hook |
 | `server/modules/src/schema.ts` (`0010_sproto_fighter_wagers`) | Escrow table `game.sproto_wager` and its SQL functions |
-| `server/modules/src/games/fighter_rooms.ts` | Private rooms: `fighter.room_create`, `fighter.room_join`, and what the match does while a room waits |
+| `server/modules/src/games/fighter_rooms.ts` | Private rooms: `fighter.room_create`, `fighter.room_join`, the room of a party, and what the match does while a room waits |
 | `server/modules/src/games/fighter_records.ts` (`0095_fighter_duel`) | Record table `game.fighter_duel`, its one writer, and `fighter.record` |
 | `server/modules/vendor/sproto-sim.js` | The game's simulation, generated in the game repo |
 | `server/modules/append-vendor.mjs` | Appends vendor files to `build/index.js` after `tsc` |
@@ -165,12 +165,26 @@ its players, as ever, and `matchSignal` returns what it was sent.
 | Signal | Effect in a room |
 | --- | --- |
 | `admit:<user>` | Gives the second seat to this account. `{"ok":true}`, or `{"ok":false,"error":"room_full"}` or `"room_closed"` |
-| `drop:<user>` | Takes a player off the list. Before the start the room ends: at once, or when they leave if they are in it. After the start it changes nothing. Always `{"ok":true}` ([social-travel.md §7](contracts/social-travel.md)) |
+| `drop:<user>` | Takes a player off the list. Before the start the room ends: at once, or when they leave if they are in it. After the start it changes nothing. Always `{"ok":true}` ([social-travel.md §7.2](contracts/social-travel.md#72-sproto-fighter) says why) |
 | `end:<user>` | Ends the waiting room that this player made. `{"ok":false,"error":"not_waiting"}` in a fight, and for anybody else |
 
 Codes and slots are rows in Nakama storage, collection `sproto_fighter`, which no client can read. They
 work as Sproto Racer's do. A slot is free again when its match is gone, so a restart needs no clean-up.
 While an account's room is being made, a row `making` of that account keeps a second one from being made.
+
+### Two friends of a party
+
+A party's leader starts the trip in the plaza and takes one friend along. Both pages then ask the hub for
+their room, and the first one to ask has it made (`FighterRooms.partyRoom`). It has both players from the
+beginning and no code, takes none of the 12 places, and lets nobody else in. There is no wager in it, and
+the matchmaker never leads to it. Its record says `room`. Whoever started the trip has the first seat, so
+theirs is the stage.
+
+Both have 120 s to be there and ready, from the moment the first page asked. When the friend stays in the
+plaza, is removed from the party or leaves it on the way, the other one gets `CANCEL` `player_left` at once.
+
+It is off until `party_fighter` is on ([social.md](social.md#running-it)). The rules are in
+[social-travel.md §7.2](contracts/social-travel.md#72-sproto-fighter).
 
 ## Records
 

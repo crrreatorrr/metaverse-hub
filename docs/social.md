@@ -2,7 +2,7 @@
 
 How to use it. The exact rules, answers and limits are in [contracts/social-travel.md](contracts/social-travel.md).
 
-Everything here is switched off until the owner turns on three rows in `game.server_flags`. With a switch
+Everything here is switched off until the owner turns it on in `game.server_flags`. With a switch
 off, its RPCs answer `unsupported`, a game's page finds no party, and a plaza page that is loaded then shows no
 button for it.
 
@@ -11,6 +11,7 @@ button for it.
 | `social_friends` | friends, blocks, settings and who is online |
 | `social_party` | parties and trips. Only works while `social_friends` is on too |
 | `party_coop_battle` | one shared Coop Battle room for a party. Off: everyone plays their own run |
+| `party_fighter` | one Sproto Fighter duel for two friends of a party. Off: the game opens for everyone, each on their own. Has no row yet, which is off: see [Running it](#running-it) |
 
 A player needs an account with an email. A guest can block and report, nothing else.
 
@@ -70,7 +71,8 @@ The match itself has four duties:
 3. Answer the signal `drop:<userId>` with `{"ok":true}`, and wait for that person no longer.
 4. Start without a friend who never comes, after `waitS` seconds.
 
-Give the adapter its own switch, and leave it off until the game's page calls `runPartyArrival`.
+Give the adapter its own switch, and leave it off until the game's page calls `runPartyArrival`. The switch needs no
+migration: a key without a row in `game.server_flags` is off.
 
 ## The plaza
 
@@ -89,6 +91,23 @@ the page, so `apps/hub/test/social-*.test.ts` runs without a browser.
 UPDATE game.server_flags SET state = 'on', updated_at = now() WHERE key = 'party_coop_battle';
 UPDATE game.server_flags SET state = 'on', updated_at = now() WHERE key = 'social_friends';
 UPDATE game.server_flags SET state = 'on', updated_at = now() WHERE key = 'social_party';
+```
+
+Sproto Fighter's room comes last, once its page calls `runPartyArrival` and two real accounts have made the trip.
+No migration has added a row for it, and an `UPDATE` of a missing row does nothing, without an error. So add it:
+
+```sql
+INSERT INTO game.server_flags (key, state) VALUES ('party_fighter', 'on')
+ON CONFLICT (key) DO UPDATE SET state = 'on', updated_at = now();
+```
+
+With `'off'` in both places the same line turns it off. For those two accounts first, only the leader counts here too:
+
+```sql
+INSERT INTO game.server_flags (key, state, allowlist)
+SELECT 'party_fighter', 'allowlist', array_agg(id) FROM users WHERE username IN ('first-tester', 'second_tester')
+HAVING count(*) > 0
+ON CONFLICT (key) DO UPDATE SET state = 'allowlist', allowlist = EXCLUDED.allowlist, updated_at = now();
 ```
 
 **For a few testers first.** Everyone who should meet has to be in the list, for both `social_` switches.
@@ -119,8 +138,8 @@ UPDATE game.server_flags SET state = 'off', updated_at = now() WHERE key = 'soci
 - Friends, blocks and parties stay in the database. When it was off for more than 30 minutes, a party falls
   apart with the first member who is back: the others count as gone.
 - Rooms that run go on. A page that is still on its way to one tries for 30 seconds and shows its normal menu.
-- `party_coop_battle` alone can go off at any time. No new room opens and everyone plays their own run. A
-  room that runs goes on, and whoever is on the way to it still gets in.
+- `party_coop_battle` and `party_fighter` can each go off alone, at any time. No new room opens and everyone
+  plays their own run. A room that runs goes on, and whoever is on the way to it still gets in.
 
 **Reports.** `social.report` writes to `game.chat_report`, where chat reports go too. Nobody is told about a
 new one. Somebody has to look:

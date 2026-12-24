@@ -1,9 +1,9 @@
-// Sproto Fighter: private rooms with a code (docs/sproto-online-duels.md, Rooms).
+// Sproto Fighter: private rooms, with a code or for a party (docs/sproto-online-duels.md, Rooms).
 //
 // `fighter.room_create` makes a duel match with one player and a code. `fighter.room_join` turns the code
 // into that match and has the match take the caller as its second player: the code is the invitation, a
 // match id alone lets nobody in. Codes, room slots and limits work as in Sproto Racer's rooms
-// (racer_match.ts), with rows of their own.
+// (racer_match.ts), with rows of their own. A party's trip has a room for its two travellers (`partyRoom`).
 //
 // The second half of this file is what sproto_duel.ts asks while a room waits for its players. A duel is a
 // room when its match parameters have `joinS`. Without it `state.room` is null and nothing here runs.
@@ -144,7 +144,7 @@ namespace FighterRooms {
   /** What a room answered to a signal. A match that is gone answers {}. */
   function signal(nk: nkruntime.Nakama, matchId: string, data: string): { ok?: boolean; error?: string } {
     try {
-      return JSON.parse(nk.matchSignal(matchId, data) || "{}") as { ok?: boolean; error?: string };
+      return (JSON.parse(nk.matchSignal(matchId, data) || "{}") || {}) as { ok?: boolean; error?: string };
     } catch (_e) {
       return {};
     }
@@ -204,6 +204,44 @@ namespace FighterRooms {
     if (answer.error === "room_full") return HubRpc.fail("room_full", "The room is full");
     return HubRpc.fail("room_not_found", "Room not found");
   }
+
+  // ---- two friends of a party
+
+  /**
+   * The room of a party's trip (docs/contracts/social-travel.md §7), for its two travellers and nobody else.
+   * It has no code and takes none of the MAX_ROOMS slots, as a matchmade duel takes none.
+   */
+  export var partyRoom: PartyTravel.RoomAdapter = {
+    game: SprotoDuel.GAME_ID,
+    room: "private",
+    min: 2,
+    seats: 2,
+    // No migration adds a row for it. A missing row is off, and the owner's INSERT turns it on (docs/social.md).
+    flag: "party_fighter",
+    // The pin that HELLO carries: a page with another one would cancel the duel for both.
+    versions: function () {
+      return { sim: SPROTO_SIM_VERSION };
+    },
+    member: function () {
+      return "";
+    },
+    check: function (_ctx, _logger, nk, options) {
+      if (Object.keys(options || {}).length) return "bad_options";
+      return Maint.on(nk) ? "maintenance" : "";
+    },
+    // The first seat, and with it the choice of the stage, is for the player who started the trip.
+    open: function (_ctx, logger, nk, req) {
+      var players = req.roster[1] === req.leaderId ? [req.roster[1], req.roster[0]] : req.roster;
+      var matchId = nk.matchCreate(SprotoDuel.MATCH_NAME, {
+        players: JSON.stringify(players), names: JSON.stringify(req.names), wager: "0", sim: SPROTO_SIM_VERSION, joinS: String(JOIN_S),
+      });
+      logger.info("sproto duel party room created " + matchId);
+      return matchId;
+    },
+    drop: function (nk, _logger, matchId, userId) {
+      return signal(nk, matchId, "drop:" + userId).ok === true;
+    },
+  };
 
   // ---- in the match, for a duel that is a room
 
@@ -316,6 +354,8 @@ namespace FighterRooms {
     return "";
   }
 }
+
+PartyTravel.registerRoom(FighterRooms.partyRoom);
 
 function rpcFighterRoomCreate(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
   return HubRpc.guard(FighterRooms.rpcRoomCreate, ctx, logger, nk, payload);
