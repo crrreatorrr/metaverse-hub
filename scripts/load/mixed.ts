@@ -4,10 +4,10 @@
 // Only for a temporary test server or a stack on this computer. Bots leave accounts behind: never the live server.
 // Exit code: 0 passed, 1 not passed or ended early, 2 refused to start.
 import { NAKAMA_URL } from './require-target';
-import { botClient, guestDeviceId, pct } from './bots';
+import { botClient, guestDeviceId } from './bots';
 import { Offered } from './features';
 import { FriendWatch, FRIENDS_WITHIN_MS } from './friend-watch';
-import { errorShare, Meter, PASS, PASSWORDS, STOP, verdict, type Ran, type Row } from './meter';
+import { errorShare, Meter, OWN, ownFault, PASS, PASSWORDS, STOP, verdict, type Ran, type Row } from './meter';
 import { inPlace } from './places';
 import { buildPlan, OptionError, parseOptions, PART_NAME, PARTS, phaseAt, total, USAGE, type LoadOptions, type Part } from './plan';
 import { Player, reasonOf, Seen, Stop, type Field } from './player';
@@ -64,21 +64,6 @@ async function tryOnce(): Promise<void> {
   }
 }
 
-/** How late this computer's own timers run. A busy one makes every answer look slow. */
-function watchOwnDelay(): () => number {
-  const late: number[] = [];
-  let last = performance.now();
-  const timer = setInterval(() => {
-    const now = performance.now();
-    late.push(Math.max(0, now - last - 100));
-    last = now;
-  }, 100);
-  return () => {
-    clearInterval(timer);
-    return pct(late, 99);
-  };
-}
-
 const field: Field = {
   url: NAKAMA_URL,
   client,
@@ -119,7 +104,9 @@ await tryOnce();
 
 const startedAt = new Date();
 const from = performance.now();
-const ownDelay = watchOwnDelay();
+// The first look at once: without it nobody would see how long the next one took.
+meter.look();
+const looking = setInterval(() => meter.look(), OWN.lookMs);
 const running: Promise<void>[] = [];
 const starters = plan.starts.map(({ atMs, part, size }) => setTimeout(() => running.push(start(part, size)), atMs));
 
@@ -169,7 +156,7 @@ while (stop.reason === null) {
 const lastedMs = performance.now() - from;
 meter.phase = null;
 for (const timer of starters) clearTimeout(timer);
-const ownLateMs = ownDelay();
+clearInterval(looking);
 say(`Load stops: ${stop.reason}.`);
 
 // --- what was measured: printed before anybody waits for a server that may be broken -------------
@@ -177,7 +164,7 @@ say(`Load stops: ${stop.reason}.`);
 const ran = plan.phases.filter((phase) => phase.startMs < lastedMs && phase.endMs > phase.startMs);
 const whole = (phase: { endMs: number }): boolean => lastedMs >= phase.endMs;
 const phases = ran.map((phase) => ({
-  phase, row: meter.phaseRow(phase.name),
+  phase, row: meter.phaseRow(phase.name), own: meter.own(phase.name),
   // Bots start in the plan's order, so the first ones are this phase's players.
   there: inPlace(field.players.slice(0, phase.players), from + phase.startMs, from + Math.min(lastedMs, phase.endMs), phase.joining),
 }));
@@ -209,6 +196,9 @@ const counts = (rows: Iterable<[string, number]>): string[] => [...rows].sort((a
 list('Errors', counts(meter.reasons));
 list(`Lost connections (${meter.reconnected} came back by themselves)`, counts(meter.lostBy));
 list('Not errors, for your information', counts(meter.noted()));
+
+/** The parts of the test in which this computer was too busy. Over the whole run a busy minute would not show, but it can fail its part. */
+const busy = phases.map(({ phase, row, own }) => [phase.name, ownFault(row, own)]).filter(([, what]) => what);
 
 const targetSize = total(opts.players);
 const groups = new Map<number, Ran[]>();
@@ -242,9 +232,8 @@ function conclude(rewards: string | null): boolean {
   if (passwords.length) console.log(`  With a limit of their own, ${PASS.passwordMs} ms, because hashing a password takes about half a second on purpose: ${passwords.join(', ')}`);
   if (slow.length) console.log(`  Over ${PASS.p95Ms} ms by themselves, which the limit for all requests together can hide: ${slow.join(', ')}`);
   console.log(`  Ended after ${clock(lastedMs)}: ${stop.reason}.`);
-  if (ownLateMs > 50) {
-    console.log(`  WARNING: this computer was too busy (its own timers ran ${Math.round(ownLateMs)} ms late). The answer times are not the server's. Use a faster computer, or split the players over two.`);
-  }
+  if (busy.length) console.log('  WARNING: this computer was too busy. Use a faster one, or split the players over two.');
+  for (const [name, what] of busy) console.log(`    ${name}: ${what}`);
   return passed;
 }
 
@@ -322,12 +311,12 @@ for (const [what, command] of SERVER) console.log(`  ${what}\n    ${command}`);
 
 console.log(`\nMIXED_REPORT ${JSON.stringify({
   target: NAKAMA_URL, startedAt: since, lastedS: Math.round(lastedMs / 1000), ended: stop.reason, players: opts.players, passed,
-  phases: phases.map(({ phase, row, there }) => ({ name: phase.name, players: phase.players, inPlace: there.count, complete: whole(phase), inside: row.inside, answers: row.answers, errors: row.errors, lost: row.lost, p50: Math.round(row.p50), p95: Math.round(row.p95), p99: Math.round(row.p99), passwordsP95: Math.round(row.passwords.p95), apart: row.apart, friendless: row.friendless })),
+  phases: phases.map(({ phase, row, own, there }) => ({ name: phase.name, players: phase.players, inPlace: there.count, complete: whole(phase), inside: row.inside, answers: row.answers, errors: row.errors, lost: row.lost, p50: Math.round(row.p50), p95: Math.round(row.p95), p99: Math.round(row.p99), passwordsP95: Math.round(row.passwords.p95), apart: row.apart, friendless: row.friendless, own: { lateMs: Math.round(own.lateMs), mostMs: Math.round(own.mostMs), p95: Math.round(own.p95), passwordsP95: Math.round(own.passwordsP95), errorsAfter: own.errorsAfter } })),
   // What each player was offered and took part in, and each kind of request for itself.
   features: { line: offered.line(), without: opts.social ? [] : ['social'], players: offered.players, offeredTo: offered.to, partyRooms: offered.partyRooms },
   kinds: Object.fromEntries(meter.kinds().map((r) => [r.kind, { answers: r.answers, errors: r.errors, p50: Math.round(r.p50), p95: Math.round(r.p95), p99: Math.round(r.p99) }])),
   items: { won: seen.itemsWon, worn: seen.itemsWorn, wrong: seen.itemsWrong }, friends: { ...field.friends.counts, wrong: seen.friendsWrong }, parties: { together: seen.together, apart: seen.apart },
-  rewards: { earned: rewards.length, wallets: ledgers.length, unread: unread.length, findings }, ownLateMs: Math.round(ownLateMs), stopRule: STOP,
+  rewards: { earned: rewards.length, wallets: ledgers.length, unread: unread.length, findings }, ownLateMs: Math.round(Math.max(0, ...phases.map(({ own }) => own.lateMs))), stopRule: STOP,
   megabytes: { down: Math.round(field.bytes.down / 1e6), up: Math.round(field.bytes.up / 1e6) },
 })}`);
 process.exit(passed ? 0 : 1);

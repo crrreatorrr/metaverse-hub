@@ -3,34 +3,60 @@
 // gets in, when matches are dead, when a boss is not paid for, when an item, a friend or a party goes wrong,
 // or when the server stops answering.
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inspect } from 'node:util';
 import { ALL_ON, fakeHub, type FakeHub, type Faults } from './load_fake_hub';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
+/** What mixed.ts has printed so far, for each case. A case that fails shows it. */
+const printed = new AsyncLocalStorage<{ out: string }>();
+
+/**
+ * The runs that have not started yet. Only one at a time starts and lets its players join; then it needs little of
+ * the computer, and the next one starts next to it. When all started at once, they kept a small computer busy for
+ * seconds, just while their players joined, and the reports said, rightly, that the answers took too long.
+ */
+const waiting: { holdS: number; start: () => void }[] = [];
+/** The longest run first: so all of them end at about the same time. */
+const startNext = (): void => waiting.sort((a, b) => b.holdS - a.holdS).shift()?.start();
+
 interface Run { code: number | null; out: string; calls: FakeHub['calls'] }
-/** Runs mixed.ts against its own hub, without solo games unless `args` has some. `during` may act on the hub and the script while it runs. */
-async function run(
-  faults: Faults, args: string, during: (hub: FakeHub, shows: (text: string) => Promise<void>, ctrlC: () => void) => Promise<void> = async () => undefined,
-): Promise<Run> {
+/** What a case may do while mixed.ts runs. `pause` keeps the script from running for so long, as a busy computer does. */
+interface Acts { hub: FakeHub; shows: (text: string) => Promise<void>; ctrlC: () => void; pause: (ms: number) => Promise<void> }
+/** Runs mixed.ts against its own hub when its turn comes, without solo games unless `args` has some. */
+async function run(faults: Faults, args: string, during: (acts: Acts) => Promise<void> = async () => undefined): Promise<Run> {
+  await new Promise<void>((start) => waiting.push({ holdS: Number(/--hold (\d+)/.exec(args)![1]), start }));
   const hub = await fakeHub(faults);
   const child = spawn(process.execPath, ['--import', 'tsx', 'scripts/load/mixed.ts', '--url', hub.url, ...args.split(' '), ...(args.includes('--solo') ? [] : ['--solo', '0']), '--steps', '0'], {
     cwd: root, env: { PATH: process.env.PATH, HOME: process.env.HOME }, stdio: ['ignore', 'pipe', 'pipe'],
   });
-  let out = '';
-  child.stdout.on('data', (chunk) => (out += chunk));
-  child.stderr.on('data', (chunk) => (out += chunk));
+  const own = printed.getStore()!;
+  child.stdout.on('data', (chunk) => (own.out += chunk));
+  child.stderr.on('data', (chunk) => (own.out += chunk));
   const ended = new Promise<number | null>((done) => child.on('exit', done));
-  const tooLong = setTimeout(() => child.kill('SIGKILL'), 90_000);
+  const tooLong = setTimeout(() => {
+    own.out += '\n[mixed.ts did not end within 90 s, so this test ended it]\n';
+    child.kill('SIGKILL');
+  }, 90_000);
   const shows = async (text: string): Promise<void> => {
-    while (!out.includes(text) && child.exitCode === null && child.signalCode === null) await new Promise((next) => setTimeout(next, 50));
-    assert.ok(out.includes(text), `no "${text}" in:\n${out}`);
+    while (!own.out.includes(text) && child.exitCode === null && child.signalCode === null) await new Promise((next) => setTimeout(next, 50));
+    assert.ok(own.out.includes(text), `it ended without "${text}"`);
   };
+  const pause = async (ms: number): Promise<void> => {
+    child.kill('SIGSTOP');
+    await new Promise((next) => setTimeout(next, ms));
+    child.kill('SIGCONT');
+  };
+  // All have joined, or the run has ended before that.
+  void shows('target: at ').catch(() => undefined).then(startNext);
   try {
-    await during(hub, shows, () => child.kill('SIGINT'));
-    return { code: await ended, out, calls: hub.calls };
+    await during({ hub, shows, ctrlC: () => child.kill('SIGINT'), pause });
+    return { code: await ended, out: own.out, calls: hub.calls };
   } finally {
     child.kill('SIGKILL');
     clearTimeout(tooLong);
@@ -104,8 +130,10 @@ const cases: Record<string, () => Promise<void>> = {
     assert.match(out, /target: parties: \d trips? did not bring the whole team to one room/, out);
     assert.equal(code, 1);
   },
+  // The first player has the panel open and must be there first. Asked by the other one with a closed panel, it takes
+  // 30 s longer until they are friends, and then the hold ends before both have looked twice.
   'a friend is never shown online': async () => {
-    const { code, out } = await run({ on: ALL_ON, hidden: true }, '--plaza 2 --pb 0 --coop 0 --ramp 1 --hold 50');
+    const { code, out } = await run({ on: ALL_ON, hidden: true }, '--plaza 2 --pb 0 --coop 0 --ramp 5 --hold 50');
     assert.match(out, /2 x friends: a friend who is there is shown offline/, 'each of the two');
     assert.match(out, /1 of 1 planned friendships made, 0 of them seen online/, out);
     assert.match(out, /2 players: NOT PASSED/, out);
@@ -129,6 +157,16 @@ const cases: Record<string, () => Promise<void>> = {
   'logging in takes long': async () => {
     const { code, out } = await run({ slowLogInMs: 2500 }, '--plaza 2 --pb 0 --coop 0 --ramp 1 --hold 10');
     assert.match(out, /2 players: NOT PASSED\n {4}target: 95% of the answers to account\.claim and log-in took up to 2\d{3} ms, their limit is 2000 ms\n {2}With/, out);
+    assert.equal(code, 1);
+  },
+  // The report names the part of the test in which this computer was busy, and that does not excuse the server.
+  'the server is slow, and this computer is busy for a moment too': async () => {
+    const { code, out } = await run({ slowMs: 600 }, '--plaza 2 --pb 0 --coop 0 --ramp 3 --hold 14', async ({ shows, pause }) => {
+      await shows('target, joining: going to');
+      await pause(400);
+    });
+    assert.match(out, /2 players: NOT PASSED\n {4}target, joining: 95% of answers took up to \d{3,} ms/, out);
+    assert.match(out, /WARNING: this computer was too busy\..*\n {4}target, joining: it stood still for up to \d{3,} ms at once\. Also without that time 95% of answers took up to \d{3,} ms, the limit is 250 ms: this computer is not the reason\.$/m, out);
     assert.equal(code, 1);
   },
   'an item is missing after a win': async () => {
@@ -178,7 +216,7 @@ const cases: Record<string, () => Promise<void>> = {
     assert.equal(code, 1);
   },
   'the server stops answering, and Ctrl+C twice': async () => {
-    const { code, out } = await run({}, '--plaza 3 --pb 3 --coop 0 --ramp 1 --hold 60', async (hub, shows, ctrlC) => {
+    const { code, out } = await run({}, '--plaza 3 --pb 3 --coop 0 --ramp 1 --hold 60', async ({ hub, shows, ctrlC }) => {
       await shows('target: at 6 players');
       hub.hang();
       await shows('Load stops');
@@ -196,15 +234,39 @@ const cases: Record<string, () => Promise<void>> = {
   },
 };
 
+const self = fileURLToPath(import.meta.url);
+/** The result of a run is at the end of its report, and what led to it at the start. */
+const SHOWN = { start: 6000, end: 14_000 } as const;
+
+/** What the log needs to tell why a case failed: the line that said no, what it wanted, and what mixed.ts printed. */
+function failure(name: string, error: unknown, out: string): string {
+  const { message, stack = '', generatedMessage, expected, actual } = error as Partial<assert.AssertionError> & Error;
+  const source = readFileSync(self, 'utf8').split('\n');
+  const after = source.findIndex((line) => line.startsWith('const only = '));
+  // Only the calls inside the cases: the message before them can hold the whole report.
+  const calls = stack.split('\n').filter((line) => /^ {4}at /.test(line)).map((line) => Number(/load_mixed\.test\.ts:(\d+)/.exec(line)?.[1])).filter((line) => line <= after);
+  const said = generatedMessage ? '' : message.replace(out, '').trim();
+  const cut = out.length - SHOWN.start - SHOWN.end;
+  return [
+    `FAILED ${name}`,
+    ...calls.map((line) => `  server/test/unit/load_mixed.test.ts:${line}  ${source[line - 1]!.trim()}`),
+    ...(said ? [`  ${said}`] : []),
+    ...(error instanceof assert.AssertionError ? [`  expected: ${inspect(expected)}`, `  actual: ${actual === out ? 'the output of mixed.ts' : inspect(actual)}`] : []),
+    '--- the output of mixed.ts',
+    cut > 0 ? `${out.slice(0, SHOWN.start)}\n[... ${cut} characters left out ...]\n${out.slice(-SHOWN.end)}` : out,
+    `--- the end of the output for: ${name}`,
+  ].join('\n');
+}
+
 const only = process.argv[2];
 const names = Object.keys(cases).filter((name) => !only || name.includes(only));
-// Side by side, each with its own hub. The first one has to be quick to pass, so the others leave it three seconds to start.
-const results = await Promise.allSettled(names.map(async (name, i) => {
-  if (i) await new Promise((next) => setTimeout(next, 3000));
-  await cases[name]!();
-}));
-results.forEach((result, i) => {
-  if (result.status === 'rejected') console.error(`FAILED ${names[i]}\n${String((result.reason as Error).message).slice(0, 4000)}\n`);
+// Side by side, each with its own hub.
+const ended = names.map((name) => {
+  const own = { out: '' };
+  return printed.run(own, cases[name]!).then(() => '', (error: unknown) => failure(name, error, own.out));
 });
-assert.ok(results.every((result) => result.status === 'fulfilled'), 'mixed.ts did not say what happened');
+startNext();
+const failures = (await Promise.all(ended)).filter(Boolean);
+for (const text of failures) console.error(`${text}\n`);
+assert.equal(failures.length, 0, `${failures.length} of ${names.length} cases failed, see above`);
 console.log('load mixed ok');

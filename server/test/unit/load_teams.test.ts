@@ -1,11 +1,11 @@
 // What the bots ask on their way into a game, and how Coop Battle teams come together match after match
 // (scripts/load/players.ts and trip.ts), against the made-up hub (load_fake_hub.ts).
 import assert from 'node:assert/strict';
-import { botClient } from '../../../scripts/load/bots';
+import { botClient, PLAZA_OP } from '../../../scripts/load/bots';
 import { Offered } from '../../../scripts/load/features';
 import { FriendWatch } from '../../../scripts/load/friend-watch';
 import { Meter } from '../../../scripts/load/meter';
-import { Player, Seen, Stop, type Field } from '../../../scripts/load/player';
+import { Link, Player, Seen, Stop, type Field } from '../../../scripts/load/player';
 import { coopTeam, pbPlayer } from '../../../scripts/load/players';
 import { RewardBook } from '../../../scripts/load/rewards';
 import { ALL_ON, fakeHub, type FakeHub, type Faults } from './load_fake_hub';
@@ -77,6 +77,28 @@ const cases: Record<string, () => Promise<void>> = {
     const { field } = await play({ on: ALL_ON, shaky: true }, (one) => [team(one, 1)], ({ seen }) => seen.together + seen.apart >= 1);
     assert.deepEqual([field.seen.together, field.seen.apart], [1, 0]);
     assert.deepEqual([...field.meter.reasons.keys()].sort(), ['party.arrival: room_failed', 'party.arrived: timeout'], 'each is an error in the report');
+  },
+  // As on the real hub. Two bots with one number took each other's moves for their own, and the plaza seemed silent.
+  'the made-up plaza gives each player a number of its own, also after somebody has left': async () => {
+    const slots: number[] = [];
+    await play({}, (field) => [(async () => {
+      const join = async (number: number): Promise<() => Promise<void>> => {
+        const player = new Player(field, 'plaza', number);
+        await player.begin();
+        const link = new Link(player, () => player.hub());
+        await link.open();
+        const match = await link.join('plaza.1');
+        slots.push(await new Promise<number>((told) => {
+          match.onMessage((msg) => { if (msg.opCode === PLAZA_OP.SNAPSHOT) told(msg.json<{ you: number }>().you); });
+        }));
+        return () => match.leave();
+      };
+      const firstLeaves = await join(1);
+      await join(2);
+      await firstLeaves();
+      await join(3);
+    })()], () => slots.length === 3);
+    assert.deepEqual(slots, [0, 1, 0]);
   },
   'one of a party is turned away at the room': async () => {
     const { field } = await play({ on: ALL_ON, refused: true }, (one) => [team(one, 1)], ({ seen }) => seen.apart >= 2);
