@@ -385,6 +385,8 @@ namespace SprotoDuel {
       added++;
     }
     if (added > 0) state.streamTick[seat] = tick;
+    // The fight begins with the first frame of both: whoever loaded faster has waited until now (see standing).
+    if (added > 0 && have === 0 && FighterRanked.rated(state)) state.streamTick[1 - seat] = tick;
   }
 
   /** A seat's stream advanced within STALL, or it has sent every frame the server takes (then it waits for the other). */
@@ -392,9 +394,11 @@ namespace SprotoDuel {
     return tick - state.streamTick[seat] <= STALL || heldFrames(state, seat) >= INPUT_CAP;
   }
 
-  /** For a rated duel: this seat's stream stands still. A page that still loads may take as long as for joining. */
-  function standsStill(state: DuelState, seat: number, tick: number): boolean {
-    return !streamAlive(state, seat, tick) && (heldFrames(state, seat) > 0 || tick - state.startedTick > JOIN_TIMEOUT);
+  /** For a rated duel: the seats whose stream stands still. Until its first frame a page may take as long as for joining. */
+  function standing(state: DuelState, tick: number): number[] {
+    var loading = [0, 1].filter(function (seat) { return heldFrames(state, seat) === 0; });
+    if (loading.length) return tick - state.startedTick > JOIN_TIMEOUT ? loading : [];
+    return [0, 1].filter(function (seat) { return !streamAlive(state, seat, tick); });
   }
 
   /** Keep a seat's reported input-log checks ([frame, hash], at most 4) for comparison after the next step. */
@@ -639,7 +643,7 @@ namespace SprotoDuel {
       if (gone.length === 1) { close(nk, logger, dispatcher, ctx, tick, state, 1 - gone[0], "forfeit"); return { state: state }; }
       if (rated && presences(state).length === 2) {
         // Both are here and the fight stands still. The hub cannot see on which side the trouble is, so no rating changes.
-        var still = [0, 1].filter(function (seat) { return standsStill(state, seat, tick); });
+        var still = standing(state, tick);
         if (still.length) { cancel(nk, logger, dispatcher, ctx, tick, state, "stalled", still.length === 1 ? still[0] : null); return { state: state }; }
       }
       if (tick - state.startedTick > MAX_PLAY) close(nk, logger, dispatcher, ctx, tick, state, null, "timeout");

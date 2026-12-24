@@ -540,6 +540,11 @@ for (const [reason, op, end] of [...NONE, ['verified', OP.OUTCOME, (duel: Duel) 
       assert.equal(wait(300, [seat]), 201);
       assert.deepEqual([duel.state().outcome?.reason, duel.state().outcome?.winnerSeat], ['forfeit', seat], String(kind));
       assert.equal(calls('fighter_duel_record').length, 1);
+      const slow = still(kind, 0);
+      assert.equal(slow.wait(3, [seat]), 0);
+      assert.equal(slow.wait(150), 0);
+      assert.equal(slow.wait(300, [other]), 51, '201 ticks after the last frame, whenever the other one began');
+      assert.deepEqual([slow.duel.state().outcome?.reason, slow.duel.state().outcome?.winnerSeat], ['forfeit', other], String(kind));
     }
     // Who was behind is noted as for a report, when it was their stream that stopped.
     for (const [hp, expected] of [[[700, 300], other], [[300, 700], seat]] as [[number, number], number][]) {
@@ -566,6 +571,17 @@ for (const [reason, op, end] of [...NONE, ['verified', OP.OUTCOME, (duel: Duel) 
     const late = still('rated', 0);
     assert.equal(late.wait(700, [seat]), 601, 'nothing at all in 30 s');
     assert.deepEqual([late.duel.state().outcome?.reason, late.duel.state().outcome?.seat], ['stalled', seat ? 0 : 1]);
+    // Who has loaded waits after a few frames. That is no standstill, and the 10 s count from the other one's first frame.
+    for (const goesOn of [true, false]) {
+      const waits = still('rated', 0);
+      assert.equal(waits.wait(3, [seat]), 0);
+      assert.equal(waits.wait(500), 0, 'one waits, the other one is still loading');
+      assert.equal(waits.wait(1, [seat ? 0 : 1]), 0, 'the first frame of the other one');
+      assert.equal(waits.wait(100, [seat ? 0 : 1]), 0);
+      if (goesOn) assert.equal(waits.wait(300, [0, 1]), 0);
+      else assert.equal(waits.wait(300, [seat ? 0 : 1]), 101, '201 ticks after it');
+      if (!goesOn) assert.deepEqual([waits.duel.state().outcome?.reason, waits.duel.state().outcome?.seat], ['stalled', seat]);
+    }
   }
 }
 

@@ -280,7 +280,8 @@ no defeat:
   `seat` is the player whose stream stopped, or null when both did. The log line `ranked stalled` has the number of
   frames of both.
 - While one player is away, only that counts: back within 10 s the duel goes on, after that it is a `forfeit`.
-- A page that is still loading has 30 s from `START` to its first frame.
+- The fight begins with the first frame of both players. A page that is still loading has 30 s from `START` for it,
+  and the other one may wait that long.
 
 All other duels, also a ranked one between two players in one network, keep the rule in [Outcomes](#outcomes).
 
