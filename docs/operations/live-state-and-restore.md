@@ -106,7 +106,11 @@ That brings back the accounts that were deleted after the restore. No script lis
 deletions you know of.
 
 An older dump restored under a newer image is migrated forward when Nakama starts. An older image
-under a newer database has the limits in `deploy/README.md`, Rollback.
+under a newer database has the limits in `deploy/README.md`, Rollback. What players miss there is
+under "Going back past migration 0091" on the same page.
+
+Leave the checkout on the newer commit when you go back to an older image. `4326994` and older do not
+have `list-deleted-accounts.sh`, and their README lacks the steps after a restore.
 
 ### The server is gone
 
@@ -164,6 +168,27 @@ account with the right number of Relics, and the 4 recovery codes tried all work
 
 Not rehearsed: `bootstrap.sh` on a fresh Ubuntu server, the systemd timer, rsync over SSH,
 Caddy and Cloudflare, and a database of production size.
+
+## Rehearsal, 2026-12-24: back to an older release
+
+Local Docker again, with `deploy/compose.yml` and made-up players. The scripts ran unmodified in a small
+Linux container that passed `docker` and `curl` on to the host; `rsync` was a stand-in that only fails.
+One database went from `4326994` (last migration 0090) to `3ef8171` (0095), back, and forward again.
+
+| Step | Result |
+| --- | --- |
+| Going back while two players are in a Coop Battle match | Refused. With `--allow-open` the match is cut off, and both went on with that run on the older image |
+| Going back when the off-host machine cannot be reached | Stops after the local dump. Nothing is restarted |
+| The older image on the newer database | Starts. The 18 tables of 0091 to 0095 were the same row by row 50 minutes later, its hourly clean-up included |
+| New login keys | Every login from before is refused. All passwords, guest devices and the recovery code tried work |
+| Old login keys | A login that a password reset had ended works again |
+| Forward again | Same Relics, Tickets, Verse, items, saves and rankings for all 11 players, and `server/test/dup/audit.sql` passes |
+| A dump from before 0091, restored and started with the older image | Same accounts and wallets as at the time of the dump. The account deleted since then was back, and `list-deleted-accounts.sh` had listed it |
+| Undoing that restore | Everything as before it |
+
+What players miss on the older image is in `deploy/README.md`, "Going back past migration 0091".
+
+Not rehearsed: a database of production size, a cut-off duel or Racer match, rsync over SSH, and Caddy.
 
 ## Live facts
 
