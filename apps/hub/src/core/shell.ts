@@ -38,7 +38,7 @@ import { DEFAULT_PET_ID, EQUIPPABLE_PET_IDS, isFreePet } from '../v2/pets';
 import { GAME_URLS, gameUrl, playDomain, type GameUrlContext } from '../games';
 import { gameUrlEnv } from '../game-url-env.gen';
 import { buyErrorText, storeFromAnswer, type Bought, type BuyAnswer, type BuyResult, type StoreAnswer, type StoreState } from '../v2/sprotel-store';
-import { createExchangeKeys, exchangeErrorText, serverAnswered, settleWhenAnswered, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletGameId, type WalletState } from '../wallet';
+import { createExchangeKeys, createOpenSends, exchangeErrorText, serverAnswered, settleWhenAnswered, unconfirmedText, walletFromAnswer, type BalancesAnswer, type ExchangeAnswer, type WalletGameId, type WalletState } from '../wallet';
 import { portalPosition } from '../layout';
 import { STAND_Y, createPlayerController, type MoveInput } from '../physics';
 import { gate } from '../login';
@@ -339,6 +339,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     onRemoteLine(senderId, parsed) {
       overheads.show(senderId, parsed);
     },
+    onBlocked: (userId) => overheads.hide(userId),
     // A trip that is about to start does not wait for the box to close.
     onEscape: () => social.answerTrip(),
   });
@@ -560,6 +561,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     },
     saidMature() { matureOk = true; },
     busy: () => covered({ gate, guide, content, feedback, traveling }),
+    windowOpen: () => menu.open || chat.open || guide.helpOpen || accountPanel()?.hidden === false,
     // The controller moves the focus by script.
     clicked: () => focusFromPointer && !usingPad,
     clearScreen() {
@@ -575,7 +577,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     padFocus,
     usingPad: () => usingPad,
   });
-  /** Settles once the party is known, or after a second: the plaza then asks for the leader's instance. */
+  /** Settles once the party and the blocks are known, or after a second: the plaza then asks for the leader's instance, and the chat for its history. */
   let partyKnown: Promise<void> = Promise.resolve();
   const accountButton = document.querySelector<HTMLButtonElement>('#account-signout');
   accountButton?.addEventListener('click', () => social.close());
@@ -593,6 +595,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
 
   // Wallet tab (plan B1). Both calls use the hub session; the server decides every amount.
   const exchangeKeys = createExchangeKeys(() => crypto.randomUUID());
+  const openSends = createOpenSends<ExchangeAnswer>();
 
   async function loadWallet(again = true): Promise<WalletState | null> {
     if (!sessionPromise) return null;
@@ -624,15 +627,22 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         exchangeKeys,
         game,
         tickets,
-        session.client.rpc<ExchangeAnswer>('verse.exchange', { game, tickets, key }, { token: await plazaToken(session) }),
+        openSends.watch(key, session.client.rpc<ExchangeAnswer>('verse.exchange', { game, tickets, key }, { token: await plazaToken(session) })),
       );
       const answer = await withTimeout(request, LAUNCH_TIMEOUT_MS);
       showVerse(answer.verse);
       return { ok: true, answer };
     } catch (error) {
-      // The hub turned down the login, not the exchange, as at a portal.
-      if (loginRefused(error)) {
+      // The hub turned down the login, not the exchange, as at a portal. `no_session`: it was over before this send went out.
+      if (loginRefused(error) || (error instanceof HubSdkError && error.code === 'no_session' && openSends.has(key))) {
         const renewed = await afterRefusal(error, gate.entry, used, loadAgain);
+        // An earlier send may have gone through by now.
+        const answer = openSends.answer(key);
+        if (answer) {
+          showVerse(answer.verse);
+          return { ok: true, answer };
+        }
+        if (openSends.has(key)) return { ok: false, text: unconfirmedText('exchange', renewed) };
         return { ok: false, text: `${exchangeErrorText('unauthorized')}${renewed ? ' Try again.' : ''}` };
       }
       // An error body from the RPC is the server's answer: the request is finished. A request
@@ -654,6 +664,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
 
   // Sprotel's shelf (pets.store, pets.buy). Both calls use the hub session; the server decides the price.
   const petBuyKeys = new Map<string, string>();
+  const petSends = createOpenSends<Bought>();
 
   async function loadPetStore(again = true): Promise<StoreState | null> {
     if (!sessionPromise) return null;
@@ -694,15 +705,18 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         () => petBuyKeys.delete(slot),
         (error: unknown) => { if (serverAnswered(error)) petBuyKeys.delete(slot); },
       );
-      bought = request.then((answer): Bought => ({
+      bought = petSends.watch(key, request.then((answer): Bought => ({
         ok: true,
         tickets: typeof answer.tickets === 'number' ? Math.max(0, Math.floor(answer.tickets)) : 0,
         owned: Array.isArray(answer.owned) ? answer.owned.filter((pet): pet is string => typeof pet === 'string') : [id],
-      }));
+      })));
       return await withTimeout(bought, LAUNCH_TIMEOUT_MS);
     } catch (error) {
-      if (loginRefused(error)) {
+      if (loginRefused(error) || (error instanceof HubSdkError && error.code === 'no_session' && petSends.has(key))) {
         const renewed = await afterRefusal(error, gate.entry, used, loadAgain);
+        const answer = petSends.answer(key);
+        if (answer) return answer;
+        if (petSends.has(key)) return { ok: false, text: unconfirmedText('purchase', renewed) };
         return { ok: false, text: renewed ? `${buyErrorText('')} Try again.` : buyErrorText('unauthorized') };
       }
       if (error instanceof HubSdkError && serverAnswered(error)) return { ok: false, text: buyErrorText(error.code) };

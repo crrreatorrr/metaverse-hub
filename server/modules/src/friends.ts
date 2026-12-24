@@ -173,6 +173,11 @@ namespace HubFriends {
       throw e;
     }
     var now = edge(nk, me, other);
+    if (now === ASKED_ME) {
+      // The other one asked at the same moment, and Nakama kept only their request. Asking again accepts it.
+      nk.friendsAdd(me, nameOf(nk, me), [other], null, {});
+      now = edge(nk, me, other);
+    }
     if (now === null && claim.state === "new") {
       // They blocked the caller in between, and Nakama said nothing. The caller must not notice either.
       // Or it was declined or taken back in between: then it has ended, and nothing waits.
@@ -208,7 +213,7 @@ namespace HubFriends {
   }
 
   function allow(call: SocialCall.Call, what: string, limit: number): void {
-    if (!HubRealtimeRpc.allow(call.nk, "soc:r:" + what + ":" + call.who.userId, limit, SocialCall.HOUR_MS, Date.now())) throw SocialCall.refuse("rate_limited");
+    if (!HubRealtimeRpc.allow(call.nk, SocialCall.counter(what, call.who), limit, SocialCall.HOUR_MS, Date.now())) throw SocialCall.refuse("rate_limited");
   }
 
   export var remove = SocialCall.serve({ rpc: "friends.remove", flag: "social_friends", scope: "any", limit: REMOVE_CALLS, windowMs: SocialCall.HOUR_MS }, function (call) {
@@ -355,17 +360,19 @@ namespace HubFriends {
     reason: string;
     /** "plaza:", "party:<id>" or "game:<game>:". The server says where, never the page. */
     origin: string;
+    /** From a game's page. */
+    game?: boolean;
     text?: unknown;
     channelId?: unknown;
     messageId?: unknown;
   }
 
-  /** Stores a report. Shares its hourly limit with chat.report. Throws a refusal. */
+  /** Stores a report. From the plaza it shares its hourly limit with chat.report. Throws a refusal. */
   export function report(nk: nkruntime.Nakama, logger: nkruntime.Logger, input: Report): void {
     var cut = function (value: unknown, max: number): string { return typeof value === "string" ? value.slice(0, max) : ""; };
     if (input.target === input.from || !exists(nk, input.target)) throw SocialCall.refuse("bad_target");
     if (REASONS.indexOf(input.reason) < 0) throw SocialCall.refuse("bad_reason");
-    if (!HubRealtimeRpc.allow(nk, "chatreport:" + input.from, HubRealtimeRpc.REPORTS_PER_HOUR, SocialCall.HOUR_MS, Date.now())) {
+    if (!HubRealtimeRpc.allow(nk, "chatreport:" + (input.game ? "game:" : "") + input.from, HubRealtimeRpc.REPORTS_PER_HOUR, SocialCall.HOUR_MS, Date.now())) {
       throw SocialCall.refuse("rate_limited");
     }
     HubChat.storeReport(
@@ -390,6 +397,7 @@ namespace HubFriends {
       target: target,
       reason: typeof call.body.reason === "string" ? call.body.reason : "",
       origin: origin,
+      game: call.who.scope === "game",
       text: call.body.text,
       channelId: call.body.channelId,
       messageId: call.body.messageId,

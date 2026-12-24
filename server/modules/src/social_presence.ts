@@ -48,6 +48,8 @@ namespace SocialCall {
     scope: "any" | "hub" | "game";
     limit: number;
     windowMs?: number;
+    /** While the switch cannot be read: the answer for a caller whom this call does not concern. Null for everybody else, who asks again. */
+    unread?: (nk: nkruntime.Nakama, userId: string, sid: string) => Json | null;
   }
 
   interface Refusal {
@@ -136,14 +138,25 @@ namespace SocialCall {
     return data as Json;
   }
 
+  /** A game page may be broken or hostile. Its calls count for themselves, so it cannot use up what the player may do in the plaza. */
+  export function counter(what: string, who: { userId: string; scope: string }): string {
+    return "soc:r:" + (who.scope === "game" ? "game:" : "") + what + ":" + who.userId;
+  }
+
   /** The checks in the order of the contract: login, flag, scope, open session or good login, body, counter. */
   export function serve(rule: Rule, run: (call: Call) => Json): nkruntime.RpcFunction {
     return function (ctx, logger, nk, payload) {
       try {
         var userId = String(ctx.userId || "").toLowerCase();
         if (!UUID.test(userId)) throw refuse("unauthorized");
-        if (!on(nk, rule.flag, userId, logger)) throw refuse("unsupported");
         var vars = ctx.vars || {};
+        try {
+          if (!on(nk, rule.flag, userId, logger)) throw refuse("unsupported");
+        } catch (e) {
+          var aside = rule.unread && !(e as Refusal).refusal ? rule.unread(nk, userId, String(vars.sid || "").toLowerCase()) : null;
+          if (!aside) throw e;
+          return JSON.stringify(aside);
+        }
         var scope = vars.scope || "hub";
         if (scope !== "hub" && scope !== "game") throw refuse("wrong_scope");
         if (rule.scope !== "any" && rule.scope !== scope) throw refuse("wrong_scope");
@@ -155,7 +168,7 @@ namespace SocialCall {
           if (!sessionOpen(nk, userId, who.sid, at)) throw refuse("session_closed");
         } else if (!loginGood(ctx, nk, userId, at)) throw refuse("unauthorized");
         var body = parse(payload);
-        if (!HubRealtimeRpc.allow(nk, "soc:r:" + rule.rpc + ":" + userId, rule.limit, rule.windowMs || MINUTE_MS, Date.now())) {
+        if (!HubRealtimeRpc.allow(nk, counter(rule.rpc, who), rule.limit, rule.windowMs || MINUTE_MS, Date.now())) {
           throw refuse("rate_limited");
         }
         return JSON.stringify(run({ who: who, body: body, mark: at, ctx: ctx, logger: logger, nk: nk }));
@@ -466,5 +479,8 @@ namespace SocialCleanup {
     var due = SocialCall.sql(nk, "SELECT game.social_clean_list($1::integer)::text AS result", [PARTIES_PER_RUN]) as unknown as string[] | null;
     // One transaction each: a party whose lock is taken waits for the next hour.
     for (var i = 0; due && i < due.length; i++) nk.sqlQuery("SELECT game.party_clean($1::uuid) AS cleaned", [due[i]]);
+    // Nakama stores its own friend notices for good, with the sender's name, also after that account is deleted.
+    // No page reads them: it hears the live ones, and reads the list when it opens.
+    nk.sqlExec("DELETE FROM notification WHERE code IN (-2, -3, -9) AND create_time < now() - interval '1 day'", []);
   }
 }

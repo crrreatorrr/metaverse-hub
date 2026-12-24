@@ -48,7 +48,10 @@ const pg = freshPg('party', undefined, release0092);
   assert.deepEqual(errorsOf(pg.reload()), []);
   assert.deepEqual(kept.map(digest), rows, 'players and sessions are as they were');
   const after = catalog();
-  assert.deepEqual(before.filter((line) => !after.includes(line)), [], 'no table, constraint, index or function of before changed');
+  // One function has one line more: the one that deletes an account, for a server that is rolled back to 0092.
+  const without = after.map((line) => line.replace('  PERFORM game.social_erase(p_user);\n', ''));
+  assert.equal(after.filter((line, i) => line !== without[i]).length, 1);
+  assert.deepEqual(before.filter((line) => !without.includes(line)), [], 'no other change to a table, constraint, index or function of before');
   const flags = () => pg.run("SELECT key, state FROM game.server_flags WHERE key ~ '^(social|party)_' ORDER BY key").map((row) => `${row.key} ${row.state}`);
   assert.deepEqual(flags(), ['party_coop_battle off', 'social_friends off', 'social_party off']);
   assert.equal(count(pg, "SELECT 1 FROM game.maint_sweep WHERE name = 'social' AND ran_at > now() - interval '1 hour'"), 1);

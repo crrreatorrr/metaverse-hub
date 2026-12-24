@@ -2,6 +2,7 @@
 import type { PartyInvite, SocialTimers } from '@metaverse/hub-sdk';
 import { audio } from '../audio';
 import { button, el, redraw } from './dom';
+import { createFresh } from './fresh';
 
 /** An invite lives this long (§5.4). A computer's clock may be wrong, so no invite is kept longer. */
 const LIFE_MS = 10 * 60_000;
@@ -33,6 +34,9 @@ export function createInvites(options: InviteOptions): Invites {
   const { timers } = options;
   let all: PartyInvite[] = [];
   const ends = new Map<string, unknown>();
+  /** The invite on the card. The next one takes the place of the one before. */
+  let front: string | undefined;
+  const fresh = createFresh(() => timers.now());
   const card = el('section', 'guide-card social-card invite-card');
   card.hidden = true;
   card.setAttribute('role', 'status');
@@ -42,12 +46,22 @@ export function createInvites(options: InviteOptions): Invites {
   function paint(): void {
     const invite = all[0];
     card.hidden = !invite || options.covered();
-    if (!invite || card.hidden) return card.replaceChildren();
+    if (!invite || card.hidden) {
+      front = undefined;
+      return card.replaceChildren();
+    }
+    if (front !== invite.inviteId) {
+      front = invite.inviteId;
+      fresh.start();
+    }
     const off = options.pending(invite);
     const row = el('div', 'guide-row');
+    const answer = (accept: boolean): void => {
+      if (!fresh.on) options.answer(invite, accept);
+    };
     // With the id in the key, the focus does not go from an answered invite to the buttons of the next one.
-    const yes = button('Accept', () => options.answer(invite, true), { key: `yes:${invite.inviteId}`, off });
-    const no = button('Not now', () => options.answer(invite, false), { key: `no:${invite.inviteId}`, off });
+    const yes = button('Accept', () => answer(true), { key: `yes:${invite.inviteId}`, off });
+    const no = button('Not now', () => answer(false), { key: `no:${invite.inviteId}`, off });
     yes.className = 'guide-close guide-yes';
     no.className = 'guide-close guide-no';
     row.append(yes, no);

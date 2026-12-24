@@ -9,7 +9,7 @@ import type { FriendState } from '../realtime/types';
 import type { PartyArrival, PartyInvite, PartyView, Place, ReportReason, RoomKind, SeatState, SocialFriend, SocialPrefs, TravelView } from '../social';
 import { canonicalGameId, type GameId } from '../types';
 import { createMockHub } from './hub';
-import { refuse, text } from './refuse';
+import { refuse, sized, text } from './refuse';
 import type { MockArea, MockCtx, MockHub, MockHubCore, MockPage, MockPortalRequest, MockRpc, MockSession } from './types';
 
 const SECOND = 1000;
@@ -20,6 +20,7 @@ const FRIENDS_MAX = 200;
 const REQUESTS_MAX = 50;
 const BLOCKS_MAX = 500;
 const RECEIVED_SHOWN = 100;
+const BODY_MAX = 4096;
 const ASK_AGAIN = 24 * HOUR;
 const ASKS_PER_HOUR = 10;
 const PARTY_MAX = 6;
@@ -161,7 +162,10 @@ function createServer(hub: MockHubCore) {
   const blocked = (a: string, b: string): boolean => person(a).blocks.has(b) || person(b).blocks.has(a);
   /** Somebody in the party has blocked this person, or the other way round. */
   const blockedIn = (party: Party, id: string): boolean => party.members.some((member) => blocked(member.id, id));
-  const requestsTo = (id: string): string[] => [...people].filter(([, other]) => other.sent.has(id)).map(([other]) => other);
+  const askedAt = (from: string, to: string): number => person(from).asked.get(to) ?? 0;
+  /** The newest first. */
+  const requestsTo = (id: string): string[] =>
+    [...people.keys()].filter((other) => person(other).sent.has(id)).reverse().sort((a, b) => askedAt(b, id) - askedAt(a, id));
   const friendsChanged = (...ids: string[]): void => ids.forEach((id) => hub.notify(id, { code: 1104, subject: 'friends_changed', content: {} }));
   const isAlive = (matchId: string | null): boolean => matchId !== null && hub.realtime.matchesByLabel().some((match) => match.matchId === matchId);
 
@@ -229,8 +233,8 @@ function createServer(hub: MockHubCore) {
     const theirs = person(other);
     if (!mine.blocks.has(other) && mine.blocks.size >= BLOCKS_MAX) throw refuse('blocks_full');
     mine.blocks.add(other);
-    // For the other person this looks like a removal, and nothing more.
-    const noticed = [theirs.friends.delete(me), theirs.sent.delete(me)].includes(true);
+    // For the other person this looks like a removal, and nothing more. They know of a request that reached them, and not of a hidden one.
+    const noticed = [theirs.friends.delete(me), theirs.sent.delete(me), mine.sent.has(other)].includes(true);
     for (const list of [mine.friends, mine.sent, mine.hidden]) list.delete(other);
     friendsChanged(me, ...(noticed ? [other] : []));
 
@@ -246,9 +250,16 @@ function createServer(hub: MockHubCore) {
 
   // --- Where someone is (§5.3) ---
 
+  const fresh = (beat: { at: number } | null): boolean => beat !== null && hub.now() - beat.at < AWAY;
+
+  /** Where in the plaza the last beats came from. One without a place does not change it. */
+  function shardOf(id: string): string | undefined {
+    const { play, plaza } = person(id);
+    return fresh(plaza) && !fresh(play) ? plaza!.shard : undefined;
+  }
+
   function placeOf(id: string, viewer: string): Pick<Place, 'where' | 'game'> {
     const { play, plaza } = person(id);
-    const fresh = (beat: { at: number } | null): boolean => beat !== null && hub.now() - beat.at < AWAY;
     if (fresh(play)) {
       const { game } = play!;
       return isMature(game) && !hub.find(viewer)?.matureOk ? { where: 'game' } : { where: 'game', game };
@@ -268,17 +279,19 @@ function createServer(hub: MockHubCore) {
   function friendsOf(viewer: string, state?: FriendState): SocialFriend[] {
     const mine = person(viewer);
     const row = (userId: string, as: FriendState): SocialFriend => ({ userId, username: nameOf(userId), online: false, state: as });
-    const friends = [...mine.friends].map((id): SocialFriend => {
+    const friends = [...mine.friends].reverse().map((id): SocialFriend => {
       const shown = person(id).prefs.presence === 'nobody' ? ({ where: 'offline' } as const) : placeOf(id, viewer);
       const party = openPartyOf(id, viewer);
       const joinable = party !== null && party.members.length < PARTY_MAX && partyOf(viewer) !== party && !hub.find(viewer)?.guest;
       return { ...row(id, 0), online: shown.where !== 'offline', place: { ...shown, joinable } };
     });
+    const waiting = [...mine.sent, ...mine.hidden].reverse().sort((a, b) => askedAt(viewer, b) - askedAt(viewer, a));
+    // The newest first, in each part.
     const all = [
       ...friends,
-      ...[...mine.sent, ...mine.hidden].map((id) => row(id, 1)),
-      ...requestsTo(viewer).slice(-RECEIVED_SHOWN).map((id) => row(id, 2)),
-      ...[...mine.blocks].map((id) => row(id, 3)),
+      ...waiting.map((id) => row(id, 1)),
+      ...requestsTo(viewer).slice(0, RECEIVED_SHOWN).map((id) => row(id, 2)),
+      ...[...mine.blocks].reverse().map((id) => row(id, 3)),
     ];
     return state === undefined ? all : all.filter((friend) => friend.state === state);
   }
@@ -727,7 +740,7 @@ function createServer(hub: MockHubCore) {
   }
 
   return {
-    person, reports, trips, partyOf, current, makeParty, befriend, addFriend, removeFriend, block, friendsOf, openPartyOf, requestsTo,
+    person, shardOf, reports, trips, partyOf, current, makeParty, befriend, addFriend, removeFriend, block, friendsOf, openPartyOf, requestsTo,
     viewOf, invitesOf, invite, join, respond, lead, leave, handOver, changed, memberOf, travel, stay, mayEnter, enter, arrival, arrived,
     sweepAll: () => [...parties.values()].forEach(sweep),
   };
@@ -742,11 +755,15 @@ const serverOf = (hub: MockHubCore): Server => hub.state('social', () => createS
 /** Plaza and game pages. A game page's session must still be open. */
 const any = (run: MockRpc): MockRpc => (ctx, body) => {
   if (ctx.session && ctx.session.closedAt !== null) throw refuse('session_closed');
+  sized(body, BODY_MAX);
   return run(ctx, body);
 };
-const plazaOnly = (run: MockRpc): MockRpc => (ctx, body) => {
-  if (ctx.scope !== 'hub') throw refuse('wrong_scope');
-  return run(ctx, body);
+const plazaOnly = (run: MockRpc): MockRpc => {
+  const checked = any(run);
+  return (ctx, body) => {
+    if (ctx.scope !== 'hub') throw refuse('wrong_scope');
+    return checked(ctx, body);
+  };
 };
 const gameOnly = (run: MockRpc): MockRpc => {
   const checked = any(run);
@@ -760,7 +777,7 @@ function signedIn(ctx: MockCtx): void {
   if (ctx.player.guest) throw refuse('sign_in_required');
 }
 
-/** The account a body names. */
+/** The account, invite or trip a body names. */
 function otherIn(body: Record<string, unknown>, key = 'userId'): string {
   const id = body[key];
   if (typeof id !== 'string' || !id) throw refuse('bad_json', `${key} is required`);
@@ -818,7 +835,10 @@ const friendRpcs: Record<string, MockRpc> = {
     if (ctx.session) {
       mine.play = { at: ctx.now, game: ctx.session.game, sid: ctx.session.sid };
       mine.beatSid = ctx.session.sid;
-    } else mine.plaza = { at: ctx.now, ...(body.shard ? { shard: body.shard as string } : {}) };
+    } else {
+      const shard = body.shard === undefined ? server.shardOf(me) : (body.shard as string);
+      mine.plaza = { at: ctx.now, ...(shard ? { shard } : {}) };
+    }
     const joined = server.partyOf(me);
     if (joined) server.memberOf(joined, me)!.seenAt = ctx.now;
     const parties = ctx.hub.has('party.v1');
@@ -868,7 +888,7 @@ const partyRpcs: Record<string, MockRpc> = {
     signedIn(ctx);
     if (typeof body.accept !== 'boolean') throw refuse('bad_json');
     const server = serverOf(ctx.hub);
-    server.respond(ctx.player.id, text(body, 'inviteId'), body.accept);
+    server.respond(ctx.player.id, otherIn(body, 'inviteId'), body.accept);
     const party = server.current(ctx.player.id);
     return { party: party ? server.viewOf(party, ctx) : null };
   }),
@@ -919,7 +939,7 @@ const partyRpcs: Record<string, MockRpc> = {
   }),
 
   'party.stay': any((ctx, body) => {
-    serverOf(ctx.hub).stay(ctx.player.id, text(body, 'travelId'));
+    serverOf(ctx.hub).stay(ctx.player.id, otherIn(body, 'travelId'));
     return { ok: true };
   }),
 
@@ -931,6 +951,7 @@ const partyRpcs: Record<string, MockRpc> = {
 
   'party.arrived': gameOnly((ctx, body) => {
     if (typeof body.ok !== 'boolean') throw refuse('bad_json');
+    otherIn(body, 'travelId');
     serverOf(ctx.hub).arrived(ctx, body);
     return { ok: true };
   }),

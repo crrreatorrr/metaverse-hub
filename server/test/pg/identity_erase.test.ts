@@ -303,6 +303,15 @@ pg.run(missing);
 const note = () => pg.run('SELECT user_id, erased_at FROM game.account_erase WHERE user_id = $1::uuid', [gone]).map((row) => row.erased_at);
 assert.deepEqual(note(), [''], 'a note, and not erased yet');
 
+// A server that was rolled back to an older release has only the function in the database. By itself it has to reach
+// the tables of every area, those that came later too.
+{
+  const theirs = Object.entries(LIST).filter(([table, [fate]]) => fate === 'gone' && table !== 'account_erase')
+    .flatMap(([table, [, players]]) => words(players).map((column) => `SELECT '${table}.${column}' AS v FROM game.${table} WHERE ${column} = '${gone}'`));
+  const found = pg.run(`BEGIN; DO $$ BEGIN PERFORM game.account_erase_run('${gone}'); END $$; ${[...theirs, `SELECT 'leader_id' FROM game.party WHERE leader_id = '${gone}'`].join(' UNION ')}; ROLLBACK;`).map((row) => row.v);
+  assert.deepEqual(found, [], 'left of a deleted account after a rollback');
+}
+
 let since: ReturnType<typeof note> = [];
 for (const run of ['first', 'second', "next day's"] as const) {
   if (run === "next day's") pg.run("UPDATE game.account_erase SET erased_at = erased_at - interval '25 hours' WHERE user_id = $1::uuid", [gone]);

@@ -3,6 +3,7 @@
  * panel, the badge on the button and the chat, so that together they stay under the hub's 12 reads a minute.
  */
 import { isMissing, type HubSocial, type SocialFriend, type SocialTimers } from '@metaverse/hub-sdk';
+import { keepBlocked, recallBlocked } from './blocked';
 import { codeOf } from './texts';
 
 /** While the panel is open the list is read again this often: a friend's place changes without a push. */
@@ -21,7 +22,10 @@ export interface People {
   readonly fresh: boolean;
   /** Why the last read failed, or null. */
   readonly failure: unknown;
+  /** Until the first answer: whom this browser remembers. */
   readonly blocked: ReadonlySet<string>;
+  /** Resolves when it is known whom the player blocks, or when the first read has failed. */
+  readonly known: Promise<void>;
   /** Requests that wait for this player's answer. */
   readonly requests: number;
   of(userId: string): SocialFriend | undefined;
@@ -36,13 +40,16 @@ export interface People {
   stop(): void;
 }
 
-export function createPeople(options: { social: HubSocial; timers: SocialTimers; visible: () => boolean; changed: () => void }): People {
-  const { social, timers } = options;
+export function createPeople(options: { me: string; social: HubSocial; timers: SocialTimers; visible: () => boolean; changed: () => void }): People {
+  const { me, social, timers } = options;
   let rows: SocialFriend[] = [];
   let loaded = false;
   let failure: unknown = null;
-  let blocked: ReadonlySet<string> = new Set();
+  const remembered = recallBlocked(me);
+  let blocked: ReadonlySet<string> = remembered ?? new Set();
   let requests = 0;
+  let tellKnown = (): void => undefined;
+  const known = remembered ? Promise.resolve() : new Promise<void>((done) => { tellKnown = done; });
 
   let watched = false;
   /** When the panel opened, and when the last read that has ended began. */
@@ -62,7 +69,12 @@ export function createPeople(options: { social: HubSocial; timers: SocialTimers;
 
   function take(next: SocialFriend[], own: ReadonlyMap<string, SocialFriend | null>): void {
     rows = [...next.filter((row) => !own.has(row.userId)), ...[...own.values()].filter((row) => row !== null)];
-    blocked = new Set(rows.filter((row) => row.state === 3).map((row) => row.userId));
+    // Before the first list, an own action changes one person and says nothing of the others.
+    blocked = new Set([
+      ...(loaded ? [] : [...blocked].filter((id) => !own.has(id))),
+      ...rows.filter((row) => row.state === 3).map((row) => row.userId),
+    ]);
+    if (loaded || remembered) keepBlocked(me, blocked);
     requests = rows.filter((row) => row.state === 2).length;
   }
 
@@ -98,8 +110,8 @@ export function createPeople(options: { social: HubSocial; timers: SocialTimers;
       const next = await social.friends.list();
       if (stopped) return;
       // News that came meanwhile may be missing here. It is still the newest list there is, blocks included.
-      take(next, since);
       loaded = true;
+      take(next, since);
       failure = null;
       failures = 0;
     } catch (error) {
@@ -109,6 +121,7 @@ export function createPeople(options: { social: HubSocial; timers: SocialTimers;
     } finally {
       reading = false;
       endedAt = readAt;
+      tellKnown();
     }
     // A hub that has friends switched off at this moment may have them back at the next try.
     const over = isMissing(failure) || codeOf(failure) === 'unauthorized';
@@ -125,6 +138,7 @@ export function createPeople(options: { social: HubSocial; timers: SocialTimers;
     get fresh() { return loaded && watched && endedAt >= watchedAt - GAP_OPEN_MS; },
     get failure() { return failure; },
     get blocked() { return blocked; },
+    known,
     get requests() { return requests; },
     of: (userId) => rows.find((row) => row.userId === userId),
     news() {

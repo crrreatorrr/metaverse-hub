@@ -146,7 +146,8 @@ export type FriendState = 0 | 1 | 2 | 3; // mutual, invite sent, invite received
 export interface Friend { userId: string; username: string; online: boolean; state: FriendState }
 export interface HubFriends {
   list(state?: FriendState): Promise<Friend[]>;
-  add(target: { userId?: string; username?: string }): Promise<void>;
+  /** `state` 0: you are friends now. 1: the request waits. Missing from an older hub. */
+  add(target: { userId?: string; username?: string }): Promise<{ state?: FriendState }>;
   remove(userId: string): Promise<void>;
   block(userId: string): Promise<void>;
 }
