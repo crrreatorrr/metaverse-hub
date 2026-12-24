@@ -61,9 +61,15 @@ function stand(one: Page, pose = HERE): void {
   one.match.send(OP.pose, pose);
 }
 
-/** Everyone who is not told to do something else stays awake, as the game does. */
-const awake = new Set<Page>();
-const beat = setInterval(() => { for (const one of awake) one.match.send(OP.pose, HERE); }, 2_000);
+/** Everyone who is not told to do something else stays awake, as the game does: the page says again where its player stands. */
+const awake = new Map<Page, number[]>();
+const beat = setInterval(() => { for (const [one, pose] of awake) one.match.send(OP.pose, pose); }, 2_000);
+
+/** Their player goes there and stays. A beat with the old place could reach the room before it has told anybody of the new one. */
+function walk(one: Page, pose: number[]): void {
+  awake.set(one, pose);
+  one.match.send(OP.pose, pose);
+}
 
 /** The entries this page would draw now. */
 function drawn(one: Page): Map<number, Entry> {
@@ -106,11 +112,11 @@ try {
   assert.equal(ann.match.matchId, bob.match.matchId, 'both in the only room');
   for (const one of [ann, bob]) {
     stand(one);
-    awake.add(one);
+    awake.set(one, HERE);
   }
   await until('both to see each other', () => sees(ann, bob) && sees(bob, ann));
   assert.deepEqual(sees(ann, bob), { s: bob.slot, u: bob.userId, c: 1, p: HERE });
-  bob.match.send(OP.pose, [25_700, 1_350, 9_600, 64, 2]);
+  walk(bob, [25_700, 1_350, 9_600, 64, 2]);
   await until('a row', () => ann.mail.some(({ op, body }) => op === OP.moves && body.p!.some(([slot, x]) => slot === bob.slot && x === 25_700)));
 
   // Friends see the name as soon as the game asks for a new look.
@@ -143,7 +149,7 @@ try {
   await until('flood', () => sentAway(loud) === 'flood').finally(() => clearInterval(noise));
   await until('the third player to be gone', () => !sees(ann, loud) && !sees(bob, loud));
   assert.equal(await refusal(loud.rt.joinMatch({ matchId: ann.match.matchId }, { v: '1' })), 'match_rejected:try_later');
-  bob.match.send(OP.pose, [25_750, 1_350, 9_600, 64, 2]);
+  walk(bob, [25_750, 1_350, 9_600, 64, 2]);
   await until('a row after it', () => ann.mail.some(({ op, body }) => op === OP.moves && body.p!.some(([slot, x]) => slot === bob.slot && x === 25_750)));
 
   // A block takes both away, for good.
@@ -151,7 +157,7 @@ try {
   ann.match.send(OP.refresh, {});
   await until('both to be gone', () => !sees(ann, bob) && !sees(bob, ann));
   const [annHad, bobHad] = [ann.mail.length, bob.mail.length];
-  for (const one of [ann, bob]) one.match.send(OP.pose, [25_800, 1_350, 9_600, 64, 2]);
+  for (const one of [ann, bob]) walk(one, [25_800, 1_350, 9_600, 64, 2]);
   await sleep(1_000);
   assert.deepEqual([ann.mail.slice(annHad), bob.mail.slice(bobHad)], [[], []]);
 
@@ -162,11 +168,12 @@ try {
   awake.delete(ann);
   assert.notEqual(again.slot, ann.slot);
   stand(again);
-  awake.add(again);
+  awake.set(again, HERE);
   await until('the new page to be visible', () => again.mail.some(({ op, body }) => op === OP.near && body.all));
-  // What the old page still sends does not count.
+  // What the old page still sends does not count. The new one hears nothing of the blocked player either, wherever they go.
   const seenFrom = again.mail.length;
   stand(ann);
+  walk(bob, [25_850, 1_350, 9_600, 64, 2]);
   await sleep(1_000);
   assert.deepEqual([again.mail.slice(seenFrom), sentAway(ann)], [[], 'replaced']);
 
