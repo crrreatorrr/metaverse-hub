@@ -16,7 +16,7 @@ function cut(name: string, indent: 0 | 2): string {
 }
 
 /** Every name the shell imports from its own folders, the same ones here. */
-const OWN = /import (?:type )?\{[^}]*\} from '(?:\.\.\/(?:auth|login|travel|game-list|guide\/trip|social\/types)|\.\/(?:launch-errors|graphics))';/g;
+const OWN = /import (?:type )?\{[^}]*\} from '(?:\.\.\/(?:auth|login|travel|game-list|guide\/trip|social\/types|social\/renewed)|\.\/(?:launch-errors|graphics))';/g;
 const imports = (shell.match(OWN) ?? []).map((line) => line.replace("'../", "'./").replace(/'\.\/(launch-errors|graphics)'/, "'./core/$1'"));
 
 const script = await pageScript(`
@@ -27,14 +27,17 @@ const nothing = () => undefined;
 const console = { error: nothing };
 const hubAudio = { travelStart: nothing, travelFailed: nothing }, chat = { open: false }, plaza = null, content = {};
 const releasePointer = nothing, showRelics = nothing, showVerse = nothing, showOwnedPets = nothing, adoptServerPet = nothing;
-const showTripCard = nothing, openSocial = nothing, bindAccount = nothing, launch = nothing, shownRelics = [], shownVerse = 0;
+const showTripCard = nothing, bindAccount = nothing, launch = nothing, shownRelics = [], shownVerse = 0;
 const wipe = document.createElement('div'), hint = document.createElement('div');
 const ENTER_FADE_MS = 0, REFRESH_MARGIN_MS = 300_000;
 let traveling = false, matureOk = false, portalError = '', portalErrorAt = 0;
 let sessionPromise = null, renewal = null, leaving = false, earlySession = prefetchSession();
 earlySession.catch(nothing);
+// The screens for friends and parties, which get the player and their way to the hub.
+let screens = null, partyKnown = null, accountButton = null;
+const social = { open: async (session) => { screens = session; } };
 ${['prefetchSession'].map((name) => cut(name, 0)).join('')}
-${['writeStored', 'travel', 'boot', 'openSession', 'tokenExpiry', 'plazaToken', 'loadAgain', 'renewToken'].map((name) => cut(name, 2)).join('')}
+${['writeStored', 'travel', 'boot', 'openSession', 'tokenExpiry', 'plazaToken', 'loadAgain', 'renewToken', 'openSocial'].map((name) => cut(name, 2)).join('')}
 globalThis.openPlaza = {
   /** The world is up: the shell opens its session. */
   ready: () => boot().then(nothing, nothing),
@@ -42,6 +45,8 @@ globalThis.openPlaza = {
   enterWithParty: (trip) => travel({ id: 'nobu', label: 'NOBU', color: '#000' }, 'https://play.hub.test/nobu/', false, trip),
   /** Everything else in the plaza that asks the hub, for example the wallet. */
   token: async () => plazaToken(await boot()),
+  /** A call of the friends and party screens. */
+  social: (id, body) => screens.rpc(id, body),
   signOut: (userId) => signOut(false, userId),
   get hint() { return hint.textContent; },
   get busy() { return traveling || /\\bon\\b/.test(wipe.className); },
@@ -54,6 +59,7 @@ interface OpenPlaza {
   /** The same on a seat of the party's trip. Resolves with the refusal, or with nothing when the page leaves. */
   enterWithParty(trip: PartyLaunch): Promise<unknown>;
   token(): Promise<string>;
+  social(id: string, body: object): Promise<unknown>;
   /** What "Sign out" does to this browser. */
   signOut(userId: string): void;
   /** The line at the bottom of the plaza. */

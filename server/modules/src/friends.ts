@@ -28,6 +28,12 @@ namespace HubFriends {
   var ASKED_ME = 2;
   var BLOCKED = 3;
 
+  /**
+   * A row `a` of game.friend_ask that waits without an edge: hidden, or noted a moment ago and on its way to Nakama.
+   * game.friend_ask_claim has the same rule. Whatever ends a request sets `ended`.
+   */
+  var WAITS = "(a.hidden OR (NOT a.ended AND a.asked_at > now() - interval '10 seconds'))";
+
   function edge(nk: nkruntime.Nakama, me: string, other: string): number | null {
     var rows = nk.sqlQuery("SELECT state FROM user_edge WHERE source_id = $1::uuid AND destination_id = $2::uuid", [me, other]);
     return rows && rows.length ? Number(rows[0].state) : null;
@@ -69,12 +75,12 @@ namespace HubFriends {
     var nk = call.nk;
     var me = call.who.userId;
     // A hidden request looks like any other that waits (§5.1), also in its place: Nakama's position is
-    // the time in nanoseconds.
+    // the time in nanoseconds. One that is on its way to Nakama is shown too, so the two look the same from the start.
     var rows = nk.sqlQuery(
       "SELECT e.id::text AS id, e.state, u.username, COALESCE(p.presence, 'friends') AS presence FROM ("
         + "(SELECT destination_id AS id, 0 AS state, position FROM user_edge WHERE source_id = $1::uuid AND state = 0 ORDER BY position DESC LIMIT " + String(FRIENDS_MAX) + ")"
         + " UNION ALL (SELECT destination_id, 1, position FROM user_edge WHERE source_id = $1::uuid AND state = 1 ORDER BY position DESC LIMIT " + String(FRIENDS_MAX) + ")"
-        + " UNION ALL (SELECT a.to_user, 1, (extract(epoch FROM a.asked_at) * 1000000000)::bigint FROM game.friend_ask a WHERE a.from_user = $1::uuid AND a.hidden"
+        + " UNION ALL (SELECT a.to_user, 1, (extract(epoch FROM a.asked_at) * 1000000000)::bigint FROM game.friend_ask a WHERE a.from_user = $1::uuid AND " + WAITS
         + " AND NOT EXISTS (SELECT 1 FROM user_edge x WHERE x.source_id = $1::uuid AND x.destination_id = a.to_user))"
         + " UNION ALL (SELECT destination_id, 2, position FROM user_edge WHERE source_id = $1::uuid AND state = 2 ORDER BY position DESC LIMIT " + String(RECEIVED_SHOWN) + ")"
         + " UNION ALL (SELECT destination_id, 3, position FROM user_edge WHERE source_id = $1::uuid AND state = 3 ORDER BY position DESC LIMIT " + String(BLOCKS_MAX) + ")"
@@ -153,19 +159,18 @@ namespace HubFriends {
       throw e;
     }
     var now = edge(nk, me, other);
-    if (now === null) {
+    if (now === null && claim.state === "new") {
       // They blocked the caller in between, and Nakama said nothing. The caller must not notice either.
-      // Or it was declined or taken back in between: then nothing waits.
-      nk.sqlExec(
-        "INSERT INTO game.friend_ask AS a (from_user, to_user, hidden) SELECT $1::uuid, $2::uuid, true"
-          + " WHERE EXISTS (SELECT 1 FROM user_edge WHERE source_id = $2::uuid AND destination_id = $1::uuid AND state = 3)"
-          + " ON CONFLICT (from_user, to_user) DO UPDATE SET hidden = true WHERE NOT a.ended",
-        [me, other],
-      );
-      changed(nk, logger, [me]);
-      return ASKED;
+      // Or it was declined or taken back in between: then it has ended, and nothing waits.
+      nk.sqlExec("UPDATE game.friend_ask SET hidden = true WHERE from_user = $1::uuid AND to_user = $2::uuid AND NOT ended", [me, other]);
     }
-    changed(nk, logger, [me, other]);
+    var seen = now !== null;
+    if (now === ASKED && (claim.state === "accept" || hasEnded(nk, me, other))) {
+      // The caller took it back before Nakama had it, or the request they said yes to was gone. Then nothing waits.
+      part(nk, me, other);
+      now = null;
+    }
+    changed(nk, logger, seen ? [me, other] : [me]);
     return now === FRIEND ? FRIEND : ASKED;
   }
 
@@ -176,6 +181,18 @@ namespace HubFriends {
     nk.sqlExec("UPDATE game.friend_ask SET hidden = false, ended = true WHERE (from_user, to_user) IN (($1::uuid, $2::uuid), ($2::uuid, $1::uuid))", [me, other]);
   }
 
+  /** Ends a friendship, or a request of either of them. */
+  function part(nk: nkruntime.Nakama, me: string, other: string): void {
+    endAsks(nk, me, other);
+    nk.friendsDelete(me, nameOf(nk, me), [other]);
+    keepBlock(nk, me, other);
+  }
+
+  function hasEnded(nk: nkruntime.Nakama, from: string, to: string): boolean {
+    var rows = nk.sqlQuery("SELECT 1 AS found FROM game.friend_ask WHERE from_user = $1::uuid AND to_user = $2::uuid AND ended", [from, to]);
+    return !!(rows && rows.length);
+  }
+
   export var remove = SocialCall.serve({ rpc: "friends.remove", flag: "social_friends", scope: "any", limit: 30, windowMs: SocialCall.HOUR_MS }, function (call) {
     var nk = call.nk;
     var me = call.who.userId;
@@ -184,18 +201,20 @@ namespace HubFriends {
     // Nakama's delete would also lift a block.
     if (state === BLOCKED) throw SocialCall.refuse("not_found");
     if (state === null) {
-      var hidden = other
-        ? nk.sqlQuery("UPDATE game.friend_ask SET hidden = false, ended = true WHERE from_user = $1::uuid AND to_user = $2::uuid AND hidden RETURNING 1 AS found", [me, other])
+      var waited = other
+        ? nk.sqlQuery("UPDATE game.friend_ask a SET hidden = false, ended = true WHERE a.from_user = $1::uuid AND a.to_user = $2::uuid AND " + WAITS + " RETURNING 1 AS found", [me, other])
         : [];
-      if (!hidden || !hidden.length) throw SocialCall.refuse("not_found");
-      changed(nk, call.logger, [me]);
-      return { ok: true };
+      if (!waited || !waited.length) throw SocialCall.refuse("not_found");
+      // Nakama may have got it since. If it gets it from here on, the call that hands it over sees that it has ended.
+      state = edge(nk, me, other);
+      if (state === null) {
+        changed(nk, call.logger, [me]);
+        return { ok: true };
+      }
     }
     // A broken game page must not be able to empty a friends list.
     if (state === FRIEND && call.who.scope !== "hub") throw SocialCall.refuse("wrong_scope");
-    endAsks(nk, me, other);
-    nk.friendsDelete(me, nameOf(nk, me), [other]);
-    keepBlock(nk, me, other);
+    part(nk, me, other);
     changed(nk, call.logger, [me, other]);
     return { ok: true };
   });
@@ -250,6 +269,8 @@ namespace HubFriends {
     var other = SocialCall.idIn(call.body, "userId");
     if (!other || edge(call.nk, call.who.userId, other) !== BLOCKED) throw SocialCall.refuse("not_found");
     call.nk.localcacheDelete("soc:bk:" + call.who.userId + ":" + other);
+    // A request of their own from the moment of the block must not come up again, also when it was hidden.
+    call.nk.sqlExec("UPDATE game.friend_ask SET hidden = false, ended = true WHERE from_user = $1::uuid AND to_user = $2::uuid", [call.who.userId, other]);
     call.nk.friendsDelete(call.who.userId, nameOf(call.nk, call.who.userId), [other]);
     call.nk.localcacheDelete("soc:x:" + other);
     changed(call.nk, call.logger, [call.who.userId]);

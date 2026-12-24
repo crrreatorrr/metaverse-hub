@@ -1083,6 +1083,21 @@ for (const [code, text, yes, then] of refusals) {
   await bob!.click('I am 18 or older');
   assert.equal(bob!.left, COOP, 'asks, then tries again');
 }
+// A yes to "that run ends" is for one try. When that one fails, another run may be open by the next, so the hub asks again.
+for (const [then, button] of [['rate_limited', 'Try again'], ['mature_required', 'I am 18 or older']] as const) {
+  const { hub, pages: [, bob], start, pass } = await party(['ann', 'bob']);
+  await start(COOP);
+  hub.fail('portal.enter', { error: 'in_game' }, 2);
+  await pass(3000);
+  hub.fail('portal.enter', { error: then });
+  await bob!.click('Leave your game and join');
+  assert.equal(bob!.launches.at(-1)!.confirm, true);
+  hub.fail('portal.enter', { error: 'in_game' });
+  await bob!.click(button);
+  assert.deepEqual(bob!.launches.map((one) => one.confirm), [undefined, true, undefined], then);
+  assert.match(bob!.text('trip-card'), /That run ends if you go/, then);
+  assert.equal(bob!.left, null, then);
+}
 {
   // "Not now" to a seat that another page uses must not take it away there.
   const { hub, pages: [, bob], start, pass, seat } = await party(['ann', 'bob']);
@@ -1118,6 +1133,15 @@ for (const [code, text, yes, then] of refusals) {
     const { bob, confirms } = await back({ error: 'already_travelling', inUse: false });
     await bob.click('Rejoin');
     assert.deepEqual([confirms(), bob.asked.length, bob.left], [[undefined, true], 0, COOP], 'no page plays there any more: nothing to ask');
+  }
+  {
+    const { bob, hub, confirms } = await back({ error: 'already_travelling', inUse: false });
+    hub.fail('portal.enter', { error: 'rate_limited' });
+    hub.fail('portal.enter', { error: 'already_travelling', inUse: true });
+    bob.yes = false;
+    await bob.click('Rejoin');
+    await bob.click('Try again');
+    assert.deepEqual([confirms(), bob.asked.length], [[undefined, true, undefined], 1], 'the seat is in use by now: the player is asked');
   }
   // An older hub does not say whether the seat is in use.
   for (const inUse of [{ inUse: true }, {}]) {

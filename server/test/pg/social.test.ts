@@ -104,6 +104,92 @@ const add = (me: string, userId: string) => plaza(pg, me, 'friends.add', { userI
   assert.deepEqual(views[0], views[1]);
 }
 
+// Two calls of the sender at the same moment. Between the hub's note of a request and Nakama's there is a gap, and
+// what happens in it must not show whether the other person ignores the sender or blocks them.
+{
+  /** Runs `then` right after the hub has noted the next request, before Nakama hears of it. */
+  const inTheGap = (then: () => void): void => {
+    const nk = pg.mod.nk as unknown as { sqlQuery(sql: string, args?: unknown[]): unknown };
+    const real = nk.sqlQuery;
+    nk.sqlQuery = (sql, args) => {
+      const rows = real(sql, args);
+      if (!sql.includes('friend_ask_claim')) return rows;
+      nk.sqlQuery = real;
+      then();
+      return rows;
+    };
+  };
+  type Call = (rpc: string) => unknown;
+  const stories: Record<string, (call: Call) => unknown[]> = {
+    'asks twice': (call) => [call('add')],
+    'looks at the list': (call) => [call('list')],
+    'takes it back': (call) => [call('remove'), call('list')],
+    'takes it back and asks again': (call) => [call('remove'), call('add')],
+    'blocks them': (call) => [call('block'), call('add')],
+    'blocks them for a moment': (call) => [call('block'), call('unblock'), call('list')],
+  };
+  for (const [story, during] of Object.entries(stories)) {
+    const views = ['blocks', 'ignores'].map((how) => {
+      const [me, other] = [person(pg, `${story}, ${how}, me`), person(pg, `${story}, ${how}, other`)];
+      if (how === 'blocks') ok(plaza(pg, other, 'friends.block', { userId: me }));
+      const call: Call = (rpc) => {
+        if (rpc === 'list') return row(me, other)?.state ?? 'not in the list';
+        const { retryAt, ...answer } = plaza(pg, me, `friends.${rpc}`, { userId: other }) as Refused & { retryAt?: number };
+        return { ...answer, ...(retryAt ? { hours: Math.round((retryAt - Date.now()) / HOUR) } : {}) };
+      };
+      const seen: unknown[] = [];
+      inTheGap(() => seen.push(...during(call)));
+      seen.push(call('add'), call('list'), call('add'));
+      // A block of their own is lifted: nothing of the old request comes up.
+      if (edges(me, other).includes('a3')) seen.push(call('unblock'), call('list'), call('add'));
+      seen.push(call('remove'), call('list'), call('add'));
+      return seen;
+    });
+    assert.deepEqual(views[0], views[1], story);
+  }
+}
+
+// The sender blocks someone, and another tab asks the same person in the middle of it. Lifting the block brings no
+// request up, whatever the other person did.
+{
+  const views = ['blocks', 'ignores'].map((how) => {
+    const [me, other] = [person(pg, `middle ${how} me`), person(pg, `middle ${how} other`)];
+    if (how === 'blocks') ok(plaza(pg, other, 'friends.block', { userId: me }));
+    const nk = friendCalls(pg);
+    const real = nk.friendsBlock;
+    const seen: unknown[] = [];
+    nk.friendsBlock = (...args) => {
+      nk.friendsBlock = real;
+      seen.push(add(me, other));
+      real(...args);
+    };
+    ok(plaza(pg, me, 'friends.block', { userId: other }));
+    seen.push(row(me, other)?.state, (add(me, other) as Refused).error);
+    ok(plaza(pg, me, 'friends.unblock', { userId: other }));
+    return [...seen, row(me, other), (add(me, other) as Refused).error];
+  });
+  assert.deepEqual(views, [[{ state: 1 }, 3, 'blocked_by_you', undefined, 'rate_limited'], [{ state: 1 }, 3, 'blocked_by_you', undefined, 'rate_limited']]);
+}
+
+// Taken back while Nakama gets it: the edge that came after the first look goes too.
+{
+  const [ann, ben] = [person(pg, 'look_ann'), person(pg, 'look_ben')];
+  const nk = pg.mod.nk as unknown as { sqlQuery(sql: string, args?: unknown[]): unknown; friendsAdd(...args: unknown[]): void };
+  pg.run('SELECT game.friend_ask_claim($1::uuid, $2::uuid, false)', [ann, ben]);
+  const real = nk.sqlQuery;
+  nk.sqlQuery = (sql, args) => {
+    if (sql.startsWith('UPDATE game.friend_ask')) {
+      nk.sqlQuery = real;
+      nk.friendsAdd(ann, 'look_ann', [ben], null, {});
+      assert.deepEqual(edges(ann, ben), ['a1', 'b2']);
+    }
+    return real(sql, args);
+  };
+  ok(plaza(pg, ann, 'friends.remove', { userId: ben }));
+  assert.deepEqual(edges(ann, ben), []);
+  assert.equal(row(ann, ben), undefined);
+}
+
 // Someone who is blocked hears what someone who was removed or declined hears.
 for (const start of ['friends', 'a waiting request']) {
   const heard = ['block', 'remove'].map((how) => {
@@ -146,6 +232,7 @@ for (const start of ['friends', 'a waiting request']) {
   };
   assert.deepEqual(add(ann, ben), { state: 1 });
   nk.friendsAdd = real;
+  pg.run("UPDATE game.friend_ask SET asked_at = asked_at - interval '11 seconds' WHERE from_user = $1::uuid", [ann]);
   assert.equal(row(ann, ben)?.state, 1);
   assert.equal(row(ben, ann)?.state, 3);
 }
@@ -184,6 +271,8 @@ for (const [when, name] of [['sqlExec', 'soon'], ['friendsBlock', 'late']] as co
   };
   ok(plaza(pg, ben, 'friends.block', { userId: ann }));
   assert.deepEqual(edges(ann, ben), ['b3']);
+  // Also when it can no longer be on its way to Nakama.
+  pg.run("UPDATE game.friend_ask SET asked_at = asked_at - interval '11 seconds' WHERE from_user = $1::uuid", [ann]);
   assert.equal(row(ann, ben)?.state, 1);
   assert.deepEqual(add(ann, ben), { state: 1 });
   assert.equal(list(ben).filter((one) => one.state === 2).length, 0);
@@ -240,6 +329,42 @@ for (const rpc of ['friends.remove', 'friends.block']) {
   assert.deepEqual(add(ann, ben), { state: 1 });
   assert.equal(row(ann, ben), undefined);
   assert.equal(row(ben, ann), undefined);
+}
+
+// Accepting, while the other person takes the request back, ends the friendship or blocks: before Nakama has the yes, or
+// right after. Each time nothing waits, and the next request is a first one.
+for (const when of ['before', 'after'] as const) {
+  const views = ['friends.block', 'friends.remove'].map((rpc) => {
+    const [ann, ben] = [person(pg, `yes ${when} ${rpc} ann`), person(pg, `yes ${when} ${rpc} ben`)];
+    const nk = friendCalls(pg);
+    const real = nk.friendsAdd;
+    assert.deepEqual(add(ben, ann), { state: 1 });
+    nk.friendsAdd = (...args) => {
+      nk.friendsAdd = real;
+      if (when === 'after') real(...args);
+      ok(plaza(pg, ben, rpc, { userId: ann }));
+      if (when === 'before') real(...args);
+    };
+    return [add(ann, ben), row(ann, ben)?.state, add(ann, ben), row(ann, ben)?.state];
+  });
+  assert.deepEqual(views, [[{ state: 1 }, undefined, { state: 1 }, 1], [{ state: 1 }, undefined, { state: 1 }, 1]], when);
+}
+
+// The same with an old request of their own that never reached Nakama, because the hub stopped: saying yes does not bring it up.
+{
+  const [ann, ben] = [person(pg, 'stopped_ann'), person(pg, 'stopped_ben')];
+  pg.run('SELECT game.friend_ask_claim($1::uuid, $2::uuid, false)', [ann, ben]);
+  pg.run("UPDATE game.friend_ask SET asked_at = asked_at - interval '61 seconds' WHERE from_user = $1::uuid", [ann]);
+  assert.deepEqual(add(ben, ann), { state: 1 });
+  const nk = friendCalls(pg);
+  const real = nk.friendsAdd;
+  nk.friendsAdd = (...args) => {
+    nk.friendsAdd = real;
+    real(...args);
+    nk.friendsBlock(ben, 'x', [ann]);
+  };
+  assert.deepEqual(add(ann, ben), { state: 1 });
+  assert.equal(row(ann, ben), undefined);
 }
 
 // A request to someone who blocks waits. Then the block is lifted, they ask in turn, and that ends too: all of it is over.

@@ -203,8 +203,11 @@ BEGIN
     UPDATE game.friend_ask SET hidden = false WHERE from_user = p_from AND to_user = p_to AND hidden;
     RETURN jsonb_build_object('state', CASE WHEN v_mine = 0 THEN 'friends' ELSE 'accept' END);
   END IF;
-  IF v_mine = 1 OR v_row.hidden THEN RETURN jsonb_build_object('state', 'waiting'); END IF;
   IF v_mine = 3 THEN RETURN jsonb_build_object('error', 'blocked_by_you'); END IF;
+  -- One that is on its way to Nakama waits as well, or a second call at the same moment would show who blocks.
+  IF v_mine = 1 OR v_row.hidden OR (NOT v_row.ended AND v_row.asked_at > now() - interval '10 seconds') THEN
+    RETURN jsonb_build_object('state', 'waiting');
+  END IF;
 
   v_until := v_row.asked_at + interval '24 hours';
   IF v_until > now() THEN RETURN jsonb_build_object('error', 'rate_limited', 'retryAt', game.social_ms(v_until)); END IF;

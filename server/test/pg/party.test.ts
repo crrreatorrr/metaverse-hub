@@ -268,6 +268,9 @@ async function room(travel: string): Promise<string> {
   const hidden = (to: string) => one('SELECT hidden FROM game.friend_ask WHERE from_user = $1 AND to_user = $2', [me, to]);
 
   assert.deepEqual(await sql('friend_ask_claim', me, ann, false), { state: 'new', hidden: false });
+  // On its way to Nakama it waits already, as a request to someone who blocks does. One that never got there does not.
+  assert.deepEqual(await sql('friend_ask_claim', me, ann, false), { state: 'waiting' });
+  await write("UPDATE game.friend_ask SET asked_at = asked_at - interval '11 seconds' WHERE from_user = $1", [me]);
   await refused(['friend_ask_claim', me, ann, false], 'rate_limited', { retryAt: Number(await one("SELECT floor(extract(epoch FROM asked_at + interval '24 hours') * 1000)::bigint FROM game.friend_ask WHERE from_user = $1", [me])) });
   await edge(me, ann, 1); await edge(ann, me, 2);
   assert.deepEqual(await sql('friend_ask_claim', me, ann, false), { state: 'waiting' });
@@ -291,6 +294,9 @@ async function room(travel: string): Promise<string> {
   assert.equal(await hidden(bob), 'false');
 
   await blocks(me, cem);
+  await refused(['friend_ask_claim', me, cem, false], 'blocked_by_you');
+  // Also with a hidden row of the same moment: it would show that the other person blocks too.
+  await write('INSERT INTO game.friend_ask (from_user, to_user, hidden) VALUES ($1, $2, true)', [me, cem]);
   await refused(['friend_ask_claim', me, cem, false], 'blocked_by_you');
 
   // Taken back after Nakama threw: at once possible again, also on the People's Bitcoin allowance.
@@ -331,7 +337,7 @@ async function room(travel: string): Promise<string> {
   await write('INSERT INTO game.social_prefs (user_id, pb_moved) VALUES ($1, 45)', [pb]);
   assert.deepEqual(await ten(pb, true), { new: 5, rate_limited: 5 }, "fifty from People's Bitcoin, outside the hourly count");
   assert.deepEqual(await sql('friend_ask_claim', pb, next, true), { error: 'rate_limited' });
-  assert.deepEqual(await ten(twice, false, true), { new: 1, rate_limited: 9 }, 'one per person');
+  assert.deepEqual(await ten(twice, false, true), { new: 1, waiting: 9 }, 'one per person');
 
   // Forty waiting requests can all be accepted, with every limit of the caller's own used up but the two hundred.
   await edges(yes, 50, 1); await edges(yes, 110, 0); await asked(yes, 10, '1 minute');

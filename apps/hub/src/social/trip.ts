@@ -239,6 +239,8 @@ export function createTripCard(options: TripOptions): TripCard {
         if (how.rejoin && !how.confirm) return void takeOver(trip, error);
         how = { ...how, rejoin: true };
       }
+      // A yes counts for the one try it was given for. By the next one, another run may be open.
+      how = { ...how, confirm: false };
       if (code === 'mature_required') show({ kind: 'mature', trip, how, asking: false });
       else show({ kind: 'refused', trip, how, code, text: errorText(error, timers.now()) });
       // The refusal says that this page's view is old. A newer trip then shows its own banner.

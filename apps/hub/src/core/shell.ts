@@ -56,6 +56,7 @@ import { loadInvertLook, lookVertical, saveInvertLook } from './look-settings';
 import { GAME_LIST, LAST_GAME_KEY, MATURE_QUESTION, gameInfo, parseLastGame, relicOfGame } from '../game-list';
 import { createHudGuide } from '../guide/hud';
 import { covered } from '../social/cover';
+import { withRenewal } from '../social/renewed';
 import { createSocialScreens } from '../social/social';
 import { tripFields, type PartyLaunch } from '../social/types';
 import { escAction } from './escape';
@@ -567,7 +568,10 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       userId: session.userId,
       username: session.username,
       profile,
-      rpc: async (id, body) => session.client.rpc(id, body, { token: await plazaToken(session) }),
+      rpc: withRenewal(
+        async (id, body) => session.client.rpc(id, body, { token: await plazaToken(session) }),
+        (refusal) => afterRefusal(refusal, gate.entry, session, loadAgain),
+      ),
       signIn: () => accountButton?.click(),
     });
   }
