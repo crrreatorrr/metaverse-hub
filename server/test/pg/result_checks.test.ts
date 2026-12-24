@@ -159,6 +159,12 @@ const errors = (part: string) => mod.logger.lines.filter((line) => line.level ==
   claimOne();
   assert.deepEqual([stateOf(held), stateOf(free)], ['waiting tries=0 reason= record=t', 'claimed tries=1 reason= record=t']);
   await a.run('ROLLBACK');
+  // Nor for one whose worker went away.
+  minutesPass(2.1);
+  await a.run('BEGIN; SELECT 1 FROM game.result_check WHERE match_id = $1 FOR UPDATE', [free]);
+  claimOne();
+  assert.deepEqual([stateOf(held), stateOf(free)], ['claimed tries=1 reason= record=t', 'claimed tries=1 reason= record=t']);
+  await a.run('ROLLBACK');
   pg.run('SET lock_timeout = DEFAULT');
   await Promise.all([a.close(), b.close()]);
   clear();
@@ -182,6 +188,28 @@ const errors = (part: string) => mod.logger.lines.filter((line) => line.level ==
   minutesPass(3);
   assert.deepEqual(answer(row, 'passed'), OK);
   assert.equal(stateOf(slow), 'passed tries=1 reason= record=f');
+  clear();
+}
+{
+  // The worker goes away with five rows in hand, each time it has the third of them. That one uses up its own
+  // tries: the rows come back one by one, and the others get their answer.
+  const five = [play()!, play()!, play()!, play()!, play()!];
+  const third = rowOf(five[2]!).id;
+  for (let n = 0; n < 12; n += 1) {
+    const rows = claim();
+    if (!rows.some((row) => row.id === third)) for (const row of rows) assert.deepEqual(answer(row, 'passed'), OK);
+    minutesPass(2.1);
+  }
+  assert.deepEqual(five.map(stateOf), five.map((_, n) => (n === 2 ? 'unchecked tries=3 reason=no_answer record=t' : 'passed tries=2 reason= record=f')));
+  clear();
+
+  // Such a row comes before the ones that wait, and two workers get two of them.
+  const lost = [play()!, play()!].map((id) => rowOf(id).id);
+  claim();
+  minutesPass(2.1);
+  const next = play()!;
+  assert.deepEqual([claim(5, 'worker-1'), claim(5, 'worker-2')].map((rows) => rows.map((row) => row.id)), lost.map((id) => [id]));
+  assert.equal(claimOne().id, rowOf(next).id, 'and then the others');
   clear();
 }
 {
@@ -224,6 +252,14 @@ const errors = (part: string) => mod.logger.lines.filter((line) => line.level ==
   minutesPass(13 * DAY);
   assert.deepEqual(answer(claimOne(), 'passed'), OK, 'the file came on the last day');
   assert.equal(stateOf(id), 'passed tries=1 reason= record=f');
+  // A file that came and did not work is a try, and the row is one like any other again.
+  const back = play()!;
+  answer(claimOne(), 'no_file');
+  assert.equal(rowOf(back).no_file, 't');
+  minutesPass(61);
+  answer(claimOne(), 'retry', { reason: 'crash' });
+  assert.equal(stateOf(back), 'waiting tries=1 reason=crash record=t');
+  assert.equal(rowOf(back).no_file, 'f');
   clear();
 }
 {
@@ -262,6 +298,50 @@ const errors = (part: string) => mod.logger.lines.filter((line) => line.level ==
   assert.equal(play(), null);
   pg.run("UPDATE game.result_check SET state = 'passed', record = NULL WHERE id = (SELECT id FROM game.result_check WHERE state = 'claimed' LIMIT 1)");
   assert.ok(play(), 'room again');
+  clear();
+
+  // Two pairs play all day, for two weeks, with a version that has no check file.
+  const [eve, fay] = ['eve', 'fay'].map((name) => addAccount(pg, name)) as [string, string];
+  /** Answers all that is due. There is a check file for the version `known` only. */
+  const answerAll = (known = '') => {
+    for (let rows = claim(); rows.length; rows = claim()) for (const row of rows) assert.deepEqual(answer(row, row.sim === known ? 'passed' : 'no_file', { reason: row.sim === known ? '' : 'no_file' }), OK);
+  };
+  const waiting = (where = 'true') => count(pg, `SELECT 1 FROM game.result_check WHERE state = 'waiting' AND ${where}`);
+  let first: Row[] = [];
+  for (let day = 0; day < 13; day += 1) {
+    for (let n = 0; n < 40; n += 1) for (const players of [[ann, ben], [fay, eve]]) play({ players, sim: `none-${n}` });
+    answerAll();
+    if (day === 0) first = pg.run("SELECT match_id FROM game.result_check WHERE state = 'waiting' ORDER BY match_id");
+    minutesPass(DAY);
+  }
+  assert.ok(play({ players: [cem, dan] }), "another pair's match is stored all the same");
+  answerAll('1.35.0');
+  assert.equal(waiting('no_file'), 20, '10 of each account wait for a file');
+  assert.deepEqual(pg.run("SELECT match_id FROM game.result_check WHERE state = 'waiting' AND no_file ORDER BY match_id"), first, 'and keep their place when they are asked for again');
+  assert.equal(count(pg, "SELECT 1 FROM game.result_check WHERE state = 'unchecked' AND reason = 'no_file' AND record IS NULL"), 13 * 80 - 20, 'the others are done, without a record');
+  // One of the two is enough, in either seat. A version that has its file is not touched by this.
+  const none = { sim: 'none' };
+  const four = [play({ ...none, players: [cem, fay] })!, play({ ...none, players: [ben, cem] })!, play({ ...none, game: DUEL, players: [dan, cem] })!, play({ players: [ann, ben] })!];
+  answerAll('1.35.0');
+  assert.deepEqual(four.map(stateOf), ['unchecked tries=0 reason=no_file record=f', 'unchecked tries=0 reason=no_file record=f', 'waiting tries=0 reason=no_file record=t', 'passed tries=1 reason= record=f']);
+  // The ones that a worker has in hand at this moment count too.
+  minutesPass(61);
+  while (claim().length);
+  const late = play({ ...none, players: [ann, ben] })!;
+  answer(claimOne(), 'no_file');
+  assert.equal(stateOf(late), 'unchecked tries=0 reason= record=f');
+  clear();
+
+  // 200 of a game.
+  many(199, dan, 'waiting');
+  pg.run("UPDATE game.result_check SET no_file = true, player_a = NULL, due_at = now() + interval '1 day'");
+  const [last, over, other] = [play()!, play()!, play({ game: DUEL })!];
+  answerAll();
+  assert.deepEqual([last, over, other].map(stateOf), ['waiting tries=0 reason=no_file record=t', 'unchecked tries=0 reason=no_file record=f', 'waiting tries=0 reason=no_file record=t']);
+  // None of them takes a place among the 1000.
+  many(999, dan, 'waiting');
+  assert.ok(play());
+  assert.equal(play(), null);
   clear();
 
   // `{"d":"…"}` is 8 characters without the text in it.
@@ -462,10 +542,11 @@ waits('the account cannot be read', () => fail.read.add(ben), () => fail.read.cl
   make('unchecked 31', 'unchecked', 30.1);
   make('owed 31', 'settling', 30.1, false);
   const all = () => pg.run("SELECT match_id || ': ' || state || ' ' || COALESCE(reason, '-') || CASE WHEN record IS NULL THEN '' ELSE ' record' END AS v FROM game.result_check ORDER BY match_id").map((row) => row.v);
+  pg.run("UPDATE game.result_check SET lease_until = now() - interval '1 minute' WHERE state = 'claimed'");
   const before = all();
   enter();
   assert.deepEqual(all(), before, 'once an hour');
-  assert.deepEqual(claim().length, 1, 'only a row of less than 14 days is still handed out');
+  assert.equal(claimOne().id, rowOf('waits 13').id, 'only a row of less than 14 days is still handed out');
   pg.run("UPDATE game.result_check SET state = 'waiting', lease = NULL, lease_until = NULL, tries = 0 WHERE match_id = 'waits 13'");
   due();
   enter();

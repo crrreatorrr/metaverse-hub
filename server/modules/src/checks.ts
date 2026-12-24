@@ -26,6 +26,7 @@ HubSchema.register({
   state text NOT NULL DEFAULT 'waiting'
     CHECK (state IN ('waiting', 'claimed', 'settling', 'passed', 'not_confirmed', 'unchecked')),
   tries integer NOT NULL DEFAULT 0,
+  no_file boolean NOT NULL DEFAULT false,  -- the worker's last answer: there is no check file for sim yet
   due_at timestamptz NOT NULL DEFAULT now(),
   lease text,                 -- stays after the answer, so that the same answer sent twice is recognised
   lease_until timestamptz,
@@ -45,12 +46,14 @@ HubSchema.register({
     `INSERT INTO game.server_flags (key, state) VALUES
   ('check_duel', 'off'), ('check_arcade', 'off'), ('check_pays', 'off')
 ON CONFLICT (key) DO NOTHING`,
-    // The two limits are not exact: matches that end in the same moment do not see each other's row.
+    // The two limits are not exact: matches that end in the same moment do not see each other's row. Matches that
+    // wait for a check file take no place among the 1000, or one version without a file would keep out all others.
+    // check_done has limits of their own for them.
     `CREATE OR REPLACE FUNCTION game.check_add(
   p_game text, p_match text, p_sim text, p_a uuid, p_b uuid, p_title_a boolean, p_title_b boolean, p_said text, p_record text
 ) RETURNS text LANGUAGE plpgsql AS $fn$
 BEGIN
-  IF (SELECT count(*) FROM game.result_check WHERE state IN ('waiting', 'claimed')) >= 1000 THEN
+  IF (SELECT count(*) FROM game.result_check WHERE state IN ('waiting', 'claimed') AND NOT no_file) >= 1000 THEN
     RETURN 'queue_full';
   END IF;
   IF EXISTS (
@@ -66,8 +69,9 @@ BEGIN
   RETURN 'stored';
 END;
 $fn$`,
-    // The whole answer of check.claim, so that the module never takes a record apart. The heartbeat comes last:
-    // two workers wait for each other there, and until then each takes its own rows.
+    // The whole answer of check.claim, so that the module never takes a record apart. A row whose worker went away
+    // without an answer comes alone: if that row was the reason, it uses up its own tries and no others. The
+    // heartbeat comes last: two workers wait for each other there, and until then each takes its own rows.
     `CREATE OR REPLACE FUNCTION game.check_claim(p_worker text, p_limit integer)
 RETURNS json LANGUAGE plpgsql AS $fn$
 DECLARE
@@ -77,13 +81,20 @@ BEGIN
   UPDATE game.result_check SET state = 'unchecked', lease = NULL, reason = COALESCE(reason, 'no_answer'), checked_at = now()
   WHERE id IN (SELECT id FROM game.result_check
     WHERE state = 'claimed' AND lease_until < now() AND tries >= 3 FOR UPDATE SKIP LOCKED);
-  WITH due AS (
+  WITH lost AS (
     SELECT id FROM game.result_check
-    WHERE (state = 'waiting' OR (state = 'claimed' AND lease_until < now() AND tries < 3))
-      AND due_at <= now() AND created_at > now() - interval '14 days'
+    WHERE state = 'claimed' AND lease_until < now() AND tries < 3 AND created_at > now() - interval '14 days'
+    ORDER BY due_at
+    LIMIT 1
+    FOR UPDATE SKIP LOCKED
+  ), waiting AS (
+    SELECT id FROM game.result_check
+    WHERE state = 'waiting' AND due_at <= now() AND created_at > now() - interval '14 days' AND NOT EXISTS (SELECT 1 FROM lost)
     ORDER BY due_at
     LIMIT p_limit
     FOR UPDATE SKIP LOCKED
+  ), due AS (
+    SELECT id FROM lost UNION ALL SELECT id FROM waiting
   ), taken AS (
     UPDATE game.result_check c SET state = 'claimed', tries = c.tries + 1, worker = p_worker,
       lease = gen_random_uuid()::text, lease_until = now() + interval '2 minutes'
@@ -99,21 +110,30 @@ END;
 $fn$`,
     // 'lease_lost': somebody else has the row by now, or there is none. Otherwise the state after the answer. The
     // same answer once more finds the row no longer claimed and changes nothing.
+    // At most 10 matches of an account and 200 of a game wait for a check file. One more ends here, without its
+    // record. Those that wait already keep their place when the worker asks for them again.
     `CREATE OR REPLACE FUNCTION game.check_done(
   p_id uuid, p_lease text, p_outcome text, p_winner integer, p_ticks integer, p_reason text
 ) RETURNS text LANGUAGE plpgsql AS $fn$
 DECLARE
+  v_row record;
   v_state text;
-  v_tries integer;
+  v_full boolean := false;
 BEGIN
-  SELECT state, tries INTO v_state, v_tries FROM game.result_check WHERE id = p_id AND lease = p_lease FOR UPDATE;
+  SELECT state, tries, game_id, player_a, player_b INTO v_row FROM game.result_check WHERE id = p_id AND lease = p_lease FOR UPDATE;
   IF NOT FOUND THEN RETURN 'lease_lost'; END IF;
-  IF v_state <> 'claimed' THEN RETURN v_state; END IF;
+  IF v_row.state <> 'claimed' THEN RETURN v_row.state; END IF;
+  IF p_outcome = 'no_file' THEN
+    SELECT count(*) FILTER (WHERE game_id = v_row.game_id) >= 200
+      OR count(*) FILTER (WHERE v_row.player_a IN (player_a, player_b)) >= 10
+      OR count(*) FILTER (WHERE v_row.player_b IN (player_a, player_b)) >= 10
+    INTO v_full FROM game.result_check WHERE state IN ('waiting', 'claimed') AND no_file AND id <> p_id;
+  END IF;
   v_state := CASE p_outcome
     WHEN 'passed' THEN 'settling'
     WHEN 'not_confirmed' THEN 'not_confirmed'
-    WHEN 'no_file' THEN 'waiting'
-    ELSE CASE WHEN v_tries >= 3 THEN 'unchecked' ELSE 'waiting' END
+    WHEN 'no_file' THEN CASE WHEN v_full THEN 'unchecked' ELSE 'waiting' END
+    ELSE CASE WHEN v_row.tries >= 3 THEN 'unchecked' ELSE 'waiting' END
   END;
   UPDATE game.result_check SET
     state = v_state,
@@ -121,7 +141,8 @@ BEGIN
     winner_seat = CASE WHEN v_state IN ('settling', 'not_confirmed') THEN p_winner END,
     ticks = CASE WHEN v_state IN ('settling', 'not_confirmed') THEN p_ticks END,
     checked_at = CASE WHEN v_state <> 'waiting' THEN now() END,
-    record = CASE WHEN v_state <> 'settling' THEN record END,
+    record = CASE WHEN v_state <> 'settling' AND NOT v_full THEN record END,
+    no_file = p_outcome = 'no_file',
     -- A game version without a file was not a try.
     tries = CASE WHEN p_outcome = 'no_file' THEN tries - 1 ELSE tries END,
     due_at = now() + CASE WHEN p_outcome = 'no_file' THEN interval '1 hour' ELSE interval '1 minute' END
