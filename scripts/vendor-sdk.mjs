@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Vendor @metaverse/hub-sdk into a game repo:
 //
-//   npm run vendor:sdk -- <game-repo> [--with-mock] [--branch <name>] [--allow-unmerged]
+//   npm run vendor:sdk -- <game-repo> [--with-mock | --with-mock-module] [--branch <name>] [--allow-unmerged]
 //
 //   0. refuses, and changes nothing, unless this checkout holds the released SDK (packages/hub-sdk/RELEASED.json),
 //      without uncommitted changes and on origin/main, and the game is on a branch with nothing uncommitted in the copy
@@ -16,6 +16,7 @@
 //
 // --with-mock adds the mock hub: createMockHub on the path /mock, and dist/hub-mock.iife.js. For a game whose
 // tests or local play use it. Without the option, /mock has the realtime mock of 0.16.1 only.
+// --with-mock-module does the same without the classic script, for a game that imports the SDK.
 // --allow-unmerged is for a trial from a commit on a branch of the hub. VENDOR.md then says so.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -106,7 +107,7 @@ function swap(outDir, next, paths) {
 }
 
 /** Replaces the copy in `repo` with the built SDK. Returns the files it wrote, without VENDOR.md. */
-export function copySdk(repo, { branch, sha, withMock = false, unmerged = false }) {
+export function copySdk(repo, { branch, sha, withMock = false, mockScript = withMock, unmerged = false }) {
   const pkg = JSON.parse(readFileSync(join(sdkRoot, 'package.json'), 'utf8'));
   const outDir = join(repo, 'vendor/hub-sdk');
   const hasSource = existsSync(join(outDir, 'src'));
@@ -133,10 +134,11 @@ export function copySdk(repo, { branch, sha, withMock = false, unmerged = false 
     const iifeHash = writeIife(join(next, 'dist/hub-sdk.iife.js'));
     writeTouchIife(join(next, 'dist/hub-touch.iife.js'), { minify: true });
     manifest.push('dist/hub-sdk.iife.js', 'dist/hub-touch.iife.js');
-    if (withMock) {
+    if (mockScript) {
       writeMockIife(join(next, 'dist/hub-mock.iife.js'));
       manifest.push('dist/hub-mock.iife.js');
-    } else {
+    }
+    if (!withMock) {
       for (const [kind, file] of Object.entries(pkg.exports['./mock'])) pkg.exports['./mock'][kind] = file.replace('/mock.', '/mock-realtime.');
     }
     if (hasSource) {
@@ -154,7 +156,7 @@ export function copySdk(repo, { branch, sha, withMock = false, unmerged = false 
       `- branch: ${branch}${unmerged ? ' (a trial: this commit was not on main)' : ''}`,
       `- sha: ${sha}`,
       `- package: packages/hub-sdk @ ${pkg.version}`,
-      `- built with: \`node scripts/vendor-sdk.mjs${withMock ? ' --with-mock' : ''}\``,
+      `- built with: \`node scripts/vendor-sdk.mjs${mockScript ? ' --with-mock' : withMock ? ' --with-mock-module' : ''}\``,
       '- iife: dist/hub-sdk.iife.js (global HubSDK; classic script, not a CDN import)',
       `- iife sha256: ${iifeHash}`,
       ...Object.entries(sourceHashes()).filter(([file]) => withMock || !isMockHub(file.replace(/^src\//, ''))).map(([file, hash]) => `- source ${file}: ${hash}`),
@@ -182,12 +184,12 @@ function main(args) {
   };
   let read;
   try {
-    read = parseArgs({ args, allowPositionals: true, options: { 'with-mock': { type: 'boolean' }, 'allow-unmerged': { type: 'boolean' }, branch: { type: 'string' } } });
+    read = parseArgs({ args, allowPositionals: true, options: { 'with-mock': { type: 'boolean' }, 'with-mock-module': { type: 'boolean' }, 'allow-unmerged': { type: 'boolean' }, branch: { type: 'string' } } });
     if (read.positionals.length !== 1) throw new Error('Name one game folder.');
   } catch (error) {
-    stop(`${error.message}\nusage: npm run vendor:sdk -- <path-to-game-repo> [--with-mock] [--branch <name>] [--allow-unmerged]`, 2);
+    stop(`${error.message}\nusage: npm run vendor:sdk -- <path-to-game-repo> [--with-mock | --with-mock-module] [--branch <name>] [--allow-unmerged]`, 2);
   }
-  const { 'with-mock': withMock = false, 'allow-unmerged': allowUnmerged = false, branch: namedBranch } = read.values;
+  const { 'with-mock': mockScript = false, 'with-mock-module': mockModule = false, 'allow-unmerged': allowUnmerged = false, branch: namedBranch } = read.values;
   const repo = resolve(read.positionals[0]);
   if (!existsSync(repo)) stop(`no such repo: ${repo}`, 2);
   const problem = releaseProblem();
@@ -205,7 +207,7 @@ function main(args) {
   const git = gitIn(root);
   const branch = namedBranch ?? git('rev-parse', '--abbrev-ref', 'HEAD');
   const sha = git('rev-parse', '--short', 'HEAD');
-  const manifest = copySdk(repo, { branch, sha, withMock, unmerged: !isMerged() });
+  const manifest = copySdk(repo, { branch, sha, withMock: mockScript || mockModule, mockScript, unmerged: !isMerged() });
   const { version } = JSON.parse(readFileSync(join(sdkRoot, 'package.json'), 'utf8'));
   console.log(`vendored @metaverse/hub-sdk ${version} (${branch} ${sha}) into ${join(repo, 'vendor/hub-sdk')}`);
   for (const file of manifest) console.log(file);

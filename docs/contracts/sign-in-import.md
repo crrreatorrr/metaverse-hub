@@ -194,6 +194,8 @@ The session is known to be over once `sessionState()` says `ended`. From then on
 
 A page that **loads** after the login is gone (`signed_out`) plays standalone: rewards answer `no_session` and are not stored, as in 0.16.1. What waited before stays for the player's next session.
 
+**A game asks `rewardWaits(error)`** in the `catch` of `reportEvent` and `earnTickets`. It is true exactly when the SDK keeps the reward and sends it later, by the rule the outbox itself uses. Codes are not enough: a lost connection rejects with a plain `TypeError`, without `code` or `details`, and the reward still waits. `waitingText(name, error)` has the line for the player: sign in to receive it, or it will be sent again.
+
 A purchase must not happen by itself days later. A game that says "will be sent later" reads `details.queued`. Duel's `stillQueued` follows it.
 
 **Sending what waits.** `init` sends the rows only when the session is open. A refused row does not drop the session any more, because that would also stop the saves. The exception is an older hub (§3.1).

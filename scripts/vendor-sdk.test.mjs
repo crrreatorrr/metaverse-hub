@@ -119,6 +119,12 @@ try {
   for (const name of [...REALTIME_MOCK, 'createMockHub']) assert.ok(names.includes(name), name);
   assert.equal(JSON.stringify(JSON.parse(mocked['package.json'])), JSON.stringify(source));
   assert.throws(() => checkNoMockHub(join(plain, 'vendor/hub-sdk/dist')), /The mock hub is in/);
+  assert.match(mocked['VENDOR.md'], /vendor-sdk\.mjs --with-mock`/);
+  copySdk(plain, { ...from, withMock: true, mockScript: false });
+  const { 'dist/hub-mock.iife.js': _script, 'VENDOR.md': _notes, ...modules } = mocked;
+  const { 'VENDOR.md': said, ...copied } = read(join(plain, 'vendor/hub-sdk'));
+  assert.deepEqual(copied, modules, 'the same without the classic script');
+  assert.match(said, /vendor-sdk\.mjs --with-mock-module`/);
   copySdk(plain, from);
   assert.deepEqual(read(join(plain, 'vendor/hub-sdk')), files, 'without the option it is gone again');
 

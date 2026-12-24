@@ -4,7 +4,7 @@ For the session that upgrades one game. Each game changes over on its own, in it
 
 **In short:** copy the SDK in, update what the game pins, look at one kind of call. No other game code has to change, and one test in The People's Bitcoin does. Everything new is optional and can come in later pull requests.
 
-The upgrade was tried on a copy of each game's `main` on 2026-12-23, with the checks that need no browser, server or Docker. With the edits in §2 all of them passed, except HPOS10I's word scan (three lines for the owner) and that one test.
+The upgrade was tried on a copy of each game's `main` on 2026-12-23, with the checks that need no browser, server or Docker. With the edits in §2 all of them passed, except HPOS10I's word scan (two lines for the owner) and that one test.
 
 ## 1. Copy it in
 
@@ -16,7 +16,7 @@ npm run vendor:sdk -- /absolute/path/to/the-game
 ```
 
 - It stops and changes nothing when something is not clean, and says what. The rules are in [registry-sdk-touch.md §7.1](contracts/registry-sdk-touch.md#71-the-command).
-- **The mock hub is not in the copy.** Add `--with-mock` only when the game's tests or local play use `createMockHub()`. HPOS10I does not: the mock's item list has a real person's name in it, and its word scan stops on that. Build output never contains the mock: `node scripts/check-prod-bundle.mjs <the folder that is published>`.
+- **The mock hub is not in the copy.** Add `--with-mock` only when the game's tests or local play use `createMockHub()`. A game that imports the SDK, such as HPOS10I, takes `--with-mock-module`: the same without the classic script. Build output never contains the mock: `node scripts/check-prod-bundle.mjs <the folder that is published>`.
 - **Read its last lines.** When the game's `.gitignore` would keep some of the files out of a commit, it says so and gives the `git add -f` command. That happens in Sproto Coop Battle, which ignores every folder called `dist`.
 - Then, in the game, `npm install` where the SDK is a package, so that the lock file gets the new version. No check needs it.
 - The command keeps the game's own notes below the header of `VENDOR.md`. Correct those that name the old version or commit: Sproto Fighter, Sproto Open World and Sproto Racer have some.
@@ -27,7 +27,7 @@ npm run vendor:sdk -- /absolute/path/to/the-game
 
 | Game | Update |
 |---|---|
-| HPOS10I | `tools/qa/originality_allow.txt`: the eight allowed lines have moved. Three new lines have the id of The People's Bitcoin (`dist/earnRules.js`, `dist/hub-sdk.iife.js`, `dist/registry.gen.d.ts`). **Allow them only with the owner's yes** ([registry-sdk-touch.md §7.3](contracts/registry-sdk-touch.md#73-hpos10is-word-scan)) |
+| HPOS10I | `tools/qa/originality_allow.txt`: of the 14 allowed lines with the id of The People's Bitcoin, six have moved and eight are gone. Two are new: the constant `SERVER_ONLY_GAME` in `dist/earnRules.js` and in `dist/hub-sdk.iife.js`. **Allow them only with the owner's yes** ([registry-sdk-touch.md §7.3](contracts/registry-sdk-touch.md#73-hpos10is-word-scan)) |
 | NOBU | `tests/sdk-vendor.test.js`: version, source line of `VENDOR.md`, list of files, hash of the classic script |
 | The People's Bitcoin | `tests/sdk-hash.test.ts`: version and three hashes. `tests/shop-prices.test.ts`, "returns unknown_item when spending an item with no price row": rewrite it. The built-in mock refuses this game's Tickets and shop now, as the hub does |
 | Sproto Fighter | the version in `README.md` |
@@ -49,7 +49,9 @@ This is the one change in behaviour that a game's code can notice. A session can
 | The same three, when an earlier try with that key got no answer | the same | rejects with `details.queued: true`: the first try may have worked. Try again only with the **same key** |
 
 - Every one of these calls needs a `catch`. They could always reject, for example when the network is down, so most games have one.
-- When `details.queued` is true, say that the reward is kept, not that it failed. `SESSION_ENDED_TEXT` has a sentence for the player for each reason.
+- **For a reward, ask `rewardWaits(error)`** in the `catch`. When it is true, the SDK keeps the reward and sends it later: say so, with `waitingText('Marina Anchor', error)`, and not that it failed. It is also true for a lost connection, which rejects with a plain `TypeError` without a `code`.
+- For an exchange or a purchase read `details.queued`. `SESSION_ENDED_TEXT` has a sentence for the player for each reason a session ended.
+- `getTicketBalance` rejects with `session_closed` too. 0.16.1 answered 0 Tickets after the first such call.
 - A page that **loads** after the session is gone plays without a hub, as before: the calls resolve as in 0.16.1.
 
 No game had an unhandled rejection in the trial. These are worth a small change, in the upgrade or later:
@@ -69,15 +71,24 @@ Each needs a feature of the hub. Ask `sdk.supports?.('<feature>')` after `init`,
 
 | For | Feature | Start with | Contract |
 |---|---|---|---|
-| Sign in from the game, say why a session ended | `identity.v1` | `signIn`, `beginHubVisit`, `onSessionState`, `SESSION_ENDED_TEXT` | [sign-in-import.md §2 and §3](contracts/sign-in-import.md#2-sign-in-from-a-game) |
-| Add progress made before sign-in to the account | `import.v1` | the option `import` of `createProgressStore`, `importOffer()` | [sign-in-import.md §5](contracts/sign-in-import.md#5-importing-progress-made-before-sign-in) |
-| Items that work in several games, and what is worn | `items.v1` | `getInventory`, `equipItem`, `init().worn`, `usableHere` | [items-rewards.md §8 and §10](contracts/items-rewards.md#8-rules-for-every-game) |
-| Goals that give items | `rewards.v1` | `reportGoal` | [items-rewards.md §5.2](contracts/items-rewards.md#52-when-a-game-sends-a-reported-goal) |
+| Sign in from the game, say why a session ended | `identity.v1` | `signIn`, `beginHubVisit`, `onSessionState`, `SESSION_ENDED_TEXT`; a game with its own address code: see below | [sign-in-import.md §2 and §3](contracts/sign-in-import.md#2-sign-in-from-a-game) |
+| Add progress made before sign-in to the account | `import.v1` | the option `import` of `createProgressStore`, `importOffer()`, `IMPORT_TEXT` for the question and its two buttons | [sign-in-import.md §5](contracts/sign-in-import.md#5-importing-progress-made-before-sign-in) |
+| Items that work in several games, and what is worn | `items.v1` | `init().worn`, `usableHere`, `getInventory`, `equipItem`. Example: [SDK README, Items](../packages/hub-sdk/README.md#items) | [items-rewards.md §8 and §10](contracts/items-rewards.md#8-rules-for-every-game) |
+| Goals that give items | `rewards.v1` | `reportGoal`, `announceEarned` | [items-rewards.md §5.2](contracts/items-rewards.md#52-when-a-game-sends-a-reported-goal) |
 | Friends, parties, arriving together | `friends.v1`, `party.v1` | `socialFromSdk`, `runPartyArrival` | [social-travel.md §3](contracts/social-travel.md#3-the-sdk) |
 | Touch controls, safe areas, fullscreen, the Low graphics hint | none | `/touch`, or the classic script `dist/hub-touch.iife.js` | [SDK README, Touch](../packages/hub-sdk/README.md#touch-optional) |
-| Tests on a whole hub without a server | none | `createMockHub`, copied with `--with-mock` | [registry-sdk-touch.md §5](contracts/registry-sdk-touch.md#5-the-contract-mock) |
+| Tests on a whole hub without a server | none | `createMockHub`, copied with `--with-mock` or `--with-mock-module` | [registry-sdk-touch.md §5](contracts/registry-sdk-touch.md#5-the-contract-mock) |
 
-`packages/hub-sdk/examples/sample-game` is a small game that uses all of it.
+`packages/hub-sdk/examples/sample-game` is a small game that uses most of it.
+
+**Items, two traps.** `equipItem` can reject with `session_closed` a moment before `onSessionState` says so: go by the error code. An empty catalog is a failed read: keep the last good copy.
+
+**A game with its own address code**, if it uses sign-in ([sign-in-import.md §2.4](contracts/sign-in-import.md#24-arrival)):
+
+- Its own `assign` goes to the address it is given. One that always goes to the hub sends `signIn()` to the wrong place.
+- After a sign-in the ticket is in the address again: `beginHubVisit` puts back what the player left, with `#t=<ticket>`. A game that hides the ticket takes it out once more.
+- A page that takes the ticket out of its address before the SDK has loaded gives the SDK the first address, as `visit`.
+- With its own `readHash` and `writeHash` the query (`?room=`) is put back in `init`. A game that reads it earlier calls `beginHubVisit` first.
 
 ## 4. What stays the same
 
@@ -90,7 +101,7 @@ Small differences that need no work are in the [changelog](../packages/hub-sdk/R
 
 ## 5. Size
 
-The classic script grows from 267,527 to about 295,000 bytes, and from 62 to 71 KB gzipped. `createHubSdk` from `/core` grows from 14 to 17 KB gzipped. The game's `vendor/hub-sdk` folder grows from about 710 to 880 KB, with the mock 1.2 MB. The limits are in [registry-sdk-touch.md §7.4](contracts/registry-sdk-touch.md#74-size-limits).
+The classic script grows from 267,527 to about 303,000 bytes, and from 62 to 73 KB gzipped. `createHubSdk` from `/core` grows from 14 to 17 KB gzipped. The game's `vendor/hub-sdk` folder grows from about 710 to 900 KB, with the mock 1.25 MB. The limits are in [registry-sdk-touch.md §7.4](contracts/registry-sdk-touch.md#74-size-limits).
 
 ## 6. Before the pull request
 

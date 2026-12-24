@@ -339,7 +339,7 @@ Each area supplies one function that puts `given` into Postgres. If the mock or 
 ### 7.1 The command
 
 ```
-npm run vendor:sdk -- <game-repo> [--with-mock] [--branch <name>] [--allow-unmerged]
+npm run vendor:sdk -- <game-repo> [--with-mock | --with-mock-module] [--branch <name>] [--allow-unmerged]
 ```
 
 It copies the released SDK from the hub checkout into the game. It refuses, and changes nothing, when:
@@ -362,7 +362,7 @@ It never commits or pushes. At the end it says when the game's `.gitignore` woul
 
 **Imports in the SDK.** A file with a dot in its name is imported with `.js`: `'./registry.gen.js'`. Sproto Racer's Node tests add `.js` only to a name without a dot.
 
-**The mock stays out.** No file of the mock hub is copied without `--with-mock`: not `mock/`, not `entry/mock.*`, not `dist/hub-mock.iife.js`. The copied `package.json` points `/mock` to `entry/mock-realtime`. A game that wants the mock hub in its tests or local play asks for it, and its published build must not contain it (§5.4). HPOS10I does not ask: the item list of the mock has a real person's name in it, which its word scan bans.
+**The mock stays out.** No file of the mock hub is copied without `--with-mock` or `--with-mock-module`: not `mock/`, not `entry/mock.*`, not `dist/hub-mock.iife.js`. The copied `package.json` points `/mock` to `entry/mock-realtime`. A game that wants the mock hub in its tests or local play asks for it, and its published build must not contain it (§5.4). `--with-mock-module` leaves out `dist/hub-mock.iife.js`, which only a page with classic scripts needs.
 
 The other scripts that write a copy also refuse unreleased source: `npm run pack:sdk`, `build-sdk-iife.mjs --out` and `build-touch-iife.mjs --out`. For tests and local play, `--unreleased` turns that off there. `vendor-sdk.mjs` has no such switch.
 
@@ -392,7 +392,9 @@ HPOS10I's scan bans the id and name of The People's Bitcoin and allows them only
 
 - **The scan is never relaxed without the owner.** That includes allowing the whole vendored folder.
 - Re-pin moved lines, and review each new one before listing it.
-- 0.17.0 moves eight lines and adds three, all with the id: `dist/earnRules.js`, `dist/hub-sdk.iife.js` and `dist/registry.gen.d.ts`. The owner has not allowed them yet. Scan again with the released copy, because the lines move until then.
+- 0.17.0 has the id on eight lines, 0.16.1 on 14. Six are the old uses on moved lines. Two are new: the constant `SERVER_ONLY_GAME` in `dist/earnRules.js` and in `dist/hub-sdk.iife.js`, which stands for the comparisons that are gone. The owner has not allowed them yet. Scan again with the released copy, because the lines move until then.
+- With `--with-mock-module` the scan finds the same lines and no more. The classic mock script repeats three of them, and a game that imports the SDK does not need it.
+- **A name is left out, not hidden.** SDK code never puts a word together at run time so that the scan does not see it. The mock therefore does not know one story boss of Sproto Duel, whose id is a real person's name: `MockHubOptions.storyBosses` adds it in a test.
 - The scan also has names of device brands. SDK source, comments and `README.md` do without them.
 - To keep new ones few, `registry.gen.ts` holds ids only, one per line, and no names. Other SDK source refers to that game as `SERVER_ONLY_GAME` (`src/earnRules.ts`), in comments too.
 

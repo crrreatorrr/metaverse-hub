@@ -9,19 +9,21 @@ What changes without a change in the game:
 - **Waiting rewards.** A waiting earn that finds the session's Ticket cap full goes on waiting, for the player's next session. 0.16.1 deleted it. `init` sends a reward that was `too_soon` once more in the same visit. A waiting reward that finds its session closed no longer ends the cloud saves, on a hub with `identity.v1`.
 - **Tickets from another site.** `init` and `redeemTicket` remove a portal ticket and do not redeem it when the browser says that another site sent the player. When it says nothing, the ticket is used as before. A game that passes an absolute `hubUrl` must name the host the plaza really runs on; the hub itself opens games from there.
 - **The rest of the address** stays as it was written when the ticket is taken out: `#t=…&level-3` leaves `#level-3`, not `#level-3=`.
+- **`getTicketBalance`** rejects with `session_closed` once the session is gone. 0.16.1 did so once and then answered 0 Tickets.
 - **Friends on the realtime client** call the hub. On a hub without `friends.v1` they reject with `unsupported`, not `not_implemented`.
 - **The built-in mock** (`createHubSdk()` with no server) refuses Tickets, events and the shop for the one game whose own server grants them, as the hub does.
 
 What a game can use:
 - **`supports(feature)`** says whether the hub has a feature. Ask it before you show a menu, never the version.
 - **Sign-in:** `signIn(gameId)`, `beginHubVisit(gameId)`, `init().account`, `sessionState()`, `onSessionState(listener)`, `SESSION_ENDED_TEXT`, `setMatureOk(ok)`.
-- **Progress made before sign-in:** the option `import` of `createProgressStore`, and `store.importOffer()`.
-- **Items:** `getInventory()`, `equipItem(input)`, `init().worn`, `reportGoal`, `usableHere` (also in `/inventory`).
+- **Progress made before sign-in:** the option `import` of `createProgressStore`, and `store.importOffer()`. `IMPORT_TEXT` has the question and its two buttons.
+- **Items:** `getInventory()`, `equipItem(input)`, `init().worn`, `usableHere`, `reportGoal`, `announceEarned` (also in `/inventory`). See [Items](#items).
+- **A reward that was refused:** `rewardWaits(error)` says whether the SDK keeps it and sends it later, and `waitingText(name, error)` has the words for the player.
 - **Friends, parties and travel:** `socialFromSdk(sdk)`, `createSocial`, `runPartyArrival` (also in `/social`).
 - **`rpc(id, body)`** calls the hub on this session. Never use it for rewards: it does not queue.
 - **`init().waiting`:** how many rewards of this player and game wait on this device.
 - **Touch helpers** in `/touch`, and as the classic script `dist/hub-touch.iife.js`. See [Touch](#touch-optional).
-- **A whole hub for tests:** `createMockHub()` in `/mock`. A game's copy has it only when the vendor command was run with `--with-mock`. See [Testing with a mock hub](#testing-with-a-mock-hub).
+- **A whole hub for tests:** `createMockHub()` in `/mock`. A game's copy has it only when the vendor command was run with `--with-mock` or `--with-mock-module`. See [Testing with a mock hub](#testing-with-a-mock-hub).
 
 Version 0.16.1 closes three gaps in 0.16.0 and corrects the feedback window. It is backward compatible and needs no server change and no game code change. No game vendored 0.16.0, so every game goes straight to 0.16.1; read both lists.
 - **A silent IndexedDB.** Some browsers neither open nor refuse the database when site data is blocked. `init` and every reward then waited forever. After 2 s without an answer the SDK keeps the rows in memory, as it does for a refusal, and goes back to IndexedDB when the late answer arrives.
@@ -150,7 +152,7 @@ npm ci
 npm run vendor:sdk -- /absolute/path/to/game-repo
 ```
 
-Add `--with-mock` when the game's tests or local play use the mock hub (0.17.0). Never publish those files with the game. The command stops, and copies nothing, when the hub or the game's copy has uncommitted changes, when the hub commit is not on `main`, or when the game is on its default branch.
+Add `--with-mock` when the game's tests or local play use the mock hub (0.17.0), or `--with-mock-module` when the game imports the SDK and needs no classic script. Never publish those files with the game. The command stops, and copies nothing, when the hub or the game's copy has uncommitted changes, when the hub commit is not on `main`, or when the game is on its default branch.
 
 For any other project, pack a tarball there and install it in the game:
 
@@ -376,8 +378,65 @@ await sdk.init('nobu');
 ```
 
 - `createMockHub({ features: [] })` is an older hub. `hub.fail(rpc, …)` makes the next call fail, also with a lost answer.
+- `hub.fail(rpc, how, 0)` cancels what was planned for that call.
+- The mock does not know one story boss of Sproto Duel. `createMockHub({ storyBosses })` adds it.
 - With classic scripts, load `dist/hub-mock.iife.js` after `dist/hub-sdk.iife.js`; the global is `HubSDKMock`.
 - It is for tests and local play. In the hub's repository, `node scripts/check-prod-bundle.mjs <folder>` finds it in a built game.
+
+## Items
+
+An account's items work in several games (0.17.0). The hub knows which item can be used where; a game draws them. One whole example, for Sproto Open World:
+
+```ts
+import { HubSdkError, announceEarned, createHubSdk, reportGoal, usableHere, type Inventory } from '@metaverse/hub-sdk';
+
+const GAME = 'sproto-open-world';
+const sdk = createHubSdk({ hubUrl, serverUrl: '', serverKey });
+const init = await sdk.init(GAME);
+let inventory: Inventory | null = null;
+
+// What is worn here, slot to item id. It comes with `init`, so the first frame can have it.
+for (const [slot, itemId] of Object.entries(init.worn ?? {})) draw(slot, itemId);
+
+// A look always counts. A perk does not in competitive play: ranked, PvP, a time trial, any run that posts a score.
+function perkIn(slot: string, competitive: boolean): string | null {
+  const itemId = inventory?.shown[slot];
+  const use = itemId ? usableHere(inventory?.defs.get(itemId), GAME, competitive) : null;
+  return itemId && use?.kind === 'perk' ? itemId : null;
+}
+
+// A goal gives an item once. `reportGoal` never throws, and says what it gave.
+async function bossDefeated(godMode: boolean): Promise<void> {
+  const granted = await reportGoal(sdk, init, 'openworld.boss_defeated', { godMode });
+  await announceEarned(sdk, init, ({ text }) => toast(text), granted);
+}
+
+// The panel keeps its last good copy when a read fails. An empty catalog is a failed read too.
+async function refreshPanel(): Promise<void> {
+  if (!sdk.supports?.('items.v1')) return hidePanel();
+  const read = await sdk.getInventory!().catch(() => null);
+  if (read?.defs.size) inventory = read;
+  if (inventory) drawPanel(inventory);
+  else showRetry();
+}
+
+async function wear(slot: string, itemId: string | null): Promise<void> {
+  try {
+    const answer = await sdk.equipItem!({ target: GAME, slot, itemId });
+    if (!answer.ok) toast('That did not work. This is what you wear now.');
+    await refreshPanel();
+  } catch (error) {
+    // The code can be there a moment before `onSessionState` says that the session is over.
+    if (error instanceof HubSdkError && error.code === 'session_closed') showSignIn();
+    else toast('The hub did not answer. Try again.');
+  }
+}
+```
+
+- `inventory.defs` has the 18+ items too. Outside the 18+ game, draw those only when `inventory.matureOk` is true.
+- After a match that the hub's server judges, call `announceEarned(sdk, init, show)` without the last argument: it asks the hub a little later what was won.
+- For a reward sent with `reportEvent` or `earnTickets`, `rewardWaits(error)` says in the `catch` whether the SDK keeps it and sends it later, and `waitingText('Marina Anchor', error)` has the line for the player.
+- All rules: `docs/contracts/items-rewards.md` in the hub's repository.
 
 ## Touch (optional)
 
