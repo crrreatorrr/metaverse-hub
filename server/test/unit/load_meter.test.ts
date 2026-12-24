@@ -56,10 +56,44 @@ meter.phase = 'step 1, joining';
 meter.answer('sign-in', 20);
 const none = meter.phaseRow('never ran');
 const good = meter.phaseRow('step 1, joining');
-const ran = (name: string, row: typeof none, whole = true): Ran => ({ name, joining: name.endsWith('joining'), whole, row });
+const ran = (name: string, row: typeof none, whole = true, count = 25, missing = ''): Ran => ({ name, joining: name.endsWith('joining'), whole, row, players: 25, inPlace: { count, missing } });
 assert.deepEqual(verdict([ran('step 1, joining', good), ran('step 1', none)]), [], 'nobody had to ask anything after joining');
 assert.deepEqual(verdict([ran('step 1, joining', none), ran('step 1', none)]), ['no answers were measured']);
 assert.deepEqual(verdict([ran('step 1, joining', good), ran('step 1', none, false)]), ['step 1: it was cut short']);
 assert.deepEqual(verdict([ran('step 1, joining', good)]), ['this number of players was not held']);
 assert.match(verdict([ran('step 2, joining', meter.phaseRow('step 2')), ran('step 2', good)]).join(), /^step 2, joining: 95% of answers took up to 250 ms/);
+// Players who never got in: quick answers and no errors do not make up for them. While they join, they may still come.
+assert.deepEqual(verdict([ran('step 1, joining', good, true, 5), ran('step 1', good, true, 5, "20 of 20 in The People's Bitcoin")]), [
+  "step 1: only 5 of 25 players were in place (missing: 20 of 20 in The People's Bitcoin)",
+]);
+
+// Inside running matches: times are kept per phase, so matches that fall behind as players join show it.
+meter.phase = 'hold';
+for (let i = 0; i < 4800; i += 1) meter.world('pb ping', 120);
+meter.phase = 'last step';
+for (let i = 0; i < 200; i += 1) meter.world('pb ping', 4000);
+assert.deepEqual(meter.worlds('hold').map((r) => [r.kind, r.answers, r.errors, r.p50, r.p95]), [['pb ping', 4800, 0, 120, 120]]);
+assert.deepEqual(meter.worlds('last step').map((r) => [r.kind, r.answers, r.errors, r.p50, r.p95]), [['pb ping', 200, 0, 4000, 4000]]);
+assert.deepEqual(meter.worlds('never ran'), []);
+assert.deepEqual(misses(meter.phaseRow('last step')), [], 'they wait for the next turn, so a time alone is no miss');
+// A match that says nothing is one.
+meter.silent('pb ping', 'no answer within 5 s');
+assert.deepEqual(misses(meter.phaseRow('last step')), ['running matches were silent, 1 of 201 times (0.50%), the limit is 0.1%']);
+assert.equal(meter.worlds('last step')[0]!.errors, 1);
+assert.equal(meter.reasons.get('pb ping: no answer within 5 s'), 1);
+// The two shares do not hide each other: many answers from matches next to a few failing requests.
+now += 120_000;
+for (let i = 0; i < 5000; i += 1) meter.world('pb ping', 120);
+for (let i = 0; i < 95; i += 1) meter.answer('save.put', 10);
+assert.equal(meter.stopReason(), null);
+for (let i = 0; i < 5; i += 1) meter.error('save.put', 'timeout');
+assert.match(meter.stopReason()!, /errors over 1%: 5 of 100 in the last minute/);
+assert.match(misses(meter.phaseRow('last step')).join(), /^5\.00% errors/);
+// And dead matches stop the test, even when every request is answered.
+now += 120_000;
+for (let i = 0; i < 1000; i += 1) meter.answer('save.put', 10);
+for (let i = 0; i < 4; i += 1) meter.silent('plaza ping', 'no answer within 5 s');
+assert.equal(meter.stopReason(), null);
+meter.silent('plaza ping', 'no answer within 5 s');
+assert.match(meter.stopReason()!, /matches stopped answering, silences over 1%: 5 of 5 in the last minute/);
 console.log('load meter ok');

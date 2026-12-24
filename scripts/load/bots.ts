@@ -44,7 +44,7 @@ export function countingSocket(stats: WireBytes): new (url: string) => WebSocket
 }
 
 /** Plaza opcodes (apps/hub/src/net/protocol.ts). */
-export const PLAZA_OP = { POSE: 1, TRAVEL: 7, REPLACED: 8 } as const;
+export const PLAZA_OP = { POSE: 1, SNAPSHOT: 2, DELTA: 3, TRAVEL: 7, REPLACED: 8 } as const;
 export const PLAZA_POSE_MS = 100;
 
 /**

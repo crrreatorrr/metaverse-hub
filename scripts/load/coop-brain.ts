@@ -5,6 +5,10 @@ import { runInNewContext } from 'node:vm';
 
 /** The parts of a picture (Sim.snapshot in the vendored coop sim) the bot looks at. */
 export interface CoopPicture {
+  /** `clear` from the moment a boss has fallen until the next stage starts. */
+  mode: string;
+  /** The stage's number, from 0. */
+  si: number;
   camX: number;
   players: { s: number; x: number; y: number; fc: number; hp: number; st: string; c: string }[];
   enemies: { x: number; y: number; d: number; st: string }[];
@@ -17,17 +21,31 @@ export interface CoopEnvelope { kind: string; tick: number; loop: number; state:
 interface CoopWire {
   SNAPSHOT_KIND: string;
   applySnapshotDelta(base: CoopEnvelope, delta: unknown): { ok: true; envelope: CoopEnvelope } | { ok: false };
+  contentManifest(manifest: unknown): { stages: { canonicalBossId: string }[] };
 }
 
 let wire: CoopWire | null = null;
+let bosses: string[] = [];
 /** The vendored protocol's own delta code, read once. The file is only read, never changed. */
 function coopWire(): CoopWire {
   if (!wire) {
-    const context: { CoopProtocol?: CoopWire } = {};
+    const context: { CoopProtocol?: CoopWire; MANIFEST?: unknown } = {};
     runInNewContext(readFileSync(new URL('../../server/modules/vendor/coop-sim.js', import.meta.url), 'utf8'), context);
     wire = context.CoopProtocol!;
+    bosses = wire.contentManifest(context.MANIFEST).stages.map((stage) => stage.canonicalBossId);
   }
   return wire;
+}
+
+/** The boss of a stage, by the name the server's receipts use. */
+export function coopBoss(stage: number): string {
+  coopWire();
+  return bosses[stage] ?? `of stage ${stage + 1}`;
+}
+
+/** The stage whose boss has just fallen, or null. */
+export function coopFallen(picture: CoopPicture): number | null {
+  return picture.mode === 'clear' || picture.mode === 'victory' ? picture.si : null;
 }
 
 /** Keeps the latest picture from full ones and differences, as the real client does. */

@@ -14,9 +14,11 @@ import {
   COOP_DEVICE, COOP_OP, coopHello, coopReady, countingSocket, directFetch, guestDeviceId, mailHas, PLAZA_OP, PLAZA_POSE_MS, plazaWalk, sleep,
   type CoopPin, type WireBytes,
 } from './bots';
-import { coopKeys, CoopView, type CoopEnvelope, type CoopPicture } from './coop-brain';
+import { coopBoss, coopFallen, coopKeys, CoopView, type CoopEnvelope, type CoopPicture } from './coop-brain';
 import type { Meter } from './meter';
+import type { Stay } from './places';
 import type { Part } from './plan';
+import { Pulse } from './pulse';
 import type { Ledger, Reward, RewardBook } from './rewards';
 
 export const PB = 'peoples-bitcoin';
@@ -59,11 +61,17 @@ export interface Field {
   players: Player[];
   /** The bots that are in the plaza, a world, a match or a solo game right now. */
   playing: Set<Player>;
+  /** Every coop boss a bot saw fall, by match and boss, whether it was paid for or not. */
+  bossesFallen: Set<string>;
 }
 
 const between = (from: number, to: number): number => from + Math.random() * (to - from);
 
-/** Answers that ask the player to wait. The real clients try again, so they are not errors. */
+/**
+ * Answers that ask the player to wait. The real clients try again, so they are not errors, unless the
+ * same player keeps getting them and stays outside for longer than MOST_WAIT_MS.
+ */
+const MOST_WAIT_MS = 60_000;
 const WAIT_CODES = new Set(['too_soon', 'already_in_match', 'match_rejected:already_in_match', 'match_rejected:already_online', 'match_rejected:world_full']);
 
 export function reasonOf(error: unknown): string {
@@ -76,15 +84,17 @@ export function reasonOf(error: unknown): string {
 const counted = new WeakSet<object>();
 
 /** One request: its answer time, or its error, counts for `kind`. */
-async function ask<T>(field: Field, kind: string, run: () => Promise<T>): Promise<T> {
+async function ask<T>(player: Player, kind: string, run: () => Promise<T>): Promise<T> {
+  const { field } = player;
   const from = performance.now();
   try {
     const answer = await run();
     field.meter.answer(kind, performance.now() - from);
     return answer;
   } catch (error) {
-    if (error instanceof HubSdkError && WAIT_CODES.has(error.code)) field.meter.note(`${kind}: asked to wait (${error.code})`);
-    else field.meter.error(kind, reasonOf(error));
+    if (!(error instanceof HubSdkError) || !WAIT_CODES.has(error.code)) field.meter.error(kind, reasonOf(error));
+    else if (player.waitedMs() > MOST_WAIT_MS) field.meter.error(kind, `still asked to wait after ${MOST_WAIT_MS / 1000} s (${error.code})`);
+    else field.meter.note(`${kind}: asked to wait (${error.code})`);
     if (error instanceof Error) counted.add(error);
     throw error;
   }
@@ -116,6 +126,9 @@ const LONGEST_VISIT_MS = 45 * 60_000;
 export class Player {
   readonly name: string;
   ledger: Ledger | null = null;
+  /** When it was in the plaza, a world, a match or a solo game. */
+  readonly stays: Stay[] = [];
+  private refusedSince: number | null = null;
   private readonly device = guestDeviceId();
   private token = '';
 
@@ -124,8 +137,27 @@ export class Player {
     field.players.push(this);
   }
 
+  /** It is somewhere now, and that place answers. Called for every picture, so it may be there already. */
+  arrive(): void {
+    if (this.field.playing.has(this)) return;
+    this.field.playing.add(this);
+    this.stays.push({ from: performance.now(), to: Infinity });
+    this.refusedSince = null;
+  }
+
+  depart(): void {
+    if (this.field.playing.delete(this)) this.stays[this.stays.length - 1]!.to = performance.now();
+  }
+
+  /** For how long it has been turned away. Called for each refusal; 0 for the first, and while it is somewhere. */
+  waitedMs(): number {
+    if (this.field.playing.has(this)) return 0;
+    this.refusedSince ??= performance.now();
+    return performance.now() - this.refusedSince;
+  }
+
   async signIn(): Promise<void> {
-    const { token, userId } = await ask(this.field, 'sign-in', () => this.field.client.authenticateDevice(this.device));
+    const { token, userId } = await ask(this, 'sign-in', () => this.field.client.authenticateDevice(this.device));
     this.token = token;
     this.ledger ??= this.field.book.open(this.name, userId);
   }
@@ -144,7 +176,7 @@ export class Player {
   }
 
   async rpc<T>(id: string, body: object, token: string): Promise<T> {
-    return ask(this.field, id, () => this.field.client.rpc<T>(id, body, { token }));
+    return ask(this, id, () => this.field.client.rpc<T>(id, body, { token }));
   }
 
   /** Every game's Tickets, written down for the comparison. */
@@ -157,7 +189,7 @@ export class Player {
   /** Travels to a game: portal, then the game's own sign-in with the ticket. */
   async enter(game: string): Promise<Visit> {
     const { ticket } = await this.rpc<{ ticket: string }>('portal.enter', { game, ranked: false }, await this.hub());
-    const session = await ask(this.field, 'game sign-in', () => this.field.client.authenticateCustom!(`t:${ticket}`, false, { game }));
+    const session = await ask(this, 'game sign-in', () => this.field.client.authenticateCustom!(`t:${ticket}`, false, { game }));
     return { game, token: session.token, since: Date.now() };
   }
 
@@ -185,34 +217,42 @@ class Link {
       if (this.leaving) return;
       if (state === 'reconnecting' && !this.down) {
         this.down = true;
-        field.playing.delete(player);
+        player.depart();
         field.meter.lost(part, `connection closed (${[info.code, info.reason].filter(Boolean).join(' ') || 'no reason'})`);
         this.onLost();
       } else if (state === 'open' && this.down) {
         this.down = false;
-        field.playing.add(player);
         field.meter.reconnected += 1;
       }
     });
   }
 
+  /** Checks once a second that the match is alive, until the returned function is called. */
+  watch(pulse: Pulse): () => void {
+    const timer = setInterval(() => {
+      if (this.down) pulse.restart();
+      else pulse.check();
+    }, 1000);
+    return () => clearInterval(timer);
+  }
+
   async open(): Promise<void> {
-    await ask(this.player.field, 'connect', () => this.rt.connect());
+    await ask(this.player, 'connect', () => this.rt.connect());
   }
 
   async join(matchId: string, metadata?: Record<string, string>): Promise<MatchHandle> {
-    return ask(this.player.field, 'match join', () => this.rt.joinMatch({ matchId }, metadata));
+    return ask(this.player, 'match join', () => this.rt.joinMatch({ matchId }, metadata));
   }
 
   rpc<T>(id: string, body: object = {}): Promise<T> {
-    return ask(this.player.field, id, () => this.rt.rpc<T>(id, body));
+    return ask(this.player, id, () => this.rt.rpc<T>(id, body));
   }
 
   /** Resolves when the match closes. That is a loss, unless the bot left or `over` says the match was finished. */
   ended(match: MatchHandle, why: () => string = () => '', over: () => boolean = () => false): Promise<void> {
     return new Promise((resolve) => {
       match.onClose((reason) => {
-        this.player.field.playing.delete(this.player);
+        this.player.depart();
         // After a dropped connection the loss is counted already.
         if (!this.leaving && reason !== 'left' && !this.down && !over()) {
           this.player.field.meter.lost(this.player.part, `match closed: ${why() || reason}`);
@@ -225,22 +265,57 @@ class Link {
 
   close(): void {
     this.leaving = true;
-    this.player.field.playing.delete(this.player);
+    this.player.depart();
     this.rt.disconnect();
   }
 }
 
-/** Joins the least crowded plaza the server names and walks there. Returns how to stop walking. */
+/** How often a plaza player times one of its own moves. */
+const PLAZA_PING_MS = 5000;
+
+/**
+ * Joins the least crowded plaza the server names and walks there. Returns how to stop walking.
+ *
+ * The plaza answers no question of its own, but it shows every player its own moves too. So every 5 s
+ * the bot turns a little and waits until the plaza shows it: 100 ms at most when all is well.
+ */
 async function joinPlaza(player: Player, link: Link): Promise<{ match: MatchHandle; stopWalking: () => void }> {
   const placed = await link.rpc<{ matchId: string }>('hub.join');
   const match = await link.join(placed.matchId);
-  player.field.playing.add(player);
+  const pulse = new Pulse(player.field.meter, 'plaza', false);
+  let slot = -1;
+  let turn = 0;
+  let nextPing = performance.now() + between(0, PLAZA_PING_MS);
+  /** The timed move and every later one: the plaza shows only the newest of a turn. Empty: none is waited for. */
+  const moves = new Set<string>();
+  match.onMessage((msg) => {
+    if (msg.opCode === PLAZA_OP.SNAPSHOT) {
+      slot = msg.json<{ you: number }>().you;
+      player.arrive();
+    } else if (msg.opCode === PLAZA_OP.DELTA && moves.size) {
+      const mine = msg.json<{ p: number[][] }>().p.find((row) => row[0] === slot);
+      if (!mine || !moves.has(String(mine.slice(1)))) return;
+      moves.clear();
+      pulse.pong(turn);
+    }
+  });
   const next = plazaWalk(Math.random() < 0.3);
   const timer = setInterval(() => {
     const pose = next();
-    if (pose) match.send(PLAZA_OP.POSE, pose);
+    if (!pose) return;
+    const timed = performance.now() >= nextPing;
+    if (timed) turn += 1;
+    pose[3] = (pose[3]! + turn) & 255;
+    if (!match.send(PLAZA_OP.POSE, pose)) return;
+    if (timed) {
+      nextPing = performance.now() + PLAZA_PING_MS;
+      moves.clear();
+      pulse.ping(turn);
+    }
+    if (timed || moves.size) moves.add(String(pose));
   }, PLAZA_POSE_MS);
-  return { match, stopWalking: () => clearInterval(timer) };
+  const unwatch = link.watch(pulse);
+  return { match, stopWalking: () => { clearInterval(timer); unwatch(); } };
 }
 
 const LONG_MS = 24 * 3600_000;
@@ -265,7 +340,7 @@ export async function plazaPlayer(player: Player): Promise<void> {
 }
 
 /** The People's Bitcoin opcodes (docs/games/pb-world.md). */
-const PB_OP = { HELLO: 1, INTENTS: 2, CHAT: 3, PING: 7, SNAPSHOT: 102, KICK: 107, PONG: 108 } as const;
+const PB_OP = { HELLO: 1, INTENTS: 2, CHAT: 3, PING: 7, SNAPSHOT: 102, DELTA: 103, KICK: 107, PONG: 108 } as const;
 const PB_STEP_MS = 600;
 
 interface PbWorlds { sim: string; worlds: { world: number; matchId: string; players: number; max: number }[] }
@@ -278,6 +353,7 @@ export async function pbPlayer(player: Player): Promise<void> {
     const visit = await player.enter(PB);
     const link = new Link(player, () => visit.token);
     let timer: ReturnType<typeof setInterval> | undefined;
+    let unwatch: () => void = () => undefined;
     try {
       await link.open();
       const { sim, worlds } = await player.rpc<PbWorlds>('pb.worlds', {}, visit.token);
@@ -288,22 +364,23 @@ export async function pbPlayer(player: Player): Promise<void> {
       let kicked = '';
       let seen = false;
       const from = performance.now();
+      // The world sends every player a picture or the changes every 600 ms.
+      const pulse = new Pulse(field.meter, "The People's Bitcoin", true);
       const hello = (): void => void match.send(PB_OP.HELLO, { proto: 1, sim, client: 'bot' });
       match.onMessage((msg) => {
         if (msg.opCode === PB_OP.KICK) kicked = `kicked: ${msg.json<{ reason?: string }>().reason ?? 'no reason'}`;
-        else if (msg.opCode === PB_OP.PONG) field.meter.world("The People's Bitcoin ping", performance.now() - msg.json<{ t: number }>().t);
-        else if (msg.opCode === PB_OP.SNAPSHOT && !seen) {
+        else if (msg.opCode === PB_OP.PONG) pulse.pong(msg.json<{ t: number }>().t);
+        else if (msg.opCode === PB_OP.SNAPSHOT || msg.opCode === PB_OP.DELTA) {
+          pulse.picture();
+          player.arrive();
+          if (!seen) field.meter.world("The People's Bitcoin first picture", performance.now() - from);
           seen = true;
-          field.meter.world("The People's Bitcoin first picture", performance.now() - from);
         }
       });
-      const late = setTimeout(() => {
-        if (!seen) field.meter.error("The People's Bitcoin start", 'no picture of the world within 10 s');
-      }, 10_000);
       match.onRejoin(hello);
       const over = link.ended(match, () => kicked);
       hello();
-      field.playing.add(player);
+      unwatch = link.watch(pulse);
       let seq = 0;
       let step = Math.floor(between(0, 15));
       timer = setInterval(() => {
@@ -313,15 +390,17 @@ export async function pbPlayer(player: Player): Promise<void> {
           match.send(PB_OP.INTENTS, { seq, intents: [{ type: 'walk', x: Math.floor(between(12, 42)), y: Math.floor(between(20, 40)) }] });
         }
         if (Math.random() < 0.01) match.send(PB_OP.CHAT, { ch: 'quick', phrase: 'hi' });
-        if (step % 15 === 0) match.send(PB_OP.PING, { t: performance.now() });
+        const t = performance.now();
+        if (step % 15 === 0 && match.send(PB_OP.PING, { t })) pulse.ping(t);
       }, PB_STEP_MS);
       await Promise.race([over, field.stop.sleep(LONGEST_VISIT_MS * between(0.7, 1))]);
-      clearTimeout(late);
       clearInterval(timer);
+      unwatch();
       await match.leave();
       await player.leave(visit);
     } finally {
       clearInterval(timer);
+      unwatch();
       link.close();
     }
     await field.stop.sleep(5000);
@@ -337,7 +416,7 @@ const COOP_ENDS = new Set(['gameover', 'victory', 'max_play']);
 
 /**
  * One seat in a running match: plays 20 times a second, three frames per message, as the real client
- * does, and writes down each boss the server says it paid.
+ * does, and writes down each boss that falls and what the server says it paid.
  */
 class CoopHand {
   readonly mail: number[] = [];
@@ -351,21 +430,28 @@ class CoopHand {
   private beat = 0;
   private readonly view = new CoopView();
   private picture: CoopPicture | null = null;
-  private readonly paid = new Set<string>();
+  private readonly fallen = new Set<string>();
+  private readonly receipts = new Set<string>();
+  private readonly pulse: Pulse;
   private readonly ping: ReturnType<typeof setInterval>;
+  private unwatch: () => void = () => undefined;
+  private finished = false;
+  private left = false;
 
   constructor(readonly seat: CoopSeat, readonly match: MatchHandle, pin: CoopPin) {
     const { field, ledger } = seat.player;
+    this.pulse = new Pulse(field.meter, 'Coop Battle', true);
     let endReason = '';
     let finish: () => void = () => undefined;
     const ended = new Promise<void>((resolve) => { finish = resolve; });
     match.onMessage((msg) => {
+      if (this.left) return;
       if (!this.mail.includes(msg.opCode)) this.mail.push(msg.opCode);
       if (msg.opCode === COOP_OP.WELCOME || msg.opCode === COOP_OP.START) {
         const mine = msg.json<{ seats?: { slot: number; accountId: string }[] }>().seats?.find((row) => row.accountId === ledger!.userId);
         if (mine) this.slot = mine.slot;
       } else if (msg.opCode === COOP_OP.SNAPSHOT) this.play(msg.json<CoopEnvelope>());
-      else if (msg.opCode === COOP_OP.PONG) field.meter.world('Coop Battle ping', performance.now() - msg.json<{ c: number }>().c);
+      else if (msg.opCode === COOP_OP.PONG) this.pulse.pong(msg.json<{ c: number }>().c);
       else if (msg.opCode === COOP_OP.RECEIPT) this.receipt(msg);
       else if (msg.opCode === COOP_OP.REJECT) this.rejected(msg.json<{ reason?: string }>().reason ?? 'no reason');
       else if (msg.opCode === COOP_OP.END) {
@@ -375,13 +461,36 @@ class CoopHand {
       }
     });
     match.onRejoin(() => coopHello(match, pin));
-    this.over = Promise.race([ended, seat.link.ended(match, undefined, () => endReason !== '')]);
-    this.ping = setInterval(() => match.send(COOP_OP.PING, { t: 'ping', c: performance.now() }), 5000);
+    this.over = Promise.race([ended, seat.link.ended(match, undefined, () => endReason !== '')]).then(() => {
+      this.finished = true;
+      this.unwatch();
+    });
+    // One every 5 s. A match that is a little behind takes 16 messages of a player per turn and drops the
+    // rest, a ping too. That is not silence, so the same ping goes out again each second until it is answered.
+    let seconds = 0;
+    this.ping = setInterval(() => {
+      seconds += 1;
+      const open = this.pulse.waiting;
+      if (open === null && seconds % 5 !== 0) return;
+      const c = open ?? performance.now();
+      if (match.send(COOP_OP.PING, { t: 'ping', c }) && open === null) this.pulse.ping(c);
+    }, 1000);
     coopHello(match, pin);
   }
 
+  /** From the start on, the match sends a picture ten times a second. */
+  started(): void {
+    if (this.finished) return;
+    this.pulse.restart();
+    this.unwatch = this.seat.link.watch(this.pulse);
+  }
+
   private play(message: CoopEnvelope): void {
+    this.pulse.picture();
+    this.seat.player.arrive();
     this.picture = this.view.see(message) ?? this.picture;
+    const stage = this.picture && coopFallen(this.picture);
+    if (stage !== null) this.fallen.add(coopBoss(stage));
     const { tick } = message;
     // The server steps every 50 ms and sends a picture every second step. Aim between two steps.
     setTimeout(() => this.press(tick + 3 * this.lead), 25);
@@ -414,17 +523,35 @@ class CoopHand {
   private receipt(msg: MatchData): void {
     const { boss, status, tickets, reason } = msg.json<{ boss: string; status: string; tickets: number; reason: string }>();
     // The server may repeat a receipt; the boss counts once per match.
-    if (this.paid.has(boss)) return;
-    this.paid.add(boss);
-    const reward: Reward = { game: COOP, key: `boss ${boss} in match ${this.match.matchId}`, amount: tickets, outcome: 'paid' };
+    if (this.receipts.has(boss)) return;
+    this.receipts.add(boss);
+    const reward: Reward = { game: COOP, key: this.key(boss), amount: tickets, outcome: 'paid' };
     if (status === 'paid') this.seat.player.ledger!.entries.push({ type: 'reward', reward });
     else if (status === 'not_paid' && !COOP_RULES.has(reason)) {
       this.seat.player.ledger!.entries.push({ type: 'reward', reward: { ...reward, amount: COOP_BOSS_TICKETS, outcome: 'refused', detail: reason } });
     } else this.seat.player.field.meter.note(`Coop Battle boss not paid by the rules: ${status}${reason ? ` (${reason})` : ''}`);
   }
 
+  private key(boss: string): string {
+    return `boss ${boss} in match ${this.match.matchId}`;
+  }
+
+  /**
+   * Leaves the match. The server pays as soon as a boss falls and sends the receipt ahead of the
+   * picture that shows it, so a boss without a receipt by now was not paid for, whatever the reason.
+   */
   async done(): Promise<void> {
+    const { player } = this.seat;
+    this.left = true;
+    this.unwatch();
     clearInterval(this.ping);
+    player.depart();
+    for (const boss of this.fallen) {
+      player.field.bossesFallen.add(this.key(boss));
+      if (this.receipts.has(boss)) continue;
+      const reward: Reward = { game: COOP, key: this.key(boss), amount: COOP_BOSS_TICKETS, outcome: 'unanswered', detail: 'the boss fell, but no receipt came' };
+      player.ledger!.entries.push({ type: 'reward', reward });
+    }
     await this.match.leave();
   }
 }
@@ -467,7 +594,7 @@ async function coopMatch(field: Field, seats: CoopSeat[]): Promise<void> {
       field.meter.error('coop match start', 'no answer from the match');
       return;
     }
-    for (const hand of hands) field.playing.add(hand.seat.player);
+    for (const hand of hands) hand.started();
     await Promise.race([Promise.all(hands.map((hand) => hand.over)), field.stop.sleep(LONG_MS)]);
     if (field.stop.reason !== null) {
       // The seats go to the CPU. A boss that falls from now on pays nobody; receipts on their way still arrive.
@@ -475,7 +602,6 @@ async function coopMatch(field: Field, seats: CoopSeat[]): Promise<void> {
       await sleep(2000);
     }
   } finally {
-    for (const hand of hands) field.playing.delete(hand.seat.player);
     await Promise.all(hands.map((hand) => hand.done()));
   }
 }
@@ -602,7 +728,7 @@ export async function soloPlayer(player: Player): Promise<void> {
     if (field.stop.reason !== null) return;
 
     const visit = await player.enter(game);
-    field.playing.add(player);
+    player.arrive();
     try {
       await player.rpc('profile.get', {}, visit.token);
       const cloud = await player.rpc<{ data: { save?: number } | null; version?: string }>('save.get', {}, visit.token);
@@ -619,7 +745,7 @@ export async function soloPlayer(player: Player): Promise<void> {
       if (win) await claim(player, visit, win);
       await player.leave(visit);
     } finally {
-      field.playing.delete(player);
+      player.depart();
     }
     await player.readWallet();
     await field.stop.sleep(between(3000, 6000));

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { coopKeys, CoopView, KEY, type CoopEnvelope, type CoopPicture } from '../../../scripts/load/coop-brain';
+import { coopBoss, coopFallen, coopKeys, CoopView, KEY, type CoopEnvelope, type CoopPicture } from '../../../scripts/load/coop-brain';
 
 interface State { mode: string; players: { in: unknown }[] }
 interface Session { state: State; loops: number }
@@ -15,6 +15,7 @@ interface Vendored {
     unpackMask(mask: number): unknown;
     snapshotEnvelope(session: Session): CoopEnvelope;
     snapshotDelta(base: CoopEnvelope, next: CoopEnvelope): { delta: CoopEnvelope };
+    terminalFacts(session: Session): { canonicalBossId: string };
   };
 }
 const vendored = {} as Vendored;
@@ -40,7 +41,14 @@ function play(seed: number): number | null {
       Sim.step(session.state);
     }
     session.loops += 1;
-    if (session.state.mode === 'clear') return loop / LOOPS_PER_S;
+    if (session.state.mode === 'clear') {
+      // The bot sees the boss fall, and names it as the server's receipt does: that is how it notices an unpaid one.
+      assert.equal(coopFallen(picture!), null);
+      const stage = coopFallen(wired(CoopProtocol.snapshotEnvelope(session)).state);
+      assert.equal(stage, 0);
+      assert.equal(coopBoss(stage!), CoopProtocol.terminalFacts(session).canonicalBossId);
+      return loop / LOOPS_PER_S;
+    }
     if (session.state.mode === 'gameover') return null;
     if (loop % 2 === 0) {
       // Pictures come as differences, and are 100 ms old when the bot answers.
@@ -70,7 +78,7 @@ assert.equal(view.see(delta), null);
 
 // Buttons: right when nobody is there, an attack next to an enemy, nothing while down.
 const me = { s: 0, x: 100, y: 12, fc: 1, hp: 100, st: 'idle', c: 'local' };
-const scene = (more: Partial<CoopPicture>): CoopPicture => ({ camX: 0, players: [me], enemies: [], boss: null, items: [], ...more });
+const scene = (more: Partial<CoopPicture>): CoopPicture => ({ mode: 'play', si: 0, camX: 0, players: [me], enemies: [], boss: null, items: [], ...more });
 assert.equal(coopKeys(scene({}), 0, 0) & KEY.RIGHT, KEY.RIGHT);
 assert.equal(coopKeys(scene({ enemies: [{ x: 120, y: 12, d: 0, st: 'walk' }] }), 0, 0), KEY.ATTACK);
 assert.equal(coopKeys(scene({ enemies: [{ x: 120, y: 12, d: 1, st: 'dead' }] }), 0, 0) & KEY.ATTACK, 0);

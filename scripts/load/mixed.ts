@@ -6,10 +6,12 @@
 import { NAKAMA_URL } from './require-target';
 import { botClient, guestDeviceId, pct } from './bots';
 import { errorShare, Meter, PASS, STOP, verdict, type Ran, type Row } from './meter';
+import { inPlace } from './places';
 import { buildPlan, OptionError, parseOptions, PART_NAME, PARTS, phaseAt, total, USAGE, type LoadOptions, type Part } from './plan';
-import { COOP, coopTeam, pbPlayer, plazaPlayer, Player, reasonOf, soloPlayer, Stop, type Field } from './players';
+import { coopTeam, pbPlayer, plazaPlayer, Player, reasonOf, soloPlayer, Stop, type Field } from './players';
 import { compare, rehearse, RewardBook } from './rewards';
 import { isThisComputer } from './target';
+import { readWallets, WALLETS } from './wallets';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -79,6 +81,7 @@ const field: Field = {
   bytes: { down: 0, up: 0 },
   players: [],
   playing: new Set(),
+  bossesFallen: new Set(),
 };
 const { meter, stop } = field;
 
@@ -113,7 +116,8 @@ const onSignal = (): void => {
   // The terminal, npm and tsx each pass on one Ctrl+C, so it arrives more than once.
   if (pressedAt !== null && performance.now() - pressedAt < 1000) return;
   if (pressedAt !== null) {
-    console.error('Ended at once. The wallets were not compared.');
+    say('Ended at once.');
+    conclude('the wallets were not compared');
     process.exit(1);
   }
   pressedAt = performance.now();
@@ -141,7 +145,7 @@ while (stop.reason === null) {
   if (ms >= nextProgress) {
     nextProgress += progressMs;
     const now = meter.phaseRow(phase.name);
-    say(`${phase.name}: ${field.playing.size} of ${field.players.length} players in place, 95% of answers within ${Math.round(now.p95)} ms, ${now.errors} errors in ${now.answers + now.errors} requests, ${now.lost} lost connections, ${clock(plan.endMs - ms)} left`);
+    say(`${phase.name}: ${field.playing.size} of ${field.players.length} players in place, 95% of answers within ${Math.round(now.p95)} ms, ${now.errors} errors in ${now.answers + now.errors} requests, ${now.lost} lost connections, matches silent ${now.inside.silent} times, ${clock(plan.endMs - ms)} left`);
   }
   await stop.sleep(1000);
 }
@@ -149,37 +153,17 @@ const lastedMs = performance.now() - from;
 meter.phase = null;
 for (const timer of starters) clearTimeout(timer);
 const ownLateMs = ownDelay();
-say(`Load stops: ${stop.reason}. The bots finish, then every wallet is read once more.`);
+say(`Load stops: ${stop.reason}.`);
 
-/** Bots that wait for an answer that never comes must not hold up the report. */
-const FINISH_MS = 120_000;
-await Promise.race([Promise.allSettled(running), new Promise((resolve) => setTimeout(resolve, FINISH_MS))]);
+// --- what was measured: printed before anybody waits for a server that may be broken -------------
 
-const signedIn = field.players.filter((player) => player.ledger);
-const unread: string[] = [];
-const queue = [...signedIn];
-await Promise.all(Array.from({ length: 10 }, async () => {
-  for (let player = queue.shift(); player; player = queue.shift()) {
-    for (let i = 1; i <= 3; i += 1) {
-      try {
-        await player.readWallet();
-        break;
-      } catch (error) {
-        if (i === 3) unread.push(`${player.name}: ${reasonOf(error)}`);
-        else await new Promise((resolve) => setTimeout(resolve, 2000 * i));
-      }
-    }
-  }
-}));
-
-// --- the report ------------------------------------------------------------------------------
-
-const ledgers = field.book.ledgers;
-const findings = compare(ledgers);
-const rehearsal = rehearse(ledgers);
-const rewards = field.book.rewards;
 const ran = plan.phases.filter((phase) => phase.startMs < lastedMs && phase.endMs > phase.startMs);
 const whole = (phase: { endMs: number }): boolean => lastedMs >= phase.endMs;
+const phases = ran.map((phase) => ({
+  phase, row: meter.phaseRow(phase.name),
+  // Bots start in the plan's order, so the first ones are this phase's players.
+  there: inPlace(field.players.slice(0, phase.players), from + phase.startMs, from + Math.min(lastedMs, phase.endMs), phase.joining),
+}));
 
 const COLUMNS = ['answers', 'errors', 'p50 ms', 'p95 ms', 'p99 ms'];
 function table(title: string, head: string[], rows: string[][]): void {
@@ -192,12 +176,11 @@ function table(title: string, head: string[], rows: string[][]): void {
 const cells = (r: Row): string[] => [String(r.answers), String(r.errors), ...[r.p50, r.p95, r.p99].map((ms) => String(Math.round(ms)))];
 
 table('Request', COLUMNS, meter.kinds().map((r) => [r.kind, ...cells(r)]));
-const phases = ran.map((phase) => ({ phase, row: meter.phaseRow(phase.name) }));
-table('Part of the test', ['players', ...COLUMNS, 'lost', 'errors %'], phases.map(({ phase, row }) => [
-  phase.name + (whole(phase) ? '' : ' (cut short)'), String(phase.players), ...cells(row), String(row.lost), (errorShare(row) * 100).toFixed(2),
+table('Part of the test', ['players', 'in place', ...COLUMNS, 'lost', 'errors %'], phases.map(({ phase, row, there }) => [
+  phase.name + (whole(phase) ? '' : ' (cut short)'), String(phase.players), String(there.count), ...cells(row), String(row.lost), (errorShare(row) * 100).toFixed(2),
 ]));
-table('Inside running matches (waits for the next turn, no limit here)', ['answers', 'p50 ms', 'p95 ms', 'p99 ms'],
-  meter.worlds().map((r) => [r.kind, String(r.answers), ...[r.p50, r.p95, r.p99].map((ms) => String(Math.round(ms)))]));
+table('Inside running matches (waits for the next turn)', ['answers', 'silent', 'p50 ms', 'p95 ms', 'p99 ms'],
+  ran.flatMap((phase) => meter.worlds(phase.name).map((r) => [`${phase.name}: ${r.kind}`, ...cells(r)])));
 
 const list = (title: string, lines: string[], most = 40): void => {
   if (!lines.length) return;
@@ -210,14 +193,58 @@ list('Errors', counts(meter.reasons));
 list(`Lost connections (${meter.reconnected} came back by themselves)`, counts(meter.lostBy));
 list('Not errors, for your information', counts(meter.noted()));
 
-console.log(`\nRewards: ${rewards.length} earned by ${ledgers.length} bots, ${rewards.reduce((sum, r) => sum + r.amount, 0)} Tickets. ${ledgers.length - unread.length} wallets read at the end.`);
+const targetSize = total(opts.players);
+const groups = new Map<number, Ran[]>();
+for (const { phase, row, there } of phases) {
+  const one = { name: phase.name, joining: phase.joining, whole: whole(phase), row, players: phase.players, inPlace: there };
+  groups.set(phase.players, [...(groups.get(phase.players) ?? []), one]);
+}
+
+/** The result for each number of players. `rewards`: what is wrong with them, or null. */
+function conclude(rewards: string | null): boolean {
+  console.log(`\nResult from outside, limits: 95% of answers under ${PASS.p95Ms} ms, errors under ${PASS.errorShare * 100}%, all players in place, no silent matches, no missing or double rewards`);
+  let passed = false;
+  for (const [players, ran] of groups) {
+    const why = verdict(ran);
+    // The wallets are read for the whole run, so a wrong reward counts against the target.
+    if (players === targetSize && rewards) why.push(`rewards: ${rewards}`);
+    if (players === targetSize) passed = !why.length;
+    console.log(`  ${players} players: ${why.length ? 'NOT PASSED' : 'passed'}`);
+    for (const line of why) console.log(`    ${line}`);
+    for (const { name, joining, row } of ran) {
+      if (!joining && !row.answers && !row.errors) console.log(`    ${name}: nobody sent a request in this time, only the connections and the matches were watched`);
+    }
+  }
+  console.log(`  Ended after ${clock(lastedMs)}: ${stop.reason}.`);
+  if (ownLateMs > 50) {
+    console.log(`  WARNING: this computer was too busy (its own timers ran ${Math.round(ownLateMs)} ms late). The answer times are not the server's. Use a faster computer, or split the players over two.`);
+  }
+  return passed;
+}
+
+// --- the rewards -----------------------------------------------------------------------------
+
+/** Bots that wait for an answer that never comes must not hold up the report. */
+const FINISH_MS = 120_000;
+console.log('');
+say(`The bots finish what they are doing, for at most ${clock(FINISH_MS)}.`);
+await Promise.race([Promise.allSettled(running), new Promise((resolve) => setTimeout(resolve, FINISH_MS))]);
+const signedIn = field.players.filter((player) => player.ledger);
+say(`Every wallet is read once more: ${signedIn.length} wallets, for at most ${clock(WALLETS.limitMs)}.`);
+const { read, unread } = await readWallets(signedIn, (player) => player.readWallet(), reasonOf);
+
+const ledgers = field.book.ledgers;
+const findings = compare(ledgers);
+const rehearsal = rehearse(ledgers);
+const rewards = field.book.rewards;
+console.log(`\nRewards: ${rewards.length} earned by ${ledgers.length} bots, ${rewards.reduce((sum, r) => sum + r.amount, 0)} Tickets. ${read} wallets read at the end.`);
 for (const game of new Set(rewards.map((r) => r.game))) {
   const own = rewards.filter((r) => r.game === game);
   console.log(`  ${game}: ${own.length} ${own.length === 1 ? 'reward' : 'rewards'}, ${own.reduce((sum, r) => sum + r.amount, 0)} Tickets`);
 }
-if (opts.players.coop && !rewards.some((r) => r.game === COOP)) {
+if (opts.players.coop && !field.bossesFallen.size) {
   console.log('  Coop Battle: no boss fell, so this run says nothing about its rewards. The first one takes a team about 7 minutes.');
-}
+} else if (opts.players.coop) console.log(`  Coop Battle: ${field.bossesFallen.size} ${field.bossesFallen.size === 1 ? 'boss' : 'bosses'} fell.`);
 for (const f of findings) {
   const about = f.keys.length ? ` [${f.sure ? '' : 'one or more of: '}${f.keys.join('; ')}]` : '';
   console.log(`  ${f.kind.toUpperCase()}  ${f.bot} (account ${f.userId}), ${f.game}: ${f.text}${about}`);
@@ -236,29 +263,7 @@ if (rehearsal) {
 }
 
 const rewardsOk = (rehearsed || !earning) && !findings.length && !unread.length;
-const groups = new Map<number, Ran[]>();
-for (const { phase, row } of phases) {
-  const one = { name: phase.name, joining: phase.joining, whole: whole(phase), row };
-  groups.set(phase.players, [...(groups.get(phase.players) ?? []), one]);
-}
-const targetSize = total(opts.players);
-const passed = verdict(groups.get(targetSize) ?? []).length === 0 && rewardsOk;
-
-console.log(`\nResult from outside, limits: 95% of answers under ${PASS.p95Ms} ms, errors under ${PASS.errorShare * 100}%, no missing or double rewards`);
-for (const [players, ran] of groups) {
-  const why = verdict(ran);
-  // The wallets are read for the whole run, so a wrong reward counts against the target.
-  if (players === targetSize && !rewardsOk) why.push('rewards: see above');
-  console.log(`  ${players} players: ${why.length ? 'NOT PASSED' : 'passed'}`);
-  for (const line of why) console.log(`    ${line}`);
-  for (const { name, joining, row } of ran) {
-    if (!joining && !row.answers && !row.errors) console.log(`    ${name}: nobody sent a request in this time, only the connections were watched`);
-  }
-}
-console.log(`  Ended after ${clock(lastedMs)}: ${stop.reason}.`);
-if (ownLateMs > 50) {
-  console.log(`  WARNING: this computer was too busy (its own timers ran ${Math.round(ownLateMs)} ms late). The answer times are not the server's. Use a faster computer, or split the players over two.`);
-}
+const passed = conclude(rewardsOk ? null : 'see above');
 
 const since = startedAt.toISOString().replace(/\.\d+Z$/, 'Z');
 const compose = 'docker compose --env-file deploy/.env -f deploy/compose.yml';
@@ -272,7 +277,7 @@ for (const [what, command] of SERVER) console.log(`  ${what}\n    ${command}`);
 
 console.log(`\nMIXED_REPORT ${JSON.stringify({
   target: NAKAMA_URL, startedAt: since, lastedS: Math.round(lastedMs / 1000), ended: stop.reason, players: opts.players, passed,
-  phases: phases.map(({ phase, row }) => ({ name: phase.name, players: phase.players, complete: whole(phase), answers: row.answers, errors: row.errors, lost: row.lost, p50: Math.round(row.p50), p95: Math.round(row.p95), p99: Math.round(row.p99) })),
+  phases: phases.map(({ phase, row, there }) => ({ name: phase.name, players: phase.players, inPlace: there.count, complete: whole(phase), inside: row.inside, answers: row.answers, errors: row.errors, lost: row.lost, p50: Math.round(row.p50), p95: Math.round(row.p95), p99: Math.round(row.p99) })),
   rewards: { earned: rewards.length, wallets: ledgers.length, unread: unread.length, findings }, ownLateMs: Math.round(ownLateMs), stopRule: STOP,
   megabytes: { down: Math.round(field.bytes.down / 1e6), up: Math.round(field.bytes.up / 1e6) },
 })}`);
