@@ -75,6 +75,8 @@ The generator also refuses:
 
 New art or a corrected name is an edit to this file, `npm run items`, and a hub release. It needs no migration, and no list of files has to be kept by hand.
 
+**The list in the mock is SDK source.** So after `npm run items` run `npm run registry`, and correct the counts in `packages/hub-sdk/test/inventory.test.ts`. The first change after an SDK release also sets the next version, with `-dev` ([registry-sdk-touch.md §7.1](registry-sdk-touch.md#71-the-command)). No game needs a new copy of the SDK for it: games get the list from the hub, and only the mock hub has one of its own.
+
 ### 2.3 Tables
 
 Migration `0092_hub_inventory`, registered in `server/modules/src/inventory.ts`. First statement `SET LOCAL lock_timeout = '10s'`, last statement `SET LOCAL lock_timeout = DEFAULT`, as in 0090. Statements are plain template strings and can run twice, because the migration tests need both.
