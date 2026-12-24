@@ -211,4 +211,14 @@ All nine games copy it, each when it suits. None has to hurry: a game that calls
 - Of calls that overlap, the newest names each new item, once. When that one is refused or brings another player, the item is in `newItems` only when the same player calls `init` again on this page. In 0.17.0 the older call named it.
 - `offer.accept()` can answer `failed` when another tab has emptied the device's progress meanwhile. `IMPORT_TEXT.failed` fits, and the player can be asked again.
 
-**On the mock hub,** a page that arrives with a party in Sproto Fighter must send `versions: { sim }`, as on the server. A test without it gets `version_mismatch`. The mock also knows ghosts of best runs now ([ghosts.md](contracts/ghosts.md)).
+**On the mock hub,** a page that arrives with a party must send the same `versions` as on the server. A test without them gets `version_mismatch`. 0.17.0 asked only for Coop Battle's. A trip to Sproto Racer with a `courseId` is now `bad_options`, as on the server.
+
+| Game | `versions` |
+|---|---|
+| Coop Battle | `protocol`, `fingerprint` |
+| Sproto Fighter | `sim` |
+| Sproto Racer | `version`, `simVersion` |
+| Sproto Duel, Sproto Arcade | `v` |
+| The People's Bitcoin | `proto`, `sim` |
+
+The mock also knows ghosts of best runs now ([ghosts.md](contracts/ghosts.md)).

@@ -25,12 +25,19 @@ namespace PartyTravel {
     versions(): { [key: string]: string };
     /** "" or why this account cannot come. Only that member sees the code. */
     member(nk: nkruntime.Nakama, logger: nkruntime.Logger, userId: string): string;
-    /** "" or an error code: maintenance, no free room, bad_options. Asked when a trip starts and again before `open`. */
-    check(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, options: RoomRequest["options"]): string;
+    /**
+     * "" or an error code: maintenance, no free room, bad_options. Asked when a trip starts and again before `open`.
+     * `coming`: for how many people, as soon as that is known.
+     */
+    check(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, options: RoomRequest["options"], coming?: number): string;
     /** Makes the room and returns its match id. Throws when it cannot. */
     open(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, req: RoomRequest): string;
     /** This account is not coming. True when the room confirmed it. */
     drop(nk: nkruntime.Nakama, logger: nkruntime.Logger, matchId: string, userId: string): boolean;
+    /** Only for a world, which outlives its match: the match it goes on in after a restart, or "" when it is none of its worlds. */
+    follow?(nk: nkruntime.Nakama, logger: nkruntime.Logger, matchId: string): string;
+    /** This account's page is told the match id next, and joins. Never throws. */
+    arriving?(at: SocialCall.Server, userId: string): void;
   }
 
   var OPTIONS_BYTES = 256;
@@ -56,6 +63,12 @@ namespace PartyTravel {
   }
 
   // ---------------------------------------------------------------- the room of a trip
+
+  interface Trip {
+    travelId: string;
+    leaderId: string;
+    game: string;
+  }
 
   /** True when the room knows that someone is not coming, or there is none to tell. Never throws. */
   function told(at: SocialCall.Server, game: string, matchId: string, userId: string): boolean {
@@ -101,9 +114,32 @@ namespace PartyTravel {
     }
   }
 
-  /** The match of a trip has ended. "retry": another room may be made. */
-  export function gone(at: SocialCall.Server, travelId: string, matchId: string): string {
-    var result = SocialCall.sql(at.nk, "SELECT game.party_room_gone($1::uuid, $2::text)::text AS result", [travelId, matchId]) || {};
+  /**
+   * A world that was restarted goes on in another match, and the trip leads there from now on, whoever has joined it.
+   * "" when the trip has no such world. "wait": nobody can say yet. Never throws.
+   */
+  function followed(at: SocialCall.Server, trip: Trip, matchId: string): string {
+    var adapter = adapterOf(trip.game);
+    if (!adapter || !adapter.follow) return "";
+    try {
+      // As for any room: with the game's switch off no new one opens, and in a maintenance not yet.
+      if (!SocialCall.on(at.nk, adapter.flag, trip.leaderId, at.logger)) return "";
+      if (Maint.on(at.nk)) return "wait";
+      var next = adapter.follow(at.nk, at.logger, matchId);
+      if (!next) return "";
+      at.nk.sqlExec("UPDATE game.party_travel SET match_id = $3::text WHERE travel_id = $1::uuid AND match_id = $2::text", [trip.travelId, matchId, next]);
+      return "retry";
+    } catch (e) {
+      at.logger.warn("party world " + trip.game + " " + String(e));
+      return "wait";
+    }
+  }
+
+  /** The match of a trip has ended. "retry": look at the trip again. "wait": the same, a little later. "ended": it is over. */
+  export function gone(at: SocialCall.Server, trip: Trip, matchId: string): string {
+    var next = followed(at, trip, matchId);
+    if (next) return next;
+    var result = SocialCall.sql(at.nk, "SELECT game.party_room_gone($1::uuid, $2::text)::text AS result", [trip.travelId, matchId]) || {};
     HubParty.settle(at, result);
     return String(result.result);
   }
@@ -191,6 +227,8 @@ namespace PartyTravel {
     var min = adapter ? adapter.min : 1;
     if (going.length > seats) throw SocialCall.refuse("party_too_large", { seats: seats, size: going.length });
     if (going.length < min) throw SocialCall.refuse("party_too_small", { min: min });
+    // A world is chosen by its free places, and only now it is known how many come.
+    if (adapter && adapter.room === "world" && !refused) refused = adapter.check(call.ctx, call.logger, nk, options, going.length);
     if (refused) throw SocialCall.refuse("game_unavailable", { code: refused });
 
     var opened = HubParty.change(
@@ -274,10 +312,7 @@ namespace PartyTravel {
 
   // ---------------------------------------------------------------- the game page
 
-  interface Arrival {
-    travelId: string;
-    leaderId: string;
-    game: string;
+  interface Arrival extends Trip {
     room: string;
     matchId: string | null;
     options: RoomRequest["options"];
@@ -320,7 +355,7 @@ namespace PartyTravel {
     var refused = "";
     var matchId = "";
     try {
-      refused = adapter.check(call.ctx, call.logger, nk, options);
+      refused = adapter.check(call.ctx, call.logger, nk, options, roster.length);
       if (!refused) {
         matchId = adapter.open(call.ctx, call.logger, nk, {
           travelId: seat.travelId,
@@ -362,7 +397,9 @@ namespace PartyTravel {
     for (var turn = 0; turn < TURNS; turn++) {
       seat = SocialCall.sql(call.nk, "SELECT game.party_arrival_read($1::uuid, $2::uuid)::text AS result", [call.who.userId, call.who.sid]) as unknown as Arrival | null;
       if (!seat) return { arrival: null };
-      if (seat.state === "failed") return answer(call, seat, "ended", { code: seat.code });
+      // A private room is told who is out of the party, and decides itself about somebody who was in it. A world knows
+      // nothing of parties, so here the trip ends for a joined seat too. It does not follow the world for them either.
+      if (seat.state === "failed" || (seat.room === "world" && seat.code === "removed")) return answer(call, seat, "ended", { code: seat.code });
       var adapter = seat.room === "none" ? null : adapterOf(seat.game);
       // With the game's switch off no new room opens. A room that runs goes on.
       if (!adapter || (!seat.matchId && !SocialCall.on(call.nk, adapter.flag, seat.leaderId, call.logger))) return answer(call, seat, "solo", {});
@@ -375,8 +412,13 @@ namespace PartyTravel {
       if (!setCode(call, seat, "")) continue;
 
       if (seat.matchId) {
-        if (call.nk.matchGet(seat.matchId)) return answer(call, seat, "ready", { matchId: seat.matchId });
-        if (gone(call, seat.travelId, seat.matchId) === "ended") return answer(call, seat, "ended", { code: "room_ended" });
+        if (call.nk.matchGet(seat.matchId)) {
+          if (adapter.arriving) adapter.arriving(call, call.who.userId);
+          return answer(call, seat, "ready", { matchId: seat.matchId });
+        }
+        var now = gone(call, seat, seat.matchId);
+        if (now === "ended") return answer(call, seat, "ended", { code: "room_ended" });
+        if (now === "wait") break;
         continue;
       }
       var claim = SocialCall.sql(call.nk, "SELECT game.party_room_claim($1::uuid)::text AS result", [seat.travelId]) || {};

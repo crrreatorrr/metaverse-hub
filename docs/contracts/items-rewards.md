@@ -139,7 +139,7 @@ They are the items earned in The People's Bitcoin, the only game the registry ma
 | `inventory.get`: `items`, `worn`, `shown` | Mature items are left out. In a session of a mature game nothing is left out |
 | `profile.get`: `worn` | the same |
 | `loadout.equip`: `slots` | Mature items are left out, as in `inventory.get`. The stored row keeps them |
-| `inventory.get`: `catalog` | Not filtered, because it is the same for every account. The panel never draws a mature row when `matureOk` of the same answer is false |
+| `inventory.get`: `catalog` | Not filtered, because it is the same for every account. The panel never draws a mature row when `matureOk` of the same answer is false. The item page of The People's Bitcoin shows every item that the hub lists as owned, because the game itself is 18+. There only rows of items that are not owned stay hidden without `matureOk` |
 | Ownership, `init().items`, and the Relic and pet fields of `profile.get` | **Never filtered.** Players own and see these today. They must not vanish because a new question was not answered yet |
 | What others see: `lookOf`, and with it `lk` in the plaza roster | Mature items are left out for every target except `peoples-bitcoin`, whoever is looking: it is the wearer's answer that counts |
 | What others see: `pt` (pet) and `r` (Relics) in the plaza roster | **Not filtered**, as today. Everyone in the plaza, guests included, sees a Moon Sproto, a Sproto Pup and the Genesis Block Shard on the players who have them. Whether that stays is a question for the owner, §16 |

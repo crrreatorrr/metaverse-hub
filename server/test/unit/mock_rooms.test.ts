@@ -1,7 +1,6 @@
 // The SDK's mock hub has its own list of the games' rooms for a party (packages/hub-sdk/src/mock/social.ts). Each row must
 // say what the server's adapter for that game says (docs/contracts/social-travel.md §7): a game tests its arrival on the
-// mock, and what the mock lets through has to work on the server. The mock also has rows for games whose adapter is not
-// built yet. They are compared from the day it is.
+// mock, and what the mock lets through has to work on the server.
 import assert from 'node:assert/strict';
 import { GAME_IDS, type GameId } from '../../../packages/hub-sdk/src/index';
 import { ROOMS } from '../../../packages/hub-sdk/src/mock/social';
@@ -51,5 +50,5 @@ for (const game of GAME_IDS) {
     assert.equal(row.options?.[name]?.(value) === true, taken, `${game}: ${JSON.stringify(options)}`);
   }
 }
-assert.ok(compared.includes('sproto-coop-battle') && compared.includes('sproto-fighter'), `compared: ${compared.join(', ')}`);
+assert.deepEqual(compared, GAME_IDS.filter((game) => ROOMS[game]), 'a room on the mock hub that the server does not have');
 console.log(`mock hub rooms ok (${compared.join(', ')})`);
