@@ -266,7 +266,7 @@ Sign in must work without a pointer. A game that can be played with a controller
 
 **Two `init` calls at once,** or an `init` and a `redeemTicket`: when a new ticket has opened a session, or one `init` has found the session gone, a late answer to the other changes nothing. Of two tickets, the newer one that opened a session counts. A new session starts with nothing known about the player before.
 
-**When a new ticket is refused or gets no answer,** `init` rejects and the page keeps the session it had, as in 0.16.1. The newest ticket without an answer goes back into the address, so that a reload tries it again, but not when a newer one has opened the page. `sessionState()` and `supports()` then say what they said before. If the sign-out from that session had been noticed before, nothing is kept and the state is `none`: somebody else may be playing by then.
+**When a new ticket is refused or gets no answer,** `init` rejects and the page keeps the session it had, as in 0.16.1. A ticket without an answer goes back into the address, so that a reload tries it again, but only when no newer ticket has arrived since. `sessionState()` and `supports()` then say what they said before. If the sign-out from that session had been noticed before, nothing is kept and the state is `none`: somebody else may be playing by then.
 
 **The browser's Back** can show a page again as it was, with the account of that moment: after `signIn()`, or after another player has opened a game in the same tab. The game then loads the page again:
 

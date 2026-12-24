@@ -1092,9 +1092,6 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
   /** Counts the tickets that were sent, and the newest one that has opened a session. */
   let redeems = 0;
   let opened = 0;
-  /** The tickets that are being redeemed now, and the newest one whose redeem got no answer. */
-  const underWay = new Set<number>();
-  let unanswered: { nth: number; ticket: string } | null = null;
 
   async function rememberAuth(game: GameId, auth: CustomAuthResult, ticket: string, nth: number): Promise<number> {
     const vars = sessionVarsFromToken(auth.token);
@@ -1155,38 +1152,19 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     const authenticateCustom = client.authenticateCustom;
     if (!authenticateCustom) throw new HubSdkError('auth_failed', 'Custom authentication is unavailable');
     const nth = (redeems += 1);
-    underWay.add(nth);
-    // Tried again: this answer counts.
-    if (unanswered?.ticket === ticket) unanswered = null;
+    let auth: CustomAuthResult;
     try {
-      let auth: CustomAuthResult;
-      try {
-        auth = await authenticateCustom(`t:${ticket}`, false, { game });
-      } catch (error) {
-        if (redeemUnanswered(error)) {
-          if (nth > (unanswered?.nth ?? 0)) unanswered = { nth, ticket };
-        } else if (resumesSession(game, ticket, error)) {
-          // The page goes on with the session that this ticket had opened.
-          opened = Math.max(opened, nth);
-        }
-        throw error;
+      auth = await authenticateCustom(`t:${ticket}`, false, { game });
+    } catch (error) {
+      // The fragment was emptied before the request. Put an unanswered ticket back, so a retry or a reload can
+      // redeem it. Only the newest one: after an older one the next page would be the player before's.
+      if (redeemUnanswered(error) && nth === redeems && !readTicketParam(resolved.readHash())) {
+        resolved.writeHash(withTicketParam(resolved.readHash(), ticket));
       }
-      const serverTime = await rememberAuth(game, auth, ticket, nth);
-      return { token: auth.token, refreshToken: auth.refreshToken, serverTime };
-    } finally {
-      underWay.delete(nth);
-      putTicketBack();
+      throw error;
     }
-  }
-
-  /**
-   * The fragment was emptied before the request. Puts an unanswered ticket back, so a retry or a reload can
-   * redeem it. Not when a newer one has opened the page, which is that player's now, or still may.
-   */
-  function putTicketBack(): void {
-    const back = unanswered;
-    if (!back || back.nth < opened || [...underWay].some((other) => other > back.nth)) return;
-    if (!readTicketParam(resolved.readHash())) resolved.writeHash(withTicketParam(resolved.readHash(), back.ticket));
+    const serverTime = await rememberAuth(game, auth, ticket, nth);
+    return { token: auth.token, refreshToken: auth.refreshToken, serverTime };
   }
 
   /**

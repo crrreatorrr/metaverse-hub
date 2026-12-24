@@ -899,10 +899,10 @@ for (const by of ['init', 'redeemTicket'] as const) {
   assert.deepEqual([tickets(hub), hub.player('player-2').tickets[GAME]], [0, 5], by);
 }
 
-// The same, but the older ticket gets no answer. It goes back into the address only when nothing newer has happened:
-// a reload would sign its player in, and that one would get the rewards.
+// The same, but the older ticket gets no answer. It does not go back into the address: a reload would sign its player in,
+// and that one would get the rewards.
 for (const by of ['init', 'redeemTicket'] as const) {
-  for (const newer of ['has opened the page', 'waits for its answer', 'waits for its profile', 'was refused', 'waits, and is refused then'] as const) {
+  for (const newer of ['has opened the page', 'waits for its answer', 'waits for its profile'] as const) {
     const what = `${by}, the newer one ${newer}`;
     const hub = newHub();
     const old = await hub.enter(GAME);
@@ -914,35 +914,30 @@ for (const by of ['init', 'redeemTicket'] as const) {
     env.client!.authenticateCustom = (...args) => (old.endsWith(args[0].slice('t:'.length)) ? silence : authenticateCustom!(...args));
     const profile = newer === 'waits for its profile';
     const held = newer.startsWith('waits') ? holdBack(env, profile ? 'profile.get' : 'authenticateCustom', profile ? 1 : 2) : null;
-    const refused = newer.includes('refused');
     const sdk = createHubSdk(env);
     const first = assert.rejects(by === 'init' ? sdk.init(GAME) : sdk.redeemTicket!({ game: GAME }), TypeError, what);
-    env.writeHash!(refused ? '#t=not-a-ticket' : await hub.enter(GAME, { player: 'player-2' }));
-    const second = sdk.init(GAME).catch((error: unknown) => error);
-    if (held) await held.there;
-    else await second;
+    env.writeHash!(await hub.enter(GAME, { player: 'player-2' }));
+    const second = sdk.init(GAME);
+    await (held ? held.there : second);
     fail();
     await first;
-    assert.equal(env.readHash!(), newer === 'was refused' ? old : '', what);
+    assert.equal(env.readHash!(), '', what);
     held?.go();
     await second;
-    if (refused) {
-      assert.equal(env.readHash!(), old, `${what}: nobody came in, so the older one may try again`);
-      continue;
-    }
     assert.equal(sdk.getSession!()?.playerId, 'player-2', what);
     assert.equal((await createHubSdk(envOf(page.reload())).init(GAME)).playerId, 'player-2', what);
   }
 }
 
-// Several tickets on one page. `steps`: `>2` is ticket 2 arriving, `2` its answer. `left` is the ticket that the address
-// holds then: the newest one without an answer, but none that is older than the ticket whose player the page belongs to.
+// Several tickets on one page. `steps`: `>1` is ticket 1 arriving, `1` its answer. `left` is the ticket that the address
+// holds then: the newest one if it got no answer, and never an older one.
 for (const [how, tickets, steps, left] of [
-  ['the newer one is refused, and the page goes on with its session', ['silent', 'own'], '>0 >1 0 1', null],
+  ['the newest one gets no answer', ['silent', 'silent'], '>0 >1 0 1', 1],
+  ['the same, and the older one is answered last', ['silent', 'silent'], '>0 >1 1 0', 1],
+  ['the one that came back is tried again', ['silent', 'again'], '>0 0 >1 1', 0],
+  ['the newest one is refused', ['silent', 'refused'], '>0 >1 1 0', null],
+  ['the page goes on with the session of the newest one', ['silent', 'own'], '>0 >1 0 1', null],
   ['the same, and the older one is answered last', ['silent', 'own'], '>0 >1 1 0', null],
-  ['the newest one is refused after it took the place of another', ['silent', 'refused'], '>0 0 >1 1', 0],
-  ['the same with an even older one', ['silent', 'silent', 'refused'], '>0 >1 1 >2 0 2', 1],
-  ['the one that came back is tried again and refused', ['silent', 'again'], '>0 0 >1 1', null],
 ] as const) {
   const hub = newHub();
   const own = await hub.enter(GAME, { player: 'player-2' });
@@ -954,7 +949,7 @@ for (const [how, tickets, steps, left] of [
   env.client!.authenticateCustom = async () => {
     const kind = tickets[answer.length];
     await new Promise<void>((go) => void answer.push(go));
-    throw kind === 'silent' ? new TypeError('Failed to fetch') : new HubSdkError('auth_failed', 'refused', 401);
+    throw kind === 'silent' || kind === 'again' ? new TypeError('Failed to fetch') : new HubSdkError('auth_failed', 'refused', 401);
   };
   const hashes: string[] = [];
   for (const kind of tickets) hashes.push(kind === 'own' ? own : kind === 'again' ? hashes[0]! : await hub.enter(GAME, { player: 'player-1' }));
