@@ -54,7 +54,7 @@ const BOTH = ['social_friends', 'social_party'];
       if (args[0] === away) throw new Error('the database is away');
       return [{ result: JSON.stringify({ state: 'on' }) }];
     });
-    let seat: () => object[] = () => [{ seat: 1 }];
+    let seat: () => Record<string, unknown>[] = () => [{ seat: 1 }];
     mod.nk.onSql('FROM game.party_seat', () => seat());
     for (const [rpc, scope] of RPCS) {
       if (away === 'social_party' && rpc in FRIENDS && rpc !== 'social.beat') continue;
