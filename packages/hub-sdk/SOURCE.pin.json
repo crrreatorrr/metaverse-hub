@@ -1,6 +1,6 @@
 {
   "package": "@metaverse/hub-sdk",
-  "version": "0.17.0",
+  "version": "0.17.1-dev",
   "entry": "src/index.ts",
   "format": "iife",
   "global": "HubSDK",
@@ -21,14 +21,15 @@
     "src/env.ts": "4b40a6bfc9e432e345fd069c700c64cb536abff1256d37d601c6dc2f5ca2b8d1",
     "src/errors.ts": "e6c4c7258c5d11dcf0313326cc4164e5f8de72020d8d7ed92a965c3649601c45",
     "src/events.ts": "3a4c23fe8aee7e9137de4cef54de9342af7da915c8c51214bacb8b9cfcd1bb09",
-    "src/features.ts": "1329258653a6e8320a70ad9319433ab027835fd99dd50f5d7f27f2f953164ca2",
+    "src/features.ts": "506639b64be4d01308569b31ff39689c5944ba07ffc17e1f3a705d195fe3f863",
     "src/feedback.ts": "e83f14f60f549f281e62364a077fee654f90c84f67d5217adffe27f2d4b589a5",
     "src/index.ts": "3a409298ff8fa53183d3ba2582da3bf585690f964a4cca5bcbbe8425f995597c",
     "src/inventory.ts": "ebb3faca24c2aa3c42938901d46be689bc0a31c038203e0483b39a42ab6c247d",
     "src/live.ts": "8efcf8ab5943833b1d3a02eae37b8c6ebf619d6ad2db11d3c15aab6bbaaa5213",
     "src/liveFeatures.ts": "19b822a01cb3a5ecdecff195e9901b69134b81402dcb2047d8a8e0583ab9b8aa",
     "src/mock/core.ts": "980f6e70b154a5df1284ed52ad0c2fc28216e5a64dddcd13a408f0c646aced8a",
-    "src/mock/hub.ts": "174c7f1a552eea5232709156e681e25d7848ea75906366e9f7bbcd05237bc90c",
+    "src/mock/ghosts.ts": "54834720e2b6f99c5c2851c253b9ed734e1ab6674eec10f588c36eb5f0dd60d5",
+    "src/mock/hub.ts": "cc8b30c98756f7f42eadbe33c0ae8adb114c88c4411e5aaa319167b0073a4515",
     "src/mock/identity.ts": "02ddb6098520683d092d89fa3dc274699e4618bd7045b42e50895fcf13251554",
     "src/mock/items.gen.ts": "62ccb35014abc05c3fff90b3517a8a050cce33606ca536ab0157b1e3b5e51de8",
     "src/mock/items.ts": "504113b8e4b51355e6377c43b044a40e71dc5222597db9c078fbf68922ba55e2",
@@ -66,5 +67,5 @@
     "src/types.ts": "26d168174c0d5946629739136155ad88df74fbd3c70f838c8dba491211e81aef",
     "src/visit.ts": "0a0f847a7fd14723ba12b6e7404dbada245ebaaabaf9e5407c78d3c7fe340f21"
   },
-  "iifeSha256": "e00f8d989115b9421e9d7ebdd24869c24bd06a110c6425fea3603baf6a0949da"
+  "iifeSha256": "b05add9ac498e54032b1ee5c4c37ecf2aeac21ad79a24e1df05103d11a6cbeed"
 }

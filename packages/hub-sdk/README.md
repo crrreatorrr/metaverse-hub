@@ -375,7 +375,7 @@ The mock speaks the same envelopes as Nakama through the real client, applies th
 
 ### Testing with a mock hub
 
-`createMockHub()` (0.17.0) is a hub without a server: portal tickets, sessions, Tickets, Relics, Verse, saves, scores, items, friends and parties, with the hub's own refusals. The game uses the real SDK on it.
+`createMockHub()` (0.17.0) is a hub without a server: portal tickets, sessions, Tickets, Relics, Verse, saves, scores, items, friends, parties and ghosts of best runs, with the hub's own refusals. The game uses the real SDK on it.
 
 ```ts
 import { createHubSdk } from '@metaverse/hub-sdk/core';
