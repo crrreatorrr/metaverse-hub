@@ -110,7 +110,10 @@ export function createPanel(options: PanelOptions): Panel {
     }
     const c = options.screens();
     redraw(body, draw());
+    const inFoot = foot.contains(document.activeElement);
     redraw(foot, oldLine(oldOf(c, tab, view), () => c.signIn()));
+    // "Log in" has gone with the keyboard on it.
+    if (inFoot && !foot.firstElementChild) body.focus({ preventScroll: true });
     const before = drawn === tab + view.at ? rows : [];
     drawn = tab + view.at;
     rows = Array.from(body.querySelectorAll<HTMLElement>('.social-row')).map((row) => row.dataset.row);

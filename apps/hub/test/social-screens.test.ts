@@ -827,6 +827,18 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   assert.ok(!ann!.shown('social-old'), 'the next beat goes through');
 }
 {
+  // The login is good again. The keyboard was on "Log in", and stays in the panel.
+  const { hub, pages: [ann], pass } = await party(['ann', 'bob']);
+  await ann!.click('Friends and party');
+  await pass(6000);
+  for (const rpc of ['friends.list', 'social.beat', 'party.get']) hub.fail(rpc, { error: 'unauthorized', status: 401 });
+  while (!ann!.shown('social-foot') || !ann!.text('social-foot')) await pass(1000);
+  ann!.page.app.querySelector('.social-foot')!.all((node) => node.tagName === 'button')[0]!.focus();
+  assert.equal(ann!.page.document.activeElement?.textContent, 'Log in');
+  while (ann!.text('social-foot')) await pass(1000);
+  assert.deepEqual([ann!.text('social-foot'), ann!.page.document.activeElement?.className], ['', 'social-body']);
+}
+{
   // Only the friends list fails. What the party says is news, and does not make the places of the friends new.
   const { hub, pages: [ann], pass } = await party(['ann', 'bob']);
   await ann!.click('Friends and party');
