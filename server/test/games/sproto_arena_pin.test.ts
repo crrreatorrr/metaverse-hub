@@ -2,7 +2,7 @@
 //
 // sproto_arena_pin.json holds everything the match did in the cases below: every message and who got it, every kick,
 // label, log line and database call in order, the join answers, what a signal answers, whose match is noted as live, and
-// the end. It was recorded with the module of commit 4d886f81, before a party had a room here. A duel that is not the
+// the end. It was recorded with the module of commit 5a70a9ba, before a party had a room here. A duel that is not the
 // room of a party must keep doing exactly that. Whole duels, up to every kind of result, are in sproto_arena_before.json.
 //
 // To record again after a change that is meant to be seen: SPROTO_ARENA_PIN=write npx tsx server/test/games/sproto_arena_pin.test.ts
