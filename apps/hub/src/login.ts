@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_MADE,
   AuthError,
   EMAIL_RULE,
   OFFLINE,
@@ -19,6 +20,7 @@ import {
   signUp,
   takeEndedLogin,
   takeSignedOutNotice,
+  unopenedAccount,
   type HubEntry,
   type SignedIn,
 } from './auth';
@@ -297,12 +299,22 @@ function createGate(): Gate {
     for (const input of Object.values(inputs)) input.readOnly = next;
   }
 
+  /** Once the guest of this page has become an account, whoever goes on as a guest is a new one. */
+  function nameGuestButton(): void {
+    guestButton.textContent = visitor?.leave.label ?? (unopenedAccount() ? 'Continue as a new guest' : 'Continue as guest');
+  }
+
+  /** Nobody can go on as a guest from a game's form, or should once the guest of this page has become an account. */
+  function withoutGuest(message: string): string {
+    return (visitor || unopenedAccount()) && message === OFFLINE ? SERVER_SILENT_TEXT : message;
+  }
+
   function showForm(next: Mode, message = '', { good = false, short }: Pick<PlazaLogin, 'good' | 'short'> = {}): void {
     setMode(next);
     root.dataset.view = 'form';
     formView.hidden = false;
     actions.hidden = false;
-    guestButton.textContent = visitor?.leave.label ?? 'Continue as guest';
+    nameGuestButton();
     // A guest has pressed "Sign up or log in", and this browser remembers an account: it opens with a tap, not by itself.
     offered = !visitor && askedThisTab() ? rememberedUsername() : '';
     goOn.hidden = !offered;
@@ -317,8 +329,11 @@ function createGate(): Gate {
   }
 
   function showCard(card: GateCard): void {
-    // Only the way back to the game leaves the form while the hub is answering.
-    attempt?.abort();
+    // Only the way back to the game leaves the form while the hub is answering. The card's own buttons do not wait for it.
+    if (attempt) {
+      attempt.abort();
+      setBusy(false);
+    }
     root.dataset.view = 'card';
     formView.hidden = true;
     loadView.hidden = true;
@@ -496,6 +511,7 @@ function createGate(): Gate {
     }
     audio.play('ui_confirm');
     setBusy(true);
+    const before = unopenedAccount();
     const { signal: left } = (attempt = new AbortController());
     try {
       const account = mode === 'signup'
@@ -506,15 +522,21 @@ function createGate(): Gate {
       else enterAccount(account, mode === 'signup' ? `Welcome, ${account.username}` : `Welcome back, ${account.username}`);
     } catch (failure) {
       if (left.aborted) return;
-      let message = failure instanceof Error ? failure.message : 'Something went wrong. Try again.';
-      // Nobody can go on as a guest from here.
-      if (visitor && message === OFFLINE) message = SERVER_SILENT_TEXT;
+      const message = failure instanceof Error ? failure.message : 'Something went wrong. Try again.';
+      nameGuestButton();
       audio.play('ui_error');
       if (failure instanceof AuthError && failure.field !== 'form') {
         setFieldError(failure.field, message);
         inputs[failure.field].focus();
       } else {
-        error.textContent = message;
+        const made = unopenedAccount();
+        // Not when this very press has made the account: these words are its own.
+        const wrong = made === before && failure instanceof AuthError && (failure.status === 401 || failure.status === 404);
+        // The sign-up went through, and only the log-in after it is missing.
+        if (made === normalizeUsername(inputs.username.value) && !wrong) say(error, ACCOUNT_MADE.long, ACCOUNT_MADE.short);
+        else error.textContent = withoutGuest(message);
+        // The message and the button under it are the end of the form. In a low window they are below the edge.
+        formView.scrollTop = formView.scrollHeight;
       }
     } finally {
       attempt = null;
@@ -666,7 +688,7 @@ function createGate(): Gate {
       }
       showForm('login', SESSION_ENDED);
     } catch (failure) {
-      showForm('login', failure instanceof Error ? failure.message : '');
+      showForm('login', failure instanceof Error ? withoutGuest(failure.message) : '');
     }
   }
 

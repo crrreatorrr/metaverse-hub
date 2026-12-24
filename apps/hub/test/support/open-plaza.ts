@@ -31,6 +31,7 @@ const hubAudio = { travelStart: nothing, travelFailed: nothing }, chat = { open:
 const releasePointer = nothing, showRelics = nothing, showVerse = nothing, showOwnedPets = nothing, adoptServerPet = nothing;
 const showTripCard = nothing, setGuest = nothing, setAccountOpen = nothing, startPlaza = nothing, shownRelics = [], shownVerse = 0;
 let plaza = null, chatChannel = null, chatRoom = '', ownedPets = [], asked = 0;
+const openSends = createOpenSends(), petSends = createOpenSends();
 // Everybody says yes to the 18+ question.
 const keys = new Set(), guide = { confirmOpen: false, confirm: async () => { asked += 1; return true; } };
 const exchangeKeys = createExchangeKeys(() => crypto.randomUUID()), petBuyKeys = new Map();
