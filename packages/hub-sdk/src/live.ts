@@ -464,6 +464,15 @@ function finalRefusal(error: unknown): boolean {
 }
 
 /**
+ * For an error of `reportEvent` or `earnTickets` (0.17.0): true when the SDK keeps the reward on this device and sends
+ * it later by itself. A lost connection is a plain `TypeError` without a code, and still true.
+ */
+export function rewardWaits(error: unknown): boolean {
+  const queued = error instanceof HubSdkError ? error.details?.queued : undefined;
+  return typeof queued === 'boolean' ? queued : !finalRefusal(error);
+}
+
+/**
  * A waiting reward that only found this session's Ticket cap full: the player's next session has room
  * for it. Not for an event: the hub stores that refusal under the key, so asking again changes nothing.
  */

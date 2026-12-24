@@ -182,6 +182,13 @@ export function earnedText(def: ItemDef, targetNames: Readonly<Record<string, st
   return `You earned ${def.name}. Use it in ${places.length ? `${places.join(', ')} and ` : ''}${last}.`;
 }
 
+/** The line for a reward that `rewardWaits(error)` says is kept. `name` is what the player earned, such as "Marina Anchor". */
+export function waitingText(name: string, error: unknown): string {
+  return (error as { code?: unknown } | null)?.code === 'session_closed'
+    ? `Your ${name} is saved. Sign in to receive it.`
+    : `The hub did not answer. Your ${name} is saved and will be sent again.`;
+}
+
 /** The items each SDK need not announce any more, by player: owned when the game started, or announced since. */
 const known = new WeakMap<object, Map<string, Set<string>>>();
 
