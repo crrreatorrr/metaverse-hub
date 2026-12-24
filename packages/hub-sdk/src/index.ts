@@ -51,6 +51,7 @@ export type {
   ProgressStoreOptions,
   ProgressSync,
 } from './progress';
+export { IMPORT_TEXT } from './progressImport';
 export type { ImportOffer, ProgressImport } from './progressImport';
 export type { HubEventId } from './events';
 export { DEVICE_ID_KEY, getOrCreateDeviceId, memoryKeyValue } from './storage';
@@ -70,8 +71,9 @@ export type { HubVisitEnv, HubVisitStart, SignInOptions } from './visit';
 export { SESSION_ENDED_TEXT } from './sessionState';
 export type { HubSessionState, SessionEndReason } from './sessionState';
 export type { HubFeature } from './features';
-export { reportGoal, usableHere } from './inventory';
+export { announceEarned, earnedText, reportGoal, usableHere } from './inventory';
 export type {
+  EarnedItem,
   EquipInput,
   EquipResponse,
   GoalEvent,
@@ -82,6 +84,7 @@ export type {
   ItemUse,
   Look,
   OwnedItem,
+  Worn,
   WornRow,
 } from './inventory';
 export { createSocial, runPartyArrival, socialFromSdk } from './social';

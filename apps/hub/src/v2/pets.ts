@@ -20,7 +20,8 @@ import CLEARANCE from './pet-clearance.json';
  * Metres, +Y up, +Z forward, origin on the ground; Sproto/Nobu 0.60 m, Pup 0.45 m, baked at scale 1.
  *
  * Equippable ids are exactly the server catalog ids in server/modules/src/pets.ts that have art in this
- * drop. pet_sproto_base / pet_nobu_base are the shared rigs (item_id null): shipped, not equippable.
+ * drop. pet_sproto_base / pet_nobu_base are the shared rigs (item_id null): not equippable themselves.
+ * Scrapjaw and Kennel Pup wear them until their own models are here.
  */
 // Padded model-space bounds sampled across both GLBs at 60 Hz, as min XYZ then max XYZ.
 const CLEARANCE_BOXES: Record<string, Record<string, readonly number[]>> = CLEARANCE;

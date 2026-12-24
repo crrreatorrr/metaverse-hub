@@ -28,13 +28,19 @@ function swap(source: string, from: string, to: string): string {
 const chain = (...steps: Transform[]): Transform => (source) => steps.reduce((text, step) => step(text), source);
 
 const SYNC_CALL = 'GameRef.sync(nk, logger);';
-/** The release before 0090: no later migration, no sync. */
-const release0089: Transform = chain(
-  (source) => swap(source, 'MIGRATIONS.concat(REGISTERED)', 'MIGRATIONS.concat(REGISTERED).filter(function (m) { return migrationNumber(m.id) < 90; })'),
-  (source) => swap(source, SYNC_CALL, ''),
+/** Boot steps that need a later migration. */
+const LATER_STEPS: string[] = ['HubInventory.sync(nk, logger);'];
+const upTo = (last: number): Transform => chain(
+  (source) => swap(source, 'MIGRATIONS.concat(REGISTERED)', `MIGRATIONS.concat(REGISTERED).filter(function (m) { return migrationNumber(m.id) <= ${last}; })`),
+  ...LATER_STEPS.map((step): Transform => (source) => swap(source, step, '')),
 );
+/** The release before 0090: no later migration, no sync. */
+const release0089: Transform = chain(upTo(89), (source) => swap(source, SYNC_CALL, ''));
+/** The release with 0090. What is compared below is what that migration did, not a later one. */
+const release0090 = upTo(90);
 /** A later release, with one more game and one more board in its registry. */
 const release0091 = (wallet: boolean): Transform => chain(
+  release0090,
   (source) => swap(source, 'GameRegistry.GAMES = [', `GameRegistry.GAMES = [{ id: "new-game", live: true, wallet: ${wallet}, mature: false, seats: 1, trust: "reported", relic: "", prefix: "NEW" },`),
   (source) => swap(source, 'GameRegistry.BOARDS = [', 'GameRegistry.BOARDS = [{ id: "new_board", game: "new-game", live: true, mode: "asc", server: false, feedsMeta: false },'),
 );
@@ -164,16 +170,18 @@ assert.equal(old.answers['drained'], 'sproto-coop-battle -18,sproto-shooter -17,
 
 {
   const holding = pg.runAsync("BEGIN; LOCK TABLE game.game_session IN ROW EXCLUSIVE MODE; SELECT pg_sleep(600) /* lock holder */; COMMIT;").catch(() => undefined);
-  const holder = "SELECT pid FROM pg_locks WHERE relation = 'game.game_session'::regclass AND mode = 'RowExclusiveLock' AND granted";
+  // pg_locks lists the whole server, and other test files use other databases on it.
+  const here = 'database = (SELECT oid FROM pg_database WHERE datname = current_database())';
+  const holder = `SELECT pid FROM pg_locks WHERE ${here} AND relation = 'game.game_session'::regclass AND mode = 'RowExclusiveLock' AND granted`;
   while (count(pg, holder) === 0) await new Promise((resolve) => { setTimeout(resolve, 100); });
 
   const started = Date.now();
   // One second instead of ten, for the test's sake. The unit test pins the shipped value.
-  assert.throws(() => pg.reload((source) => swap(source, "\"SET LOCAL lock_timeout = '10s'\"", "\"SET LOCAL lock_timeout = '1s'\"")), /canceling statement due to lock timeout/);
+  assert.throws(() => pg.reload(chain(release0090, (source) => source.split("\"SET LOCAL lock_timeout = '10s'\"").join("\"SET LOCAL lock_timeout = '1s'\""))), /canceling statement due to lock timeout/);
   assert.ok(Date.now() - started < 60_000, 'the boot gives up instead of waiting for the lock');
   assert.deepEqual(ledger(pg), old.ledger, 'still at 0089');
   assert.deepEqual(catalog(pg), old.catalog, 'no table, constraint or function changed');
-  assert.equal(count(pg, "SELECT 1 FROM pg_locks WHERE locktype = 'advisory'"), 0, 'the migration lock is free for the next boot');
+  assert.equal(count(pg, `SELECT 1 FROM pg_locks WHERE ${here} AND locktype = 'advisory'`), 0, 'the migration lock is free for the next boot');
 
   pg.run(`SELECT pg_terminate_backend(pid) FROM (${holder}) held`);
   await holding;
@@ -182,11 +190,11 @@ assert.equal(old.answers['drained'], 'sproto-coop-battle -18,sproto-shooter -17,
 // ---------------------------------------------------------------- the upgrade, with a crash before the sync
 
 {
-  assert.throws(() => pg.reload((source) => swap(source, SYNC_CALL, 'throw new Error("killed before the sync");')), /killed before the sync/);
+  assert.throws(() => pg.reload(chain(release0090, (source) => swap(source, SYNC_CALL, 'throw new Error("killed before the sync");'))), /killed before the sync/);
   assert.equal(ledger(pg)[old.ledger.length]!.id, '0090_game_ref');
   assert.deepEqual(refs(pg), SHIPPED, 'the migration alone holds every game that shipped with it');
 
-  const upgraded = pg.reload();
+  const upgraded = pg.reload(release0090);
   assert.deepEqual(errorsOf(upgraded), []);
   assert.deepEqual(synced(upgraded), [], 'nothing to add');
   assert.deepEqual(refs(pg), SHIPPED);
@@ -287,7 +295,7 @@ let openSync: ReturnType<typeof syncOf>;
 
   // An older registry afterwards (a rollback) takes nothing away: not the game, not its wallet, not
   // the wallet of a game it lists without one.
-  for (const older of [undefined, release0089, release0091(false)]) {
+  for (const older of [release0090, release0089, release0091(false)]) {
     const mod = pg.reload(older);
     assert.deepEqual([errorsOf(mod), synced(mod)], [[], []]);
     assert.deepEqual(refs(pg), opened);
@@ -312,10 +320,15 @@ for (const undo of [
 // A sync that fails stops the boot, and the next one goes through.
 {
   pg.run('ALTER TABLE game.board_ref RENAME TO board_ref_away');
-  assert.throws(() => pg.reload(), /board_ref/);
+  assert.throws(() => pg.reload(release0090), /board_ref/);
   pg.run('ALTER TABLE game.board_ref_away RENAME TO board_ref');
-  assert.deepEqual(errorsOf(pg.reload()), []);
+  assert.deepEqual(errorsOf(pg.reload(release0090)), []);
 }
+pg.audit();
+
+// The release as it is now, with every later migration, starts on this database too.
+assert.deepEqual(errorsOf(pg.reload()), []);
+assert.deepEqual(refs(pg), opened);
 pg.audit();
 
 // ---------------------------------------------------------------- replay

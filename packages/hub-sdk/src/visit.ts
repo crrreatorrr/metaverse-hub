@@ -26,6 +26,8 @@ export interface HubVisitEnv {
   now?: () => number;
   /** Defaults to `document.referrer`. */
   referrer?: string;
+  /** How the browser loaded this page: `navigate`, `reload` or `back_forward`, and with which address. Defaults to what it says itself. */
+  navigation?: { type: string; name: string };
   /** Page address. Later calls with the same object return the first answer. */
   location?: { host: string; pathname: string; search: string; hash: string };
   /** Replaces the address (path, query and fragment) without navigating. */
@@ -135,8 +137,22 @@ function ticketOrigin(referrer: string, pageHost: string, hubHost: string | null
   return null;
 }
 
+/** Was the page opened anew, with this ticket in its address? A browser that does not say it counts as yes. */
+function openedWith(ticket: string | null, navigation: HubVisitEnv['navigation']): boolean {
+  try {
+    const page = navigation ?? (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined);
+    if (!page) return true;
+    if (page.type !== 'navigate') return false;
+    // The address may have changed while the page was loading. Not every browser keeps the fragment here, or even the address.
+    const first = readHashParam(new URL(page.name).hash, 't');
+    return first === null || first === ticket;
+  } catch {
+    return true;
+  }
+}
+
 /** One answer per page: `window.location`, or the object a test passed, stands for the page. */
-const answers = new WeakMap<object, { game: GameId; ticket: string | null; start: HubVisitStart }>();
+const answers = new WeakMap<object, { game: GameId; ticket: string | null; came: boolean; start: HubVisitStart }>();
 
 /**
  * How did this page load begin (0.17.0)? Call it once at page start, before the game reads its own
@@ -153,12 +169,15 @@ export function beginHubVisit(gameId: GameId, env: HubVisitEnv = {}): HubVisitSt
   // So is a refused one that is put back, because judging is what removes it.
   const same = ticket === null || (ticket === before?.ticket && before.start.kind !== 'refused');
   if (before && before.game === game && same) return { ...before.start };
-  const start = judge(game, env, location, ticket);
-  answers.set(location, { game, ticket, start });
+  // The referrer tells where the page came from. It says nothing about a ticket that was put into the address
+  // of the open page, now or before a reload: the page's first ticket may be the hub's, and this one is not.
+  const came = before ? before.came && before.ticket === ticket : openedWith(ticket, env.navigation);
+  const start = judge(game, env, location, ticket, came);
+  answers.set(location, { game, ticket, came, start });
   return { ...start };
 }
 
-function judge(game: GameId, env: HubVisitEnv, location: NonNullable<HubVisitEnv['location']>, ticket: string | null): HubVisitStart {
+function judge(game: GameId, env: HubVisitEnv, location: NonNullable<HubVisitEnv['location']>, ticket: string | null, came: boolean): HubVisitStart {
   const session = env.session ?? browserKeyValue('session');
   const now = env.now ?? (() => Date.now());
   const replaceUrl = env.replaceUrl ?? ((url: string) => window.history.replaceState(window.history.state, '', url));
@@ -217,8 +236,9 @@ function judge(game: GameId, env: HubVisitEnv, location: NonNullable<HubVisitEnv
     return { kind: 'refused', reason: 'origin' };
   }
   if (cancelled || state !== null) show(location.search, own, ticket);
-  remember({ t: ticket, kind: 'portal', verified: from.verified });
-  return { kind: 'portal', verified: from.verified };
+  const verified = from.verified && came;
+  remember({ t: ticket, kind: 'portal', verified });
+  return { kind: 'portal', verified };
 }
 
 /** Did the hub itself send the ticket that opened this session? */
@@ -227,15 +247,21 @@ export function isVerifiedVisit(game: GameId, ticket: string | undefined, sessio
   return mark !== null && mark.t === ticket && mark.verified;
 }
 
+/** The page of a caller with its own `readHash`: one object, so that its first answer is found again. */
+const pages = new WeakMap<HubSdkEnv, NonNullable<HubVisitEnv['location']>>();
+
 /** The page `init` and `signIn` act on: the browser's own, or what the caller's `HubSdkEnv` stands in for. */
 export function visitEnvOf(env: HubSdkEnv, resolved: ResolvedEnv): HubVisitEnv {
   const base: HubVisitEnv = { hubUrl: resolved.hubUrl, session: resolved.session, now: resolved.now };
   if (env.visit) return { ...base, ...env.visit };
   if (!env.readHash && typeof window !== 'undefined') return base;
   const page = typeof window === 'undefined' ? null : window.location;
+  const now = { host: page?.host ?? '', pathname: page?.pathname ?? '/', search: page?.search ?? '', hash: resolved.readHash() };
+  const location = Object.assign(pages.get(env) ?? now, now);
+  pages.set(env, location);
   return {
     ...base,
-    location: { host: page?.host ?? '', pathname: page?.pathname ?? '/', search: page?.search ?? '', hash: resolved.readHash() },
+    location,
     // This caller handles only the fragment. The query that a player left before a sign-in is put back here.
     replaceUrl: (url) => {
       const end = url.includes('#') ? url.indexOf('#') : url.length;

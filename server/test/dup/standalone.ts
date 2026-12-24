@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { createRealtime, HubSdkError, type HubRealtime, type MatchData, type MatchHandle } from '../../../packages/hub-sdk/src/index.ts';
+import { varsBesideAuthAt } from './accounts.ts';
 import {
   SERVER_KEY,
   call,
@@ -151,7 +152,7 @@ async function emailHub(): Promise<Guest> {
   const claims = sessionClaims(parsed.token);
   const uid = JSON.parse(Buffer.from(parsed.token.split('.')[1] ?? '', 'base64url').toString()) as { uid?: string };
   if (!uid.uid) throw new Error(`email token missing uid (${claims.keys.join(',')})`);
-  assert.deepEqual(claims.vrs, { scope: 'hub' });
+  assert.deepEqual(varsBesideAuthAt(parsed.token), { scope: 'hub' });
   return { token: parsed.token, userId: uid.uid };
 }
 

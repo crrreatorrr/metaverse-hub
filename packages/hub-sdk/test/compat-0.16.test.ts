@@ -55,7 +55,9 @@ const today = loadSdk('today');
  * Places of 0.16.1's declarations that are compared as if they had already been wider, and why no game breaks on
  * it. For example one more reason in an answer. Everything else in the same type is still compared.
  */
-const WIDER: readonly { file: string; was: string; is: string; why: string }[] = [];
+const WIDER: readonly { file: string; was: string; is: string; why: string }[] = [
+  { file: 'types.d.ts', was: "'god_mode' | 'server_board' | 'unranked'", is: "'god_mode' | 'server_board' | 'unranked' | 'guest'", why: 'no game compares the reason with a list' },
+];
 
 /** One declaration file of 0.16.1, ready to compare. */
 function comparable(path: string, text: string): string {

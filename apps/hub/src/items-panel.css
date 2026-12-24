@@ -1,0 +1,80 @@
+/* The shared inventory in the menu's Items tab (items-panel.ts). Boxes, chips and cards are style.css's. */
+
+.items-panel {
+  margin: 0 0 18px;
+}
+
+/* A finger's width on every device: the panel is made for tapping. */
+.items-panel button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+/* Even columns, not wrapped lines: the controller steps to what is straight ahead, and skips a button
+   that sits between two longer lines. */
+.items-panel .chip-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+}
+
+.items-panel .chip {
+  justify-content: center;
+  /* style.css sets the font, line height included, with !important. */
+  line-height: 1.6 !important;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.items-panel .menu-reset {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 12px 4px 0;
+}
+
+.items-panel .menu-h {
+  margin-top: 18px;
+}
+
+.items-status + .items-retry {
+  margin: 0 4px 16px;
+}
+
+.items-slot {
+  margin-top: 16px;
+}
+
+.items-slot .menu-label {
+  margin-bottom: 4px;
+}
+
+.items-slot .menu-note.small {
+  margin: 0 4px 8px;
+}
+
+.items-panel .items-notice {
+  color: var(--yellow-2);
+}
+
+.items-slot[aria-busy="true"] .chip.on {
+  opacity: 0.7;
+}
+
+/* A title has no picture: letters stand in. */
+.items-letters {
+  font: 400 12px/1 var(--pixel-head);
+  color: var(--cream);
+}
+
+/* The title under another player's name (remotes.ts). */
+.remote-name {
+  text-align: center;
+}
+
+.remote-title {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--yellow-2);
+}

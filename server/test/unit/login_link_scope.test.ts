@@ -15,7 +15,9 @@ const hook = (name: string, vars: Record<string, string> | null, body: Record<st
 for (const name of hooks) {
   assert.throws(() => hook(name, { scope: 'game', game: 'nobu', sid: SID, ranked: '0' }, { id: 'device-123' }), refused, name);
   assert.throws(() => hook(name, {}, { id: 'device-123' }), refused, `${name} without a scope`);
-  assert.deepEqual(hook(name, { scope: 'hub' }, { id: 'device-123' }), { id: 'device-123' }, `${name} from the hub`);
+  const own = { id: 'device-123', email: 'pat@example.com', password: 'correct horse' };
+  // Nakama ignores what the hook of delete account gives back.
+  assert.deepEqual(hook(name, { scope: 'hub' }, { ...own }), name === 'BeforeDeleteAccount' ? undefined : own, `${name} from the hub`);
 }
 // Reserved ids stay refused for the hub too.
 assert.throws(() => hook('BeforeLinkDevice', { scope: 'hub' }, { id: 'hub:someone' }));

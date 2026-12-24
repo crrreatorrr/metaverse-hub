@@ -200,6 +200,26 @@
     "relic": ""
   },
   {
+    "id": "pet_kennel_pup",
+    "name": "Kennel Pup",
+    "model": "pet_nobu_base.glb",
+    "size": 0.6,
+    "followSpeed": 8,
+    "idleAnimation": "idle",
+    "ticketsPrice": 0,
+    "relic": ""
+  },
+  {
+    "id": "pet_scrapjaw",
+    "name": "Scrapjaw",
+    "model": "pet_sproto_base.glb",
+    "size": 0.6,
+    "followSpeed": 8,
+    "idleAnimation": "idle",
+    "ticketsPrice": 0,
+    "relic": ""
+  },
+  {
     "id": "pet_hopium_sproto",
     "name": "Hopium Sproto",
     "model": "pet_hopium_sproto.glb",

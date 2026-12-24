@@ -1,0 +1,188 @@
+/* What login.ts adds to the login panel for signing in from a game and for a password reset: notes, a
+   link and cards with one question. The panel itself is login.css, which is loaded before this. */
+
+.login-short {
+  display: none;
+}
+
+/* What the player must know before choosing. Unlike the lede it stays on short screens. */
+.login-note {
+  margin: 0 0 14px;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--cream);
+}
+
+.login-note:empty {
+  display: none;
+}
+
+.login-form .login-note {
+  margin: 0 4px;
+}
+
+.login-error.login-notice {
+  flex: none;
+  margin: 4px 4px 16px;
+}
+
+.login-error.login-notice.is-good {
+  background: var(--ink);
+  box-shadow: var(--px-edge), inset 4px 4px 0 0 var(--yellow);
+}
+
+/* "Forgot password?" */
+.login-link {
+  align-self: flex-start;
+  margin: -4px 0;
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  font-size: 20px !important;
+  line-height: 1;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+/* `.login button` sets `color: inherit` and outranks a single class. */
+.login .login-link {
+  color: var(--yellow);
+}
+
+.login-link:hover:not(:disabled) {
+  text-decoration-thickness: 3px;
+}
+
+.login-link:disabled {
+  opacity: 0.6;
+}
+
+/* ---------- Cards: one question, its buttons and at most one field ---------- */
+
+.login-card-title {
+  margin: 4px 4px 14px;
+  font: 400 12px/1.6 var(--pixel-head);
+  text-transform: uppercase;
+  color: var(--yellow);
+  text-shadow: 2px 2px 0 var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* It takes the focus so that a new card is read out. It is no control, so it gets no ring. */
+.login .login-card-title:focus {
+  outline: none;
+}
+
+.login-card-text {
+  margin: 0 4px 14px;
+  font-size: 22px;
+  line-height: 1.1;
+  color: var(--cream);
+}
+
+.login-card > .login-error {
+  flex: none;
+  margin: 4px 4px 16px;
+}
+
+.login-card-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.login-card .login-form + .login-card-buttons {
+  margin-top: 14px;
+}
+
+/* Names of games and players: two lines when they need them. */
+.login-card-buttons button,
+.login-actions .login-guest {
+  line-height: 1.6 !important;
+  overflow-wrap: anywhere;
+}
+
+.login-go {
+  display: block;
+  margin: 4px;
+  text-align: center;
+}
+
+/* Enter presses what has the focus here, not this button. */
+.login-go::before,
+.login-go::after {
+  display: none;
+}
+
+.login-name {
+  font-weight: 400;
+  text-transform: none;
+  color: var(--red-dark);
+}
+
+@media (pointer: coarse) {
+  .login-link {
+    min-height: 44px;
+    margin: 0;
+  }
+}
+
+/* ---------- Short screens: the button under the form stays in sight without scrolling ---------- */
+
+@media (max-height: 700px) {
+  .login-long {
+    display: none;
+  }
+
+  .login-short {
+    display: inline;
+  }
+
+  .login-note {
+    margin-bottom: 8px;
+    font-size: 18px;
+  }
+
+  .login-error.login-notice {
+    margin-bottom: 10px;
+    font-size: 18px;
+  }
+
+  /* The rules for a name and a password help when choosing them. */
+  .login[data-mode="login"] .login-hint:not(.is-error) {
+    display: none;
+  }
+}
+
+/* While somebody types: the two fields and the button fit in 300px, also where the keyboard lies over the
+   page and `max-height` does not notice it. The tabs are back when the keyboard is gone. */
+html[data-keyboard="open"] :is(.login-note, .login-link, .login[data-mode="login"] .login-tabs) {
+  display: none;
+}
+
+html[data-keyboard="open"] .login[data-mode="login"] .login-hint:not(.is-error) {
+  display: none;
+}
+
+html[data-keyboard="open"] .login-panel {
+  border-width: 16px;
+  border-image-width: 16px;
+}
+
+html[data-keyboard="open"] .login-view {
+  padding-block: 4px;
+}
+
+html[data-keyboard="open"] .login-form {
+  gap: 6px;
+}
+
+html[data-keyboard="open"] .login-label {
+  margin-bottom: 4px;
+}
+
+html[data-keyboard="open"] .login-error.login-notice {
+  margin: 0 4px 4px;
+  padding: 4px 10px 2px;
+}

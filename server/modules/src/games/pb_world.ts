@@ -59,6 +59,26 @@ namespace PbWorld {
     }
   }
 
+  /**
+   * The Gavel for a player who finished The Way Out before the item existed (items contract, section 5.4).
+   * The world reports a quest once and never again, so the saved character is read here instead. Never throws.
+   */
+  function gavelCatchUp(state: State, w: PbSimWho): void {
+    try {
+      var nk = state.env.nk;
+      var owned = nk.sqlQuery("SELECT 1 AS owned FROM game.item_owned WHERE user_id = $1::uuid AND item_id = 'pb_gavel'", [w.userId]);
+      if (owned && owned.length) return;
+      var rows = nk.storageRead([{ collection: CHARACTER.collection, key: CHARACTER.key, userId: w.userId }]);
+      if (!rows || !rows.length) return;
+      var save = (rows[0].value as { save?: { player?: { quests?: { [id: string]: { complete?: unknown } } } } }).save;
+      var quest = save && save.player && save.player.quests ? save.player.quests["quest_way_out"] : null;
+      if (!quest || quest.complete !== true) return;
+      HubInventory.award(nk, state.env.logger, { userId: w.userId, game: GAME_ID }, "pb.quest_complete", { questId: "quest_way_out" }, "srv:pb_gavel:" + w.sid);
+    } catch (e) {
+      state.env.logger.warn("[pb_world " + state.worldNo + "] gavel catch-up failed " + String(e));
+    }
+  }
+
   /** The host's I/O over Nakama. Reads `state.env` so each callback's nk/logger is used. */
   function makeIO(state: State): PbSimIO {
     var nk = function () {
@@ -203,7 +223,9 @@ namespace PbWorld {
         return resolveUsername(nk(), name);
       },
       // Hub parity (handoff §3.3 item 4): what a client gets from init, event and score calls.
+      // The host calls it once per join, with the account and its session.
       loadProfile: function (w) {
+        gavelCatchUp(state, w);
         var relics = relicsOf(state, w);
         if (!relics) return null;
         return { relics: relics, effects: HubEffects.resolve(GAME_ID, relics, false) as { [k: string]: number | boolean | string } };

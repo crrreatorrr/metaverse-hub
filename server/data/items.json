@@ -1,0 +1,218 @@
+{
+  "items": [
+    { "id": "hpos10i_core", "name": "HPOS10I Core", "type": "relic", "sourceGame": "hpos10i", "sort": 100, "howTo": "Clear Retro Rush Hills, act 1." },
+    { "id": "genesis_shard", "name": "Genesis Block Shard", "type": "relic", "sourceGame": "peoples-bitcoin", "sort": 110, "mature": true, "howTo": "Finish the tutorial quest." },
+    { "id": "cones_tip", "name": "Cone's Tip", "type": "relic", "sourceGame": "nobu", "sort": 120, "howTo": "Defeat Cone." },
+    { "id": "tinubu_crown", "name": "Archmage's Crown", "type": "relic", "sourceGame": "sproto", "sort": 130, "howTo": "Beat the last boss of the Boss Gauntlet." },
+    { "id": "tidebreaker_belt", "name": "Tidebreaker Belt", "type": "relic", "sourceGame": "sproto-fighter", "sort": 140, "howTo": "Win the first Story fight." },
+    { "id": "breakwater_coin", "name": "Breakwater Coin", "type": "relic", "sourceGame": "sproto-arcade", "sort": 150, "howTo": "Beat the first story boss at Tidebreak Marina." },
+    { "id": "marina_anchor", "name": "Marina Anchor", "type": "relic", "sourceGame": "sproto-coop-battle", "sort": 160, "howTo": "Clear stage 1, Tidebreak Marina, alone or online.",
+      "uses": {
+        "sproto": { "slot": "staff_look", "kind": "look", "text": "Your staff looks like the Anchor." },
+        "sproto-racer": { "slot": "decal", "kind": "look", "text": "An anchor on your kart." },
+        "nobu": { "slot": "raft", "kind": "perk", "text": "Saves you from one raft fall. Solo only." }
+      } },
+    { "id": "dragon_scale", "name": "Dragon Scale", "type": "relic", "sourceGame": "sproto-shooter", "sort": 170, "status": "retired", "howTo": "No longer earned." },
+    { "id": "hpos_speed_trail", "name": "Speed Trail", "type": "effect", "sourceGame": "hpos10i", "sort": 200, "howTo": "Collect all 8 emeralds in HPOS10I.",
+      "uses": {
+        "hub": { "slot": "trail", "kind": "look", "text": "A speed trail behind you in the plaza." },
+        "sproto-racer": { "slot": "trail", "kind": "look", "text": "A speed trail behind your kart." },
+        "sproto-open-world": { "slot": "trail", "kind": "look", "text": "A speed trail when you run." },
+        "nobu": { "slot": "trail", "kind": "look", "text": "A speed trail behind Nobu." },
+        "sproto-fighter": { "slot": "nameplate", "kind": "look", "text": "A speed trail on your nameplate." }
+      } },
+    { "id": "pet_kennel_pup", "name": "Kennel Pup", "type": "pet", "sourceGame": "nobu", "sort": 210, "howTo": "Free every dog in NOBU: Saviour Dog.",
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." },
+        "sproto-open-world": { "slot": "pet", "kind": "look", "text": "Follows you." },
+        "hpos10i": { "slot": "pet", "kind": "look", "text": "Follows you." },
+        "sproto-coop-battle": { "slot": "pet", "kind": "look", "text": "Follows you. It does not fight." },
+        "sproto-racer": { "slot": "passenger", "kind": "look", "text": "Rides in your kart." }
+      } },
+    { "id": "pb_gavel", "name": "The Gavel", "type": "wearable", "sourceGame": "peoples-bitcoin", "sort": 220, "mature": true, "howTo": "Finish the quest The Way Out in The People's Bitcoin.",
+      "uses": {
+        "sproto": { "slot": "staff_look", "kind": "look", "text": "Your staff looks like the Gavel." },
+        "sproto-coop-battle": { "slot": "weapon", "kind": "look", "text": "Your weapon looks like the Gavel." },
+        "sproto-fighter": { "slot": "nameplate", "kind": "look", "text": "A gavel on your nameplate." }
+      } },
+    { "id": "duel_warlock_robe", "name": "Warlock Robe", "type": "wearable", "sourceGame": "sproto", "sort": 230, "howTo": "Clear the Boss Gauntlet in Sproto Duel.",
+      "uses": {
+        "hub": { "slot": "outfit", "kind": "look", "text": "Wear the robe." },
+        "sproto-open-world": { "slot": "outfit", "kind": "look", "text": "Wear the robe." },
+        "sproto-coop-battle": { "slot": "outfit", "kind": "look", "text": "Wear the robe." },
+        "sproto-fighter": { "slot": "nameplate", "kind": "look", "text": "A robe pattern on your nameplate." }
+      } },
+    { "id": "pet_scrapjaw", "name": "Scrapjaw", "type": "pet", "sourceGame": "sproto-open-world", "sort": 240, "howTo": "Beat Scrapjaw in Sproto Open World.",
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." },
+        "hpos10i": { "slot": "pet", "kind": "look", "text": "Follows you." },
+        "sproto-arcade": { "slot": "pet", "kind": "look", "text": "Follows you." },
+        "sproto-racer": { "slot": "passenger", "kind": "look", "text": "Rides in your kart." }
+      } },
+    { "id": "racer_racing_stripes", "name": "Racing Stripes", "type": "wearable", "sourceGame": "sproto-racer", "sort": 250, "howTo": "Win an online race in Sproto Racer.",
+      "uses": {
+        "hpos10i": { "slot": "feet", "kind": "look", "text": "Striped shoes." },
+        "nobu": { "slot": "raft", "kind": "look", "text": "A striped raft." },
+        "sproto-arcade": { "slot": "vehicle", "kind": "look", "text": "Stripes on your vehicle." }
+      } },
+    { "id": "fighter_duelist_title", "name": "Duelist", "type": "title", "sourceGame": "sproto-fighter", "sort": 260, "howTo": "Win an online duel in Sproto Fighter.",
+      "uses": {
+        "hub": { "slot": "title", "kind": "look", "text": "Shown with your name in the plaza, and in games that draw titles." }
+      } },
+    { "id": "arc_the_remote", "name": "The Remote", "type": "trophy", "sourceGame": "sproto-arcade", "sort": 270, "howTo": "Finish the campaign in Sproto Arcade.",
+      "uses": {
+        "hub": { "slot": "held", "kind": "look", "text": "Hold it in the plaza." },
+        "sproto": { "slot": "bolt", "kind": "look", "text": "Your bolts look like TV static." }
+      } },
+    { "id": "pet_starter", "name": "Spark", "type": "pet", "sourceGame": null, "sort": 300, "starter": true, "howTo": "Everyone has it.", "art": { "model": "/world/v2/pets/pet_starter.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_gorilla", "name": "Gorilla", "type": "pet", "sourceGame": null, "sort": 310, "starter": true, "howTo": "Everyone has it.", "art": { "model": "/world/v2/pets/pet_gorilla.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_condor", "name": "Condor", "type": "pet", "sourceGame": null, "sort": 320, "starter": true, "howTo": "Everyone has it.", "art": { "model": "/world/v2/pets/pet_condor.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_pepe_bull", "name": "Pepe Bull", "type": "pet", "sourceGame": null, "sort": 330, "howTo": "Sold in the plaza for Tickets.", "art": { "model": "/world/v2/pets/pet_pepe_bull.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_honk_sproto", "name": "Honk Sproto", "type": "pet", "sourceGame": "hpos10i", "sort": 340, "howTo": "Clear Retro Rush Hills, act 2.", "art": { "model": "/world/v2/pets/pet_honk_sproto.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_spiral_sproto", "name": "Spiral Sproto", "type": "pet", "sourceGame": "hpos10i", "sort": 350, "howTo": "Clear Wizard Academy, act 2.", "art": { "model": "/world/v2/pets/pet_spiral_sproto.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_mecha_sproto", "name": "Mecha Sproto", "type": "pet", "sourceGame": "nobu", "sort": 360, "howTo": "Defeat the Bird.", "art": { "model": "/world/v2/pets/pet_mecha_sproto.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_conehead_sproto", "name": "Conehead Sproto", "type": "pet", "sourceGame": "nobu", "sort": 370, "howTo": "Defeat the Cat.", "art": { "model": "/world/v2/pets/pet_conehead_sproto.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_presidential_sproto", "name": "Presidential Sproto", "type": "pet", "sourceGame": "sproto", "sort": 380, "howTo": "Win the second fight of the Boss Gauntlet.", "art": { "model": "/world/v2/pets/pet_presidential_sproto.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_moon_sproto", "name": "Moon Sproto", "type": "pet", "sourceGame": "peoples-bitcoin", "sort": 390, "mature": true, "howTo": "Finish the Moonward quest.", "art": { "model": "/world/v2/pets/pet_moon_sproto.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_sproto_pup", "name": "Sproto Pup", "type": "pet", "sourceGame": "peoples-bitcoin", "sort": 400, "mature": true, "howTo": "Finish the Hatchery quest.", "art": { "model": "/world/v2/pets/pet_sproto_pup.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_four_lights_sproto", "name": "Four Lights Sproto", "type": "pet", "sourceGame": null, "sort": 410, "howTo": "Own all four Relics of the Four Lights.", "art": { "model": "/world/v2/pets/pet_four_lights_sproto.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_baby_sproto", "name": "Baby Sproto", "type": "pet", "sourceGame": null, "sort": 420, "howTo": "Make your first Ticket exchange.", "art": { "model": "/world/v2/pets/pet_baby_sproto.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_hopium_sproto", "name": "Hopium Sproto", "type": "pet", "sourceGame": null, "sort": 430, "status": "unreleased", "art": { "model": "/world/v2/pets/pet_hopium_sproto.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_coom_sproto", "name": "Coom Sproto", "type": "pet", "sourceGame": null, "sort": 440, "status": "unreleased", "art": { "model": "/world/v2/pets/pet_coom_sproto.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_speed_sproto", "name": "Speed Sproto", "type": "pet", "sourceGame": "hpos10i", "sort": 450, "howTo": "Comes with the HPOS10I Core.", "art": { "model": "/world/v2/pets/pet_speed_sproto.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_runner", "name": "Runner Pet", "type": "pet", "sourceGame": "hpos10i", "sort": 460, "howTo": "Comes with the HPOS10I Core.", "art": { "model": "/world/v2/pets/pet_runner.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_president", "name": "President Pet", "type": "pet", "sourceGame": "peoples-bitcoin", "sort": 470, "howTo": "Comes with the Genesis Block Shard.", "art": { "model": "/world/v2/pets/pet_president.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_nobu", "name": "Nobu", "type": "pet", "sourceGame": "nobu", "sort": 480, "howTo": "Comes with Cone's Tip.", "art": { "model": "/world/v2/pets/pet_nobu.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_duelist_sproto", "name": "Duelist Sproto", "type": "pet", "sourceGame": "sproto", "sort": 490, "howTo": "Comes with the Archmage's Crown.", "art": { "model": "/world/v2/pets/pet_duelist_sproto.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_wizard", "name": "Wizard Pet", "type": "pet", "sourceGame": "sproto", "sort": 500, "howTo": "Comes with the Archmage's Crown.", "art": { "model": "/world/v2/pets/pet_wizard.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_fighter", "name": "Fighter Pet", "type": "pet", "sourceGame": "sproto-fighter", "sort": 510, "howTo": "Comes with the Tidebreaker Belt.", "art": { "model": "/world/v2/pets/pet_fighter.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_mecha", "name": "Mecha Pet", "type": "pet", "sourceGame": "sproto-arcade", "sort": 520, "howTo": "Comes with the Breakwater Coin.", "art": { "model": "/world/v2/pets/pet_mecha.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "pet_soldier", "name": "Soldier Pet", "type": "pet", "sourceGame": "sproto-shooter", "sort": 530, "status": "retired", "howTo": "Comes with the Dragon Scale.", "art": { "model": "/world/v2/pets/pet_soldier.glb" },
+      "uses": {
+        "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
+      } },
+    { "id": "duel_staff_sproto", "name": "Sproto Staff", "type": "wearable", "sourceGame": null, "sort": 600, "starter": true, "howTo": "Everyone has it." },
+    { "id": "duel_staff_momentum", "name": "Momentum Staff", "type": "wearable", "sourceGame": "hpos10i", "sort": 610, "howTo": "Comes with the HPOS10I Core." },
+    { "id": "duel_staff_moonward", "name": "Moonward Staff", "type": "wearable", "sourceGame": "peoples-bitcoin", "sort": 620, "howTo": "Comes with the Genesis Block Shard." },
+    { "id": "duel_staff_nobu", "name": "Nobu Staff", "type": "wearable", "sourceGame": "nobu", "sort": 630, "howTo": "Comes with Cone's Tip." },
+    { "id": "duel_staff_fighter", "name": "Fighter Staff", "type": "wearable", "sourceGame": "sproto", "sort": 640, "howTo": "Comes with the Archmage's Crown." },
+    { "id": "duel_staff_fighters_might", "name": "Fighter's Might", "type": "wearable", "sourceGame": "sproto-fighter", "sort": 650, "howTo": "Comes with the Tidebreaker Belt." },
+    { "id": "duel_staff_alien_ray", "name": "Alien Ray Staff", "type": "wearable", "sourceGame": "sproto-arcade", "sort": 660, "howTo": "Comes with the Breakwater Coin." },
+    { "id": "duel_staff_shooter", "name": "Shooter Staff", "type": "wearable", "sourceGame": "sproto-shooter", "sort": 670, "status": "retired", "howTo": "Comes with the Dragon Scale." },
+    { "id": "hpos_skin_golden_sproto", "name": "Golden Sproto", "type": "wearable", "sourceGame": "peoples-bitcoin", "sort": 680, "howTo": "Comes with the Genesis Block Shard." },
+    { "id": "hpos_skin_nobu", "name": "Nobu Suit", "type": "wearable", "sourceGame": "nobu", "sort": 690, "howTo": "Comes with Cone's Tip or the Breakwater Coin." },
+    { "id": "hpos_skin_tidebreaker", "name": "Tidebreaker Suit", "type": "wearable", "sourceGame": "sproto-fighter", "sort": 700, "howTo": "Comes with the Tidebreaker Belt." },
+    { "id": "hpos_cape_duelist", "name": "Duelist Cape", "type": "wearable", "sourceGame": "sproto", "sort": 710, "howTo": "Comes with the Archmage's Crown." },
+    { "id": "nobu_clown_collar", "name": "Clown-Nose Collar", "type": "wearable", "sourceGame": "hpos10i", "sort": 720, "howTo": "Comes with the HPOS10I Core." },
+    { "id": "nobu_golden_collar", "name": "Golden Collar", "type": "wearable", "sourceGame": "peoples-bitcoin", "sort": 730, "howTo": "Comes with the Genesis Block Shard." },
+    { "id": "nobu_wizard_hat", "name": "Wizard Hat", "type": "wearable", "sourceGame": "sproto", "sort": 740, "howTo": "Comes with the Archmage's Crown." },
+    { "id": "nobu_wizard_hat_2", "name": "Wizard Hat II", "type": "wearable", "sourceGame": "sproto-arcade", "sort": 750, "howTo": "Comes with the Breakwater Coin." },
+    { "id": "nobu_champions_crown", "name": "Champion's Crown", "type": "wearable", "sourceGame": "sproto-fighter", "sort": 760, "howTo": "Comes with the Tidebreaker Belt." },
+    { "id": "pb_summon_speed_sproto", "name": "Speed Sproto Summon", "type": "wearable", "sourceGame": "hpos10i", "sort": 770, "howTo": "Comes with the HPOS10I Core." },
+    { "id": "pb_summon_nobu", "name": "Nobu Summon", "type": "wearable", "sourceGame": "nobu", "sort": 780, "howTo": "Comes with Cone's Tip." },
+    { "id": "pb_summon_duelist_sproto", "name": "Duelist Sproto Summon", "type": "wearable", "sourceGame": "sproto", "sort": 790, "howTo": "Comes with the Archmage's Crown." },
+    { "id": "pb_summon_champion_sproto", "name": "Champion Sproto Summon", "type": "wearable", "sourceGame": "sproto-fighter", "sort": 800, "howTo": "Comes with the Tidebreaker Belt." },
+    { "id": "duel_time_spirit_potion", "name": "Time Spirit Potion", "type": "trophy", "sourceGame": "sproto", "sort": 900, "status": "unreleased", "howTo": "" },
+    { "id": "pb_space_goggles", "name": "Space Goggles", "type": "trophy", "sourceGame": "peoples-bitcoin", "sort": 910, "mature": true, "status": "unreleased", "howTo": "" },
+    { "id": "hub_v_coin", "name": "V Coin", "type": "trophy", "sourceGame": "peoples-bitcoin", "sort": 920, "mature": true, "status": "unreleased", "howTo": "" },
+    { "id": "hub_life_medal", "name": "Life Medal", "type": "trophy", "sourceGame": "hpos10i", "sort": 930, "status": "unreleased", "howTo": "" },
+    { "id": "quantum_cell", "name": "Quantum Cell", "type": "trophy", "sourceGame": null, "sort": 940, "status": "unreleased", "howTo": "" }
+  ],
+  "fromRelic": {
+    "hpos10i_core": ["nobu_clown_collar", "pb_summon_speed_sproto", "duel_staff_momentum", "pet_speed_sproto", "pet_runner"],
+    "genesis_shard": ["hpos_skin_golden_sproto", "nobu_golden_collar", "duel_staff_moonward", "pet_president"],
+    "cones_tip": ["hpos_skin_nobu", "pb_summon_nobu", "duel_staff_nobu", "pet_nobu"],
+    "tinubu_crown": ["pb_summon_duelist_sproto", "nobu_wizard_hat", "hpos_cape_duelist", "pet_duelist_sproto", "duel_staff_fighter", "pet_wizard"],
+    "tidebreaker_belt": ["duel_staff_fighters_might", "nobu_champions_crown", "pb_summon_champion_sproto", "hpos_skin_tidebreaker", "pet_fighter"],
+    "breakwater_coin": ["duel_staff_alien_ray", "pet_mecha", "nobu_wizard_hat_2", "hpos_skin_nobu"],
+    "dragon_scale": ["duel_staff_shooter", "pet_soldier"]
+  },
+  "rules": [
+    { "item": "pet_honk_sproto", "game": "hpos10i", "event": "hpos10i.level_complete", "match": { "zone": "z1_retro_rush_hills", "act": 2 }, "trust": "reported" },
+    { "item": "pet_spiral_sproto", "game": "hpos10i", "event": "hpos10i.level_complete", "match": { "zone": "z2_wizard_academy", "act": 2 }, "trust": "reported" },
+    { "item": "pet_mecha_sproto", "game": "nobu", "event": "nobu.boss_defeated", "match": { "boss": "bird" }, "trust": "reported" },
+    { "item": "pet_conehead_sproto", "game": "nobu", "event": "nobu.boss_defeated", "match": { "boss": "cat" }, "trust": "reported" },
+    { "item": "pet_presidential_sproto", "game": "sproto", "event": "sproto.boss_defeated", "match": { "boss": "obama" }, "trust": "reported" },
+    { "item": "hub_life_medal", "game": "hpos10i", "event": "hpos10i.boss_defeated", "match": { "boss": "deathbot" }, "trust": "reported", "held": true },
+    { "item": "pet_moon_sproto", "game": "peoples-bitcoin", "event": "pb.quest_complete", "match": { "questId": "quest_moonward" }, "trust": "reported" },
+    { "item": "pet_sproto_pup", "game": "peoples-bitcoin", "event": "pb.quest_complete", "match": { "questId": "quest_hatchery" }, "trust": "reported" },
+    { "item": "hub_v_coin", "game": "peoples-bitcoin", "event": "pb.quest_complete", "match": { "questId": "quest_way_out" }, "trust": "reported", "requires": ["pb_space_goggles"] },
+    { "item": "hpos_speed_trail", "game": "hpos10i", "event": "hpos10i.emeralds_complete", "match": { "count": 8, "godMode": false }, "trust": "reported" },
+    { "item": "pet_kennel_pup", "game": "nobu", "event": "nobu.kennel_complete", "match": { "all": true }, "trust": "reported" },
+    { "item": "duel_warlock_robe", "game": "sproto", "event": "sproto.gauntlet_complete", "match": { "complete": true, "godMode": false }, "trust": "reported" },
+    { "item": "pet_scrapjaw", "game": "sproto-open-world", "event": "openworld.boss_defeated", "match": { "boss": "scrapjaw", "godMode": false }, "trust": "reported" },
+    { "item": "arc_the_remote", "game": "sproto-arcade", "event": "arcade.campaign_complete", "match": { "complete": true }, "trust": "reported" },
+    { "item": "pb_gavel", "game": "peoples-bitcoin", "event": "pb.quest_complete", "match": { "questId": "quest_way_out" }, "trust": "verified" },
+    { "item": "racer_racing_stripes", "game": "sproto-racer", "event": "srv.racer.race_won", "match": { "online": true }, "trust": "verified" },
+    { "item": "fighter_duelist_title", "game": "sproto-fighter", "event": "srv.fighter.duel_won", "match": { "online": true }, "trust": "verified" }
+  ]
+}

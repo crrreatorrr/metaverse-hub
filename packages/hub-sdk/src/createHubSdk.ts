@@ -13,6 +13,7 @@ import {
   GAME_IDS,
   MOCK_TICKET_EARN_CAP,
   NOBU_TRIAL_CEIL_MS,
+  HPOS_ACT_TIME,
   NOBU_TRIAL_FLOOR_MS,
   TICKETS_PER_VERSE,
   VERSE_DAILY_CAP,
@@ -347,9 +348,15 @@ function createMockHubSdk(env: HubSdkEnv): HubSdk {
       const metaObj = (meta && typeof meta === 'object' ? meta : {}) as Record<string, unknown>;
       // Only the server writes meta and counts wins.
       if (boardId === 'meta' || BOARD_ORDER[boardId] === 'incr') return { accepted: false, reason: 'server_board' };
-      if (!active.ranked && (active.game === 'hpos10i' || active.game === 'sproto')) return { accepted: false, reason: 'unranked' };
+      if (!active.ranked && active.game === 'sproto') return { accepted: false, reason: 'unranked' };
       if (metaObj.godMode === true) return { accepted: false, reason: 'god_mode' };
       let variant = '';
+      if (boardId === 'hpos10i_act_time' && active.game === 'hpos10i') {
+        if (metaObj.zone !== HPOS_ACT_TIME.zone || metaObj.act !== HPOS_ACT_TIME.act) throw new HubSdkError('bad_variant', 'Unknown act');
+        if (value < HPOS_ACT_TIME.least || value > HPOS_ACT_TIME.most) throw new HubSdkError('implausible_score', 'Time is out of bounds');
+        // From the plaza HPOS10I is unranked: the server puts it on the board's `open` list.
+        if (!active.ranked) variant = 'open';
+      }
       if (boardId === 'nobu_trial_time') {
         variant = String(metaObj.level ?? '');
         if (!isNobuVariant(variant)) throw new HubSdkError('bad_variant', 'Unknown level');
@@ -383,6 +390,7 @@ function createMockHubSdk(env: HubSdkEnv): HubSdk {
     sessionState: () => (active ? { status: 'live' } : { status: 'none' }),
     onSessionState: () => () => undefined,
     importStatus: async () => null,
+    recordImport: () => Promise.reject(new HubSdkError('unsupported', 'This hub does not have import.v1')),
     getInventory: async () => noSessionInventory(),
     equipItem: async (input) => noSessionEquip(input),
     signIn(gameId, opts) {

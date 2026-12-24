@@ -20,7 +20,7 @@ PbSim.createWorldHost = (opts) => {
 
 const events: unknown[][] = [];
 mod.nk.onSql(/FROM game\.relic_claim WHERE user_id = \$1::uuid/, () => [{ result: JSON.stringify(['genesis_shard', 'cones_tip']) }]);
-mod.nk.onSql(/game\.apply_event/, (args) => {
+mod.nk.onSql(/game\.apply_server_event/, (args) => {
   events.push(args as unknown[]);
   return [{ result: JSON.stringify({ granted: 'genesis_shard' }) }];
 });
@@ -58,7 +58,7 @@ assert.ok(score.accepted === true || typeof score.error === 'string', JSON.strin
   let relics = ['genesis_shard'];
   live.nk.onSql(/FROM game\.relic_claim WHERE user_id = \$1::uuid/, () => [{ result: JSON.stringify(relics) }]);
   live.nk.onSql("json_build_object('balance'", () => [{ result: JSON.stringify({ balance: 50, sessionCapLeft: 200, dailyCapLeft: 1000 }) }]);
-  live.nk.onSql(/game\.apply_event/, (args) => {
+  live.nk.onSql(/game\.apply_server_event/, (args) => {
     reported.push(args as unknown[]);
     return [{ result: JSON.stringify({ granted: 'cones_tip' }) }];
   });

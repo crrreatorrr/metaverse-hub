@@ -25,3 +25,16 @@ export interface ImportOffer {
   /** "Not mine": this device does not ask this account again. Nothing is stored on the account. */
   decline(): Promise<void>;
 }
+
+/**
+ * The words every game shows for the import question. `question` is plain text with the account's name
+ * in it: put it on the page as text, never as HTML.
+ */
+export const IMPORT_TEXT = Object.freeze({
+  question({ accountName, summary }: Pick<ImportOffer, 'accountName' | 'summary'>): string {
+    const what = summary.length ? ` ${summary.join(', ')}.` : '';
+    return `Add progress from this device to ${accountName}?${what} You can do this once for each game. If you choose Not mine, we will not ask again on this device.`;
+  },
+  accept: 'Add it',
+  decline: 'Not mine',
+});

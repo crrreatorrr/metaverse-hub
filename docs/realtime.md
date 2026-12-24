@@ -148,7 +148,7 @@ Constants (`HubMatch`, mirrored in `apps/hub/src/net/protocol.ts`; a unit test c
 | 7 `TRAVEL` | c→s | `{game}`: others see where the player is going |
 | 8 `REPLACED` | s→c | `{v:1, reason:"replaced"}`, only to a session a newer one replaced, just before its kick |
 
-`Entry = {s, u, n, c, st, pt, r, g, away}`. Poses are validated (bounds, 4.2 m/tick horizontal and 3 m vertical slack, zone changes allowed as teleports; ten rejected poses in a row accept a snap). A second session of the same user takes over the slot and the old one is kicked (the client then stands down instead of fighting the other tab). `matchSignal("status")` returns `{shard, players, games}`.
+`Entry = {s, u, n, c, st, pt, r, g, away, lk?}`; `lk` is what the player wears (slot to item id, without the pet) and is left out when that is nothing. After `loadout.equip` a signal `{"op":"look","u":…}` makes the match read it again. Poses are validated (bounds, 4.2 m/tick horizontal and 3 m vertical slack, zone changes allowed as teleports; ten rejected poses in a row accept a snap). A second session of the same user takes over the slot and the old one is kicked (the client then stands down instead of fighting the other tab). `matchSignal("status")` returns `{shard, players, games}`.
 
 Bandwidth at 100 players in one shard: a full delta is ≈ 2.4 KB of JSON (asserted < 3.2 KB in the unit test), so worst case ≈ 32 KB/s per client with base64 overhead when everyone stands within the 3×3 cells, and less when they are spread out. Relics are refreshed in one batched query, a quarter of the slots every 10 s.
 

@@ -34,7 +34,7 @@ was read from the production server.
 | Before a deploy | `deploy-server.sh` takes the same dump first and stops if it fails | `deploy/scripts/deploy-server.sh:269` |
 | Kept locally | `/var/backups/metaverse/nakama-<stamp>.dump`, 14 days | `deploy/scripts/backup-postgres.sh:43` |
 | Off-host copy | `rsync`, only when `BACKUP_RSYNC_TARGET` is set | `deploy/scripts/backup-postgres.sh:46-49` |
-| Restore | `restore-postgres.sh`, by hand | `deploy/scripts/restore-postgres.sh` |
+| Restore | `restore-postgres.sh`, by hand, then `list-deleted-accounts.sh` before Nakama starts | `deploy/scripts/` |
 | Server rollback | `IMAGE_TAG=<previous sha> deploy-server.sh --no-drain`: swaps the image, never the database | `deploy/README.md`, Rollback |
 | Hub and game rollback | point `current` at an older release directory; three are kept, there is no script | `deploy/scripts/lib.sh:99-121` |
 
@@ -71,18 +71,39 @@ It prints accounts, Relics, Tickets and Verse in the dump. If those are what you
 cd /opt/metaverse/deploy
 docker compose --env-file .env -f compose.yml stop nakama
 sudo scripts/restore-postgres.sh /var/backups/metaverse/nakama-<stamp>.dump
+```
+
+**Leave Nakama stopped.** The dump brings back every account deleted since it was made, and only now can
+they be found. The restore has printed the command for it. The `0` is how many you know of:
+
+```bash
+sudo scripts/list-deleted-accounts.sh <the name that the restore printed> 0
+```
+
+When it says `STOP`, do what it says first. The details, and what to do with the list, are in
+`deploy/README.md`, [After a restore](../../deploy/README.md#after-a-restore-repeat-the-account-deletions).
+The section after it is about password resets made since the dump, which have to be repeated too.
+
+Then start Nakama:
+
+```bash
 docker compose --env-file .env -f compose.yml start nakama
 ```
 
 Everything since that dump is undone for every player. The script reads the whole dump, loads it into
 a new database, and only then renames it to `nakama`. The old one stays as `nakama_before_<stamp>`,
-so there must be disk space for both. Check the game, then drop it with the command the script
-prints. To undo the restore, stop Nakama and swap the names back:
+so there must be disk space for both. Check the game and repeat the deletions and resets. Only then
+drop the old database, with the command the script prints: both lists come from it.
+
+To undo the restore, stop Nakama and swap the names back:
 
 ```bash
 docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres -c \
   "BEGIN; ALTER DATABASE nakama RENAME TO nakama_undone; ALTER DATABASE nakama_before_<stamp> RENAME TO nakama; COMMIT"
 ```
+
+That brings back the accounts that were deleted after the restore. No script lists them: repeat the
+deletions you know of.
 
 An older dump restored under a newer image is migrated forward when Nakama starts. An older image
 under a newer database has the limits in `deploy/README.md`, Rollback.
@@ -98,7 +119,9 @@ You need a dump from the other machine, the saved `deploy/.env`, and the origin 
 3. Run `deploy/scripts/bootstrap.sh`. Nakama starts on an empty database.
 4. Copy the dump to `/var/backups/metaverse/`. Choose it by its date: a dump made by the new server is
    empty.
-5. Restore it with the commands above, starting from `stop nakama`. Check the printed counts.
+5. Restore it with the commands above, starting from `stop nakama`. Check the printed counts. Here
+   `list-deleted-accounts.sh` ends with `STOP`, because the new server has nothing to compare. Start
+   Nakama all the same, and repeat the deletions you know of.
 6. Install the certificate, run `bootstrap.sh` again, publish the hub and games, then move DNS.
 7. Log in with an account you know, and check its Relics and Tickets.
 

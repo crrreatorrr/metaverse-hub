@@ -156,6 +156,8 @@ namespace SprotoDuel {
    * out while the second's total stays under MAX_MSGS_PER_S.
    */
   export var MAX_MSGS_PER_TICK = 64;
+  /** Frames of play (30 s at 60 fps) before a forfeit can win the Duelist title. */
+  export var TITLE_FORFEIT_FRAMES = 1800;
   /** Each seat is told how many of its frames the server holds this often. */
   var ACK_EVERY = TICK_RATE / 2;
   var FNV_START = 0x811c9dc5;
@@ -263,6 +265,32 @@ namespace SprotoDuel {
       if (shown.status !== expected || shown.wagerError) logOutcome(logger, ctx, state, "wager " + shown.status, "error=" + String(shown.wagerError));
     }
     finish(dispatcher, tick, state, outcome);
+    // Last, so the title can neither delay nor change the wager and the result.
+    if (winnerSeat !== null) awardDuelist(nk, logger, ctx, state, winnerSeat, reason);
+  }
+
+  /**
+   * Is this win worth the Duelist title? A result the simulation decided always is. A forfeit is only
+   * after TITLE_FORFEIT_FRAMES and with more health: a loser cannot take the win away by leaving, and
+   * two accounts cannot trade instant forfeits.
+   */
+  function winsTitle(state: DuelState, winnerSeat: number, reason: string): boolean {
+    if (reason === "verified" || reason === "time_up") return true;
+    if (reason !== "forfeit" || state.simFrame < TITLE_FORFEIT_FRAMES || !state.game) return false;
+    var fighters = (JSON.parse(state.game) as { fighters: { hp: number }[] }).fighters;
+    return Number(fighters[winnerSeat].hp) > Number(fighters[1 - winnerSeat].hp);
+  }
+
+  /** The Duelist title for the winner (items contract, section 5.4), when both players are signed in. Never throws. */
+  function awardDuelist(nk: nkruntime.Nakama, logger: nkruntime.Logger, ctx: nkruntime.Context, state: DuelState, winnerSeat: number, reason: string): void {
+    try {
+      if (!winsTitle(state, winnerSeat, reason)) return;
+      if (!HubInventory.mayWin(nk, logger, state.players[0]) || !HubInventory.mayWin(nk, logger, state.players[1])) return;
+      HubInventory.award(nk, logger, { userId: state.players[winnerSeat], game: GAME_ID }, "srv.fighter.duel_won", { online: true },
+        "srv:fighter_duelist_title:" + nk.sha256Hash(String(ctx.matchId)).slice(0, 16));
+    } catch (e) {
+      logger.error("sproto duel " + ctx.matchId + " fighter_duelist_title not given to " + state.players[winnerSeat] + ": " + String(e));
+    }
   }
 
   /**

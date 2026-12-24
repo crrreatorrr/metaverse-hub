@@ -158,4 +158,84 @@ assert.ok(world1.dispatcher.sent<Body>(OP.KICK).some((b) => b.body.reason === 's
   assert.equal(Object.keys(frozen.global).some((k) => k.startsWith('__zod_')), false, 'zod globals stay inside the sim');
 }
 
+// The Gavel for a player who finished The Way Out before the item existed (docs/contracts/items-rewards.md,
+// section 5.4). The world reports a quest once, so a join reads the saved character and awards from that.
+{
+  interface Save { save: { player: { quests: Record<string, { done: unknown[]; complete: boolean; choices: unknown[] }>; ledger: { questReports: Record<string, unknown> } } } }
+  const late = loadModule();
+  const PbSim = late.global.PbSim as { createWorldHost(options: { io: Record<string, unknown> }): unknown };
+  const make = PbSim.createWorldHost;
+  let io: { loadProfile(who: object): unknown } | null = null;
+  PbSim.createWorldHost = (options) => { io ??= options.io as unknown as typeof io; return make(options); };
+  const owned = new Set<string>();
+  late.nk.onSql(/FROM game\.item_owned WHERE user_id = \$1::uuid AND item_id = 'pb_gavel'/, (args) => (owned.has(String(args[0])) ? [{ owned: 1 }] : []));
+  late.nk.onSql(/SELECT game\.award_event\(/, (args) => { owned.add(String(args[0])); return [{ result: JSON.stringify({ granted_items: ['pb_gavel'] }) }]; });
+  late.nk.onSql(/FROM game\.relic_claim WHERE user_id = \$1::uuid/, () => [{ result: JSON.stringify(['genesis_shard']) }]);
+  const awards = () => late.nk.sqlCalls.filter((c) => c.sql.includes('SELECT game.award_event('));
+  const vars = (sid: string) => ({ scope: 'game', game: 'peoples-bitcoin', sid });
+  const world = late.driver(late.call<typeof first>('pb.worlds', { userId: A, vars: vars(SID_A) }).worlds[0]!.matchId);
+  /** One visit: join, play a moment, leave, and let the world save the character. */
+  const visit = (socket: string, sid: string) => {
+    const p = presence(A, 'Alice', socket);
+    assert.equal(world.join([p], { vars: vars(sid) })[0]!.accept, true);
+    world.loop([{ sender: p, opCode: OP.HELLO, data: { proto: 1, sim } }]);
+    world.leave([p]);
+    world.ticks(3 * 20);
+  };
+  const row = () => late.nk.storage.get(`pb_character/main/${A}`)!;
+  const setQuest = (complete: boolean) => {
+    const value = plain(row().value) as unknown as Save;
+    value.save.player.quests.quest_way_out = { done: [], complete, choices: [] };
+    // Reported long ago: the world itself will not report it again.
+    value.save.player.ledger.questReports = { quest_way_out: { tick: 1, acked: true } };
+    row().value = { ...value };
+  };
+
+  visit('s-1', SID_A);
+  assert.equal(awards().length, 0, 'a new player has no saved character');
+  setQuest(false);
+  visit('s-2', SID_A);
+  assert.equal(awards().length, 0, 'the quest is not finished');
+  setQuest(true);
+  visit('s-3', SID_B);
+  assert.equal(awards().length, 1, 'a finished quest gives the Gavel at the next join');
+  const args = plain(awards()[0]!.args);
+  assert.deepEqual(args.slice(0, 5), [A, 'peoples-bitcoin', 'pb.quest_complete', '{"questId":"quest_way_out"}', `srv:pb_gavel:${SID_B}`]);
+  const rule = plain((late.global.ItemCatalog as { RULES: { itemId: string; game: string; event: string; match: object }[] }).RULES).find((r) => r.itemId === 'pb_gavel')!;
+  assert.deepEqual([rule.game, rule.event, rule.match], [args[1], args[2], JSON.parse(String(args[3]))]);
+  visit('s-4', SID_A);
+  assert.equal(awards().length, 1, 'an owner is not awarded again');
+
+  // The profile the host gets is the same with the award, without it, and when any step of it fails.
+  const load = () => plain(io!.loadProfile({ userId: A, sid: SID_A })) as { relics: string[]; effects: object };
+  const expected = load();
+  assert.deepEqual(expected.relics, ['genesis_shard']);
+  owned.clear();
+  assert.deepEqual(load(), expected);
+  assert.equal(awards().length, 2, 'that load made the award');
+  const read = late.nk.storageRead;
+  const inventory = late.global.HubInventory as { award: unknown };
+  const award = inventory.award;
+  const fail = (what: string) => () => { throw new Error(`${what} failed`); };
+  for (const [what, break_, mend] of [
+    ['owned read', () => late.nk.onSql(/FROM game\.item_owned WHERE user_id = \$1::uuid AND item_id = 'pb_gavel'/, fail('owned read')), () => late.nk.onSql(/FROM game\.item_owned WHERE user_id = \$1::uuid AND item_id = 'pb_gavel'/, () => [])],
+    ['character read', () => { late.nk.storageRead = fail('character read') as typeof read; }, () => { late.nk.storageRead = read; }],
+    ['award', () => { inventory.award = fail('award'); }, () => { inventory.award = award; }],
+  ] as const) {
+    owned.clear();
+    late.logger.lines.length = 0;
+    break_();
+    assert.deepEqual(load(), expected, `${what}: the same profile`);
+    assert.ok(late.logger.lines.some((l) => l.level === 'warn' && l.message.includes('gavel catch-up failed') && l.message.includes(`${what} failed`)), `${what}: logged`);
+    mend();
+  }
+  assert.equal(awards().length, 2);
+  // A character row in a shape this code does not know is left alone.
+  for (const value of [{}, { save: null }, { save: { player: {} } }, { save: { player: { quests: { quest_way_out: { complete: 'yes' } } } } }]) {
+    row().value = value;
+    assert.deepEqual(load(), expected);
+  }
+  assert.equal(awards().length, 2);
+}
+
 console.log('pb_world ok');

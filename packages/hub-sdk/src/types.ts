@@ -341,7 +341,8 @@ export interface ScoreResult {
   posted?: boolean;
   value?: number;
   order?: 'asc' | 'desc';
-  reason?: 'god_mode' | 'server_board' | 'unranked';
+  /** `guest`: HPOS10I's open board needs an account. */
+  reason?: 'god_mode' | 'server_board' | 'unranked' | 'guest';
 }
 
 export interface LeaderboardRow { userId: string; name: string; value: number; rank: number }
@@ -354,6 +355,9 @@ export interface LeaderboardTop {
   rows: LeaderboardRow[];
   me: LeaderboardRow | null;
 }
+
+/** The one act HPOS10I's board takes, in seconds. The same numbers as `server/modules/src/leaderboard.ts`. */
+export const HPOS_ACT_TIME = { zone: 'z1_retro_rush_hills', act: 1, least: 23, most: 1800 } as const;
 
 /** NOBU time-trial floors per Classic level, versioned layout or Chapter 2 level, integer ms (Contract C13). */
 export const NOBU_TRIAL_FLOOR_MS: Readonly<Record<'1' | '2' | '3' | '1v2' | '2v2' | '3v2' | '4' | '6' | '5', number>> = {

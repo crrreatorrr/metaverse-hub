@@ -101,7 +101,7 @@ export const STAFFS = [
   { id: 'fighters_might', label: 'Fighter\'s Might', line: 'Fist Bolt.', asset: 'world/v2/staffs/staff_fighters_might.glb', icon: 'world/v2/staffs/icons/fighters_might.webp', accent: '#ff3a3a' },
   { id: 'alien_ray', label: 'Alien Ray Staff', line: 'Alien Ray.', asset: 'world/v2/staffs/staff_alien_ray.glb', icon: 'world/v2/staffs/icons/alien_ray.webp', accent: '#ff8c2a' },
   { id: 'shooter', label: 'Shooter Staff', line: 'Requires Dragon Scale.', asset: 'world/v2/staffs/staff_shooter.glb', icon: 'world/v2/staffs/icons/shooter.webp', accent: '#ff942b' },
-  { id: 'fighter', label: 'Fighter Staff', line: 'Requires Tinubu\'s Crown.', asset: 'world/v2/staffs/staff_fighter.glb', icon: 'world/v2/staffs/icons/fighter.webp', accent: '#56eaff' },
+  { id: 'fighter', label: 'Fighter Staff', line: "Requires Archmage's Crown.", asset: 'world/v2/staffs/staff_fighter.glb', icon: 'world/v2/staffs/icons/fighter.webp', accent: '#56eaff' },
 ] as const;
 export type StaffId = (typeof STAFFS)[number]['id'];
 export type StaffConfig = (typeof STAFFS)[number];
