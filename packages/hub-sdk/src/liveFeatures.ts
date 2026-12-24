@@ -53,8 +53,10 @@ export interface LiveFeatures {
   explain(): Promise<boolean>;
   /** Did the hub say this session can no longer earn? Its rows then wait for the next session. */
   isOver(): boolean;
-  /** Would an ending that comes now be `atLoad`: `init` is on its way, and this page never had a session? */
+  /** Would an ending that comes now be `atLoad`: `init` is on its way, and this page has not had that session? */
   atLoad(): boolean;
+  /** The session that this `init` has found is not one that the page had: until it is through, an ending is `atLoad`. */
+  neverHad(): void;
   /** The page is leaving the hub session. */
   stop(): void;
 }
@@ -298,7 +300,14 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
 
     async equipItem(input) {
       if (!link.active() && !link.lost()) return noSessionEquip(input);
-      return need('items.v1', () => inventory.equip(input));
+      const asked = here();
+      try {
+        return await need('items.v1', () => inventory.equip(input));
+      } finally {
+        // An `init` that gets no answer must not show the look from before this.
+        if (asked === here()) worn = undefined;
+        if (kept) kept.worn = undefined;
+      }
     },
   };
 
@@ -354,6 +363,9 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     },
     opened,
     atLoad: () => loading,
+    neverHad() {
+      loading = true;
+    },
     end,
     look,
     async closed() {

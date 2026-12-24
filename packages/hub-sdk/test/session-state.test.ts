@@ -1552,6 +1552,68 @@ for (const his of ['has no `worn`', 'cannot be read', 'has no `worn`, after a re
   assert.equal((await sdk.getInventory!()).worn.game!.slots.trail ?? null, null, his);
 }
 
+// The player has put something on since the profile was read. An `init` without an answer does not bring the old look back.
+for (const how of ['before', 'during'] as const) {
+  const hub = newHub();
+  hub.player().give('hpos_speed_trail');
+  const page = hub.page(GAME, { hash: await hub.enter(GAME) });
+  const env = envOf(page);
+  const sdk = createHubSdk(env);
+  const init = await sdk.init(GAME);
+  assert.deepEqual(init.worn, {});
+  const { rpc } = env.client!;
+  let putOn: Promise<unknown> = Promise.resolve();
+  await new Promise<void>((sent) => {
+    env.client!.rpc = async (id, ...rest) => {
+      if (id === 'loadout.equip') sent();
+      if (id !== 'profile.get') return rpc(id, ...rest);
+      await putOn;
+      throw new TypeError('Failed to fetch');
+    };
+    putOn = sdk.equipItem!({ target: GAME, slot: 'trail', itemId: 'hpos_speed_trail' });
+  });
+  if (how === 'before') await putOn;
+  const again = await sdk.init(GAME);
+  assert.deepEqual([again.playerId, again.worn, again.features], ['player-1', undefined, init.features], how);
+  env.client!.rpc = rpc;
+  assert.deepEqual((await sdk.init(GAME)).worn, { trail: 'hpos_speed_trail' }, how);
+}
+
+// After Back, `init` on Ann's page finds a session in the tab whose player has signed out since. If it was Bob's, it was
+// over before this page had it: what is earned here is not his. If it was a later one of her own, it waits for her.
+for (const player of ['player-2', 'player-1']) for (const how of ['refuses the login', 'says so in its answer']) {
+  const at = `${player}, the hub ${how}`;
+  const hub = newHub();
+  const page = hub.page(GAME, { hash: await hub.enter(GAME) });
+  const env = envOf(page);
+  const sdk = createHubSdk(env);
+  await sdk.init(GAME);
+  const later = hub.page(GAME, { hash: await hub.enter(GAME, { player }) });
+  later.env.session = page.env.session;
+  await open(later);
+  if (how === 'refuses the login') await hub.plaza(player).rpc('account.sign_out');
+  else {
+    const { rpc } = env.client!;
+    env.client!.rpc = async (...call) => {
+      const answer = await rpc(...call);
+      return (call[0] === 'profile.get' ? { ...(answer as object), session: { state: 'signed_out' } } : answer) as never;
+    };
+  }
+  await sdk.init(GAME);
+  const signedOut = { status: 'ended', reason: 'signed_out', savesContinue: false };
+  if (player === 'player-1') {
+    assert.deepEqual(sdk.sessionState!(), signedOut, at);
+    await over(sdk.earnTickets(5, 'level_end', 'r1'), { queued: true, waiting: 1 }, at);
+  } else {
+    assert.deepEqual(sdk.sessionState!(), { ...signedOut, atLoad: true }, at);
+    assert.deepEqual(await sdk.earnTickets(5, 'level_end', 'r1'), { balance: 0, capped: false, ok: false, reason: 'no_session' }, at);
+  }
+  await enter(hub, GAME, player);
+  assert.equal(hub.player(player).tickets[GAME] ?? 0, player === 'player-1' ? 5 : 0, at);
+  sdk.exit('later');
+  assert.match(page.left() ?? '', /#from=nobu$/);
+}
+
 // `redeemTicket` opens a session, and the profile cannot be read: the session is live all the same.
 {
   const hub = newHub();

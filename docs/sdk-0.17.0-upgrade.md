@@ -174,7 +174,7 @@ Four small faults are known and planned for 0.17.1. [sign-in-import.md §15.1](c
 
 ## 5. Size
 
-The classic script grows from 267,527 to about 317,000 bytes, and from 62 to 76 KB gzipped. `createHubSdk` from `/core` grows from 14 to 19 KB gzipped. The game's `vendor/hub-sdk` folder grows from about 710 to 960 KB, with the mock to 1.3 MB. The limits are in [registry-sdk-touch.md §7.4](contracts/registry-sdk-touch.md#74-size-limits).
+The classic script grows from 267,527 to about 318,000 bytes, and from 62 to 76 KB gzipped. `createHubSdk` from `/core` grows from 14 to 19 KB gzipped. The game's `vendor/hub-sdk` folder grows from about 710 to 960 KB, with the mock to 1.3 MB. The limits are in [registry-sdk-touch.md §7.4](contracts/registry-sdk-touch.md#74-size-limits).
 
 ## 6. Before the pull request
 

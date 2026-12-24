@@ -1215,6 +1215,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     shownItems = undefined;
     shownGates = undefined;
     const before = lost;
+    /** Who has played on this page until now. */
+    const player = (active ?? lost ?? ended)?.playerId;
     lost = null;
     ended = null;
     let refused: unknown = null;
@@ -1249,6 +1251,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         let profile: Profile | null = null;
         let dead = false;
         let current = cached;
+        // Another player's, from the tab. If it is over, that was before this page had it: nothing earned here is theirs.
+        if (player && player !== current.playerId) live.neverHad();
         /** Another call was faster: a ticket opened a new session, or an `init` found this one gone. That counts. */
         const replaced = (): boolean => active !== current && readCached(game)?.sid !== current.sid;
         /**
