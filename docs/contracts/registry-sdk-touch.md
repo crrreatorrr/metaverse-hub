@@ -116,9 +116,9 @@ Types: `packages/hub-sdk/src/features.ts`; `supports` and `InitResult.features` 
 
 ```ts
 namespace HubFeatures {
-  /** At the top level of the area's file. `flag` is a game.server_flags key. */
-  export function add(name: string, flag?: string): void;
-  /** In the order they were added, without those whose flag is off for this user. */
+  /** At the top level of the area's file. `flags` are game.server_flags keys. All of them have to be on. */
+  export function add(name: string, ...flags: string[]): void;
+  /** In the order they were added, without those that have a flag which is off for this user. */
   export function list(nk: nkruntime.Nakama, userId: string, logger: nkruntime.Logger): string[];
 }
 ```
@@ -131,7 +131,7 @@ namespace HubFeatures {
 
 - `list` asks `Flags.on(nk, flag, userId, logger)` for each feature that has a flag. A flag in state `allowlist` or `percent` is decided per user, so without the user id a chosen tester would never see the feature.
 - Every RPC behind a flagged feature checks the same flag for the same user. The list only hides menus. It is not a permission.
-- A flag that cannot be read counts as off, in the list and in the RPC.
+- A flag that cannot be read counts as off, in the list and in the RPC. Friends and parties answer `rpc_failed` instead ([social-travel.md §4](social-travel.md#4-rpcs)).
 - With the flag off, an RPC answers `unsupported`, before it checks anything else about the call. An RPC that can be in the outbox answers `maintenance` instead (§4).
 - A feature is about the server, not the account. A guest gets the same list, and the RPC refuses guests itself.
 
