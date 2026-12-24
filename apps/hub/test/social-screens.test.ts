@@ -237,7 +237,8 @@ interface Tab {
   do<T>(run: () => T): T;
   buttons(root?: El): string[];
   has(words: string): boolean;
-  click(words: string): Promise<void>;
+  /** A press half a second after the last one, or `quick`: the second of a double tap. */
+  click(words: string, quick?: boolean): Promise<void>;
   key(code: string, target?: El | null, repeat?: boolean): boolean;
   /** A press on the controller. True when the social screens took it. */
   pad(button: number): boolean;
@@ -269,7 +270,8 @@ function world(options: MockHubOptions = {}) {
       do: inside,
       buttons: (root = page.app) => root.all((node) => (node.tagName === 'button') && node.shown).map((node) => node.textContent.replace(/Esc$/, '')),
       has: (words) => one.buttons().includes(words),
-      async click(words) {
+      async click(words, quick = false) {
+        if (!quick) clock.jump(500);
         const found = page.app.all((node) => node.tagName === 'button' && node.shown && (node.textContent.replace(/Esc$/, '') === words || node.getAttribute('aria-label') === words));
         assert.ok(found.length > 0, `no button "${words}" in: ${one.buttons().join(' | ')}`);
         inside(() => {
@@ -778,7 +780,7 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   const waiting = (): number => ann.page.app.querySelectorAll('.asks').length;
   await ann.click('No');
   assert.equal(waiting(), 1);
-  await ann.click('No');
+  await ann.click('No', true);
   assert.equal(waiting(), 1);
   await w.pass(1000);
   await ann.click('No');
@@ -792,12 +794,46 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   ann.do(() => ann.press!('bob', 'Bob', null));
   await w.pass(6000);
   await ann.click('Add friend: Bob');
-  await ann.click('Take back request: Bob');
+  await ann.click('Take back request: Bob', true);
   assert.deepEqual([w.hub.calls('friends.add').length, w.hub.calls('friends.remove').length], [1, 0]);
   // The clock of the computer is set back: that is no reason to wait for it.
   w.clock.jump(-3_600_000);
   await ann.click('Take back request: Bob');
   assert.equal(w.hub.calls('friends.remove').length, 1);
+}
+{
+  // The row stays where it is, with other buttons: a double tap on "Accept" joins no party. A yes to a friend is no yes to that.
+  const w = world();
+  const ann = await w.tab('ann');
+  const bob = await w.tab('bob');
+  w.hub.player('bob').befriend('cat');
+  await w.hub.plaza('bob').social.party.invite('cat');
+  await w.hub.plaza('bob').social.party.setOpen('friends');
+  await w.hub.plaza('bob').social.friends.add({ userId: 'ann' });
+  await w.pass(31_000);
+  assert.ok(bob.shown('party-bar'));
+  await ann.click('Friends and party, 1 new');
+  await w.pass(6000);
+  const calls = (): number[] => ['party.invite', 'party.join'].map((rpc) => w.hub.calls(rpc).filter((call) => call.userId === 'ann').length);
+  await ann.click('Accept: Bob');
+  await ann.click('Invite: Bob', true);
+  assert.deepEqual(calls(), [0, 0]);
+  await w.pass(1000);
+  for (let i = 0; i < 100 && !ann.has('Join party'); i += 1) await w.clock.pass(100);
+  await ann.click('Join party: Bob', true);
+  assert.deepEqual(calls(), [0, 0]);
+  await ann.click('Join party: Bob');
+  assert.deepEqual(calls(), [0, 1]);
+}
+{
+  // A screen that has just come up: a double tap on a name in the chat asks nobody to be a friend.
+  const w = world();
+  const ann = await w.tab('ann');
+  ann.do(() => ann.press!('bob', 'Bob', null));
+  await ann.click('Add friend: Bob', true);
+  assert.equal(w.hub.calls('friends.add').length, 0);
+  await ann.click('Add friend: Bob');
+  assert.equal(w.hub.calls('friends.add').length, 1);
 }
 {
   // The line under the list goes: a list that is scrolled to its end comes down, under the finger.
@@ -814,7 +850,7 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   await until(w.pass, () => reads() > before);
   await answer();
   assert.equal(ann.text('social-foot'), '');
-  await ann.click('Invite: Bob');
+  await ann.click('Invite: Bob', true);
   assert.equal(w.hub.calls('party.invite').length, 0);
   await w.pass(1000);
   await ann.click('Invite: Bob');
@@ -952,6 +988,18 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   hub.fail('friends.list', { error: 'rpc_failed', status: 500 }, 40);
   await pass(60_000);
   assert.deepEqual([ann!, bob!].map((one) => one.shown('social-old')), [true, false]);
+}
+{
+  // Without a party, nothing on the party screen comes from the beats that were lost.
+  const w = world();
+  w.hub.player('ann').befriend('bob');
+  const ann = await w.tab('ann');
+  await ann.click('Friends and party');
+  await w.pass(6000);
+  await ann.click('Party');
+  w.hub.fail('social.beat', { error: 'rpc_failed', status: 500 }, 9);
+  await w.pass(150_000);
+  assert.deepEqual([ann.has('Invite'), ann.shown('social-old')], [true, false]);
 }
 {
   // The heartbeat ends with the login. When the hub takes it again, it goes on.
@@ -1205,7 +1253,15 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   bob!.key('Escape');
   await settle();
   assert.equal(focused(), null);
-  bob!.page.clicked = false;
+  // The same for the panel it opened, when Esc closes that. By keyboard the way back is the button.
+  for (const back of [null, toggle]) {
+    toggle.focus();
+    bob!.do(() => toggle.emit('click'));
+    assert.ok(bob!.shown('social-panel'));
+    bob!.page.clicked = false;
+    bob!.key('Escape');
+    assert.deepEqual([bob!.shown('social-panel'), focused()], [false, back]);
+  }
 
   // In the panel the button is drawn again meanwhile. The one in its place counts.
   bob!.do(() => bob!.screens.handleKey({ code: 'KeyP', key: 'p', target: null, preventDefault() {} } as unknown as KeyboardEvent));

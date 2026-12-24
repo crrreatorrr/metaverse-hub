@@ -15,7 +15,7 @@ export interface Panel {
   readonly tab: Tab;
   readonly view: View;
   readonly root: HTMLElement;
-  /** A moment ago the rows moved, or another button came in the place of one. */
+  /** A moment ago this screen came up, or another button came in the place of one. */
   readonly moved: boolean;
   show(tab?: Tab, view?: View): void;
   close(): void;
@@ -33,6 +33,8 @@ export interface PanelOptions {
   screens: () => Screens;
   /** What a tab shows as a number: requests and invites that wait. */
   waiting(tab: Tab): number;
+  /** What has the focus got it from a click or a tap. */
+  clicked(): boolean;
   /** Just before it opens, and just after it opened, closed or changed its tab. */
   opening(): void;
   moved(): void;
@@ -67,9 +69,9 @@ export function createPanel(options: PanelOptions): Panel {
   let view: View = { at: 'main' };
   let draft: ReportDraft | null = null;
   let openedFrom: HTMLElement | null = null;
-  /** The screen that is drawn, its rows and buttons for one person, and when they last changed places. */
+  /** The screen that is drawn, its buttons from top to bottom, and when they last changed places. */
   let drawn = '';
-  let rows: (string | undefined)[] = [];
+  let buttons: (string | undefined)[] = [];
   let movedAt = -Infinity;
   const form = addForm(options.screens);
 
@@ -115,11 +117,12 @@ export function createPanel(options: PanelOptions): Panel {
     redraw(foot, oldLine(oldOf(c, tab, view), () => c.signIn()));
     // "Log in" has gone with the keyboard on it.
     if (inFoot && !foot.firstElementChild) body.focus({ preventScroll: true });
-    const before = drawn === tab + view.at ? rows : [];
+    const before = buttons;
+    const another = drawn !== tab + view.at;
     drawn = tab + view.at;
-    rows = [...Array.from(body.querySelectorAll<HTMLElement>('.social-row'), (row) => row.dataset.row), ...Array.from(body.querySelector('.social-column')?.children ?? [], (node) => (node as HTMLElement).dataset.key)];
+    buttons = Array.from(body.querySelectorAll<HTMLElement>('[data-key]'), (node) => node.dataset.key);
     // Without the foot the list is taller, and one that is scrolled to its end comes down.
-    if (before.some((row, i) => i < rows.length && rows[i] !== row) || (before.length > 0 && hadFoot && !foot.firstElementChild)) movedAt = c.now();
+    if (another || before.some((key, i) => i < buttons.length && buttons[i] !== key) || (hadFoot && !foot.firstElementChild)) movedAt = c.now();
   }
 
   function go(next: View): void {
@@ -138,7 +141,8 @@ export function createPanel(options: PanelOptions): Panel {
     const opens = root.hidden;
     if (opens) {
       options.opening();
-      openedFrom = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      // Space is Jump on a button that was clicked. After a way back by script it would press it.
+      openedFrom = document.activeElement instanceof HTMLElement && !options.clicked() ? document.activeElement : null;
       audio.play('ui_open');
     } else if (next !== tab) audio.play('ui_tab');
     if (options.tabs.includes(next)) tab = next;
