@@ -10,6 +10,7 @@ const realWarn = console.warn;
 console.warn = () => undefined;
 
 const NOT_ANSWERED = 'The hub did not answer. Your Marina Anchor is saved and will be sent again.';
+const SENT_AGAIN = 'Your Marina Anchor is saved and will be sent again.';
 const SIGN_IN = 'Your Marina Anchor is saved. Sign in to receive it.';
 const refusal = (error: string, status?: number): MockFailure => ({ error, ...(status ? { status } : {}) });
 const caught = (work: Promise<unknown>): Promise<unknown> => work.then(() => assert.fail('it was not refused'), (error: unknown) => error);
@@ -23,8 +24,10 @@ const CASES: [name: string, how: MockFailure, waits: boolean, text?: string][] =
   ['no network', 'offline', true, NOT_ANSWERED],
   ['the answer was lost', 'lost_answer', true, NOT_ANSWERED],
   ['timeout', 'timeout', true, NOT_ANSWERED],
-  ['maintenance', refusal('maintenance'), true, NOT_ANSWERED],
-  ['maintenance as HTTP 503', refusal('maintenance', 503), true, NOT_ANSWERED],
+  ['maintenance', refusal('maintenance'), true, SENT_AGAIN],
+  ['maintenance as HTTP 503', refusal('maintenance', 503), true, SENT_AGAIN],
+  ['too soon after the start', refusal('too_soon'), true, SENT_AGAIN],
+  ['too many calls', refusal('rate_limited'), true, SENT_AGAIN],
   ['a server failure', refusal('rpc_failed', 500), true, NOT_ANSWERED],
   ['the session is over', 'session_closed', true, SIGN_IN],
   ['replaced by a newer session', refusal('session_superseded'), true, SIGN_IN],

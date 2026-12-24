@@ -182,11 +182,14 @@ export function earnedText(def: ItemDef, targetNames: Readonly<Record<string, st
   return `You earned ${def.name}. Use it in ${places.length ? `${places.join(', ')} and ` : ''}${last}.`;
 }
 
+/** The hub did answer: not now. */
+const NOT_NOW: readonly unknown[] = ['too_soon', 'rate_limited', 'maintenance'];
+
 /** The line for a reward that `rewardWaits(error)` says is kept. `name` is what the player earned, such as "Marina Anchor". */
 export function waitingText(name: string, error: unknown): string {
-  return (error as { code?: unknown } | null)?.code === 'session_closed'
-    ? `Your ${name} is saved. Sign in to receive it.`
-    : `The hub did not answer. Your ${name} is saved and will be sent again.`;
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'session_closed') return `Your ${name} is saved. Sign in to receive it.`;
+  return `${NOT_NOW.includes(code) ? '' : 'The hub did not answer. '}Your ${name} is saved and will be sent again.`;
 }
 
 /** The words for an item in a game's own menu, and for a list that is not there yet. `failed`: only when there is no last copy to show. */

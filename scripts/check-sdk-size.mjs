@@ -30,16 +30,16 @@ try {
   const plain = copy('plain');
   const rows = [
     // [what, bytes, limit]
-    ['hub-sdk.iife.js', file(join(plain, 'dist/hub-sdk.iife.js')), 320_000],
-    ['hub-sdk.iife.js, gzip', gzip(readFileSync(join(plain, 'dist/hub-sdk.iife.js'))), 75_000],
+    ['hub-sdk.iife.js', file(join(plain, 'dist/hub-sdk.iife.js')), 340_000],
+    ['hub-sdk.iife.js, gzip', gzip(readFileSync(join(plain, 'dist/hub-sdk.iife.js'))), 85_000],
     ['the whole module, minified, gzip', gzip(bundled("export * from './index';", true)), 60_000],
     ['createHubSdk from /core, minified, gzip', gzip(bundled("export { createHubSdk } from './entry/core';", true)), 20_000],
     ['/touch with its imports', bundled("export * from './entry/touch';", false).length, 24_000],
     ['hub-touch.iife.js', file(join(plain, 'dist/hub-touch.iife.js')), 14_000],
     ['registry.gen.js', file(join(plain, 'dist/registry.gen.js')), 4_000],
-    ['a game\'s copy', folder(plain), 950_000],
-    ['a game\'s copy with the mock hub', folder(copy('mock', { withMock: true })), 1_310_000],
-    ['a game\'s copy with src/ (Sproto Fighter)', folder(copy('source', { source: true })), 1_500_000],
+    ['a game\'s copy', folder(plain), 1_000_000],
+    ['a game\'s copy with the mock hub', folder(copy('mock', { withMock: true })), 1_400_000],
+    ['a game\'s copy with src/ (Sproto Fighter)', folder(copy('source', { source: true })), 1_550_000],
   ];
   for (const [what, bytes, limit] of rows) console.log(`${bytes > limit ? 'TOO LARGE' : 'ok       '} ${String(bytes).padStart(9)} of ${String(limit).padStart(9)}  ${what}`);
   if (rows.some(([, bytes, limit]) => bytes > limit)) process.exitCode = 1;

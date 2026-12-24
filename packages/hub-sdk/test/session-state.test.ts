@@ -891,7 +891,7 @@ for (const how of ['refused with an error', 'lost without a word'] as const) {
   const sdk = createHubSdk(env);
   const init = await sdk.init(GAME);
   assert.equal(init.playerId, hub.player().id, how);
-  assert.equal(init.account !== undefined, how.startsWith('lost'), how);
+  assert.ok(init.account, how);
   await sdk.earnTickets(5, 'level_end', 'r1');
   assert.equal(tickets(hub), 5, how);
 }
@@ -1168,6 +1168,125 @@ for (const [reason, how] of [['superseded', (hub: MockHub) => hub.enter('nobu')]
   await hub.plaza().rpc('account.sign_out');
   await sdk.rpc!('profile.get');
   assert.deepEqual(sdk.sessionState!(), { status: 'ended', reason: 'signed_out', savesContinue: false }, 'signed out later, with the page open');
+}
+
+// A game acts inside its listener when `init` finds the ending. The session counts as over there already: on an open page
+// a reward waits for its player, on a page that loads later nobody knows who plays. `exit()` goes to the hub on both.
+for (const [what, features, happen] of [
+  ['signed out', undefined, (hub: MockHub) => hub.plaza().rpc('account.sign_out')],
+  ['login refused', undefined, async (hub: MockHub) => {
+    await hub.plaza().rpc('account.sign_out');
+    hub.fail('profile.get', { error: 'unauthorized', status: 401 });
+    hub.fail('sessionRefresh', { error: 'unauthorized', status: 401 });
+  }],
+  ['an older hub, with a waiting reward', [], (hub: MockHub) => hub.enter('sproto')],
+] as const) {
+  for (const page of ['open', 'loads later'] as const) {
+    for (const act of ['earn', 'exit'] as const) {
+      const at = `${what}, ${page}, ${act}`;
+      const hub = newHub(features ? { features: [...features] } : {});
+      let tab = await enter(hub);
+      if (features) {
+        hub.fail('tickets.earn', 'offline');
+        await earn(tab, 'r1').catch(() => undefined);
+      }
+      await happen(hub);
+      if (page === 'loads later') {
+        const next = tab.page.reload();
+        tab = { ...tab, page: next, sdk: createHubSdk(envOf(next)) };
+      }
+      const acted: Promise<unknown>[] = [];
+      const states: HubSessionState[] = [];
+      tab.sdk.onSessionState!((state) => {
+        states.push(state);
+        if (state.status !== 'ended') return;
+        if (act === 'exit') tab.sdk.exit('over');
+        else acted.push(earn(tab, 'told').catch((error: unknown) => error));
+      });
+      await tab.sdk.init(GAME);
+      assert.equal(states.filter(({ status }) => status === 'ended').length, 1, at);
+      if (act === 'exit') {
+        assert.match(tab.page.left() ?? '', /#from=nobu$/, at);
+        continue;
+      }
+      const [answer] = await Promise.all(acted);
+      if (page === 'open') assert.deepEqual([(answer as HubSdkError).code, (answer as HubSdkError).details?.queued], ['session_closed', true], at);
+      else assert.deepEqual(answer, { balance: 0, capped: false, ok: false, reason: 'no_session' }, at);
+      assert.deepEqual(await rows(), [...(features ? ['r1'] : []), ...(page === 'open' ? ['told'] : [])], at);
+      tab.sdk.exit('later');
+      assert.match(tab.page.left() ?? '', /#from=nobu$/, `${at}: exit() after init`);
+    }
+  }
+}
+
+// The tab's storage is full. The session is not kept for a reload, and the visit goes on from memory.
+for (const how of ['refused with an error', 'lost without a word'] as const) {
+  const hub = newHub();
+  const env = envOf(hub.page(GAME, { hash: await hub.enter(GAME) }));
+  const store = env.session!;
+  env.session = {
+    getItem: (key) => store.getItem(key),
+    removeItem: (key) => store.removeItem(key),
+    setItem: () => {
+      if (how.startsWith('refused')) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    },
+  };
+  const sdk = createHubSdk(env);
+  assert.equal((await sdk.init(GAME)).playerId, hub.player().id);
+  assert.equal((await sdk.reportEvent(HubEvent.NobuBossDefeated, { boss: 'cone' }, 'e1')).granted, 'cones_tip');
+  assert.equal((await sdk.init(GAME)).playerId, hub.player().id, 'a second init on the page');
+  await sdk.earnTickets(5, 'level_end', 'r1');
+  assert.equal(sdk.sessionState!().status, 'live');
+  // Signed out: nothing is left of it, in memory neither.
+  await hub.plaza().rpc('account.sign_out');
+  await over(sdk.earnTickets(5, 'level_end', 'r2'), { queued: true, waiting: 1 });
+  await sdk.init(GAME);
+  assert.deepEqual([sdk.getSession!(), sdk.sessionState!().status], [null, 'ended']);
+}
+
+// A new ticket is refused, or gets no answer. The page keeps the session it had, with all that is known about it.
+for (const how of ['refused', 'no answer'] as const) {
+  for (const before of ['live', 'expired'] as const) {
+    const at = `${how}, ${before}`;
+    const hub = newHub();
+    const tab = await enter(hub);
+    if (before === 'expired') {
+      hub.advance(6 * HOUR);
+      await over(earn(tab, 'r1'), { queued: true, waiting: 1 });
+    }
+    const was = tab.sdk.sessionState!();
+    assert.equal(was.status, before === 'live' ? 'live' : 'ended');
+    tab.page.env.writeHash!('#t=not-a-ticket');
+    if (how === 'no answer') hub.network('offline');
+    await assert.rejects(tab.sdk.init(GAME), at);
+    hub.network('up');
+    assert.deepEqual([tab.sdk.sessionState!(), tab.sdk.supports!('items.v1'), tab.sdk.getSession!()?.playerId], [was, true, 'player-1'], at);
+    if (before === 'live') assert.deepEqual(await earn(tab, 'r2'), { balance: 5, capped: false }, at);
+    else await over(earn(tab, 'r2'), { queued: true, waiting: 2 }, at);
+  }
+}
+
+// The end of the 6 hours is still noticed after an `init` that was refused.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.advance(6 * HOUR - 1500);
+  tab.page.env.writeHash!('#t=not-a-ticket');
+  await assert.rejects(tab.sdk.init(GAME));
+  assert.equal(tab.sdk.sessionState!().status, 'live');
+  hub.advance(1500);
+  await until(() => tab.sdk.sessionState!().status === 'ended', 'the clock says that the session is over');
+}
+
+// `redeemTicket` opens a session, and the profile cannot be read: the session is live all the same.
+{
+  const hub = newHub();
+  const page = hub.page(GAME, { hash: await hub.enter(GAME) });
+  const sdk = createHubSdk(envOf(page));
+  hub.fail('profile.get', 'offline');
+  await sdk.redeemTicket!({ game: GAME });
+  assert.deepEqual(sdk.sessionState!(), { status: 'live' });
+  assert.deepEqual(await sdk.earnTickets(5, 'level_end', 'r1'), { balance: 5, capped: false });
 }
 
 assert.ok(SESSION_ENDED_TEXT.saved.includes('is saved') && SESSION_ENDED_TEXT.device.includes('on this device'));

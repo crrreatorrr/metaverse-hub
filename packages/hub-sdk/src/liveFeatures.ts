@@ -20,7 +20,7 @@ export interface LiveLink {
   verified(): boolean;
   /** One RPC on the active session, with the token refresh. */
   call<T>(id: string, body: object): Promise<T>;
-  /** The hub said this login is over: drop the session, so nothing more is saved to it. */
+  /** The hub said this login is over: drop the session, so nothing more is saved to it. The game hears of it after that. */
   signedOut(): void;
 }
 
@@ -53,6 +53,8 @@ export interface LiveFeatures {
   explain(): Promise<boolean>;
   /** Did the hub say this session can no longer earn? Its rows then wait for the next session. */
   isOver(): boolean;
+  /** Would an ending that comes now be `atLoad`: `init` is on its way, and this page never had a session? */
+  atLoad(): boolean;
   /** The page is leaving the hub session. */
   stop(): void;
 }
@@ -143,8 +145,8 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     }
     const reason = typeof row.state === 'string' ? SERVER_REASONS[row.state] : undefined;
     if (reason === 'signed_out') {
-      end(reason, false);
       link.signedOut();
+      end(reason, false);
       return;
     }
     if (reason) {
@@ -298,6 +300,11 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     },
   };
 
+  function opened(): void {
+    if (state.status === 'none') setState({ status: 'live' });
+    watchPage(true);
+  }
+
   function forget(): void {
     asking = null;
     askedAt = 0;
@@ -315,11 +322,21 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
       visit += 1;
       if (!loading && (link.active() || link.lost())) had = true;
       loading = !had;
+      const kept = { sid: link.sid(), state, features, account, worn };
       forget();
       const mine = visit;
       return () => {
         // From here on an ending comes in the middle of a visit. A newer `init` is still on its way.
-        if (mine === visit) loading = false;
+        if (mine !== visit) return;
+        loading = false;
+        if (state.status !== 'none' || !link.active()) return;
+        // The new ticket was refused or got no answer. The page keeps the session it had, and what is known about it.
+        if (kept.sid === link.sid()) {
+          ({ features, account, worn } = kept);
+          setState(kept.state);
+          if (kept.state.status === 'live' && kept.state.leaseUntil) watchLease(kept.state.leaseUntil);
+        }
+        opened();
       };
     },
     forget,
@@ -330,10 +347,8 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
       if (worn) result.worn = { ...worn };
       return result;
     },
-    opened() {
-      if (state.status === 'none') setState({ status: 'live' });
-      watchPage(true);
-    },
+    opened,
+    atLoad: () => loading,
     end,
     look,
     async closed() {

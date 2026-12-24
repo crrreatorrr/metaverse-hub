@@ -544,9 +544,12 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     return `hub:${game}:session`;
   }
 
+  /** The tab's storage did not take the session, so this page goes on from memory. */
+  let unstored = false;
+
   function readCached(game: GameId): LiveSession | null {
     const raw = resolved.session.getItem(sessionKey(game));
-    if (!raw) return null;
+    if (!raw) return unstored && active?.game === game ? active : null;
     try {
       const parsed = JSON.parse(raw) as Partial<LiveSession>;
       if (parsed.game !== game || !parsed.token || !parsed.playerId || !parsed.sid) return null;
@@ -587,10 +590,15 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     active = session;
     if (opened || tabIsOf(session)) {
       for (const game of GAME_IDS) resolved.session.removeItem(sessionKey(game));
-      resolved.session.setItem(sessionKey(session.game), JSON.stringify(session));
+      try {
+        resolved.session.setItem(sessionKey(session.game), JSON.stringify(session));
+      } catch {
+        // Full. A reload will not find the session, but the visit itself needs no storage.
+      }
+      unstored = resolved.session.getItem(sessionKey(session.game)) === null;
     }
     lost = null;
-    endedGame = null;
+    ended = null;
     scheduleRenew(session);
   }
 
@@ -769,11 +777,15 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     clearResend();
   }
 
-  /** The login behind `session` is over in the middle of a visit. */
+  /**
+   * The login behind `session` is over. Always before the game hears of it (`live.end`): what it does in its listener
+   * already counts as after the end.
+   */
   function loseSession(session: LiveSession): void {
     dropActive();
-    lost = session;
-    endedGame = session.game;
+    ended = session;
+    // Over before this page loaded: it plays standalone. A page that had its session keeps rewards for the player.
+    lost = live.atLoad() ? null : session;
   }
 
   /**
@@ -805,8 +817,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
    * under this player, for their next session.
    */
   let lost: LiveSession | null = null;
-  /** The game of the session that ended, until `exit()` has taken the player back to the hub (0.16.0). */
-  let endedGame: GameId | null = null;
+  /** The session that ended, also before this page loaded, until `exit()` has taken the player back to the hub. */
+  let ended: LiveSession | null = null;
   const beforeExit = new Set<() => void>();
   /** Refresh this long before the access token expires, on any game RPC. */
   const REFRESH_AHEAD_MS = 300_000;
@@ -1007,7 +1019,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       if (timedOut) break;
       const own = typeof queued.gameId === 'string' && canonicalGameId(queued.gameId) === game;
       // The hub has said this session is over: its rows wait for the player's next one.
-      const over = live.isOver() ? (active ?? lost) : null;
+      const over = live.isOver() ? (active ?? ended) : null;
       if (own && over && tokenUser(queued.token) === tokenUser(over.token)) continue;
       if (!own) {
         // Another game's row on an expired token can only land through its own game's rebind.
@@ -1025,10 +1037,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         if (own && session && row.token === session.token && deadSession(error)) {
           deadToken = session.token;
           if (active === session && !(await live.explain()) && active === session) {
-            if (!midVisit) {
-              dropActive();
-              lost = session;
-            }
+            if (!midVisit) loseSession(session);
             live.end('closed', midVisit);
           }
           continue;
@@ -1071,12 +1080,6 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     if (!shownGates?.length) shownGates = gates;
     writeCached(session);
     return news;
-  }
-
-  /** Signed out before this page loaded: it plays standalone. A page that had its session keeps rewards for the player. */
-  function forgetLost(): void {
-    const state = live.members.sessionState();
-    if (state.status === 'ended' && state.atLoad) lost = null;
   }
 
   /** Counts the tickets that were sent, and the newest one that has opened a session. */
@@ -1134,6 +1137,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       ticket,
     }, true);
     if (seen) live.read(seen);
+    if (active) live.opened();
     return serverTime;
   }
 
@@ -1192,7 +1196,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     clearResend();
     const before = lost;
     lost = null;
-    endedGame = null;
+    ended = null;
     let refused: unknown = null;
     if (token) {
       try {
@@ -1268,11 +1272,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         } else if (dead) {
           // Run standalone until the hub sends a fresh ticket. Do not keep showing it as live.
           resolved.session.removeItem(sessionKey(game));
-          active = null;
-          clearRenew();
+          loseSession(current);
           live.end('signed_out', false);
-          lost = current;
-          forgetLost();
         } else if (profile) {
           const loaded: Profile = profile;
           current.relics = asRelics(loaded.relics);
@@ -1290,19 +1291,13 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       }
     }
     // The session the refused ticket fell back on is gone too: answer as the refusal did.
-    if (refused && !active) {
-      forgetLost();
-      throw refused;
-    }
+    if (refused && !active) throw refused;
     if (active) live.opened();
     // The device's clock may be wrong: only the time between two hub answers counts.
     const clockAhead = serverTime ? serverTime - resolved.now() : 0;
     const { retryAt, gave } = await drain(game);
     const newItems = gave ? await readAgain(gave) : [];
-    if (!active) {
-      forgetLost();
-      return standalone(serverTime);
-    }
+    if (!active) return standalone(serverTime);
     if (retryAt) scheduleResend(active, retryAt - clockAhead - resolved.now());
     const result = live.decorate(withInventory(profileOf(active, serverTime)));
     if (newItems.length) result.newItems = newItems;
@@ -1532,7 +1527,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
 
     exit(reason) {
       // A session that ended mid-visit has nothing to close, but the player still wants the hub.
-      const game = active?.game ?? endedGame;
+      const game = (active ?? ended)?.game;
       if (!game) return;
       if (active) {
         // The session is still open here, so a last save can go out on it.
@@ -1543,7 +1538,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       if (active) forgetCached(active);
       active = null;
       lost = null;
-      endedGame = null;
+      ended = null;
       clearRenew();
       clearResend();
       live.stop();
