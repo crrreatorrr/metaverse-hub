@@ -636,6 +636,11 @@ function InitModule(
   initializer.registerRpc("pb.worlds", rpcPbWorlds);
   initializer.registerRpc("pb.bench", rpcPbBench);
   // <<< game: peoples-bitcoin
+  // ----
+  // >>> game: sproto-open-world registrations
+  initializer.registerMatch("open_world", { matchInit: openWorldInit, matchJoinAttempt: openWorldJoinAttempt, matchJoin: openWorldJoin, matchLeave: openWorldLeave, matchLoop: openWorldLoop, matchTerminate: openWorldTerminate, matchSignal: openWorldSignal });
+  initializer.registerRpc("openworld.join", rpcOpenworldJoin);
+  // <<< game: sproto-open-world
 
   initializer.registerBeforeAuthenticateCustom(beforeCustom);
   initializer.registerBeforeAuthenticateDevice(beforeHub);
