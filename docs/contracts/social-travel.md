@@ -1033,12 +1033,14 @@ COPY modules/lua/social_hooks.lua /nakama/data/modules/social_hooks.lua
 | Today, in the game | Then |
 |---|---|
 | One-sided friends list | the player picks people to send hub requests to. Never automatic, because hub friends need consent. This has its own allowance of 50 per account, once, outside the hourly limit. The limit of 50 waiting requests still holds |
-| Ignore list | copied to hub blocks once, silently |
-| Private filter on / friends / off | the hub setting `dms` |
-| Private messages | stay in the game, and check hub friends and blocks |
+| Ignore list | **done:** copied to hub blocks once, silently. After that the list is the hub's blocks, and who is ignored in this game only |
+| Private filter on / friends / off | stays in the game. The hub setting `dms` cannot take its place: it has no value for "everyone", it starts at `friends`, and only the plaza may set it |
+| Private messages | stay in the game. **Done:** they check hub blocks, both ways, and so do trade requests |
 | No reports | `social.report` |
 
 For that, `friends.ts` has server functions that `pb_world.ts` can call: `HubFriends.friendIds(nk, userId)` and `HubFriends.blockedIds(nk, userId)`, each kept for up to 30 s, and only until the player's friends or blocks change (the counts mark of §5.3), `HubFriends.askMoved(…)` (the allowance) and `HubFriends.report(…)`. No RPC takes the `moved` argument.
+
+`HubFriends.blockFor(server, me, others)` blocks many people with one call of Nakama and answers who did not fit into the 500. `friends.block` uses it too. It has no hourly limit of its own: the RPC and the game count before they call it, and the copy does not count. What the worlds do with it is in [pb-world.md](../games/pb-world.md#blocks-of-the-hub).
 
 ## 11. The mock
 
@@ -1115,6 +1117,7 @@ The load test adds beats at this rate before launch. With a second Nakama node, 
 10f. The note about a sign-out, or the clean-up it sets off, fails: the sign-out goes through. The party part of an account deletion fails: the note stays, and the hourly run finishes it.
 10g. Without `social_friends`, `party.v1` is not listed and its RPCs answer `unsupported`. A flag that cannot be read answers `rpc_failed`. With `party_coop_battle` off during a trip, no room opens and a running one goes on.
 10h. 120 requests can be declined in an hour, 5 friends blocked from a game page. `friendIds` and `blockedIds` never keep a list that was read before a change.
+10i. Blocks in The People's Bitcoin's worlds: `server/test/games/pb_social.test.ts`, and on Postgres `server/test/pg/pb_social.test.ts` and `social_block_for.test.ts`.
 
 **Database** (`server/test/pg/party.test.ts`; the rig needs a stand-in for Nakama's `user_edge`)
 
