@@ -320,10 +320,10 @@ export function render(data = JSON.parse(readFileSync(join(root, 'server/data/it
   const { games } = loadRegistry();
   const found = problems(data, { games, sold: soldIds(), hasArt: (path) => existsSync(join(root, 'apps/hub/public', path)) });
   if (found.length) throw new Error(`server/data/items.json:\n  ${found.join('\n  ')}`);
-  /** The hub's server gives it, and `HubInventory.mayWin` keeps guests out. */
+  /** Won in a match on the hub's server, where `HubInventory.mayWin` keeps guests out. */
   const signedInOnly = (id) => {
     const rules = data.rules.filter((rule) => rule.item === id);
-    return rules.length > 0 && rules.every((rule) => rule.trust === 'verified');
+    return rules.length > 0 && rules.every((rule) => rule.event.startsWith('srv.'));
   };
   const items = data.items.map((row) => ({ ...fullItem(row), signedInOnly: signedInOnly(row.id) })).sort((a, b) => a.sort - b.sort || (a.id < b.id ? -1 : 1));
   const names = targetNames(items, games);

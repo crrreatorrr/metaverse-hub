@@ -586,17 +586,26 @@ namespace RacerMatch {
   function awardStripes(nk: nkruntime.Nakama, logger: nkruntime.Logger, room: Room, matchId: string): void {
     var won = room.host.results ? stripesOf(room.host.results.standings, room.host.seats) : null;
     if (!won) return;
+    var problem = "";
     try {
       if (!HubInventory.mayWin(nk, logger, won.winner)) return;
       for (var i = 0; i < won.rivals.length; i++) {
-        if (!HubInventory.mayWin(nk, logger, won.rivals[i])) continue;
+        // An account that cannot be read says nothing about the other rivals.
+        var signedIn = false;
+        try {
+          signedIn = HubInventory.mayWin(nk, logger, won.rivals[i]);
+        } catch (e) {
+          problem = "rival " + won.rivals[i] + ": " + String(e);
+        }
+        if (!signedIn) continue;
         HubInventory.award(nk, logger, { userId: won.winner, game: RacerProto.GAME_ID }, "srv.racer.race_won", { online: true },
           "srv:racer_racing_stripes:" + nk.sha256Hash(matchId).slice(0, 16));
         return;
       }
     } catch (e) {
-      logger.error("sproto_racer " + matchId + " racer_racing_stripes not given to " + won.winner + ": " + String(e).slice(0, 200));
+      problem = String(e);
     }
+    if (problem) logger.error("sproto_racer " + matchId + " racer_racing_stripes not given to " + won.winner + ": " + problem.slice(0, 240));
   }
 
   /** The timers the host does not have. Returns the reason the match should end, or "". */

@@ -296,6 +296,11 @@ async function main(): Promise<void> {
       for (const name of ['Racing Stripes', 'Duelist']) assert.equal(names(visitor, 'items-earn').includes(name), offered, `${name}, guest: ${guest}`);
       assert.ok(names(visitor, 'items-earn').includes('Speed Trail'));
     }
+    // The Gavel is checked by the hub's server too, but it comes from a quest that a guest can finish.
+    const adult = await world({ guest: true, matureOk: true });
+    await adult.open();
+    showAll(adult);
+    assert.ok(names(adult, 'items-earn').includes('The Gavel'));
     assert.ok(owned.includes('Racing Stripes ×3'), 'a guest who has one still sees it');
     // Its own icon, or one for its kind.
     const pictures = Object.fromEntries(w.root.findAll('pet-card').map((card) => [card.dataset.item, card.findAll('pet-icon')[0]!.children[0]!]));

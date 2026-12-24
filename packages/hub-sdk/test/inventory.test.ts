@@ -388,16 +388,16 @@ async function wrongClock(): Promise<void> {
   const hub = newHub();
   hub.player().give('racer_racing_stripes');
   const plaza = hub.plaza();
-  /** What `fail` says no to, once. */
-  const page = (off: number, fail = '') => {
+  /** Each call named in `fail` gets no answer, once. */
+  const page = (off: number, ...fail: string[]) => {
     let clock = NOW + off;
     const sent: string[] = [];
     const client = createInventoryClient({
       now: () => clock,
       async call<T>(id: string, body: object): Promise<T> {
         sent.push(id);
-        if (id !== fail) return plaza.rpc<T>(id, body);
-        fail = '';
+        if (!fail.includes(id)) return plaza.rpc<T>(id, body);
+        fail.splice(fail.indexOf(id), 1);
         throw new HubSdkError('timeout', 'no answer');
       },
     });
@@ -423,6 +423,11 @@ async function wrongClock(): Promise<void> {
   assert.equal((await silent.wear(null)).ok, true);
   assert.equal((await silent.wear('racer_racing_stripes')).ok, true);
   assert.deepEqual(silent.sent, ['inventory.get', 'loadout.equip', 'inventory.get', 'loadout.equip']);
+
+  // Offline at first, with a clock that is days ahead: the time of that try is not kept.
+  const offline = page(3 * DAY, 'inventory.get', 'loadout.equip');
+  await assert.rejects(offline.wear(null), isCode('timeout'));
+  assert.equal((await offline.wear('racer_racing_stripes')).ok, true);
 }
 
 /** What one account did never reaches the next one on the same page, and a lost answer uses its `seq` up. */
@@ -842,8 +847,8 @@ async function catalogRows(): Promise<void> {
     assert.equal(def.howTo === '', def.status === 'unreleased', def.id);
   }
 
-  // Guests cannot win what only the hub's server gives.
-  assert.deepEqual(CATALOG.filter((def) => def.signedInOnly).map((def) => def.id), ['pb_gavel', 'racer_racing_stripes', 'fighter_duelist_title']);
+  // Guests cannot win what a match on the hub's server gives. The Gavel comes from a quest, which they can finish.
+  assert.deepEqual(CATALOG.filter((def) => def.signedInOnly).map((def) => def.id), ['racer_racing_stripes', 'fighter_duelist_title']);
   // A retired Relic takes what comes only with it along. What is not on sale yet is not out.
   assert.deepEqual(CATALOG.filter((def) => def.status === 'retired').map((def) => def.id), ['dragon_scale', 'pet_soldier', 'duel_staff_shooter']);
   for (const id of ['pet_hopium_sproto', 'pet_coom_sproto']) assert.equal(CATALOG.find((def) => def.id === id)!.status, 'unreleased', id);

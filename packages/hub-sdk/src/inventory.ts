@@ -191,7 +191,7 @@ const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
  * Calls `show` once for each item the player has just earned in this game. The game draws the message.
  *
  * - After a finished match, call it without `granted`: the hub's server grants the item, which can be after the
- *   page has the result. It asks the hub 2 and 6 seconds later. Guests win no such item, so it does nothing for them.
+ *   page has the result. It asks the hub 2 and 6 seconds later. It does nothing for guests: they win nothing in a match.
  * - After `reportGoal`, pass what that resolved with. It asks at once, for these items only. This works also when
  *   `init` could not read the profile.
  *
@@ -335,8 +335,9 @@ export function createInventoryClient(options: { call<T>(id: string, body: objec
         if (mine === visit && skew === null) await get().catch(() => undefined);
         if (mine !== visit) throw new HubSdkError('no_session', 'The session of this change is over');
         const seq = Math.max(stored.get(target) ?? 0, sentLast.get(target) ?? 0, Math.floor(options.now() + (skew ?? 0)) - 1) + 1;
-        // Before the answer: it can get lost, and the next change must still be newer.
-        sentLast.set(target, seq);
+        // Before the answer: it can get lost, and the next change must still be newer. Not from this page's own
+        // clock: one that is days ahead would spoil every later change.
+        if (skew !== null) sentLast.set(target, seq);
         try {
           const answer = await options.call<EquipResponse>('loadout.equip', { v: 1, target, slot, itemId, seq });
           if (mine === visit) note(answer);

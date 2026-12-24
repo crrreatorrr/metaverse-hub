@@ -64,6 +64,16 @@ const ITEM = 'hpos_speed_trail';
     if (name === 'no_ledger_row') expected.push(`item_owned_without_ledger ${user}`);
     assert.deepEqual(reported(pg), [...expected].sort(), name);
   }
+  // Deleting an account removes its items and keeps the ledger, which still shows a second grant.
+  for (const [name, entries, finds] of [
+    ['deleted', [['grant_item', 1, GOAL]], null],
+    ['deleted_with_two', [['grant_item', 1, GOAL], ['grant_item', 1, GOAL]], 'item_over_max'],
+  ] as [string, Entry[], string | null][]) {
+    const user = seed(pg, name, ITEM, 0, entries);
+    pg.run('DELETE FROM users WHERE id = $1::uuid', [user]);
+    if (finds) expected.push(`${finds} ${user}`);
+    assert.deepEqual(reported(pg), [...expected].sort(), name);
+  }
 }
 
 // A database from before 0092 has no catalog and no amounts. What the audit saw there it still sees.

@@ -45,7 +45,7 @@ The other contracts are [registry-sdk-touch.md](registry-sdk-touch.md), [sign-in
 | max_qty | 1 for every row in this release |
 | account_bound | true for every row in this release. There is no trading |
 | mature | §2.5 |
-| signedInOnly | Not in the file: the generator sets it when every rule for the item is `verified`. Guests cannot win those (§5.4), so the panel does not offer them to a guest |
+| signedInOnly | Not in the file: the generator sets it when every rule for the item has an `srv.` event, which only a match on the hub's server sends. Guests cannot win those (§5.4), so the panel does not offer them to a guest. The Gavel is `verified` too, but a guest can finish its quest |
 | status | `live`; `unreleased` (nobody is told how to get it); `retired` (rules no longer grant it; owners keep it). The panel lists only `live` items under "Still to earn" |
 | art | `{icon?, model?}`, paths that start with `/` and are served by the plaza. A missing icon means the panel draws one for the type. A missing model means each game draws its own version |
 
@@ -495,7 +495,7 @@ The two new pets also go into `PETS` in `pets.ts` (`live: true`; the counts in `
 
 **Arcade can start at the last level,** so `got_remote` does not prove that the whole campaign was played. The rule stays as it is until the owner decides (§16). A stricter rule needs no new event: a rule matches when its own fields fit, and ignores the others. So Arcade sends what its save knows about the parts as `facts`, for example `reportGoal(sdk, init, 'arcade.campaign_complete', { parts: 3 })`, and the stricter rule is a change of `match` in `items.json`.
 
-NOBU and Arcade save progress made in God Mode without marking it, so saved progress cannot be told apart and counts. This fits the hub's rule: God Mode blocks Tickets, not items.
+NOBU and Arcade save progress made in God Mode without marking it, so saved progress cannot be told apart and counts. This fits the hub's rule: God Mode blocks Tickets, not items. These two games do not pass `godMode` in `facts`: `reportGoal` would then send nothing (§10), and the item would come only on the next visit, from the save.
 
 A goal may also be sent after a save was imported. It can only give an account-bound look or pet, and the import itself never grants anything.
 
@@ -537,7 +537,7 @@ In `clocks()`, in the block that runs once when the race has finished (it needs 
 | The other player joined and never drove | no |
 | Two seats of the same account | no |
 
-**Known limit:** a page that is open with hands off counts as driving, while its kart stands still. So a second account that only sits there counts. That is the same as two people who agree who loses, which §12 accepts: the prize is a look. `racer_online` is off, so nobody can earn the Stripes until the owner turns it on.
+**Known limit:** a page that is open with hands off counts as driving, while its kart stands still. So a second account that only sits there counts. That is the same as two people who agree who loses, which §12 accepts: the prize is a look. `racer_online` is off, so nobody can earn the Stripes until the owner turns it on. The panel already lists them under "Still to earn": the catalog does not know the flag, and leaving them out would need a new release on the day it goes on.
 
 **When an account cannot be read** at the end of a race or duel, `HubChat.isGuest` says "guest". `HubInventory.mayWin` asks again and throws, so the log names the player and the item that was not given.
 
@@ -789,7 +789,7 @@ Types: `packages/hub-sdk/src/inventory.ts` (sub-path `./inventory`) and `src/typ
 
 | When the game calls it | What it does |
 |---|---|
-| A match or a stage is over: `announceEarned(sdk, init, show)` | Asks for the inventory 2 and 6 seconds later, because the hub's server may grant the item after the page has the result. Shows the items of this game that are new. Nothing for a guest: a guest wins no verified item |
+| A match or a stage is over: `announceEarned(sdk, init, show)` | Asks for the inventory 2 and 6 seconds later, because the hub's server may grant the item after the page has the result. Shows the items of this game that are new. Nothing for a guest: a guest wins nothing in a match. The Gavel, which a guest can get, then shows up in the plaza without a line |
 | After a goal: `announceEarned(sdk, init, show, await reportGoal(…))` | Asks at once, for these items only. For guests too, because a guest does get them |
 
 **The line can be missing. The item never is:** it is in the plaza's Items page.
@@ -898,7 +898,7 @@ The migration is additive: do not register it with `breaksOlder`.
 - `derived_item_owned` reads `item_from_relic` and the Relic rows of `item_def`, not a list.
 - `duplicate_item_grant` becomes: the sum of `delta` over `grant_item`, `purchase` and `admin_revoke` equals `qty` for each owned item. Counting `grant_item` rows would report a revoke that was undone.
 - `item_lost` is new: an item whose ledger rows add up to 1 or more, and that the account does not own. Accounts that are no longer in `users` are left out. An `admin_revoke` row written by hand before 0092 counts as +1, so look for those first (§3.1).
-- `item_over_max` is new: more of an item than its `max_qty`, also when the ledger agrees with the amount.
+- `item_over_max` is new: the ledger gave an account more of an item than its `max_qty`. It also looks at accounts that are deleted.
 - `item_regranted` is new: a `grant_item` row with an `event_type` that came after an `admin_revoke` row of the same account and item. The operator who returns an item writes no `event_type`.
 - On a database from before 0092 the audit does the old checks, and says which new ones it leaves out.
 - `pg/item_audit.test.ts` breaks each of them once and expects the audit to fail.

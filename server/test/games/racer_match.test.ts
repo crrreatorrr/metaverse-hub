@@ -832,6 +832,17 @@ const hello = (extra: Record<string, unknown> = {}) => ({ v: PIN.netVersion, sim
     assert.equal(run.mod.logger.lines.some((l) => l.level === 'error' && l.message.includes('racer_racing_stripes') && l.message.includes(A) && l.message.includes('accounts down')), !known);
     assert.equal(json(run.sent, OP.RESULT).length, 1, 'the players have their result');
   }
+  // One rival whose account cannot be read does not hide the next one.
+  {
+    const run = race([A, B, C]);
+    for (const id of [A, B, C]) run.mod.nk.localcache.delete(`guest:${id}`);
+    const read = run.mod.nk.accountGetId as (id: string) => unknown;
+    run.mod.nk.accountGetId = (id: string) => { if (id === B) throw new Error('account not found'); return read(id); };
+    run.until(600);
+    run.finish(0);
+    assert.equal(awards(run.mod).length, 1, 'the third player is a signed-in rival');
+    assert.equal(run.mod.logger.lines.some((l) => l.message.includes('not given')), false);
+  }
   // A failed award changes nothing about how the race ends.
   for (const broken of ['the database', 'the award itself']) {
     const run = race([A, B]);
