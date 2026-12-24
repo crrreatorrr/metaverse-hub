@@ -1,7 +1,7 @@
 // Friends, presence, parties and party travel (0.17.0): docs/contracts/social-travel.md.
-import { HubSdkError } from './errors';
 import { HUB_FEATURES } from './features';
-import { asUnsupported, createFriends } from './realtime/friends';
+import { asUnsupported, createFriends, isMissing, missing } from './realtime/friends';
+export { isMissing };
 import type { Friend, FriendState, HubFriends, HubRealtime, Unsubscribe } from './realtime/types';
 import type { GameId, HubSdk } from './types';
 
@@ -224,8 +224,8 @@ function codeOf(error: unknown): string {
 
 /** This page can never beat again: its session or login is over, or the hub has no such function. */
 function isOver(error: unknown): boolean {
-  if ((error as { status?: unknown } | null)?.status === 401) return true;
-  return ['session_closed', 'unauthorized', 'no_session', 'unsupported'].includes(codeOf(error));
+  if ((error as { status?: unknown } | null)?.status === 401 || isMissing(error)) return true;
+  return ['session_closed', 'unauthorized', 'no_session'].includes(codeOf(error));
 }
 
 interface Listeners<T> {
@@ -271,7 +271,7 @@ export function createSocial(options: SocialOptions): HubSocial {
   const friendsChanged = listeners<void>();
 
   async function call<T>(feature: SocialFeature, id: string, body: object): Promise<T> {
-    if (options.supports && !(await options.supports(feature))) throw new HubSdkError('unsupported', `This hub does not have ${feature}`);
+    if (options.supports && !(await options.supports(feature))) throw missing(feature);
     try {
       return await options.rpc<T>(id, body);
     } catch (error) {
@@ -493,7 +493,7 @@ export function createSocial(options: SocialOptions): HubSocial {
         const answer = await call<{ arrival?: PartyArrival | null }>('party.v1', 'party.arrival', versions ? { versions } : {});
         return answer.arrival ?? null;
       } catch (error) {
-        if (codeOf(error) === 'unsupported') return null;
+        if (isMissing(error)) return null;
         throw error;
       }
     },
@@ -561,8 +561,7 @@ export async function runPartyArrival(social: HubSocial, adapter: PartyGameAdapt
     within(social.arrived(travelId, result).catch(() => undefined), REPORT_WAIT_MS, undefined, timers);
 
   let travelId: string | null = null;
-  let found: PartyArrival | null = null;
-  while (!found) {
+  for (;;) {
     let again = ARRIVAL_RETRY_MS;
     try {
       const arrival = await within(social.arrival(adapter.versions), left(), 'late' as const, timers);
@@ -571,42 +570,47 @@ export async function runPartyArrival(social: HubSocial, adapter: PartyGameAdapt
         if (arrival.state === 'solo') return { result: 'solo' };
         if (arrival.state === 'ended') return failed(arrival.code ?? 'room_ended');
         travelId = arrival.travelId;
-        if (arrival.state === 'ready' && arrival.matchId) found = arrival;
-        else again = arrival.retryMs ?? ARRIVAL_RETRY_MS;
+        if (arrival.state === 'ready' && arrival.matchId) {
+          const code = await joinRoom(arrival as PartyArrival & { state: 'ready'; matchId: string });
+          if (code === null) {
+            await report(travelId, { ok: true });
+            return { result: 'joined' };
+          }
+          // The room ended before this page was in it. The hub opens another one, or says that the trip is over.
+          if (code !== 'match_ended' && code !== 'match_not_found') {
+            await report(travelId, { ok: false, code });
+            return failed(code);
+          }
+        } else again = arrival.retryMs ?? ARRIVAL_RETRY_MS;
       }
     } catch (error) {
       const { code, retryable } = (error ?? {}) as { code?: unknown; retryable?: unknown };
-      // No code at all: the request got no answer.
-      if (typeof code === 'string' && code !== 'room_failed' && retryable !== true) return failed(codeOf(error));
+      // No code at all: the request got no answer. "unsupported": the hub's switch is off at this moment.
+      const passes = typeof code !== 'string' || code === 'room_failed' || code === 'unsupported' || retryable === true;
+      if (!passes) return failed(codeOf(error));
     }
-    if (found) break;
     if (left() > 0) await wait(Math.min(again, left()));
     if (left() > 0) continue;
     if (travelId) await report(travelId, { ok: false, code: 'room_failed' });
     return failed('room_failed');
   }
 
-  const joiningAt = timers.now();
-  for (;;) {
-    const joining = timers.now() - joiningAt;
-    let code: string;
-    try {
-      const join = async (): Promise<'joined'> => {
-        await adapter.join(found as PartyArrival & { state: 'ready'; matchId: string });
-        return 'joined';
-      };
-      if (await within(join(), JOIN_LIMIT_MS - joining, 'late' as const, timers) === 'joined') {
-        await report(found.travelId, { ok: true });
-        return { result: 'joined' };
+  /** Null: this page is in the room. Else why not. */
+  async function joinRoom(arrival: PartyArrival & { state: 'ready'; matchId: string }): Promise<string | null> {
+    const joiningAt = timers.now();
+    for (;;) {
+      let code = 'timeout';
+      try {
+        const join = async (): Promise<'joined'> => {
+          await adapter.join(arrival);
+          return 'joined';
+        };
+        if (await within(join(), JOIN_LIMIT_MS - (timers.now() - joiningAt), 'late' as const, timers) === 'joined') return null;
+      } catch (error) {
+        code = codeOf(error);
       }
-      code = 'timeout';
-    } catch (error) {
-      code = codeOf(error);
+      if (code !== 'already_in_match' || timers.now() - joiningAt >= JOIN_GIVE_UP_MS) return code;
+      await wait(JOIN_RETRY_MS);
     }
-    if (code !== 'already_in_match' || timers.now() - joiningAt >= JOIN_GIVE_UP_MS) {
-      await report(found.travelId, { ok: false, code });
-      return failed(code);
-    }
-    await wait(JOIN_RETRY_MS);
   }
 }
