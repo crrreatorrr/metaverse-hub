@@ -286,6 +286,48 @@ async function delivered(second: (hub: MockHub, read: () => Promise<unknown>, pa
   assert.deepEqual([sent, hub.calls('profile.get').length - before], [2, 1]);
 }
 
+// `init().newItems`: what a waiting event has given and no page has heard of yet. In `items` it looks like an old item.
+for (const how of ['offline', 'lost_answer'] as const) {
+  const hub = fresh();
+  const { sdk, init } = await visit(hub, 'nobu');
+  assert.equal('newItems' in init, false, 'nothing waited');
+  hub.fail('session.event', how);
+  assert.deepEqual(await reportGoal(sdk, init, 'nobu.kennel_complete'), []);
+  assert.equal(hub.player().items.includes('pet_kennel_pup'), how === 'lost_answer', 'with a lost answer the first look has the item already');
+  const next = await visit(hub, 'nobu');
+  assert.deepEqual([next.init.newItems, next.init.items!.includes('pet_kennel_pup')], [['pet_kennel_pup'], true], how);
+  const later = await visit(hub, 'nobu');
+  assert.deepEqual(['newItems' in later.init, later.init.items!.includes('pet_kennel_pup')], [false, true], `${how}: news once`);
+}
+// The item was owned before: the event brings nothing new.
+{
+  const hub = fresh();
+  const { sdk, init } = await visit(hub, 'nobu');
+  hub.player().give('pet_kennel_pup');
+  hub.fail('session.event', 'offline');
+  await reportGoal(sdk, init, 'nobu.kennel_complete');
+  const next = await visit(hub, 'nobu');
+  assert.deepEqual(['newItems' in next.init, next.init.items!.includes('pet_kennel_pup')], [false, true]);
+}
+// A Relic that waited: its items are new. The Relic itself is in `relics`, as always.
+assert.deepEqual((await delivered(async (_hub, read) => read())).init.newItems?.sort(), ['duel_staff_nobu', 'hpos_skin_nobu', 'pb_summon_nobu', 'pet_nobu']);
+// The first look had no items, or the second one has none: nobody can tell what is new.
+for (const empty of [1, 2]) {
+  const hub = fresh();
+  const { sdk, init } = await visit(hub, 'nobu');
+  hub.fail('session.event', 'offline');
+  await reportGoal(sdk, init, 'nobu.kennel_complete');
+  const page = hub.page('nobu', { hash: await hub.enter('nobu') });
+  const { rpc } = page.env.client!;
+  let reads = 0;
+  page.env.client!.rpc = async (id, body, opts) => {
+    const answer = await rpc(id, body, opts);
+    return id === 'profile.get' && (reads += 1) === empty ? { ...(answer as object), items: [] } as never : answer as never;
+  };
+  const next = await createHubSdk(page.env).init('nobu');
+  assert.deepEqual([reads, 'newItems' in next, next.items!.length > 0], [2, false, true], `look ${empty} was empty`);
+}
+
 // Data that is not JSON is never stored, so nothing waits.
 {
   const hub = fresh();

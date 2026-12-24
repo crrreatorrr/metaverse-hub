@@ -1285,6 +1285,40 @@ async function earnedNews(): Promise<void> {
     await watch(late).done;
     assert.equal(reads(dropped), 1);
 
+    // The goal got no answer, and the next page load delivers it: the item is in `init.items` before the game can ask.
+    // It is still news, once. A match does not bring it, so the call after a match does not speak of it.
+    for (const order of ['the goal first', 'a match first']) {
+      const slow = signedIn();
+      const ride = await enter(slow, 'sproto-arcade');
+      slow.fail('session.event', 'offline');
+      assert.deepEqual(await reportGoal(ride.sdk, ride.init, 'arcade.campaign_complete'), []);
+      const back = await enter(slow, 'sproto-arcade');
+      assert.deepEqual([back.init.newItems, await reportGoal(back.sdk, back.init, 'arcade.campaign_complete')], [['arc_the_remote'], []]);
+      const afterGoal = async (): Promise<string[]> => {
+        const news = watch(back, ['arc_the_remote']);
+        await pass(0);
+        await pass(4_000);
+        await news.done;
+        return news.shown;
+      };
+      const afterMatch = async (): Promise<string[]> => {
+        const news = watch(back);
+        await pass(2_000);
+        await pass(4_000);
+        await news.done;
+        return news.shown;
+      };
+      const line = earnedText(defs.get('arc_the_remote')!, TARGET_NAMES);
+      if (order === 'a match first') assert.deepEqual(await afterMatch(), [], order);
+      assert.deepEqual([await afterGoal(), await afterGoal(), await afterMatch()], [[line], [], []], order);
+      const again = await enter(slow, 'sproto-arcade');
+      const quietNow = watch(again, ['arc_the_remote']);
+      await pass(0);
+      await pass(4_000);
+      await quietNow.done;
+      assert.deepEqual([again.init.newItems, quietNow.shown], [undefined, []], order);
+    }
+
     // An older hub, and the game on its own.
     const older = signedIn({ features: [] });
     const old = watch(await enter(older, 'sproto-racer'));
@@ -1595,8 +1629,24 @@ async function refusedInWords(): Promise<void> {
     hub.fail('loadout.equip', how);
     assert.equal(await words(), 'The hub did not answer, so this change may not be saved.', JSON.stringify(how));
   }
+  // A 200 with nothing in it is no answer either. The hub may have saved the change, so the game must not hear "refused".
+  const { env } = hub.page(target, { hash: await hub.enter(target) });
+  let nothing = true;
+  const client: NakamaClient = {
+    ...env.client!,
+    rpc: async <T>(...call: Parameters<NakamaClient['rpc']>): Promise<T> => {
+      const answer = await env.client!.rpc<T>(...call);
+      return call[0] === 'loadout.equip' && nothing ? ({} as T) : answer;
+    },
+  };
+  const page = createHubSdk({ ...env, client });
+  await page.init(target);
+  await assert.rejects(page.equipItem!(pet), (error: unknown) => isCode('rpc_failed')(error) && (error as HubSdkError).retryable && /may not be saved/.test(equipText(error)));
+  assert.equal((await page.getInventory!()).worn.game!.slots.pet, 'pet_scrapjaw', 'the hub had saved it');
+  nothing = false;
+  assert.equal((await page.equipItem!({ ...pet, itemId: null })).ok, true, 'the next change is newer all the same');
   await hub.enter('nobu');
-  assert.match(await words(), /session has ended/);
+  await assert.rejects(page.equipItem!(pet), isCode('session_closed'));
 
   assert.match(equipText({ ok: false, reason: 'stale_seq' }), /changed on another screen/);
   assert.match(equipText(await createHubSdk(hub.page(target).env).equipItem!(pet)), /not connected/);

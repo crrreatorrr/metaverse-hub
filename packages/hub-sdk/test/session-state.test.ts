@@ -920,6 +920,92 @@ for (const how of ['refused with an error', 'lost without a word'] as const) {
   assert.deepEqual([playerId, account?.matureOk], ['player-2', false]);
 }
 
+// The page asks for something while the next player's ticket is redeemed, and the hub cannot read their profile then.
+// Their `init` says nothing about them, instead of the name, the look and the 18+ yes of the player before.
+for (const asks of ['getInventory', 'rpc'] as const) {
+  const hub = newHub({ player: { name: 'Ann', matureOk: true, guest: false } });
+  hub.player('player-2').guest = false;
+  hub.player().give('hpos_speed_trail');
+  const env = envOf(hub.page(GAME, { hash: await hub.enter(GAME) }));
+  const login = holdBack(env, 'authenticateCustom', 2);
+  const sdk = createHubSdk(env);
+  await sdk.init(GAME);
+  await sdk.equipItem!({ target: GAME, slot: 'trail', itemId: 'hpos_speed_trail' });
+  env.writeHash!(await hub.enter(GAME, { player: 'player-2' }));
+  const next = sdk.init(GAME);
+  await login.there;
+  await (asks === 'rpc' ? sdk.rpc!('profile.get') : sdk.getInventory!());
+  hub.fail('profile.get', 'offline');
+  login.go();
+  const init = await next;
+  assert.deepEqual([init.playerId, init.account, init.worn, init.features, init.items], ['player-2', undefined, undefined, undefined, undefined], asks);
+  assert.equal((await sdk.getInventory!()).worn.game!.slots.trail ?? null, null, asks);
+  assert.equal(sdk.supports!('items.v1'), true, `${asks}: the next call has read their own profile`);
+}
+
+/** Ann's page is open. In the same tab Bob then opens the game, or another one, and the browser's Back shows Ann's page again. */
+async function backToAnn(theirs: GameId = GAME, renewal: { fails?: Error } = {}): Promise<{ hub: MockHub; ann: Tab; bobReloads: () => Promise<Tab>; kept: () => string | undefined }> {
+  const hub = newHub();
+  const own = hub.page(GAME, { hash: await hub.enter(GAME, { player: 'player-1' }) });
+  const { sessionRefresh } = own.env.client!;
+  own.env.client!.sessionRefresh = (token) => (renewal.fails ? Promise.reject(renewal.fails) : sessionRefresh!(token));
+  const ann = await open(own);
+  const bobOpens = (hash: string): Promise<Tab> => {
+    const page = hub.page(theirs, { hash });
+    page.env.session = ann.page.env.session;
+    return open(page, theirs);
+  };
+  const bob = await bobOpens(await hub.enter(theirs, { player: 'player-2' }));
+  assert.deepEqual([ann.sdk.getSession!()!.playerId, bob.sdk.getSession!()!.playerId], ['player-1', 'player-2']);
+  const kept = (): string | undefined => (JSON.parse(ann.page.env.session!.getItem(`hub:${theirs}:session`) ?? 'null') as { playerId?: string } | null)?.playerId;
+  assert.equal(kept(), 'player-2');
+  return { hub, ann, bobReloads: () => bobOpens(''), kept };
+}
+/** Until Ann's token has 4 minutes left. It holds for 2 hours. */
+const NEARLY_OVER = 2 * HOUR - 4 * MINUTE;
+
+// Ann's token cannot be renewed now. She keeps her own, and never gets Bob's: online play would run on his account.
+for (const how of ['offline', 'refused'] as const) {
+  const { hub, ann, kept } = await backToAnn(GAME, { fails: how === 'offline' ? new TypeError('Failed to fetch') : new HubSdkError('auth_failed', 'refused', 401) });
+  hub.advance(NEARLY_OVER);
+  const answer = await ann.sdk.refreshSession!().then((session) => session?.playerId, () => 'an error');
+  assert.equal(answer, 'an error', how);
+  assert.deepEqual([ann.sdk.getSession!()?.playerId, kept()], ['player-1', 'player-2'], how);
+}
+
+// Ann's login is over. Her page says so, and Bob's session stays in the tab: his page needs it for a reload.
+for (const how of ['a call finds it', 'then exit()', 'exit() alone'] as const) {
+  const { hub, ann, bobReloads } = await backToAnn();
+  if (how !== 'exit() alone') {
+    await hub.plaza('player-1').rpc('account.sign_out');
+    await refusal(earn(ann, 'r1'));
+    await wait();
+    assert.equal(ann.sdk.sessionState!().status, 'ended', how);
+  }
+  if (how !== 'a call finds it') ann.sdk.exit!();
+  const again = await bobReloads();
+  assert.deepEqual([again.init.playerId, again.sdk.getSession!()?.playerId], ['player-2', 'player-2'], how);
+}
+
+// Ann's page renews its token, or notes a Relic. That is no reason to put her session in the place of Bob's.
+for (const theirs of [GAME, 'hpos10i'] as const) {
+  for (const how of ['the token', 'a Relic'] as const) {
+    const { hub, ann, bobReloads, kept } = await backToAnn(theirs);
+    if (how === 'the token') {
+      hub.advance(NEARLY_OVER);
+      assert.equal((await ann.sdk.refreshSession!())!.playerId, 'player-1');
+    } else {
+      assert.equal((await ann.sdk.reportEvent(HubEvent.NobuBossDefeated, { boss: 'cone' }, 'cone')).granted, 'cones_tip');
+    }
+    assert.equal(kept(), 'player-2', `${theirs}: ${how}`);
+    assert.equal((await bobReloads()).init.playerId, 'player-2', `${theirs}: ${how}`);
+    // A new ticket on Ann's page is another matter: the tab is hers again.
+    ann.page.env.writeHash!(await hub.enter(GAME, { player: 'player-1' }));
+    await ann.sdk.init(GAME);
+    assert.equal((await reload(ann)).init.playerId, 'player-1', `${theirs}: ${how}`);
+  }
+}
+
 // An `init` on an open page finds the sign-out. The game had called `hold()` for it, and gives the store back to its player.
 {
   const hub = newHub();

@@ -570,10 +570,25 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     }
   }
 
-  function writeCached(session: LiveSession): void {
+  /**
+   * Is what this tab keeps this player's, or nothing? After the browser's Back it can be another player's: they
+   * opened a game here after this page. That session is theirs to write and to remove.
+   */
+  function tabIsOf({ playerId }: LiveSession): boolean {
+    return GAME_IDS.every((game) => (readCached(game)?.playerId ?? playerId) === playerId);
+  }
+
+  function forgetCached(session: LiveSession): void {
+    if (tabIsOf(session)) resolved.session.removeItem(sessionKey(session.game));
+  }
+
+  /** `opened`: this page has just opened the session, or read it from the tab. Otherwise it only changed. */
+  function writeCached(session: LiveSession, opened = false): void {
     active = session;
-    for (const game of GAME_IDS) resolved.session.removeItem(sessionKey(game));
-    resolved.session.setItem(sessionKey(session.game), JSON.stringify(session));
+    if (opened || tabIsOf(session)) {
+      for (const game of GAME_IDS) resolved.session.removeItem(sessionKey(game));
+      resolved.session.setItem(sessionKey(session.game), JSON.stringify(session));
+    }
     lost = null;
     endedGame = null;
     scheduleRenew(session);
@@ -746,7 +761,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
 
   /** End the active session: closed by a newer portal or by exit, or past its lease. */
   function dropActive(): void {
-    if (active) resolved.session.removeItem(sessionKey(active.game));
+    if (active) forgetCached(active);
     active = null;
     shownItems = undefined;
     shownGates = undefined;
@@ -778,11 +793,9 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     return promise;
   }
 
-  /** A session for this game holding a different token than `staleToken`: someone already refreshed. */
-  function newerSession(game: GameId, staleToken: string): LiveSession | null {
-    if (active && active.game === game && active.token !== staleToken) return active;
-    const cached = readCached(game);
-    return cached && cached.token !== staleToken ? cached : null;
+  /** A session of the same player and game with another token than `staleToken`: someone already refreshed. */
+  function newerSession({ game, playerId }: LiveSession, staleToken: string): LiveSession | null {
+    return [active, readCached(game)].find((other) => other?.game === game && other.playerId === playerId && other.token !== staleToken) ?? null;
   }
 
   /**
@@ -863,8 +876,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     } catch (error) {
       if (session.token !== staleToken) return true;
       if (!refreshRefused(error)) return false;
-      const newer = newerSession(session.game, staleToken);
-      if (newer && newer !== session && newer.playerId === session.playerId) {
+      const newer = newerSession(session, staleToken);
+      if (newer) {
         session.token = newer.token;
         session.refreshToken = newer.refreshToken ?? session.refreshToken;
         if (active === session) writeCached(session);
@@ -965,16 +978,18 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
    * the cloud saves. An older one cannot: `init` drops the session (standalone, cache cleared).
    * `midVisit`, from the timer, the game is already playing on it, so it stays there too.
    *
-   * Returns the latest `retryAt` of this session's rows that were too early (`too_soon`), or 0.
+   * Returns the latest `retryAt` of this session's rows that were too early (`too_soon`), or 0, and in `gave` the
+   * items that the answers name. Null: no row gave this account anything.
    */
-  async function drain(game: GameId, midVisit = false): Promise<{ retryAt: number; gave: boolean }> {
+  async function drain(game: GameId, midVisit = false): Promise<{ retryAt: number; gave: string[] | null }> {
     let retryAt = 0;
-    let gave = false;
+    let gave: string[] | null = null;
     /** The answer to a row, or the refusal of its Tickets, gave this account a Relic or an item. */
     const note = (row: OutboxRecord, answer: unknown): void => {
       const { granted, granted_items: items, relic_granted: relic } = (answer ?? {}) as Record<string, unknown>;
-      const given = typeof granted === 'string' || relic === true || (Array.isArray(items) && items.length > 0);
-      if (given && active && tokenUser(row.token) === tokenUser(active.token)) gave = true;
+      const named = Array.isArray(items) ? items : [];
+      const given = typeof granted === 'string' || relic === true || named.length > 0;
+      if (given && active && tokenUser(row.token) === tokenUser(active.token)) gave = [...(gave ?? []), ...named];
     };
     await adoptLegacyWrites(box);
     let rows: OutboxRecord[];
@@ -1027,30 +1042,35 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       }
     }
     // A hub that has stopped answering is not asked again now.
-    return { retryAt, gave: gave && !timedOut };
+    return { retryAt, gave: timedOut ? null : gave };
   }
 
   /**
    * A waiting row has just given something, so what the profile said at the start is out of date: items, what
    * comes with a Relic, gates. Without an answer the next `init` has it.
+   *
+   * Returns the items that are news: they were not in the first look, or an answer has `named` them. After a lost
+   * answer the first look has the item already, and no page has heard of it. Without a first look nobody can tell.
    */
-  async function readAgain(): Promise<void> {
+  async function readAgain(named: string[]): Promise<string[]> {
     const session = active;
-    if (!session) return;
+    if (!session) return [];
     const profile = await client.rpc<{ relics?: unknown; items?: unknown; gates?: unknown }>('profile.get', {}, { token: session.token }).catch(() => null);
-    if (!profile || active !== session) return;
+    if (!profile || active !== session) return [];
     // It may also say that the player has signed out meanwhile, or opened another game.
     live.read(profile);
-    if (active !== session) return;
+    if (active !== session) return [];
     // Added to what is known, never taken away: a game's own test hub may answer with its first profile again.
     session.relics = [...new Set([...session.relics, ...asRelics(profile.relics)])];
     session.otherRelics = [...new Set([...(session.otherRelics ?? []), ...otherRelicIds(profile.relics)])];
     // Empty lists are the hub's answer when it could not read them.
     const [items, gates] = [shownItems, shownGates];
     readInventory(profile);
+    const news = items?.length ? (shownItems ?? []).filter((id) => !items.includes(id) || named.includes(id)) : [];
     if (!shownItems?.length) shownItems = items;
     if (!shownGates?.length) shownGates = gates;
     writeCached(session);
+    return news;
   }
 
   /** Signed out before this page loaded: it plays standalone. A page that had its session keeps rewards for the player. */
@@ -1112,7 +1132,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       otherRelics,
       ticketsCapLeft,
       ticket,
-    });
+    }, true);
     if (seen) live.read(seen);
     return serverTime;
   }
@@ -1226,12 +1246,12 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
               if (!replaced()) {
                 current.token = fresh.token;
                 current.refreshToken = fresh.refreshToken || current.refreshToken;
-                writeCached(current);
+                writeCached(current, true);
                 await retryProfile();
               }
             } catch (refreshError) {
               // Another path may already have rotated the token: keep that session.
-              const newer = refreshRefused(refreshError) ? newerSession(game, staleToken) : null;
+              const newer = refreshRefused(refreshError) ? newerSession(current, staleToken) : null;
               if (newer) {
                 current = newer;
                 await retryProfile();
@@ -1261,7 +1281,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
           if (loaded.playerId) current.playerId = loaded.playerId;
           if (typeof loaded.ticketsCapLeft === 'number') current.ticketsCapLeft = loaded.ticketsCapLeft;
           serverTime = clockMs(loaded.serverTime);
-          writeCached(current);
+          writeCached(current, true);
           live.read(loaded);
         } else {
           // Offline or a server hiccup: the token may still be good. The next init retries.
@@ -1278,13 +1298,14 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     // The device's clock may be wrong: only the time between two hub answers counts.
     const clockAhead = serverTime ? serverTime - resolved.now() : 0;
     const { retryAt, gave } = await drain(game);
-    if (gave) await readAgain();
+    const newItems = gave ? await readAgain(gave) : [];
     if (!active) {
       forgetLost();
       return standalone(serverTime);
     }
     if (retryAt) scheduleResend(active, retryAt - clockAhead - resolved.now());
     const result = live.decorate(withInventory(profileOf(active, serverTime)));
+    if (newItems.length) result.newItems = newItems;
     const waiting = await waitingRewards(box, active);
     if (waiting) result.waiting = waiting;
     return result;
@@ -1364,7 +1385,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         fresh = await refreshShared(session.refreshToken);
       } catch (error) {
         // init() or another instance already rotated the token: use that session.
-        const newer = active ? newerSession(active.game, staleToken) : null;
+        const newer = active === session ? newerSession(session, staleToken) : active;
         if (newer) return sessionInfo(newer);
         throw error;
       }
@@ -1518,7 +1539,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
         runBeforeExit();
       }
       const token = active?.token;
-      resolved.session.removeItem(sessionKey(game));
+      // A session that has ended took its own along then.
+      if (active) forgetCached(active);
       active = null;
       lost = null;
       endedGame = null;

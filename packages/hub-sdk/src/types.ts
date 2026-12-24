@@ -85,6 +85,11 @@ export interface InitResult {
    */
   items?: string[];
   /**
+   * The ids in `items` that a waiting reward has just brought (0.17.0): this `init` sent it, and no page has told the
+   * player yet. `announceEarned(sdk, init, show, init.newItems)` does. Absent when there are none, or nobody can tell.
+   */
+  newItems?: string[];
+  /**
    * Per-gate unlocked bools. Omitted when this response did not come from `profile.get`.
    * Never includes the server's missing-item list.
    */
