@@ -1,8 +1,9 @@
 # Load test
 
 `npm run load:mixed` puts bots in the plaza, in The People's Bitcoin worlds, in Coop Battle matches and
-in solo games at the same time. It measures how fast requests and running matches answer and whether
-everybody gets in, and at the end it compares what each bot earned with its wallet.
+in solo games at the same time. Where the hub has them switched on, they also win items, have friends and
+travel as a party. It measures how fast requests and running matches answer and whether everybody gets in,
+and at the end it compares what each bot earned with its wallet.
 
 **Never the live server.** Bots leave accounts behind, and nothing removes them. Use a temporary test
 server of the same size, with its own address, new keys and its own builds, and delete it afterwards.
@@ -35,19 +36,34 @@ This is a first try of about a minute. If it says `passed`, run it again with on
 | `--ramp` | `5m` | time in which they join |
 | `--hold` | `2h` | time at that number |
 | `--step`, `--steps`, `--step-hold` | 100, 7, `15m` | then this many more players, this many times, for this long each |
+| `--without social` | not set | the same players without friends and parties |
 
 With the defaults it takes about 4 hours and ends at 1,000 players. The checklist gives the 300 players,
 the 2 hours and the steps of 100. The ramp, the time per step and the last step are choices of this script.
 
 What the bots do:
 
+- **Everybody:** comes as a guest, makes an account, logs in, and at the start reads the profile, the wallet,
+  the items, the friends list and the party. Every open page tells the hub every 45 seconds that its player is
+  here, or as often as the hub asks for. A bot never calls more often than the hub allows one player: it waits
+  instead.
 - **Plaza:** 3 of 10 walk, the others stand still. They stay the whole time. Every 5 seconds each one turns a
-  little and times how long the plaza takes to show it.
+  little and times how long the plaza takes to show it. The first 3 of every 10 become friends of each other,
+  and the first one keeps the friends panel open, which reads the list every 30 seconds. The other two read it
+  when there is news. In the last 45 seconds of each hold all three look at it twice.
 - **The People's Bitcoin:** walk and chat, and fill one world before the next. They earn nothing.
 - **Coop Battle:** play in rooms of four, match after match. The server pays them for each boss. The first
-  boss takes a team about 7 minutes, so a shorter run says nothing about coop rewards.
-- **Solo games:** sign in, plaza, portal, load, three saves, one win that pays, back, wallet. About once a
-  minute. One win in four is sent twice, as a game does after a lost answer; it must pay once.
+  boss takes a team about 7 minutes, so a shorter run says nothing about coop rewards. Every second team, the
+  first one included, travels as a party: friends, invites, the trip from the plaza, and one room for all. After
+  each match it goes back to the plaza and sets out again. In a run without parties it does the same with a room
+  code. The other teams stay in the game and use a room code.
+- **Solo games:** log-in renewed, plaza, portal, load, three saves, one win that pays, one that brings an item,
+  back, wallet. About once a minute. After the wins they read their items twice, and now and then they put one on
+  in the plaza. Some wins are sent twice, as a game does after a lost answer; they must count once.
+
+Making the accounts costs the server: it hashes two passwords for each bot, together about one second of one
+processor core. 300 players in 5 minutes keep one core busy while they join. If that alone brings a small
+server over its processor limit, use a longer `--ramp`. Real players make an account only once.
 
 ## While it runs
 
@@ -59,6 +75,10 @@ at least 5), or when running matches stop answering, by the same rule. These cou
 - a player who is still turned away after a minute, for example because every world is full; before that it
   is only listed under `Not errors`
 - a match that does not answer within 5 seconds, or that sends no picture for 5 seconds
+- a team that travels as a party and does not end up in one room (`party trip`)
+- an item that is missing after a win, or there twice (`items`)
+- a friend who is there and shown offline twice in a row, or two players who are not friends 150 seconds after
+  one asked the other (`friends`)
 
 The server's own numbers can only be read on the server. Keep this running there, as root in
 `/opt/metaverse`, from the start. Add the containers up. `docker stats` counts one core as 100%, so divide
@@ -89,19 +109,32 @@ reward comparison, so the target number does not pass.
 ## Read the result
 
 The report ends with `passed` or `NOT PASSED` for the target number, and for each step after it. The time in
-which the players join counts too. A wrong reward counts against the target, whenever it happened.
+which the players join counts too. A wrong reward or item counts against the target, whenever it happened. A
+friend or a party that went wrong counts for the number of players at which it happened.
 
 | Passes when | Where |
 | --- | --- |
-| 95% of answers under 250 ms | `p95 ms` per part of the test |
+| 95% of answers under 250 ms; `account.claim` and `log-in` under 2 s | `p95 ms` per part of the test |
 | errors and lost connections under 0.1% | `errors %` per part of the test |
 | all players in place | `in place` per part of the test |
 | running matches fail to answer less than 0.1% of the time | `silent` under `Inside running matches` |
 | no missing or double rewards | `Rewards` |
+| no missing or double items, and no friend missing or shown offline | `Items`, `Friends` |
+| every team that travelled as a party ended up in one room | `Parties` |
 | processor under 70%, and none of the three stop rules above | only on the server; the report repeats the commands |
 
+- **`Features` says what the run had**, before the bots start and again in the result. In capitals:
+  what was off on the server, left out with `--without social`, on for some players only, or not tried. Compare
+  this line first when you compare two runs. A run with a feature off says nothing about that feature.
 - The first table shows each kind of request. Use it to find what is slow; the limits apply to all
-  requests together.
+  requests together. There are many quick beats, so the result also names every kind that is over the limit
+  by itself, for example a slow `friends.list`. That alone does not fail the test. `account.claim` and `log-in`
+  hash a password, which takes about half a second on purpose. They have a limit of their own, 2 seconds, which is
+  a choice of this script, and their own line in the result. If only they are too slow, the server has too few
+  processor cores for that many new accounts at once: use a longer `--ramp`.
+- One friend or one party that went wrong is enough for `NOT PASSED`, however small its part of all requests is.
+  Two players have 150 seconds to become friends. When nobody looked after that time, `Friends` says that the run
+  says nothing about them. A hold of 5 minutes is enough for all.
 - `in place` counts the players who were in the plaza, a world, a match or a solo game. Short breaks between
   two games are fine. Whoever is away for more than a minute at a time does not count; in a short hold it is
   half of the hold, but at least 15 seconds. While players join, it counts who got in.
@@ -119,8 +152,23 @@ which the players join counts too. A wrong reward counts against the target, whe
   behind it: all bots share one address. The hub's own limits are per player, and the bots stay under them.
 - The last line, `MIXED_REPORT`, holds the same numbers for a script. The exit code is 0 only when passed.
 
+## Friends and parties: what they cost, and when to switch them on
+
+Run the same numbers twice on the same server, once as usual and once with `--without social`. The accounts
+and the way of every player stay the same, matches and stays in the plaza included, so the difference in answer
+times, processor and database is what friends and parties cost. Turning the switches off on the server gives the
+same players too, and `Features` tells the two apart.
+
+At launch `social_friends` and `social_party` go on for everyone only after the run with 300 players has passed
+on the test server with both on. `party_coop_battle` is a third switch: with it off, the teams use room codes and
+`Features` says that the rooms for parties are off.
+
 ## What it does not test
 
 - Rewards in The People's Bitcoin, which come from its own server.
-- Racer, Fighter, Duel, the arcade's coop rooms, chat rooms, friends and parties.
+- Racer, Fighter, Duel, the arcade's coop rooms, chat rooms, blocking and removing friends, and party trips to
+  games other than Coop Battle.
+- Two servers. The hub keeps where friends are in the memory of one server.
+- Two reads that every plaza page makes besides friends and parties: who plays which game, every 30 seconds,
+  and the champions, once.
 - Loading pages and game files, and real phones.

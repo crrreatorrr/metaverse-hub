@@ -3,7 +3,7 @@ import type { EquipInput, EquipResponse, Inventory, Look } from './inventory';
 import type { HubSessionState } from './sessionState';
 import type { SignInOptions } from './visit';
 import type { FeedbackAccess, FeedbackSubmission } from './feedback';
-import { BoardId as BOARDS, GAME_IDS, GAME_RELICS } from './registry.gen';
+import { BoardId as BOARDS, GAME_IDS, GAME_RELICS } from './registry.gen.js';
 
 // The games, their Relics and their boards come from registry/games.json (docs/CONTRACTS.md).
 export { GAME_IDS };
@@ -85,6 +85,15 @@ export interface InitResult {
    */
   items?: string[];
   /**
+   * The items that a waiting reward has just brought (0.17.0): this `init` sent it.
+   * `announceEarned(sdk, init, show, init.newItems ?? [])` tells the player. Absent when there are none. They are in
+   * `items` too, unless `items` is missing or empty. A Relic is in `relics` only.
+   *
+   * After a lost answer it can name an item that the page before has shown already, when the game did not call
+   * `reportGoal` again there. An item whose reward was `too_soon`, and goes out later in the visit, is never in it.
+   */
+  newItems?: string[];
+  /**
    * Per-gate unlocked bools. Omitted when this response did not come from `profile.get`.
    * Never includes the server's missing-item list.
    */
@@ -93,7 +102,10 @@ export interface InitResult {
   features?: string[];
   /** Who is signed in (0.17.0). Absent from an older server and standalone. */
   account?: HubAccountView;
-  /** Slot to item id: what this player wears here (0.17.0). Absent from an older server and standalone. */
+  /**
+   * Slot to item id: what this player wears here (0.17.0). Absent from an older server and standalone, and when
+   * `init` gets no answer after an `equipItem`.
+   */
   worn?: Look;
   /** Rewards from earlier play that still wait on this device for this player and game (0.17.0). Absent when there are none. */
   waiting?: number;
@@ -145,6 +157,7 @@ export interface ExchangeResult {
   ticketsLeft: number;
   /** Ticket wallet after the exchange. Same number as ticketsLeft. */
   balance: number;
+  /** `noop`: there is no hub session, and nothing was exchanged. */
   receiptId: string;
   /** Verse this game can still earn today. Omitted by older servers. */
   verseCapLeft?: number;

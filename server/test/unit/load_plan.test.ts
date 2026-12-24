@@ -18,8 +18,9 @@ assert.deepEqual(parseOptions([]), DEFAULTS);
 // Options.
 assert.deepEqual(
   parseOptions(['--url', 'http://127.0.0.1:1', '--test-server', 'x', '--plaza', '5', '--pb', '0', '--coop', '4', '--solo', '3', '--ramp', '20s', '--hold', '1m', '--step', '10', '--steps', '2', '--step-hold', '30']),
-  { players: { plaza: 5, pb: 0, coop: 4, solo: 3 }, rampS: 20, holdS: 60, step: 10, steps: 2, stepHoldS: 30 },
+  { players: { plaza: 5, pb: 0, coop: 4, solo: 3 }, rampS: 20, holdS: 60, step: 10, steps: 2, stepHoldS: 30, social: true },
 );
+assert.equal(parseOptions(['--without', 'social']).social, false);
 assert.deepEqual(['90', '90s', '1.5m', '2h', '0'].map((text) => seconds(text, '--hold')), [90, 90, 90, 7200, 0]);
 const refused = (argv: string[], pattern: RegExp): void => assert.throws(() => parseOptions(argv), (e: unknown) => e instanceof OptionError && pattern.test(e.message));
 refused(['--plazza', '5'], /Unknown option --plazza/);
@@ -31,6 +32,8 @@ refused(['--hold', '2 days'], /not a time/);
 refused(['--pb', '5', '--pb', '6'], /given twice/);
 refused(['--plaza', '0', '--pb', '0', '--coop', '0', '--solo', '0'], /nothing to run/);
 refused(['--server-key', 'x'], /NAKAMA_SERVER_KEY/);
+refused(['--without'], /needs a value/);
+refused(['--without', 'items'], /Only friends and parties can be left out/);
 // Parsing never changes the defaults.
 assert.equal(DEFAULTS.players.plaza, 150);
 
@@ -62,7 +65,7 @@ for (const part of PARTS) assert.ok(Math.abs(half[part] - DEFAULTS.players[part]
 assert.ok(plan.starts.every((start, i) => i === 0 || start.atMs >= plan.starts[i - 1]!.atMs), 'starts are in order');
 
 // Coop players start as teams of four; the last team takes the rest.
-const small: LoadOptions = { players: { plaza: 0, pb: 0, coop: 6, solo: 0 }, rampS: 10, holdS: 60, step: 0, steps: 3, stepHoldS: 60 };
+const small: LoadOptions = { players: { plaza: 0, pb: 0, coop: 6, solo: 0 }, rampS: 10, holdS: 60, step: 0, steps: 3, stepHoldS: 60, social: true };
 assert.deepEqual(buildPlan(small).starts.map((s) => [s.part, s.size]), [['coop', 4], ['coop', 2]]);
 assert.equal(buildPlan(small).phases.length, 2, 'a step of 0 players is no step');
 assert.equal(buildPlan({ ...small, step: 10, steps: 0 }).players, 6);

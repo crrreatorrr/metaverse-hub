@@ -70,6 +70,19 @@ interface PbSimLoopResult {
   label?: string;
 }
 
+interface PbSimNamed {
+  id: string;
+  name: string;
+}
+
+/** The part of a player's live view that the shell uses. Writing a list here changes the host's own. */
+interface PbSimView {
+  player: {
+    displayName?: string;
+    social: { friends: PbSimNamed[]; ignores: PbSimNamed[] };
+  };
+}
+
 interface PbSimWorldHost {
   joinAttempt(p: PbSimPresence, vars: { [k: string]: string } | null): { accept: boolean; reason?: string };
   join(presences: PbSimPresence[]): void;
@@ -80,6 +93,8 @@ interface PbSimWorldHost {
   shutdown(): PbSimLoopResult;
   label(): string;
   size(): number;
+  /** The live view of a player in this world. Optional: without it, blocks of the hub do not count here (pb_social.ts). */
+  viewOf?(userId: string): PbSimView | undefined;
 }
 
 declare var PbSim: {

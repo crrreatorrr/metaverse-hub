@@ -30,8 +30,10 @@ export interface SocialFriend extends Friend {
   place?: Place;
 }
 
-export interface SocialFriends extends HubFriends {
+export interface SocialFriends extends Omit<HubFriends, 'add'> {
   list(state?: FriendState): Promise<SocialFriend[]>;
+  /** `state` 0: you are friends now. 1: the request waits. Missing from an older hub. */
+  add(target: { userId?: string; username?: string }): Promise<{ state?: FriendState }>;
   /** Plaza only. The friendship does not come back. */
   unblock(userId: string): Promise<void>;
 }

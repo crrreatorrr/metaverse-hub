@@ -35,6 +35,8 @@ export const SLOTS = {
 export const MATURE = ['genesis_shard', 'pet_moon_sproto', 'pet_sproto_pup', 'pb_gavel', 'pb_space_goggles', 'hub_v_coin'];
 
 const TYPES = ['relic', 'pet', 'wearable', 'trophy', 'title', 'effect'];
+/** Items whose rule has the name of a real person in it. */
+const NOT_IN_MOCK = ['pet_presidential_sproto'];
 /** What a rule that a browser can trigger may give. */
 const REPORTED_TYPES = ['pet', 'wearable', 'trophy', 'effect'];
 const STATUS = ['live', 'unreleased', 'retired'];
@@ -263,13 +265,14 @@ ${lines(data.rules.map(fullRule), '    ')}
 }
 
 /**
- * The mock's copy. HPOS10I scans its vendored SDK for the 18+ game's id and name, so this file takes
- * both from SERVER_ONLY_GAME and never spells them out.
+ * The mock's copy. HPOS10I scans its vendored SDK for the 18+ game's id and name and for names of real
+ * people. So this file refers to that game by SERVER_ONLY_GAME, says "the 18+ game" in texts, and leaves
+ * out the rules of NOT_IN_MOCK. A test that needs one gives it to `createMockHub({ storyBosses })`.
  */
 function mockFile(items, version, data, names, mature) {
   const own = (text) => text
     .replaceAll(js(mature.id), 'SERVER_ONLY_GAME')
-    .replace(new RegExp(`"([^"]*)${mature.name}([^"]*)"`, 'g'), (_all, before, after) => `\`${before}\${SERVER_ONLY_NAME}${after}\``);
+    .replaceAll(mature.name, 'the 18+ game');
   const starters = items.filter((item) => item.starter).map((item) => item.id);
   const rule = ({ held, requires, qty: _qty, dayLimit: _dayLimit, ...rest }) => ({ ...rest, ...(requires.length ? { requires } : {}), ...(held ? { held } : {}) });
   const text = `// ${NOTE}
@@ -308,15 +311,12 @@ export const FROM_RELIC: Readonly<Partial<Record<RelicId, readonly string[]>>> =
 ${Object.entries(data.fromRelic).map(([relic, ids]) => `  ${relic}: ${js(ids)},`).join('\n')}
 };
 
-/** The game's name as players see it, made from its id. */
-const SERVER_ONLY_NAME = \`The \${SERVER_ONLY_GAME.replace(/^p(\\w+)s-b/, "P$1's B")}\`;
-
 export const CATALOG: readonly ItemDef[] = [
 ${own(lines(items.map(wire), '  '))}
 ];
 
 export const ITEM_RULES: ItemRule[] = [
-${own(lines(data.rules.map(fullRule).map(rule), '  '))}
+${own(lines(data.rules.filter((row) => !NOT_IN_MOCK.includes(row.item)).map(fullRule).map(rule), '  '))}
 ];
 `;
   if (text.includes(mature.id) || text.includes(mature.name.replace(/^The /, ''))) throw new Error(`items: ${MOCK_FILE} must not spell out ${mature.id} or its name`);
