@@ -29,6 +29,7 @@
     "src/hub_games.ts",
     "src/server_economy.ts",
     "src/flags.ts",
+    "src/features.ts",
     "src/shards.ts",
     "src/leaderboard.ts",
     "src/effects.ts",
