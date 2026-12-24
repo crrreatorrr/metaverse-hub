@@ -142,6 +142,145 @@ assert.ok(world1.dispatcher.sent<Body>(OP.KICK).some((b) => b.body.reason === 's
   assert.ok(world2.dispatcher.sent(OP.DELTA).concat(world2.dispatcher.sent(OP.SNAPSHOT)).some((b) => (b.to ?? []).some((p) => p.sessionId === 's-new')), 'the new socket still gets world updates');
 }
 
+// The hub's chat mute (game.chat_mute) counts here as in the plaza: typed lines stop, quick chat and the rest go on.
+{
+  // gojaState: what the world remembers must survive as Nakama's JS runtime keeps it, where an assignment stores a copy.
+  const hub = loadModule({ clock: 1_800_000_000_000, gojaState: true });
+  const MUTED = "You're muted. Quick-chat still works.";
+  /** When each account's mute ends (ms), as game.chat_mute has it now; the read throws while `down`. */
+  const mutes = new Map<string, number>();
+  let down = false;
+  const MUTE_READ = 'AS until FROM game.chat_mute';
+  hub.nk.onSql(MUTE_READ, (args) => {
+    if (down) throw new Error('database is down');
+    const until = mutes.get(String(args[0])) ?? 0;
+    return [{ until: String(until > hub.clock!.now ? until : 0) }];
+  });
+  const reads = () => hub.nk.sqlCalls.filter((c) => c.sql.includes(MUTE_READ)).length;
+  const vars = (sid: string) => ({ vars: { scope: 'game', game: 'peoples-bitcoin', sid } });
+  const listed = hub.call<typeof first>('pb.worlds', { userId: A, ...vars(SID_A) });
+  const world = hub.driver(listed.worlds[0]!.matchId);
+  const alice = presence(A, 'Alice');
+  const bob = presence(B, 'Bob');
+  world.join([alice], vars(SID_A));
+  world.join([bob], vars(SID_B));
+  world.loop([alice, bob].map((sender) => ({ sender, opCode: OP.HELLO, data: { proto: 1, sim } })));
+
+  type Line = { ch: string; text: string };
+  const linesTo = (userId: string) =>
+    world.dispatcher.sent<Line>(OP.CHAT_OUT).filter((b) => (b.to ?? []).some((p) => p.userId === userId)).map((b) => `${b.body.ch}: ${b.body.text}`);
+  /** One loop (200 ms) with these chat messages from Alice; what she and Bob got from it. */
+  const say = (...bodies: object[]) => {
+    world.dispatcher.clear();
+    world.loop(bodies.map((data) => ({ sender: alice, opCode: OP.CHAT, data })));
+    return { alice: linesTo(A), bob: linesTo(B) };
+  };
+  const wait = (seconds: number) => world.ticks(seconds * 5);
+  const typed = (text: string) => ({ ch: 'public', text });
+  const minutes = (n: number) => hub.clock!.now + n * 60_000;
+
+  // Nobody is muted: everything arrives. A player who types a lot costs one read, a silent one none.
+  world.ticks(50);
+  assert.equal(reads(), 0, 'nobody typed');
+  assert.equal(say({ ch: 'quick', phrase: 'hi' }).bob.length, 1);
+  assert.equal(reads(), 0, 'quick chat reads nothing');
+  assert.deepEqual(say(typed('one')).bob, ['public: one']);
+  assert.deepEqual(say({ ch: 'pm', to: 'Bob', text: 'two' }).bob, ['pm_in: two']);
+  assert.deepEqual(say({ ch: 'reply', text: 'three' }).bob, ['pm_in: three']);
+  assert.equal(reads(), 1, 'one read for three lines');
+
+  // A mute that begins while the player is in the world counts within five seconds, for every kind of typed line.
+  mutes.set(A, minutes(1));
+  wait(5);
+  assert.deepEqual(say(typed('four')), { alice: [`system: ${MUTED}`], bob: [] });
+  // The next answer is due five seconds after the last one. The lines in between are dropped too.
+  assert.deepEqual(say({ ch: 'pm', to: 'Bob', text: 'five' }, { ch: 'reply', text: 'six' }, typed('seven')), { alice: [], bob: [] });
+  wait(4);
+  assert.ok(world.dispatcher.sent(OP.DELTA).length > 0);
+  assert.ok(!world.dispatcher.broadcasts.some((b) => String(b.data).includes('seven')), 'the words are not above her head either');
+  assert.deepEqual(say(typed('eight')), { alice: [], bob: [] }, 'no second answer after 4.4 s');
+  wait(1);
+  assert.deepEqual(say({ ch: 'pm', to: 'Bob', text: 'nine' }), { alice: [`system: ${MUTED}`], bob: [] });
+  wait(5);
+  assert.deepEqual(say({ ch: 'reply', text: 'ten' }), { alice: [`system: ${MUTED}`], bob: [] });
+
+  // Quick chat, a trade request and the other players are not held back.
+  const quick = say({ ch: 'quick', phrase: 'hi' });
+  assert.equal(quick.bob.length, 1);
+  assert.ok(!quick.alice.includes(`system: ${MUTED}`));
+  assert.match(say({ ch: 'quick', phrase: 'hi', pm: 'Bob' }).bob.join(), /^pm_in: /);
+  world.dispatcher.clear();
+  world.loop([
+    { sender: alice, opCode: OP.TRADE, data: { op: 'request', to: `p:${B}` } },
+    { sender: bob, opCode: OP.CHAT, data: typed('eleven') },
+  ]);
+  assert.ok(linesTo(B).some((l) => l.includes('wishes to trade')), linesTo(B).join());
+  assert.ok(linesTo(A).includes('public: eleven'));
+  world.loop([{ sender: alice, opCode: OP.CHAT, data: 'not json' }]);
+  assert.ok(hub.logger.lines.some((l) => /strike .* not json/.test(l.message)), 'a broken message is the host\'s to refuse, as before');
+
+  // The mute runs out: the next line is heard at once.
+  mutes.set(A, hub.clock!.now + 6_000);
+  wait(5);
+  assert.deepEqual(say(typed('twelve')).bob, []);
+  wait(1);
+  assert.deepEqual(say(typed('thirteen')).bob, ['public: thirteen']);
+
+  // A mute that is lifted early counts within five seconds.
+  mutes.set(A, minutes(60));
+  wait(5);
+  assert.deepEqual(say(typed('fourteen')).bob, []);
+  mutes.delete(A);
+  wait(5);
+  assert.deepEqual(say(typed('fifteen')).bob, ['public: fifteen']);
+
+  // The read fails: a mute the world knows stays, and a player it knows nothing about may talk, as in the plaza.
+  mutes.set(A, hub.clock!.now + 20_000);
+  wait(5);
+  assert.deepEqual(say(typed('sixteen')).bob, []);
+  down = true;
+  wait(5);
+  const before = reads();
+  assert.deepEqual(say(typed('seventeen')), { alice: [`system: ${MUTED}`], bob: [] });
+  assert.deepEqual(say(typed('eighteen')).bob, []);
+  assert.equal(reads(), before + 1, 'a failed read is not repeated for every line');
+  wait(10);
+  assert.deepEqual(say(typed('nineteen')).bob, ['public: nineteen'], 'the known mute ran out');
+  world.dispatcher.clear();
+  world.loop([{ sender: bob, opCode: OP.CHAT, data: typed('twenty') }]);
+  assert.deepEqual(linesTo(A), ['public: twenty']);
+  down = false;
+
+  // Muted before the first line: that line's read and answer count for the ones right after it, even though the
+  // database fails in between.
+  const C = '55555555-5555-4555-8555-555555555555';
+  const carol = presence(C, 'Carol');
+  mutes.set(C, minutes(60));
+  world.join([carol], vars('66666666-6666-4666-8666-666666666666'));
+  world.loop([{ sender: carol, opCode: OP.HELLO, data: { proto: 1, sim } }]);
+  const earlier = reads();
+  world.dispatcher.clear();
+  world.loop([{ sender: carol, opCode: OP.CHAT, data: typed('first') }]);
+  down = true;
+  world.loop(['second', 'third'].map((text) => ({ sender: carol, opCode: OP.CHAT, data: typed(text) })));
+  down = false;
+  assert.deepEqual(linesTo(B), []);
+  assert.deepEqual(linesTo(C), [`system: ${MUTED}`]);
+  assert.equal(reads(), earlier + 1);
+
+  // Typing without end still ends in the host's flood kick, muted or not.
+  mutes.set(A, minutes(60));
+  wait(5);
+  say(...Array.from({ length: 41 }, (_v, i) => typed(`flood ${i}`)));
+  assert.deepEqual(linesTo(B), []);
+  assert.deepEqual(world.dispatcher.sent<Body>(OP.KICK).map((b) => b.body.reason), ['flood']);
+
+  // Whoever leaves is forgotten, also when a line of theirs is still on its way.
+  world.leave([alice, bob, carol]);
+  assert.deepEqual(say(typed('twenty-one')), { alice: [], bob: [] });
+  assert.deepEqual(plain((world.state as { mutes: object }).mutes), {});
+}
+
 // Nakama 3.41 freezes the global after InitModule. The sim loads on the first world, so its
 // bundled zod must not write globalThis (it threw "Cannot add property __zod_globalConfig").
 // Goja throws on that write; node:vm runs the bundle sloppy and drops it, so check the source too.

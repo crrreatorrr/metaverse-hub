@@ -22,7 +22,7 @@ const pagePlugin = (plaza: string): Plugin => ({
     const stubs: Record<string, string> = {
       css: '',
       plaza: `globalThis.plazaDownloads += 1; if (globalThis.plazaFails) throw new Error("offline");\n${plaza}`,
-      audio: 'export const audio = { play() {} };',
+      audio: 'export const audio = { play() {}, onSettingsChange() {}, muted: false, volume: () => 1 };',
     };
     bundle.onLoad({ filter: /.*/, namespace: 'stub' }, ({ path }) => ({ contents: stubs[path], loader: 'ts', resolveDir: src }));
   },
@@ -83,6 +83,7 @@ export class PageElement extends Listeners {
   readonly dataset: Record<string, string> = {};
   readonly style = { setProperty(): void {}, removeProperty(): void {} };
   scrollTop = 0;
+  scrollHeight = 0;
   value = '';
   readOnly = false;
   noValidate = false;
@@ -147,6 +148,19 @@ export class PageElement extends Listeners {
   replaceChildren(...nodes: PageElement[]): void {
     this.nodes = [];
     this.append(...nodes);
+  }
+
+  insertBefore(node: PageElement, next: PageElement): void {
+    next.before(node);
+  }
+  get children(): PageElement[] {
+    return this.nodes.filter((node) => node instanceof PageElement);
+  }
+  contains(node: unknown): boolean {
+    return this.all().includes(node as PageElement);
+  }
+  get ownerDocument(): Document {
+    return globalThis.document;
   }
 
   /** This element and everything in it, in order. */

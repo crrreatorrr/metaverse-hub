@@ -658,9 +658,11 @@ export function createMenu(options: MenuOptions): Menu {
     if (!keepStatus) walletStatus.textContent = walletState ? '' : 'Loading your wallets…';
     void options.loadWallet().then((state) => {
       if (load !== walletLoads) return;
-      walletState = state;
-      if (!state) walletStatus.textContent = WALLET_OFFLINE_TEXT;
-      else if (!state.exchangeEnabled) walletStatus.textContent = WALLET_CLOSED_TEXT;
+      // After a failed exchange the player may try again, so without an answer its button stays.
+      if (state || !keepStatus) walletState = state;
+      if (!state) {
+        if (!keepStatus) walletStatus.textContent = WALLET_OFFLINE_TEXT;
+      } else if (!state.exchangeEnabled) walletStatus.textContent = WALLET_CLOSED_TEXT;
       else if (!keepStatus) walletStatus.textContent = '';
       paintWallet();
       // Keep the focused Play button: only repaint the Games rows when focus is elsewhere.
