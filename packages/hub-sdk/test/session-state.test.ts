@@ -935,6 +935,46 @@ for (const by of ['init', 'redeemTicket'] as const) {
   }
 }
 
+// Several tickets on one page. `steps`: `>2` is ticket 2 arriving, `2` its answer. `left` is the ticket that the address
+// holds then: the newest one without an answer, but none that is older than the ticket whose player the page belongs to.
+for (const [how, tickets, steps, left] of [
+  ['the newer one is refused, and the page goes on with its session', ['silent', 'own'], '>0 >1 0 1', null],
+  ['the same, and the older one is answered last', ['silent', 'own'], '>0 >1 1 0', null],
+  ['the newest one is refused after it took the place of another', ['silent', 'refused'], '>0 0 >1 1', 0],
+  ['the same with an even older one', ['silent', 'silent', 'refused'], '>0 >1 1 >2 0 2', 1],
+  ['the one that came back is tried again and refused', ['silent', 'again'], '>0 0 >1 1', null],
+] as const) {
+  const hub = newHub();
+  const own = await hub.enter(GAME, { player: 'player-2' });
+  const page = hub.page(GAME, { hash: own });
+  const holds = tickets.some((ticket) => ticket === 'own');
+  if (holds) await createHubSdk(envOf(page)).init(GAME);
+  const env = envOf(page.reload(''));
+  const answer: (() => void)[] = [];
+  env.client!.authenticateCustom = async () => {
+    const kind = tickets[answer.length];
+    await new Promise<void>((go) => void answer.push(go));
+    throw kind === 'silent' ? new TypeError('Failed to fetch') : new HubSdkError('auth_failed', 'refused', 401);
+  };
+  const hashes: string[] = [];
+  for (const kind of tickets) hashes.push(kind === 'own' ? own : kind === 'again' ? hashes[0]! : await hub.enter(GAME, { player: 'player-1' }));
+  const sdk = createHubSdk(env);
+  const jobs: Promise<unknown>[] = [];
+  for (const step of steps.split(' ')) {
+    const nth = Number(step.replace('>', ''));
+    if (step.startsWith('>')) {
+      env.writeHash!(hashes[nth]!);
+      jobs.push(sdk.init(GAME).catch(() => undefined));
+      await new Promise((resolve) => setImmediate(resolve));
+    } else {
+      answer[nth]!();
+      await jobs[nth];
+    }
+  }
+  assert.equal(env.readHash!(), left === null ? '' : hashes[left], how);
+  assert.equal(sdk.getSession!()?.playerId, holds ? 'player-2' : undefined, how);
+}
+
 // The login is renewed while the page loads, and the browser takes no more data for this tab. The session stays all the same.
 for (const how of ['refused with an error', 'lost without a word'] as const) {
   const hub = newHub();

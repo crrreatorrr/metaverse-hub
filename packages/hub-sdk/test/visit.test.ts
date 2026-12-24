@@ -572,7 +572,7 @@ for (const more of ['', '&signin=cancelled', '&state=unknown']) for (const own o
 
 // A page gives its first address as `visit` and leaves reading the address to the SDK, or the other way round. A ticket
 // that arrives later is judged all the same: the page came from another site.
-for (const own of ['visit.location', 'readHash'] as const) {
+for (const own of ['visit.location', 'visit.location and replaceUrl', 'readHash'] as const) {
   const hub = createMockHub();
   const theirs = await hub.enter(GAME, { player: 'mallory' });
   const { visit: _visit, readHash: _read, writeHash: _write, ...env } = hub.page(GAME).env;
@@ -584,7 +584,10 @@ for (const own of ['visit.location', 'readHash'] as const) {
       ...(own === 'readHash'
         ? { visit: { referrer: 'https://evil.example/' }, readHash: () => kept, writeHash: (hash: string) => { kept = hash; } }
         : {
-            visit: { location: { host: 'play.hub.test', pathname: '/nobu/', search: '', hash: '#level=3' } },
+            visit: {
+              location: { host: 'play.hub.test', pathname: '/nobu/', search: '', hash: '#level=3' },
+              ...(own !== 'visit.location' && { replaceUrl: (url: string) => window.history.replaceState(window.history.state, '', url) }),
+            },
             writeHash: (hash: string) => window.history.replaceState(window.history.state, '', hash || '#'),
           }),
     });

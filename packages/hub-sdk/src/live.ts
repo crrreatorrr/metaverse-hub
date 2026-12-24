@@ -1156,12 +1156,19 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     if (!authenticateCustom) throw new HubSdkError('auth_failed', 'Custom authentication is unavailable');
     const nth = (redeems += 1);
     underWay.add(nth);
+    // Tried again: this answer counts.
+    if (unanswered?.ticket === ticket) unanswered = null;
     try {
       let auth: CustomAuthResult;
       try {
         auth = await authenticateCustom(`t:${ticket}`, false, { game });
       } catch (error) {
-        if (redeemUnanswered(error) && nth > (unanswered?.nth ?? 0)) unanswered = { nth, ticket };
+        if (redeemUnanswered(error)) {
+          if (nth > (unanswered?.nth ?? 0)) unanswered = { nth, ticket };
+        } else if (resumesSession(game, ticket, error)) {
+          // The page goes on with the session that this ticket had opened.
+          opened = Math.max(opened, nth);
+        }
         throw error;
       }
       const serverTime = await rememberAuth(game, auth, ticket, nth);
@@ -1178,9 +1185,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
    */
   function putTicketBack(): void {
     const back = unanswered;
-    if (!back || [...underWay].some((other) => other > back.nth)) return;
-    unanswered = null;
-    if (back.nth > opened && !readTicketParam(resolved.readHash())) resolved.writeHash(withTicketParam(resolved.readHash(), back.ticket));
+    if (!back || back.nth < opened || [...underWay].some((other) => other > back.nth)) return;
+    if (!readTicketParam(resolved.readHash())) resolved.writeHash(withTicketParam(resolved.readHash(), back.ticket));
   }
 
   /**

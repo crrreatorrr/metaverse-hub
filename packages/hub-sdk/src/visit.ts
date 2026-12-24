@@ -263,10 +263,10 @@ export function visitEnvOf(env: HubSdkEnv, resolved: ResolvedEnv): HubVisitEnv {
     const hash = resolved.readHash();
     const ticket = readHashParam(hash, 't');
     if (ticket === null || ticket === readHashParam(visit.location.hash, 't')) return visit;
-    // The page was not opened with this ticket. By name: a `URL` or `window.location` has nothing of its own to copy.
-    // Without the page's own `replaceUrl`, the address that is changed is the browser's, as it is now.
-    const { host } = visit.location;
-    const { pathname, search } = visit.replaceUrl || typeof window === 'undefined' ? visit.location : window.location;
+    // The page was not opened with this ticket, so the place it shows now counts, not the first one. Another host is a
+    // test, whose page only `visit` knows. By name: a `URL` or `window.location` has nothing of its own to copy.
+    const now = typeof window !== 'undefined' && window.location.host === visit.location.host ? window.location : visit.location;
+    const { host, pathname, search } = now;
     return { ...visit, location: { host, pathname, search, hash }, navigation: { type: 'reload', name: '' } };
   }
   if (!env.readHash && typeof window !== 'undefined') return visit;
