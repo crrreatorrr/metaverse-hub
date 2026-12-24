@@ -460,6 +460,27 @@ for (const end of ['declined', 'taken back', 'blocked again'] as const) {
   assert.deepEqual(views[0]!.slice(3, 6), [0, [-3, 1104], ['a0', 'b0']]);
 }
 
+// The hub stops in the middle of two requests that meet: the hidden one has gone out, and the note about it is old. A
+// "no" to it is a "no": to the sender it does not go on looking like one that waits.
+{
+  const [ann, ben] = [person(pg, 'stop_meet_ann'), person(pg, 'stop_meet_ben')];
+  ok(plaza(pg, ben, 'friends.block', { userId: ann }));
+  assert.deepEqual(add(ann, ben), { state: 1 });
+  ok(plaza(pg, ben, 'friends.unblock', { userId: ann }));
+  const nk = pg.mod.nk as unknown as { friendsAdd(...args: unknown[]): void };
+  const real = nk.friendsAdd;
+  nk.friendsAdd = (...args) => {
+    nk.friendsAdd = real;
+    real(...args);
+    throw new Error('the hub stops');
+  };
+  assert.equal((add(ben, ann) as { error?: string }).error, 'rpc_failed');
+  assert.deepEqual(list(ben).map((one) => [one.userId, one.state]), [[ann, 2]]);
+  ok(plaza(pg, ben, 'friends.remove', { userId: ann }));
+  assert.deepEqual([list(ann), list(ben)], [[], []]);
+  assert.equal((add(ann, ben) as { error?: string }).error, 'rate_limited');
+}
+
 // The same while something else happens: they take their request back, the other tab asks too, Nakama is away.
 for (const during of ['taken back', 'asked twice', 'nakama is away', 'blocked back'] as const) {
   const name = during.replaceAll(' ', '_');
