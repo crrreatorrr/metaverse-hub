@@ -4,7 +4,7 @@ For the session that upgrades one game. Each game changes over on its own, in it
 
 **In short:** copy the SDK in, update what the game pins, look at one kind of call. Two places in game code change **before** the upgrade: NOBU's Ticket carry and the exchange in The People's Bitcoin (§2). One test of The People's Bitcoin changes with the upgrade. Everything new is optional and can come in later pull requests.
 
-**Is the game's code for 0.17.0 already on its `main`,** and only the SDK missing? Then the upgrade is one small pull request, with no change in game code: §1, the pins in §2, [the table for these games](#the-code-is-already-there) and §6.
+**Is the game's code for 0.17.0 already on its `main`,** and only the SDK missing? Then the upgrade is one small pull request: §1, the pins in §2, [the table for these games](#the-code-is-already-there) and §6. Only Sproto Racer changes a line of game code in it.
 
 The upgrade was tried on a copy of each game's `main` on 2026-12-23, with the checks that need no browser, server or Docker. With the edits in §2 all of them passed, except HPOS10I's word scan (two lines for the owner) and that one test.
 
@@ -83,6 +83,21 @@ No game had an unhandled rejection in the trial. NOBU and The People's Bitcoin c
 | Sproto Arcade | Until its account work is merged, its own queue (`hub-link.js`) takes `session_ticket_cap` for final, and what is over the cap is lost, as before. With that work, a clear over the cap waits for the next visit under the same key |
 | NOBU | **Before the upgrade:** on `session_ticket_cap`, `bankCarry()` (`src/hub/hubBridge.js`) returns and leaves the carry under its key, with its amount. A level clear that was refused and becomes a carry (`flush`, `_addCarry`) keeps its key and amount too ([sign-in-import.md §3.4](contracts/sign-in-import.md#34-rewards-and-spending-after-the-end)) |
 | Fighter, Open World, Racer | Nothing to do |
+
+### The code is already there
+
+Four games have branches that were written for 0.17.0 while 0.16.1 was still in `vendor/`. The new screens stay hidden until the copy is there, and appear with it: nothing has to be switched on. The other parts of §2 are done in these branches, NOBU's Ticket carry too.
+
+Tried on 2026-12-24 with the copy alone. Besides the pins above, this is what the small pull request needs. With it, every test that had failed passed:
+
+| Game, branch and commit | Copy with | Changes |
+|---|---|---|
+| HPOS10I, `claude/shared-account` `305671f4` | `--with-mock-module` | Nothing more. Without the mock, the type check and `tests/hub/one_login_mock.test.ts` fail |
+| NOBU, `claude/hub-account-items` `2bbeb949` | `--with-mock-module` | `tests/next-account.test.js`, "is added although the hub cannot be reached": cut only `save.put`, not `save.get`. When the hub cannot even be read, `accept()` answers `failed` and changes nothing |
+| Sproto Racer, `claude/racer-phase3` `e25e2b7a` | `--with-mock-module` | **`accept()` in `src/hub/records.js`:** reset `adding` and `quiet` when the promise of `offer.accept()` has settled, not before. The store writes the account's copy after the hub's answer now, so a ghost that is too big for the browser would keep the whole copy out. `tests/hub-session-end.test.js`: the text for a session that was over at load no longer says "hub session has ended" |
+| Sproto Coop Battle, `claude/coop-hub-signin` `41b7720b` | `--with-mock` | `tests/hub-visit.test.js`, the visit that is refused: the message is empty, because the game shows the SDK's words, and `unlocked` is 5, because the page stays on the player's own copy. Then the exact sizes: `UPDATE_BASELINE=1 COOP_ALLOW_DEV_KEY=1 node scripts/check-budgets.mjs` |
+
+NOBU's tests for the new parts **skip** when the mock is missing, and the run stays green, so check that they ran. Sproto Racer's fail then. If a branch has moved on since, run its tests first and change only what fails.
 
 ## 3. What a game can use
 
