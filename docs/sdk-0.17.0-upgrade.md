@@ -4,7 +4,7 @@ For the session that upgrades one game. Each game changes over on its own, in it
 
 **In short:** copy the SDK in, update what the game pins, look at one kind of call. Two places in game code change **before** the upgrade: NOBU's Ticket carry and the exchange in The People's Bitcoin (§2). One test of The People's Bitcoin changes with the upgrade. Everything new is optional and can come in later pull requests.
 
-**Is the game's code for 0.17.0 already on its `main`,** and only the SDK missing? Then the upgrade is one small pull request: §1, the pins in §2, [the table for these games](#the-code-is-already-there) and §6. Only Sproto Racer changes a line of game code in it.
+**Is the game's code for 0.17.0 already on its `main`,** and only the SDK missing? (HPOS10I, NOBU, Sproto Racer and Sproto Coop Battle have such code; the table names a file to look for.) Then the upgrade is one small pull request: §1, the pins in §2, [the table for these games](#the-code-is-already-there) and §6. Only Sproto Racer changes a line of game code in it.
 
 The upgrade was tried on a copy of each game's `main` on 2026-12-23, with the checks that need no browser, server or Docker. With the edits in §2 all of them passed, except HPOS10I's word scan (two lines for the owner) and that one test.
 
@@ -86,18 +86,18 @@ No game had an unhandled rejection in the trial. NOBU and The People's Bitcoin c
 
 ### The code is already there
 
-Four games have branches that were written for 0.17.0 while 0.16.1 was still in `vendor/`. The new screens stay hidden until the copy is there, and appear with it: nothing has to be switched on. The other parts of §2 are done in these branches, NOBU's Ticket carry too.
+Four games have branches that were written for 0.17.0 while 0.16.1 was still in `vendor/`. The new screens stay hidden until the copy is there, and appear with it: nothing has to be switched on. What §2 asks of NOBU and Sproto Coop Battle after the end of a session is done in these branches. HPOS10I's `canPay()` is as it was: leave it, since that game pays no Tickets for clears without a live session by the owner's decision (its `docs/CONTRACTS.md`).
 
-Tried on 2026-12-24 with the copy alone. Besides the pins above, this is what the small pull request needs. With it, every test that had failed passed:
+The code is on the game's `main` when the file in the first column is there. Tried on 2026-12-24 at the commits in the table, with the copy alone. Besides the pins above, this is what the small pull request needs. With both, every test that had failed passed, except HPOS10I's word scan:
 
-| Game, branch and commit | Copy with | Changes |
+| Game, commit of its branch, file | Copy with | Changes |
 |---|---|---|
-| HPOS10I, `claude/shared-account` `305671f4` | `--with-mock-module` | Nothing more. Without the mock, the type check and `tests/hub/one_login_mock.test.ts` fail |
-| NOBU, `claude/hub-account-items` `2bbeb949` | `--with-mock-module` | `tests/next-account.test.js`, "is added although the hub cannot be reached": cut only `save.put`, not `save.get`. When the hub cannot even be read, `accept()` answers `failed` and changes nothing |
-| Sproto Racer, `claude/racer-phase3` `e25e2b7a` | `--with-mock-module` | **`accept()` in `src/hub/records.js`:** reset `adding` and `quiet` when the promise of `offer.accept()` has settled, not before. The store writes the account's copy after the hub's answer now, so a ghost that is too big for the browser would keep the whole copy out. `tests/hub-session-end.test.js`: the text for a session that was over at load no longer says "hub session has ended" |
-| Sproto Coop Battle, `claude/coop-hub-signin` `41b7720b` | `--with-mock` | `tests/hub-visit.test.js`, the visit that is refused: the message is empty, because the game shows the SDK's words, and `unlocked` is 5, because the page stays on the player's own copy. Then the exact sizes: `UPDATE_BASELINE=1 COOP_ALLOW_DEV_KEY=1 node scripts/check-budgets.mjs` |
+| HPOS10I, `305671f4`, `src/hub/sdk_next.ts` | `--with-mock-module` | No code. **The word scan stays red until the owner allows the two new lines** (the pins above). Without the mock, the type check and `tests/hub/one_login_mock.test.ts` fail |
+| NOBU, `2bbeb949`, `src/hub/nextSdk.js` | `--with-mock-module` | `tests/next-account.test.js`, "is added although the hub cannot be reached": cut only `save.put`, not `save.get`. When the hub cannot even be read, `accept()` answers `failed` and changes nothing |
+| Sproto Racer, `e25e2b7a`, `src/hub/sdk-next.js` | `--with-mock-module` | **`accept()` in `src/hub/records.js`:** the store writes the account's copy after the hub's answer now, when `adding` is empty again. So a ghost that is too big for the browser would keep the whole copy out. Put the imported ghosts into a list of their own, which `setItem` reads together with `adding`, and empty it and reset `quiet` in `.finally()` of the promise. Not `adding` itself: a run that ends meanwhile empties it. `tests/hub-session-end.test.js`, the session that was over at load: the text says `signed out of the hub` now |
+| Sproto Coop Battle, `41b7720b`, `tests/hub-mock.cjs` | `--with-mock` | `tests/hub-visit.test.js`, the visit that is refused: the message is empty, because the game shows the SDK's words, and `unlocked` is 5, because the page stays on the player's own copy. Then the exact sizes: `UPDATE_BASELINE=1 COOP_ALLOW_DEV_KEY=1 node scripts/check-budgets.mjs` |
 
-NOBU's tests for the new parts **skip** when the mock is missing, and the run stays green, so check that they ran. Sproto Racer's fail then. If a branch has moved on since, run its tests first and change only what fails.
+NOBU's tests for the new parts **skip** when the mock is missing, and the run stays green, so check that they ran. Sproto Racer's fail then. If the code has changed since, run the tests first and change only what fails. Comments that say "0.16.1 has none of it" are out of date then: HPOS10I's `src/hub/sdk_next.ts`, NOBU's `src/hub/nextSdk.js`.
 
 ## 3. What a game can use
 

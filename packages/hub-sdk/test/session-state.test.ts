@@ -964,6 +964,8 @@ for (const [how, tickets, steps, left] of [
     } else {
       answer[nth]!();
       await jobs[nth];
+      // No other ticket has arrived yet.
+      if (jobs.length === 1) assert.equal(env.readHash!(), hashes[0], how);
     }
   }
   assert.equal(env.readHash!(), left === null ? '' : hashes[left], how);
