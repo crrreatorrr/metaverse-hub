@@ -121,7 +121,7 @@
       "entry": "cabinet",
       "mature": false,
       "seats": 2,
-      "online": { "match": "sproto_duel" },
+      "online": { "match": "sproto_duel", "create": "fighter.room_create", "join": "fighter.room_join" },
       "touch": "menus",
       "sdkMin": "0.16.1",
       "trust": "verified",
