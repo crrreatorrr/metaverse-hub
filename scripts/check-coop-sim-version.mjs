@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { fetchRetry } from './fetch-retry.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const bundlePath = join(root, 'server/modules/vendor/coop-sim.js');
@@ -108,15 +109,14 @@ async function fetchText(url, token) {
     'X-GitHub-Api-Version': '2022-11-28',
   };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
-  return { status: response.status, text: await response.text() };
+  const { status, bytes } = await fetchRetry(url, headers);
+  return { status, text: bytes.toString('utf8') };
 }
 
 async function fetchBytes(url, token) {
   const headers = { 'User-Agent': 'metaverse-hub-coop-sim-check', Accept: 'application/vnd.github.raw' };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
-  return { status: response.status, bytes: Buffer.from(await response.arrayBuffer()) };
+  return fetchRetry(url, headers);
 }
 
 async function readPinAt(ref) {
