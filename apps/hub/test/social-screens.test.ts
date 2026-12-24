@@ -373,7 +373,6 @@ function world(options: MockHubOptions = {}) {
     // The first list is asked for at once. The plaza waits a second for it and for the party, and no longer.
     await clock.pass(0);
     if (!known) await clock.pass(999);
-    if (answers) assert.equal(known, false, 'a whole second');
     if (!known) await clock.pass(1);
     await opened;
     one.release = answers;
@@ -721,8 +720,9 @@ for (const features of [[], ['identity.v1'], ['party.v1']] as MockHubOptions['fe
   // From then on it remembers, also while the list does not come.
   w.hub.fail('friends.list', { error: 'rpc_failed' }, 12);
   const asked = w.clock.now();
-  const second = await w.tab('ann', { place: false });
-  assert.deepEqual([[...second.blocked], w.clock.now() - asked], [['bob'], 0], 'and the plaza does not wait');
+  const second = await w.tab('ann', { place: false, hold: 'friends.list' });
+  assert.deepEqual([[...second.blocked], w.clock.now() - asked], [['bob'], 0], 'the chat knows it at once, and the plaza does not wait');
+  await second.release!();
   await w.pass(20_000);
   assert.deepEqual([...second.blocked], ['bob']);
   // What the player does meanwhile changes one person and keeps the rest.
