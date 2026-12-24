@@ -26,6 +26,7 @@ import { runMigrations } from './migrations.ts';
 import { runHold } from './hold.ts';
 import { runPets } from './pets.ts';
 import { runHubExchange } from './hub_exchange.ts';
+import { runIdentity } from './identity.ts';
 import { runRedeemFix } from './redeem-fix.ts';
 import { runSameTab } from './same-tab.ts';
 import { runShop } from './shop.ts';
@@ -1993,6 +1994,7 @@ export async function main(): Promise<void> {
       await runShooterWagerRefund(test);
     }
     if (selected('accounts')) await runAccounts(test);
+    if (selected('identity')) await runIdentity(test);
     if (selected('story-boss')) await runStoryBoss(test);
     if (selected('coop')) await runCoopRewards(test);
     if (selected('wager')) await runWagers(test);

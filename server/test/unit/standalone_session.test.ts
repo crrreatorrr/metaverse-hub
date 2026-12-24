@@ -8,6 +8,7 @@ import { loadModule, type LoadedModule } from './harness';
 
 const APP = 'sproto-duel';
 const RPC = 'sproto.standalone_session';
+const LOGIN_OK = 'SELECT game.login_ok($1::uuid, $2::bigint)::text AS result';
 
 function uid(n: number): string {
   return `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -101,8 +102,39 @@ check('extra payload fields cannot inject vars', () => {
   assert.equal(vars.ranked, '0');
   assert.equal(vars.sid, res.sid);
   assert.match(String(res.sid), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
-  const wrote = mod.nk.sqlCalls.slice(sqlBefore).map((row) => row.sql);
-  assert.deepEqual(wrote, [], `issuance SQL: ${wrote.join(' | ')}`);
+  // Nothing is stored. The login is checked before the limits, and again once the token exists.
+  const asked = mod.nk.sqlCalls.slice(sqlBefore).map((row) => row.sql);
+  assert.deepEqual(asked, [LOGIN_OK, LOGIN_OK], `issuance SQL: ${asked.join(' | ')}`);
+});
+
+// A password reset while the token is being made: no token from before it leaves the server.
+check('a login from before a password reset gets no token', () => {
+  for (const passes of [0, 1]) {
+    const { mod, minted } = open();
+    let asked = 0;
+    mod.nk.onSql('game.login_ok', (args) => {
+      assert.deepEqual([...args], [uid(5), 1_700_000_000]);
+      asked += 1;
+      return [{ result: String(asked <= passes) }];
+    });
+    const who = ctx(uid(5), { scope: 'hub', auth_at: '1700000000' });
+    const res = call(mod, who, { app: APP });
+    assert.equal(res.error, 'unauthorized', `refused at check ${passes + 1}`);
+    assert.equal(res.token, undefined);
+    assert.equal(minted.length, passes);
+    if (!passes) assert.equal(mod.nk.localcache.size, 0, 'an old login takes no slot from the owner');
+  }
+});
+
+// A failed read is a refusal without the database's own words (SRV-017).
+check('a database error is answered without its text', () => {
+  const { mod, minted } = open();
+  mod.nk.onSql('game.login_ok', () => { throw new Error('pq: connection refused at 10.0.0.5:5432'); });
+  const res = call(mod, ctx(uid(6), { scope: 'hub' }), { app: APP });
+  assert.equal(res.error, 'rpc_failed', JSON.stringify(res));
+  assert.doesNotMatch(JSON.stringify(res), /pq:|10\.0\.0\.5/);
+  assert.equal(minted.length, 0);
+  assert.ok(mod.logger.lines.some((line) => line.message.includes('connection refused')), 'the detail stays in the server log');
 });
 
 check('hub scope is required; game scope is rejected and not counted', () => {

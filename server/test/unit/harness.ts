@@ -11,7 +11,7 @@
 // object values like the real one; storage keeps OCC versions. Friends, sockets and the
 // byte helpers follow Nakama 3.41's source, errors included (nakama_fakes.test.ts).
 import { execFileSync } from 'node:child_process';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { appendFileSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { vendorChunk } from '../../modules/append-vendor.mjs';
 import { tmpdir } from 'node:os';
@@ -324,8 +324,10 @@ export interface LoadedModule {
   makeDispatcher: typeof makeDispatcher;
   /** Calls a registered RPC: returns the parsed JSON answer (or the raw string when it is not JSON). */
   call<T = Record<string, unknown>>(rpcId: string, ctx: CtxInput, body?: unknown): T;
-  /** Runs a registered RT before-hook; returns the (possibly rewritten) envelope or throws. */
+  /** Nakama gives these two hooks null and ignores their answer, so there is none here either. */
+  before(id: 'registerBeforeGetAccount' | 'registerBeforeDeleteAccount', ctx: CtxInput): void;
   before(id: string, ctx: CtxInput, body: Record<string, unknown>): Record<string, unknown>;
+  /** Runs a registered RT before-hook; returns the (possibly rewritten) envelope or throws. */
   rtBefore(id: string, ctx: CtxInput, envelope: Record<string, unknown>): Record<string, unknown>;
   /** Runs the registered matchmaker hook. */
   matchmake(matches: { presence: Presence; properties: Record<string, string | number> }[]): string | undefined;
@@ -337,21 +339,47 @@ export interface LoadedModule {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function needUuid(value: unknown, message: string): string {
-  if (typeof value !== 'string') throw new TypeError('expects string');
+/** In lower case, as Nakama writes an id however it was given. */
+function needUuid(value: unknown, message: string, wrongType = 'expects string'): string {
+  if (typeof value !== 'string') throw new TypeError(wrongType);
   if (!UUID_RE.test(value)) throw new TypeError(message);
-  return value;
+  return value.toLowerCase();
 }
 
-function streamKey(stream: unknown): string {
-  if (stream === undefined || stream === null || typeof stream !== 'object') throw new TypeError('expects a stream object');
-  const s = stream as { mode?: unknown; subject?: unknown; subcontext?: unknown; label?: unknown };
-  if (s.mode !== undefined && !Number.isInteger(s.mode)) throw new TypeError('stream mode must be a number');
-  if (s.subject !== undefined) needUuid(s.subject, 'stream subject must be a valid identifier');
-  if (s.subcontext !== undefined) needUuid(s.subcontext, 'stream subcontext must be a valid identifier');
-  if (s.label !== undefined && typeof s.label !== 'string') throw new TypeError('stream label must be a string');
-  return JSON.stringify([s.mode ?? 0, s.subject ?? '', s.subcontext ?? '', s.label ?? '']);
+function needInt(value: unknown): number {
+  if (!Number.isInteger(value)) throw new TypeError('expects number');
+  return value as number;
 }
+
+function needStream(stream: unknown): object {
+  if (stream === undefined) throw new TypeError('expects stream object');
+  if (stream === null || typeof stream !== 'object' || Array.isArray(stream)) throw new TypeError('expects a stream object');
+  return stream;
+}
+
+/** A key that is there needs a value of its type: `subject: undefined` is an error, not a stream without a subject. */
+function streamKey(stream: unknown): string {
+  const s = needStream(stream) as { mode?: unknown; subject?: unknown; subcontext?: unknown; label?: unknown };
+  const has = (key: string) => Object.prototype.hasOwnProperty.call(s, key);
+  const id = (key: 'subject' | 'subcontext') => (has(key) ? needUuid(s[key], `stream ${key} must be a valid identifier`, `stream ${key} must be a string`) : '');
+  if (has('mode') && !Number.isInteger(s.mode)) throw new TypeError('stream mode must be a number');
+  const ids = [id('subject'), id('subcontext')];
+  if (has('label') && typeof s.label !== 'string') throw new TypeError('stream label must be a string');
+  return JSON.stringify([s.mode ?? 0, ...ids, s.label ?? '']);
+}
+
+type TokenKind = 'session' | 'refresh';
+/** The claims of both kinds look alike. Nakama tells them apart by the key they are signed with. */
+const tokenSignature = (kind: TokenKind, text: string) => createHmac('sha256', `test-${kind}-key`).update(text).digest('base64url');
+
+/** An access token or a refresh token that the fake nk.sessionLogout takes for real. `exp` is in seconds. */
+export function signToken(kind: TokenKind, claims: { uid?: string; exp?: number; vrs?: Record<string, string>; [claim: string]: unknown }): string {
+  const text = [{ alg: 'HS256', typ: 'JWT' }, claims].map((part) => Buffer.from(JSON.stringify(part), 'utf8').toString('base64url')).join('.');
+  return `${text}.${tokenSignature(kind, text)}`;
+}
+
+/** Before-hooks that Nakama calls with null, and whose answer it ignores. Only a throw refuses the call. */
+const NO_DATA = ['registerBeforeGetAccount', 'registerBeforeDeleteAccount'];
 
 const isBuffer = (value: unknown): value is ArrayBuffer => Object.prototype.toString.call(value) === '[object ArrayBuffer]';
 
@@ -453,6 +481,8 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
       const h = handlers[i]!;
       if (matchesTest(h.pattern, sql)) return typeof h.answer === 'function' ? h.answer(args, sql) : h.answer;
     }
+    // Unless a test says otherwise, no password was reset: every login is still good.
+    if (/^SELECT game\.(login_ok|portal_ticket_store)\(/.test(sql)) return [{ result: 'true' }];
     return [];
   };
 
@@ -475,9 +505,22 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
   const nameOf = (userId: string) => (nk.accounts.get(userId) as { user?: { username?: string } } | undefined)?.user?.username ?? `user_${userId.slice(0, 6)}`;
   const edge = (from: string, to: string) => nk.friends.get(from)?.friends.find((f) => f.user.userId === to)?.state;
   const setEdge = (from: string, to: string, state: number | null) => {
-    const rows = (nk.friends.get(from)?.friends ?? []).filter((f) => f.user.userId !== to);
-    if (state !== null) rows.push({ user: { userId: to, username: nameOf(to) }, state });
-    nk.friends.set(from, { friends: rows });
+    const rows = nk.friends.get(from)?.friends ?? [];
+    const row = rows.find((f) => f.user.userId === to);
+    if (row && state !== null) row.state = state; // Accepting and blocking keep the row's position.
+    else nk.friends.set(from, { friends: [...rows.filter((f) => f !== row), ...(state === null ? [] : [{ user: { userId: to, username: nameOf(to) }, state }])] });
+  };
+  /** Nakama's `position`: the time a row was made. Here the order in which the rows were first seen. */
+  const positions = new WeakMap<object, number>();
+  let lastPosition = 0;
+  const position = (row: object): number => {
+    if (!positions.has(row)) positions.set(row, (lastPosition += 1));
+    return positions.get(row)!;
+  };
+  /** Names the first row of the next page. */
+  const readCursor = (cursor: string): [state: number, position: number] | null => {
+    const found = /^friends:(\d):(\d+)$/.exec(Buffer.from(cursor, 'base64url').toString('utf8'));
+    return found && [Number(found[1]), Number(found[2])];
   };
   const friendCall = (call: FriendCall['call'], userId: unknown, username: unknown, ids: unknown, usernames: unknown, metadata?: unknown): string[] => {
     const from = needUuid(userId, 'expects user ID to be a valid identifier');
@@ -506,12 +549,13 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
     nk.friendCalls.push({ call, userId: from, username, ids: wanted, usernames: names, ...(call === 'add' ? { metadata } : {}) });
     return [...new Set([...wanted, ...known])];
   };
-  const tokenUser = (token: string): unknown => {
-    try {
-      return (JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString('utf8')) as { uid?: unknown }).uid;
-    } catch {
-      return undefined;
-    }
+  /** Whose token it is, or null when Nakama refuses it: another kind or key, run out, or without `exp`. */
+  const tokenUser = (kind: TokenKind, token: string): string | null => {
+    const parts = token.split('.');
+    if (parts.length !== 3 || parts[2] !== tokenSignature(kind, `${parts[0]}.${parts[1]}`)) return null;
+    const [head, claims] = parts.slice(0, 2).map((part) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as Record<string, unknown>);
+    const alive = Number.isInteger(claims!.exp) && (claims!.exp as number) * 1000 > (clock ? clock.now : Date.now());
+    return head!.alg === 'HS256' && alive && typeof claims!.uid === 'string' ? claims!.uid.toLowerCase() : null;
   };
   /** A notification Nakama stores by itself, without nk.notificationSend. */
   const ownNotice = (to: string, code: number, subject: string, username: string) => {
@@ -612,12 +656,13 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
       return (typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(data)).toString('hex');
     },
     sessionLogout(userId: string, token?: string, refreshToken?: string) {
+      if (userId === '') throw new TypeError('expects a user id');
       const id = needUuid(userId, 'expects a valid user id');
       if (token !== undefined && typeof token !== 'string') throw new TypeError('expects token to be a string');
       if (refreshToken !== undefined && typeof refreshToken !== 'string') throw new TypeError('expects refresh token to be a string');
-      // Nakama reads a token that is given; the signature is all it checks beyond this.
+      // An empty text counts as no token. Any other must be this user's, of its own kind, and not run out.
       for (const [kind, text] of [['session', token], ['refresh', refreshToken]] as const) {
-        if (text && tokenUser(text) !== id) throw new TypeError(`failed to logout: ${kind} token invalid`);
+        if (text && tokenUser(kind, text) !== id) throw new Error(`failed to logout: ${kind} token invalid`);
       }
       nk.logouts.push({ userId: id, token: token ?? '', refreshToken: refreshToken ?? '' });
     },
@@ -628,6 +673,8 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
       for (const [key, rows] of nk.streams) nk.streams.set(key, rows.filter((p) => p.sessionId !== id));
     },
     streamUserList(stream: unknown, includeHidden = true, includeNotHidden = true) {
+      needStream(stream);
+      if (typeof includeHidden !== 'boolean' || typeof includeNotHidden !== 'boolean') throw new TypeError('expects boolean');
       return (nk.streams.get(streamKey(stream)) ?? []).filter((p) => (p.hidden ? includeHidden : includeNotHidden)).map((p) => ({ ...p }));
     },
     streamCount(stream: unknown) {
@@ -636,9 +683,27 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
     notificationSend(userId: string, subject: string, content: unknown, code: number) {
       nk.notifications.push({ userId, subject, content, code });
     },
-    friendsList(userId: string, _limit?: number, state?: number | null) {
-      const list = nk.friends.get(userId) ?? { friends: [] };
-      return { friends: list.friends.filter((f) => state === undefined || state === null || f.state === state) };
+    // The rows carry less than on the server: only who it is and the state.
+    friendsList(userId: string, limit?: number | null, state?: number | null, cursor?: string | null) {
+      if (userId === '') throw new TypeError('expects a user ID string');
+      const id = needUuid(userId, 'expects user ID to be a valid identifier');
+      const most = needInt(limit ?? 100);
+      if (most < 1 || most > 1000) throw new TypeError('expects limit to be 1-1000');
+      const only = needInt(state ?? -1); // -1 is every state
+      if (only < -1 || only > 3) throw new TypeError('expects state to be 0-3');
+      if (typeof (cursor ?? '') !== 'string') throw new TypeError('expects string');
+      const from = cursor ? readCursor(cursor) : null;
+      // A cursor from a list of every state may go on in one state, if its next row has that state.
+      if (cursor && (!from || (only !== -1 && only !== from[0]))) throw new Error('error while trying to list friends for a user: friend cursor invalid');
+      const rows = (nk.friends.get(id)?.friends ?? [])
+        .map((row) => ({ row, at: [row.state, position(row)] as [number, number] }))
+        .filter(({ at }) => (only === -1 || at[0] === only) && (!from || at[0] > from[0] || (at[0] === from[0] && at[1] >= from[1])))
+        .sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1]);
+      const next = rows[most];
+      return {
+        friends: rows.slice(0, most).map(({ row }) => ({ user: { ...row.user }, state: row.state })),
+        ...(next ? { cursor: Buffer.from(`friends:${next.at.join(':')}`, 'utf8').toString('base64url') } : {}),
+      };
     },
     friendsAdd(userId: string, username: string, ids?: unknown, usernames?: unknown, metadata?: unknown) {
       for (const to of friendCall('add', userId, username, ids, usernames, metadata)) {
@@ -855,10 +920,11 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
         return raw as unknown as T;
       }
     },
-    before(id, ctx, body) {
+    before(id: string, ctx: CtxInput, body?: Record<string, unknown>) {
       const fn = registered.other.get(id) as (ctx: unknown, logger: unknown, nk: unknown, body: unknown) => Record<string, unknown>;
       if (!fn) throw new Error(`no before hook ${id}`);
-      return fn(makeCtx(ctx), logger, nk, body);
+      const answer = fn(makeCtx(ctx), logger, nk, NO_DATA.includes(id) ? null : body);
+      return (NO_DATA.includes(id) ? undefined : answer) as Record<string, unknown>;
     },
     rtBefore(id, ctx, envelope) {
       const fn = registered.rtBefore.get(id);

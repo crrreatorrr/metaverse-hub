@@ -1,7 +1,7 @@
 // How a session ends, and what waits after that (§3 of docs/contracts/sign-in-import.md), with the real
 // SDK on the mock hub and rewards in a fake IndexedDB.
 import assert from 'node:assert/strict';
-import { IDBFactory } from 'fake-indexeddb';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { createMockHub, type MockHub, type MockHubOptions, type MockPage } from '../src/entry/mock';
 import { HubEvent, HubSdkError, SESSION_ENDED_TEXT, createHubSdk, type GameId, type HubSdk, type HubSdkEnv, type HubSessionState, type InitResult } from '../src/index';
 import { HUB_OUTBOX_DB_SCOPED, resetOutboxHandle } from '../src/live';
@@ -106,7 +106,7 @@ for (const [reason, { happen, saves }] of Object.entries(ENDINGS)) {
       assert.deepEqual((await tab.sdk.writeSave!({ level: 4 })).data, { level: 4 }, reason);
       assert.deepEqual((await tab.sdk.loadSave!()).data, { level: 4 });
     } else {
-      for (const call of [() => tab.sdk.writeSave!({ level: 4 }), () => tab.sdk.loadSave!(), () => tab.sdk.rpc!('profile.get')]) assert.equal((await refusal(call())).code, 'session_closed');
+      for (const call of [() => tab.sdk.writeSave!({ level: 4 }), () => tab.sdk.loadSave!(), () => tab.sdk.rpc!('profile.get'), () => tab.sdk.getTicketBalance()]) assert.equal((await refusal(call())).code, 'session_closed');
       assert.equal(hub.player().save(GAME).data, null);
     }
 
@@ -177,6 +177,122 @@ for (const [reason, { happen, saves }] of Object.entries(ENDINGS)) {
   }
 }
 
+// --- A refused purchase whose row the browser cannot delete is sent again at the next visit, so the game must not say
+// that nothing was bought. ---
+for (const refused of ['the session is over', 'too few Tickets'] as const) {
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.player().tickets[GAME] = refused === 'too few Tickets' ? 0 : 100;
+  if (refused === 'the session is over') hub.advance(6 * HOUR);
+  const { delete: remove } = IDBObjectStore.prototype;
+  IDBObjectStore.prototype.delete = () => {
+    throw new Error('the disk is full');
+  };
+  try {
+    const error = await refusal(tab.sdk.exchange(10, 'p1'));
+    assert.deepEqual([error.code, error.details?.queued], [refused === 'too few Tickets' ? 'insufficient_tickets' : 'session_closed', true], refused);
+    assert.deepEqual(await rows(), ['p1']);
+    // Pressed again in a new page, which finds the row in the browser.
+    resetOutboxHandle();
+    assert.equal((await refusal(tab.sdk.exchange(10, 'p1'))).details?.queued, true, `${refused}, again`);
+  } finally {
+    IDBObjectStore.prototype.delete = remove;
+  }
+  hub.player().tickets[GAME] = 100;
+  await enter(hub);
+  assert.deepEqual([tickets(hub), hub.player().verse, await rows()], [90, 1, []], `${refused}: as the answer said`);
+}
+// Or it cannot even try, because its storage has stopped answering: after the purchase was stored, or while it was being
+// stored. Where the browser refuses the storage, the row was only in memory, and it is gone.
+for (const [storage, refused] of [
+  ['silent later', 'too few Tickets'],
+  ['silent later', 'the session is over'],
+  ['slow to store', 'too few Tickets'],
+  ['refused', 'too few Tickets'],
+] as const) {
+  const what = `${storage}, ${refused}`;
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.player().tickets[GAME] = refused === 'too few Tickets' ? 0 : 100;
+  let answer = (): void => {};
+  const slow = new Promise<void>((resolve) => (answer = resolve));
+  const { client } = tab.page.env;
+  const rpc = client!.rpc.bind(client!);
+  client!.rpc = async (id, ...rest) => {
+    if (id === 'tickets.exchange') await slow;
+    return rpc(id, ...rest);
+  };
+  const sdk = createHubSdk(envOf(tab.page));
+  await sdk.init(GAME);
+  const { get, put } = IDBObjectStore.prototype;
+  const browser = globals.indexedDB!;
+  if (storage === 'slow to store') {
+    IDBObjectStore.prototype.put = function (...args) {
+      const until = Date.now() + 2300;
+      const busy = (): void => {
+        if (Date.now() < until) this.count().onsuccess = busy;
+      };
+      busy();
+      return put.apply(this, args);
+    };
+  } else if (storage === 'refused') {
+    resetOutboxHandle();
+    globals.indexedDB = { open: () => { throw new Error('blocked'); } } as unknown as IDBFactory;
+  }
+  try {
+    const buying = refusal(sdk.exchange(10, 'p1'));
+    if (storage === 'silent later') {
+      while (!(await rows()).length) await wait(10);
+      IDBObjectStore.prototype.get = () => ({}) as IDBRequest;
+      await sdk.reportEvent(HubEvent.NobuBossDefeated, { boss: 'cone' }, 'e1');
+    }
+    if (refused === 'the session is over') hub.advance(6 * HOUR);
+    answer();
+    const error = await buying;
+    assert.equal(error.code, refused === 'too few Tickets' ? 'insufficient_tickets' : 'session_closed', what);
+    assert.equal(error.details?.queued, storage === 'refused' ? undefined : true, what);
+  } finally {
+    Object.assign(IDBObjectStore.prototype, { get, put });
+    globals.indexedDB = browser;
+  }
+  if (storage === 'slow to store') await wait(500);
+  assert.deepEqual(await rows(), storage === 'refused' ? [] : ['p1'], `${what}: as the answer said`);
+}
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  const error = await refusal(tab.sdk.exchange(10, 'p1'));
+  assert.deepEqual([error.code, error.details?.queued, await rows()], ['insufficient_tickets', undefined, []], 'deleted, as nearly always');
+  const { get } = IDBObjectStore.prototype;
+  IDBObjectStore.prototype.get = () => ({}) as IDBRequest;
+  try {
+    assert.equal((await refusal(tab.sdk.exchange(10, 'p1'))).details?.queued, undefined, 'pressed again, only in memory this time');
+  } finally {
+    IDBObjectStore.prototype.get = get;
+  }
+}
+
+// A purchase without an answer waits in the browser. The session ends and the storage stops answering: pressed again, it
+// is not sent now, and it still waits.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.player().tickets[GAME] = 100;
+  hub.fail('tickets.exchange', 'offline');
+  await assert.rejects(tab.sdk.exchange(10, 'p1'), TypeError);
+  hub.advance(6 * HOUR);
+  await over(earn(tab, 'r1'), { queued: true, waiting: 1 });
+  const { get } = IDBObjectStore.prototype;
+  IDBObjectStore.prototype.get = () => ({}) as IDBRequest;
+  try {
+    await over(tab.sdk.exchange(10, 'p1'), { queued: true }, 'known from this visit');
+    await over(tab.sdk.exchange(10, 'p2'), { queued: false }, 'never sent');
+  } finally {
+    IDBObjectStore.prototype.get = get;
+  }
+  assert.deepEqual(await rows(), ['p1', 'r1']);
+}
+
 // The hub paid, then the answer was lost and the session ended: the same key gets the first answer.
 for (const reason of ['expired', 'superseded', 'closed'] as const) {
   const hub = newHub();
@@ -213,6 +329,86 @@ for (const reason of ['expired', 'superseded', 'closed'] as const) {
   hub.advance(8 * DAY);
   await over(tab.sdk.exchange(10, 'p1'), { queued: false }, 'the purchase itself finds it');
   assert.deepEqual(await rows(), []);
+}
+
+// --- The profile the page asked for is the player's before. The next player's first call asks for their own. ---
+{
+  const hub = newHub();
+  const page = hub.page(GAME, { hash: await hub.enter(GAME, { player: 'ann' }) });
+  const env = envOf(page);
+  const late = (): { gate: Promise<void>; arrive(): void } => {
+    let arrive = (): void => {};
+    return { gate: new Promise<void>((done) => { arrive = done; }), arrive: () => arrive() };
+  };
+  const [login, profile] = [late(), late()];
+  let [holdLogin, holdProfile] = [false, false];
+  const sdk = createHubSdk({
+    ...env,
+    client: {
+      ...env.client!,
+      async authenticateCustom(...args) {
+        const answer = await env.client!.authenticateCustom!(...args);
+        if (holdLogin) await login.gate;
+        return answer;
+      },
+      async rpc<T>(...args: Parameters<NonNullable<HubSdkEnv['client']>['rpc']>): Promise<T> {
+        const held = holdProfile && args[0] === 'profile.get';
+        holdProfile &&= !held;
+        const answer = env.client!.rpc<T>(...args);
+        answer.catch(() => undefined);
+        if (held) await profile.gate;
+        return answer;
+      },
+    },
+  });
+  await sdk.init(GAME);
+  page.env.writeHash!(await hub.enter(GAME, { player: 'bob' }));
+  [holdLogin, holdProfile] = [true, true];
+  const init = sdk.init(GAME);
+  await wait();
+  const anns = refusal(sdk.getInventory!());
+  await wait();
+  hub.fail('profile.get', 'offline');
+  login.arrive();
+  await init;
+  assert.equal(sdk.getSession!()?.playerId, 'bob');
+  const bobs = sdk.getInventory!();
+  await wait();
+  profile.arrive();
+  assert.ok(await bobs, 'read on his own profile');
+  assert.equal((await anns).code, 'no_session');
+}
+
+// --- Another player signs in while the renewal of the login before is on its way, and that one is refused. ---
+// The save that waits for it is not stored for the new player.
+for (const how of ['init', 'redeemTicket'] as const) {
+  const hub = newHub();
+  const page = hub.page(GAME, { hash: await hub.enter(GAME, { player: 'ann' }) });
+  const env = envOf(page);
+  let refuse = (): void => assert.fail('the renewal is on its way');
+  const sdk = createHubSdk({
+    ...env,
+    client: {
+      ...env.client!,
+      async sessionRefresh(token) {
+        const answer = env.client!.sessionRefresh!(token);
+        answer.catch(() => undefined);
+        await new Promise<void>((go) => { refuse = go; });
+        return answer;
+      },
+    },
+  });
+  assert.equal((await sdk.init(GAME)).playerId, 'ann');
+  hub.advance(8 * DAY);
+  const save = refusal(sdk.writeSave!({ of: 'ann' }));
+  await wait();
+  page.env.writeHash!(await hub.enter(GAME, { player: 'bob' }));
+  await (how === 'init' ? sdk.init(GAME) : sdk.redeemTicket!({ game: GAME }));
+  refuse();
+  assert.equal((await save).code, 'session_closed', how);
+  assert.deepEqual([hub.calls('save.put').length, (await sdk.loadSave!()).data], [0, null], `${how}: nothing is saved for the next player`);
+  await sdk.writeSave!({ of: 'bob' });
+  assert.deepEqual([sdk.getSession!()?.playerId, (await sdk.loadSave!()).data], ['bob', { of: 'bob' }], how);
 }
 
 // --- A network failure is never an ending. ---
@@ -354,6 +550,28 @@ await Promise.all(
   assert.deepEqual([tickets(hub), await rows()], [20, []]);
 }
 
+// A game with a queue of its own sends the waiting key again. A refusal it gets itself ends the row, so the
+// Tickets may move to a new key. A key whose answer was lost gets that answer, also when the cap is full.
+for (const how of ['offline', 'lost_answer'] as const) {
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.fail('tickets.earn', how);
+  await assert.rejects(earn(tab, 'r1', 20));
+  const paid = how === 'lost_answer';
+  for (let i = tickets(hub) / 20; i < 10; i += 1) await earn(tab, `fill-${i}`, 20);
+  const again = await reload(tab);
+  assert.deepEqual([tickets(hub), await rows()], [200, paid ? [] : ['r1']], how);
+  if (paid) {
+    await earn(again, 'r1', 20);
+  } else {
+    assert.equal((await refusal(earn(again, 'r1', 20))).code, 'session_ticket_cap');
+    assert.deepEqual(await rows(), [], 'the game knows: nothing waits any more');
+    await earn(await enter(hub), 'r1-moved', 20);
+  }
+  await enter(hub);
+  assert.equal(tickets(hub), paid ? 200 : 220, `${how}: paid once`);
+}
+
 // The daily cap, and any cap on an event, are final answers.
 for (const [rpc, code] of [['tickets.earn', 'daily_ticket_cap'], ['session.event', 'session_ticket_cap'], ['session.event', 'daily_ticket_cap']] as const) {
   const hub = newHub();
@@ -488,4 +706,5 @@ for (const wrongBy of [0, -3 * HOUR]) {
 }
 
 assert.ok(SESSION_ENDED_TEXT.saved.includes('is saved') && SESSION_ENDED_TEXT.device.includes('on this device'));
+assert.doesNotMatch(Object.values(SESSION_ENDED_TEXT).join(' '), /Tickets|Relics/, 'not every game pays them');
 console.log('hub-sdk session state tests ok');

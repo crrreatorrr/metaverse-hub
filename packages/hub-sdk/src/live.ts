@@ -147,6 +147,8 @@ function cloneBody(body: Record<string, unknown>): Record<string, unknown> {
 const STORAGE_SILENT_MS = 2000;
 /** Operations past that limit and still unanswered. While there is one, rows are kept in memory. */
 let silentOps = 0;
+/** Ids of the rows that IndexedDB has, or may still get from a write past that limit. */
+const inBrowser = new Set<string>();
 
 /**
  * `work`, or a rejection once it has been silent for STORAGE_SILENT_MS: some browsers neither open
@@ -236,6 +238,7 @@ function openOutbox(name: string): Promise<IDBDatabase> {
 /** Test hook: close and forget the shared handles (fake-indexeddb resets between cases). */
 export function resetOutboxHandle(): void {
   silentOps = 0;
+  inBrowser.clear();
   const dbs = [...outboxDbs.values()];
   outboxDbs.clear();
   for (const db of dbs) void db.then((d) => d.close()).catch(() => undefined);
@@ -304,7 +307,9 @@ async function readWrite(box: Outbox, id: string): Promise<OutboxRecord | null> 
   const held = box.memory.get(id);
   if (held || !useIndexedDb(box)) return held ?? null;
   try {
-    return (await withStore(HUB_OUTBOX_DB_SCOPED, 'readonly', (store) => requestDone<OutboxRecord | undefined>(store.get(id)))) ?? null;
+    const row = (await withStore(HUB_OUTBOX_DB_SCOPED, 'readonly', (store) => requestDone<OutboxRecord | undefined>(store.get(id)))) ?? null;
+    if (row) inBrowser.add(id);
+    return row;
   } catch (error) {
     warnStorage(error);
     return null;
@@ -330,9 +335,11 @@ async function putWrite(box: Outbox, record: OutboxRecord): Promise<void> {
       await withStore(HUB_OUTBOX_DB_SCOPED, 'readwrite', (store) => {
         store.put(row);
       });
+      inBrowser.add(row.id!);
       box.memory.delete(row.id!);
       return;
     } catch (error) {
+      if (silentOps > 0) inBrowser.add(row.id!);
       warnStorage(error);
     }
   }
@@ -472,18 +479,24 @@ function fitsNextSession(row: OutboxRecord, error: unknown): boolean {
   return typeof row.body.amount === 'number' && row.body.amount <= SESSION_TICKET_CAP;
 }
 
-async function forget(box: Outbox, row: OutboxRecord): Promise<void> {
+/** False when the browser could not delete the row: it is sent again at the next `init`. */
+async function forget(box: Outbox, row: OutboxRecord): Promise<boolean> {
   const id = row.id ?? rowId(row);
   box.memory.delete(id);
-  if (!useIndexedDb(box)) return;
+  if (!useIndexedDb(box)) return !inBrowser.has(id);
   try {
     await withStore(HUB_OUTBOX_DB_SCOPED, 'readwrite', (store) => {
       store.delete(id);
     });
+    inBrowser.delete(id);
+    return true;
   } catch (error) {
-    // The server has answered. A copy left behind is sent again on the next init with the same key,
-    // which gets the stored answer, not a second credit.
+    // The server has answered. A copy left behind is sent again on the next init with the same key. A write
+    // that was done gets its stored answer. A refused `tickets.earn` may be paid then, which is why a game
+    // never moves Tickets it has sent to a new key (docs/contracts/sign-in-import.md §3.4). A refused purchase
+    // may go through then, so its refusal says `details.queued: true`.
     warnStorage(error);
+    return !inBrowser.has(id);
   }
 }
 
@@ -499,6 +512,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
   const live = createLiveFeatures({
     resolved,
     active: () => active !== null,
+    sid: () => active?.sid ?? null,
     verified: () => active !== null && isVerifiedVisit(active.game, active.ticket, resolved.session),
     call(id, body) {
       const session = active;
@@ -639,6 +653,12 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     writeCached(session);
   }
 
+  /** The refusal of a purchase that is still in the outbox (see `forget`). */
+  function stillQueued(error: unknown): unknown {
+    if (!(error instanceof HubSdkError)) return error;
+    return new HubSdkError(error.code, error.message, error.status, error.capLeft, error.sessionCapLeft, error.dailyCapLeft, { ...error.details, queued: true });
+  }
+
   /**
    * One attempt. A lost response rejects and leaves the queued record in place. A final
    * refusal from the server drops the record and still rejects, so the caller sees it.
@@ -649,7 +669,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     try {
       response = await client.rpc(row.rpc, { ...row.body, key: row.key }, { token: row.token, needsAnswer: true });
     } catch (error) {
-      if (finalRefusal(error) && !(waited && fitsNextSession(row, error))) await forget(box, row);
+      if (finalRefusal(error) && !(waited && fitsNextSession(row, error)) && !(await forget(box, row)) && !REWARD_RPCS.has(row.rpc)) throw stillQueued(error);
       throw error;
     }
     await forget(box, row);
@@ -693,7 +713,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     const reward = REWARD_RPCS.has(rpc);
     const write: OutboxRecord = { rpc, body, key, token: session.token, gameId: session.game };
     const over = active !== session || live.isOver();
-    if (over && !reward && !(await readWrite(box, rowId(write)))) throw await overError(session, false, false);
+    if (over && !reward && !(await readWrite(box, rowId(write)))) throw await overError(session, false, inBrowser.has(rowId(write)));
     const { row, known } = await remember(box, write);
     // Only a key sent before is worth asking about: the hub looks the key up before the session.
     if (over && (!known || active !== session)) throw await overError(session, reward, true);
@@ -703,8 +723,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     } catch (error) {
       if (active === session && saysOver(error)) void live.closed();
       if (!saysOver(error) && !(over && !finalRefusal(error))) throw error;
-      const queued = reward || known;
-      if (!queued) await forget(box, row);
+      const queued = reward || known || !(await forget(box, row));
       throw await overError(session, reward, queued);
     }
   }
@@ -813,7 +832,9 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
    *
    * - Someone already refreshed it (this or another SDK in the tab): use that token.
    * - The refresh failed for a network reason (offline, 5xx, 408, 429): false, keep the token.
-   * - The refresh was refused: when `expired`, the session has ended. It is dropped, and this
+   * - The refresh was refused, and this player has a newer session in the tab: use its token. Another player's
+   *   token is never used: the call would act for them.
+   * - The refresh was refused otherwise: when `expired`, the session has ended. It is dropped, and this
    *   rejects with `session_closed` (later saves reject the same way). Otherwise false: the
    *   token still works for now.
    */
@@ -827,7 +848,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       if (session.token !== staleToken) return true;
       if (!refreshRefused(error)) return false;
       const newer = newerSession(session.game, staleToken);
-      if (newer && newer !== session) {
+      if (newer && newer !== session && newer.playerId === session.playerId) {
         session.token = newer.token;
         session.refreshToken = newer.refreshToken ?? session.refreshToken;
         if (active === session) writeCached(session);
@@ -1067,9 +1088,12 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
    * way to redeem a ticket asks `beginHubVisit` first, whether or not the game has.
    */
   function takeTicket(game: GameId): string | null {
-    const { kind } = beginHubVisit(game, visitEnvOf(env, resolved));
+    // Read first: a game's own `readHash` may give the ticket only until the first write (Sproto Coop Battle's).
+    // The check below gets the same text, so no ticket is used that it has not seen.
+    const arrived = resolved.readHash();
+    const { kind } = beginHubVisit(game, visitEnvOf(env, { ...resolved, readHash: () => arrived }));
     const hash = resolved.readHash();
-    const ticket = readTicketParam(hash);
+    const ticket = readTicketParam(arrived);
     if (ticket !== null) resolved.writeHash(stripTicketParam(hash));
     return kind === 'refused' ? null : ticket;
   }
@@ -1362,6 +1386,8 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     },
 
     async getTicketBalance() {
+      // 0 would read as "all Tickets spent". Without any session it stays 0, as before.
+      if (!active && lost) throw sessionEnded();
       if (!active) return { balance: 0, sessionCapLeft: 0, dailyCapLeft: 0, serverTime: 0 };
       const session = active;
       const body = await authed(session, (token) => client.rpc<TicketBalanceResult>('tickets.balance', { game: session.game }, { token }));

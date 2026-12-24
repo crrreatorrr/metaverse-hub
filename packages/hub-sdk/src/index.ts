@@ -51,6 +51,7 @@ export type {
   ProgressStoreOptions,
   ProgressSync,
 } from './progress';
+export { IMPORT_TEXT } from './progressImport';
 export type { ImportOffer, ProgressImport } from './progressImport';
 export type { HubEventId } from './events';
 export { DEVICE_ID_KEY, getOrCreateDeviceId, memoryKeyValue } from './storage';

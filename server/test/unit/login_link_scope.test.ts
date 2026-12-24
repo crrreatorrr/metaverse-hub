@@ -15,7 +15,17 @@ const hook = (name: string, vars: Record<string, string> | null, body: Record<st
 for (const name of hooks) {
   assert.throws(() => hook(name, { scope: 'game', game: 'nobu', sid: SID, ranked: '0' }, { id: 'device-123' }), refused, name);
   assert.throws(() => hook(name, {}, { id: 'device-123' }), refused, `${name} without a scope`);
-  assert.deepEqual(hook(name, { scope: 'hub' }, { id: 'device-123' }), { id: 'device-123' }, `${name} from the hub`);
+  const own = { id: 'device-123', email: 'pat@example.com', password: 'correct horse' };
+  // Nakama ignores what the hook of delete account gives back.
+  assert.deepEqual(hook(name, { scope: 'hub' }, { ...own }), name === 'BeforeDeleteAccount' ? undefined : own, `${name} from the hub`);
+}
+// Outside accounts are not set up here, so nobody links or unlinks one, from the hub or from a game.
+for (const provider of ['Apple', 'Facebook', 'FacebookInstantGame', 'GameCenter', 'Google', 'Steam']) {
+  for (const name of [`BeforeLink${provider}`, `BeforeUnlink${provider}`]) {
+    for (const vars of [{ scope: 'hub' }, { scope: 'game', game: 'nobu', sid: SID, ranked: '0' }] as Record<string, string>[]) {
+      assert.throws(() => hook(name, vars, { token: 'any' }), { message: 'unauthenticated', code: 16 }, `${name} from ${vars.scope}`);
+    }
+  }
 }
 // Reserved ids stay refused for the hub too.
 assert.throws(() => hook('BeforeLinkDevice', { scope: 'hub' }, { id: 'hub:someone' }));

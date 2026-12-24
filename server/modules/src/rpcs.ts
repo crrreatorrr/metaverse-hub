@@ -128,7 +128,7 @@ namespace HubRpc {
     }
   }
 
-  function parse(payload: string, maxLength?: number): { [key: string]: unknown } {
+  export function parse(payload: string, maxLength?: number): { [key: string]: unknown } {
     if (!payload) return {};
     if (payload.length > (maxLength || 8192)) throw new Error("bad_json");
     var data = parseJson(payload);
@@ -138,7 +138,7 @@ namespace HubRpc {
     return data as { [key: string]: unknown };
   }
 
-  function text(data: { [key: string]: unknown }, key: string): string {
+  export function text(data: { [key: string]: unknown }, key: string): string {
     var value = data[key];
     return typeof value === "string" ? value : "";
   }
@@ -179,7 +179,7 @@ namespace HubRpc {
     return data[key] === true;
   }
 
-  function requireUser(ctx: nkruntime.Context): string {
+  export function requireUser(ctx: nkruntime.Context): string {
     if (!ctx.userId || !UUID.test(ctx.userId)) throw new Error("unauthorized");
     return ctx.userId;
   }
@@ -266,17 +266,17 @@ namespace HubRpc {
     return {};
   }
 
-  function scopeOf(ctx: nkruntime.Context): string {
+  export function scopeOf(ctx: nkruntime.Context): string {
     return ctx.vars && ctx.vars.scope ? ctx.vars.scope : "";
   }
 
-  function requireHub(ctx: nkruntime.Context): string {
+  export function requireHub(ctx: nkruntime.Context): string {
     var userId = requireUser(ctx);
     if (scopeOf(ctx) === "game") throw new Error("not_hub_session");
     return userId;
   }
 
-  function requireGame(ctx: nkruntime.Context): { userId: string; game: string; sid: string; ranked: boolean } {
+  export function requireGame(ctx: nkruntime.Context): { userId: string; game: string; sid: string; ranked: boolean } {
     var userId = requireUser(ctx);
     var vars = ctx.vars || {};
     if (vars.scope !== "game" || !vars.game || !vars.sid || !GameRegistry.canOpenSession(vars.game) || !UUID.test(vars.sid)) {
@@ -285,7 +285,7 @@ namespace HubRpc {
     return { userId: userId, game: vars.game, sid: vars.sid, ranked: vars.ranked === "1" };
   }
 
-  function queryJson(nk: nkruntime.Nakama, sql: string, args: unknown[]): { [key: string]: unknown } {
+  export function queryJson(nk: nkruntime.Nakama, sql: string, args: unknown[]): { [key: string]: unknown } {
     var rows = nk.sqlQuery(sql, args);
     if (!rows || !rows.length || rows[0].result === undefined || rows[0].result === null) {
       throw new Error("empty_result");
@@ -388,7 +388,7 @@ namespace HubRpc {
     nk.storageWrite(writes);
   }
 
-  function pepper(ctx: nkruntime.Context): string {
+  export function pepper(ctx: nkruntime.Context): string {
     var value = ctx.env ? ctx.env.RECOVERY_PEPPER : "";
     if (!value) throw new Error("missing_recovery_pepper");
     return value;
@@ -466,6 +466,7 @@ namespace HubRpc {
       profileBody.ranked = !!(ctx.vars && ctx.vars.ranked === "1");
     }
     profileBody.serverTime = serverNowMs(nk);
+    HubIdentity.addToProfile(ctx, _logger, nk, profileBody);
     profileBody.features = HubFeatures.list(nk, userId, _logger);
     profileBody.pets = HubPets.profilePets(nk, userId);
     // Same owned union as checkGate. gates carry unlocked bools only: no missing list,
@@ -482,7 +483,7 @@ namespace HubRpc {
     try {
       rows = queryList(
         nk,
-        "SELECT COALESCE((SELECT json_agg(json_build_object('userId', user_id, 'name', name, 'gameId', game_id, 'lifetime', lifetime) ORDER BY lifetime DESC, user_id, game_id) FROM (SELECT e.user_id, COALESCE(u.username, left(e.user_id::text, 8)) AS name, e.game_id, e.lifetime FROM game.verse_earned e LEFT JOIN users u ON u.id = e.user_id ORDER BY e.lifetime DESC, e.user_id, e.game_id LIMIT LEAST($1::int, 100)) s), '[]'::json)::text AS result",
+        "SELECT COALESCE((SELECT json_agg(json_build_object('userId', user_id, 'name', name, 'gameId', game_id, 'lifetime', lifetime) ORDER BY lifetime DESC, user_id, game_id) FROM (SELECT e.user_id, u.username AS name, e.game_id, e.lifetime FROM game.verse_earned e JOIN users u ON u.id = e.user_id ORDER BY e.lifetime DESC, e.user_id, e.game_id LIMIT LEAST($1::int, 100)) s), '[]'::json)::text AS result",
         [limit],
       );
     } catch (e) {
@@ -496,7 +497,10 @@ namespace HubRpc {
   export function portalEnter(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     rejectAnonymousWrite(ctx, "portal.enter");
     var userId = requireHub(ctx);
+    // Before anything is opened: a refused call closes nothing. game.portal_ticket_store decides for good.
+    HubIdentity.requireLogin(ctx, nk);
     sweepExpiredTickets(nk);
+    HubIdentity.sweepErasures(nk, logger);
     var body = parse(payload);
     var game = text(body, "game");
     if (!GameRegistry.canOpenSession(game)) return fail("bad_game", "Unknown game");
@@ -508,6 +512,10 @@ namespace HubRpc {
       if (!HubGate.checkGate(nk, userId, sessionGates[g]).ok) return fail(HubGate.GATE_LOCKED, HubGate.GATE_LOCKED);
     }
     if (body.ranked !== undefined && typeof body.ranked !== "boolean") return fail("bad_json", "ranked must be boolean");
+    var registered = GameRegistry.get(game);
+    if (registered && registered.mature && Flags.on(nk, HubIdentity.MATURE_FLAG, userId, logger) && !HubIdentity.matureOk(nk, userId)) {
+      return fail("mature_required", "This game is for players 18 and over");
+    }
     var rate = queryJson(nk, "SELECT game.claim_portal_rate($1::uuid)::text AS result", [userId]);
     if (rate.error) return fail("rate_limited", "Too many portal entries. Try again in a minute.");
     var ranked = flag(body, "ranked");
@@ -524,10 +532,13 @@ namespace HubRpc {
     var exp = Number(opened.exp);
     ensureHubCustomId(nk, userId);
     var ticket = randomTicket(nk);
-    nk.sqlExec(
-      "INSERT INTO game.auth_ticket (ticket_hash, user_id, game_id, session_id, ranked, expires_at) VALUES (decode($1, 'hex'), $2::uuid, $3, $4::uuid, $5::boolean, to_timestamp($6::double precision))",
-      [nk.sha256Hash(ticket), userId, game, sessionId, ranked, exp],
+    // Stores the ticket only while this login is still good, under the lock a password reset takes too.
+    var stored = nk.sqlQuery(
+      "SELECT game.portal_ticket_store($1::text, $2::uuid, $3::text, $4::uuid, $5::boolean, $6::double precision, $7::bigint)::text AS result",
+      [nk.sha256Hash(ticket), userId, game, sessionId, ranked, exp, HubIdentity.loginAt(ctx)],
     );
+    if (!stored || !stored.length) throw new Error("empty_result");
+    if (!HubIdentity.isTrue(stored[0].result)) throw new Error("unauthorized");
     logger.info("portal enter " + game + " user " + userId);
     return ok({ ticket: ticket, sessionId: sessionId, expiresAt: exp, serverTime: serverNowMs(nk) });
   }
@@ -664,7 +675,7 @@ namespace HubRpc {
   export var SAVE_COLLECTION = "game_save";
   export var SAVE_MAX_BYTES = 16384;
 
-  function utf8Length(value: string): number {
+  export function utf8Length(value: string): number {
     var n = 0;
     for (var i = 0; i < value.length; i++) {
       var c = value.charCodeAt(i);
@@ -1086,15 +1097,19 @@ namespace HubRpc {
     // Hub sessions only: game tokens reach third-party game pages through portals, and the
     // code is shown once, so a game page minting it would take it from the owner.
     var userId = requireHub(ctx);
+    HubIdentity.requireLogin(ctx, nk);
     var code = makeCode(nk);
     var hash = nk.sha256Hash(pepper(ctx) + ":" + normalizeCode(code));
-    var result = queryJson(nk, "SELECT game.recovery_create($1::uuid, $2::text)::text AS result", [userId, hash]);
+    var result = queryJson(nk, "SELECT game.recovery_create_checked($1::uuid, $2::text, $3::bigint)::text AS result", [userId, hash, HubIdentity.loginAt(ctx)]);
+    if (result.error === "unauthorized") throw new Error("unauthorized");
     if (result.error) return fail(String(result.error), "A recovery code already exists and was shown once");
     logger.info("recovery code created for " + userId);
     return ok({ code: code });
   }
 
   export function recoveryRedeem(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+    // First of all, as in the log-in hooks: a reset of the original account from here on refuses this login.
+    var startedAt = HubIdentity.nowS();
     rejectAnonymousWrite(ctx, "recovery.redeem");
     var userId = requireHub(ctx);
     var body = parse(payload);
@@ -1108,24 +1123,29 @@ namespace HubRpc {
     var originalId = String(consumed.userId);
     if (!UUID.test(originalId)) return fail("restore_failed", "Recovery target is not valid");
     try {
+      // Before the device goes, so that the guest is never without a login.
       nk.linkCustom(userId, "hold" + nk.uuidv4().replace(/-/g, ""));
-      nk.unlinkDevice(userId, deviceId);
-      nk.linkDevice(originalId, deviceId);
+      // One transaction checks the original account's cutoff and moves the device. Nobody can log in with it before.
+      var moved = nk.sqlQuery(
+        "SELECT game.recovery_move_device($1::uuid, $2::uuid, $3::text, $4::bigint)::text AS result",
+        // By its hash: a device id is a login, and Nakama writes the arguments of a failed query into its log.
+        [originalId, userId, nk.sha256Hash(deviceId), startedAt],
+      );
+      if (!moved || !moved.length) throw new Error("empty_result");
+      if (!HubIdentity.isTrue(moved[0].result)) throw new Error("the device did not move");
     } catch (e) {
+      // The device is still the guest's. The code works again, unless a password reset is why: that deleted it.
       try {
-        nk.linkDevice(userId, deviceId);
-      } catch (again) {
-        logger.error("device restore left the device unlinked " + String(again));
-      }
-      try {
-        nk.sqlQuery("SELECT game.recovery_release($1::uuid)::text AS result", [originalId]);
+        if (HubIdentity.loginOk(nk, originalId, startedAt)) {
+          nk.sqlQuery("SELECT game.recovery_release($1::uuid)::text AS result", [originalId]);
+        }
       } catch (releaseError) {
         logger.error("recovery release failed " + String(releaseError));
       }
       logger.error("device restore failed " + String(e));
       return fail("restore_failed", "Could not move this device onto the recovered account");
     }
-    var minted = nk.authenticateTokenGenerate(originalId, usernameOf(nk, originalId), null, { scope: "hub" });
+    var minted = nk.authenticateTokenGenerate(originalId, usernameOf(nk, originalId), null, { scope: "hub", auth_at: HubIdentity.stamp(startedAt) });
     logger.info("recovery restored " + originalId + " from " + userId);
     return ok({ restored: true, userId: originalId, token: minted.token });
   }
@@ -1151,7 +1171,7 @@ namespace HubRpc {
     var password = text(body, "password");
     if (!USERNAME.test(username)) return fail("bad_username", "Usernames are 3 to 20 letters, numbers, _ or -");
     if (email.length > 254 || !EMAIL.test(email)) return fail("bad_email", "That email does not look right");
-    if (password.length < 8 || password.length > 128) return fail("bad_password", "Passwords are 8 to 128 characters");
+    if (!HubIdentity.passwordOk(password)) return fail("bad_password", HubIdentity.PASSWORD_TEXT);
 
     var account = nk.accountGetId(userId);
     if (account.email) return fail("account_claimed", "This guest already has a password");
@@ -1217,6 +1237,9 @@ namespace HubRpc {
     nk: nkruntime.Nakama,
     data: { [key: string]: unknown },
   ): { [key: string]: unknown } {
+    // The time first, then the ticket. In the other order a password reset between the two finds the ticket
+    // used, has nothing to burn, and the login gets a time after the cutoff: it could be renewed for ever.
+    var startedAt = HubIdentity.nowS();
     var account = data.account;
     if (!account || typeof account !== "object") unauthenticated();
     var record = account as { [key: string]: unknown };
@@ -1251,6 +1274,7 @@ namespace HubRpc {
       game: burnedGame,
       sid: sessionId,
       ranked: ranked ? "1" : "0",
+      auth_at: HubIdentity.stamp(startedAt),
     };
     data.account = record;
     data.create = false;
@@ -1263,7 +1287,8 @@ namespace HubRpc {
     _nk: nkruntime.Nakama,
     data: { [key: string]: unknown },
   ): { [key: string]: unknown } {
-    return forceScope(data, { scope: "hub" });
+    var startedAt = HubIdentity.nowS();
+    return forceScope(data, { scope: "hub", auth_at: HubIdentity.stamp(startedAt) });
   }
 
   function refuse(code: string): never {
@@ -1290,7 +1315,7 @@ namespace HubRpc {
   }
 
   /**
-   * Email sign-in. A log-in (create=false) only gets the hub scope. A sign-up (create true or
+   * Email sign-in. A log-in (create=false) only gets the hub scope and its start time. A sign-up (create true or
    * unset, which Nakama reads as true) makes an account without account.claim, so it is held to
    * claim's rules first: a valid username, email and password.
    */
@@ -1300,6 +1325,7 @@ namespace HubRpc {
     _nk: nkruntime.Nakama,
     data: { [key: string]: unknown },
   ): { [key: string]: unknown } {
+    var startedAt = HubIdentity.nowS();
     var next = data || {};
     if (wrapped(next.create) !== false) {
       var account = next.account && typeof next.account === "object" ? (next.account as { [key: string]: unknown }) : {};
@@ -1308,9 +1334,9 @@ namespace HubRpc {
       var password = typeof account.password === "string" ? account.password : "";
       if (!USERNAME.test(username)) refuse("bad_username");
       if (email.length > 254 || !EMAIL.test(email)) refuse("bad_email");
-      if (password.length < 8 || password.length > 128) refuse("bad_password");
+      if (!HubIdentity.passwordOk(password)) refuse("bad_password");
     }
-    return forceScope(next, { scope: "hub" });
+    return forceScope(next, { scope: "hub", auth_at: HubIdentity.stamp(startedAt) });
   }
 
   var AVATAR_URL = /^https:\/\/[^\s"'<>]{1,500}$/;
@@ -1369,44 +1395,83 @@ namespace HubRpc {
   /**
    * Nakama lets any valid session link or unlink a login and delete its account. Device and email
    * log-ins mint hub scope, so a game page's token that could link one would gain lasting hub
-   * access. Only a session whose scope is exactly hub may. The server's own nk.link*, nk.unlink*
-   * calls (account.claim, recovery.redeem) do not pass through these hooks.
+   * access. Only a session whose scope is exactly hub may, and not one from before a password reset.
+   * The server's own nk.link*, nk.unlink* calls (account.claim, account.reset_confirm) do not pass
+   * through these hooks.
    */
-  function hubLoginOnly(ctx: nkruntime.Context): void {
+  function hubLoginOnly(ctx: nkruntime.Context, nk: nkruntime.Nakama): void {
     if (!ctx.userId || scopeOf(ctx) !== "hub") refuse("not_hub_session");
+    if (!HubIdentity.loginOk(nk, ctx.userId, HubIdentity.loginAt(ctx))) unauthenticated();
   }
 
-  /** Link email, unlink email and delete account: hub sessions only. */
+  /**
+   * An account with an email has one way in, and only a reset changes it. Otherwise an open session could
+   * replace the password without knowing it, or take the email away and claim the account as a guest's.
+   */
+  function guestOnly(ctx: nkruntime.Context, nk: nkruntime.Nakama): void {
+    if (nk.accountGetId(ctx.userId || "").email) refuse("account_claimed");
+  }
+
+  /** Unlink device and delete account: hub sessions only. */
   export function beforeHubLoginChange(
     ctx: nkruntime.Context,
     _logger: nkruntime.Logger,
-    _nk: nkruntime.Nakama,
+    nk: nkruntime.Nakama,
     data: { [key: string]: unknown },
   ): { [key: string]: unknown } {
-    hubLoginOnly(ctx);
+    hubLoginOnly(ctx, nk);
     return data;
+  }
+
+  /** Link email and unlink email: guests only. No page of ours calls either; account.claim is the way. */
+  export function beforeEmailChange(
+    ctx: nkruntime.Context,
+    logger: nkruntime.Logger,
+    nk: nkruntime.Nakama,
+    data: { [key: string]: unknown },
+  ): { [key: string]: unknown } {
+    var next = beforeHubLoginChange(ctx, logger, nk, data);
+    guestOnly(ctx, nk);
+    return next;
+  }
+
+  /** Link email also sets a password. */
+  export function beforeLinkEmail(
+    ctx: nkruntime.Context,
+    logger: nkruntime.Logger,
+    nk: nkruntime.Nakama,
+    data: { [key: string]: unknown },
+  ): { [key: string]: unknown } {
+    var next = beforeEmailChange(ctx, logger, nk, data);
+    if (!HubIdentity.passwordOk(typeof next.password === "string" ? next.password : "")) refuse("bad_password");
+    return next;
   }
 
   export function beforeLinkDevice(
     ctx: nkruntime.Context,
     _logger: nkruntime.Logger,
-    _nk: nkruntime.Nakama,
+    nk: nkruntime.Nakama,
     data: { [key: string]: unknown },
   ): { [key: string]: unknown } {
-    hubLoginOnly(ctx);
+    hubLoginOnly(ctx, nk);
+    guestOnly(ctx, nk);
     var id = typeof data.id === "string" ? data.id : "";
     if (id.indexOf("hub:") === 0 || id.indexOf("t:") === 0) unauthenticated();
     return data;
   }
 
+  /** A login from before a password reset is not renewed. A failed read is a server error, never a refusal. */
   export function beforeSessionRefresh(
     _ctx: nkruntime.Context,
     _logger: nkruntime.Logger,
-    _nk: nkruntime.Nakama,
+    nk: nkruntime.Nakama,
     data: { [key: string]: unknown },
   ): { [key: string]: unknown } {
-    // Nakama reuses the vars from the server-signed refresh token (api_session.go:64-66).
-    delete data.vars;
+    var login = HubIdentity.readRefreshToken(nk, data.token);
+    if (!login || !HubIdentity.loginOk(nk, login.userId, login.startedAt)) unauthenticated();
+    // Nakama reuses the vars from the server-signed refresh token (api_session.go:64-66), unless it gets others.
+    if (login.vars) data.vars = login.vars;
+    else delete data.vars;
     return data;
   }
 }

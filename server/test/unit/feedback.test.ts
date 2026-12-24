@@ -93,6 +93,9 @@ let token = '';
 
 // Resolving needs a resolution and a verification note, and deletes the screenshot.
 {
+  // From here on: at the start the migrations run, and 0091 also names this table.
+  const before = mod.nk.sqlCalls.length;
+  const updates = () => mod.nk.sqlCalls.slice(before).filter((c) => c.sql.includes('UPDATE game.feedback'));
   mod.nk.onSql(/SELECT id, status, resolution, verification, fixed_commit, pr_url FROM game\.feedback/, () => [
     { id: 7, status: 'fixed', resolution: '', verification: '', fixed_commit: '', pr_url: '' },
   ]);
@@ -100,20 +103,20 @@ let token = '';
   assert.equal(mod.call('feedback.admin.update', HUB, { ...base, status: 'resolved' }).error, 'resolution_required');
   assert.equal(mod.call('feedback.admin.update', HUB, { ...base, status: 'resolved', resolution: 'Lowered boss HP' }).error, 'verification_required');
   assert.equal(mod.call('feedback.admin.update', HUB, { ...base, status: 'done' }).error, 'bad_status');
-  assert.equal(mod.nk.sqlCalls.filter((c) => c.sql.includes('UPDATE game.feedback')).length, 0);
+  assert.equal(updates().length, 0);
   const r = mod.call('feedback.admin.update', HUB, { ...base, status: 'resolved', resolution: 'Lowered boss HP', verification: 'Replayed L3 on build abc', fixedCommit: 'abc1234' });
   assert.equal(r.ok, true);
-  const u = mod.nk.sqlCalls.filter((c) => c.sql.includes('UPDATE game.feedback')).pop()!;
+  const u = updates().pop()!;
   assert.match(u.sql, /DELETE FROM game\.feedback_image WHERE \$2 = 'resolved'/);
   assert.deepEqual([...u.args], [7, 'resolved', 'Lowered boss HP', 'Replayed L3 on build abc', 'abc1234', '333', 'Lowered boss HP', '']);
   assert.equal(mod.call('feedback.admin.update', HUB, { ...base, status: 'in_progress' }).ok, true);
 
   // An agent's update names its check run; once that run is not running, nothing changes.
-  const n = mod.nk.sqlCalls.filter((c) => c.sql.includes('UPDATE game.feedback')).length;
+  const n = updates().length;
   mod.nk.onSql(/FROM game\.feedback_run WHERE id = \$1 AND state = 'running'/, []);
   assert.equal(mod.call('feedback.admin.update', HUB, { ...base, status: 'fixed', runId: 4 }).error, 'run_not_running');
   assert.equal(mod.call('feedback.admin.update', HUB, { ...base, status: 'fixed', runId: 'x' }).error, 'bad_run');
-  assert.equal(mod.nk.sqlCalls.filter((c) => c.sql.includes('UPDATE game.feedback')).length, n);
+  assert.equal(updates().length, n);
   mod.nk.onSql(/FROM game\.feedback_run WHERE id = \$1 AND state = 'running'/, [{ ok: 1 }]);
   assert.equal(mod.call('feedback.admin.update', HUB, { ...base, status: 'fixed', runId: 4 }).ok, true);
 }

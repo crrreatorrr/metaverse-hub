@@ -98,7 +98,13 @@ psql_db postgres -c "BEGIN; ALTER DATABASE nakama RENAME TO ${old}; ALTER DATABA
 trap - EXIT
 cat <<EOF
 restored ${dump}
-The previous database is kept as ${old}. Start Nakama and check the game, then free the space:
+The previous database is kept as ${old}. Next, from $(deploy_dir), in this order:
+1. Leave Nakama stopped. The dump brought back every account that was deleted since it was made. This lists them.
+   Put their number in place of the 0 if you know of any. After a STOP, do what it says first:
+  sudo scripts/list-deleted-accounts.sh ${old} 0
+2. Start Nakama and check the game:
   docker compose --env-file .env -f compose.yml start nakama
+3. Repeat those deletions, and the password resets made since the dump: deploy/README.md, "After a restore".
+4. Only then free the space. Both lists come from this database:
   docker compose --env-file .env -f compose.yml exec postgres dropdb -U postgres ${old}
 EOF

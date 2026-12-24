@@ -3,6 +3,7 @@ import { canonicalGameId, type GameId } from '@metaverse/hub-sdk';
 import { type PortalConfig } from './config';
 import { portalPosition } from './layout';
 // Not games.ts or game-url-env.gen.ts: scripts and server tests import this file without Vite's env types.
+import { needsMatureConfirm } from './game-list';
 import { LIVE_GAMES } from './registry.gen';
 
 /** Seconds inside the entrance before the hub opens the game. A shorter visit does not enter. */
@@ -54,15 +55,60 @@ export function parseReturnGame(hash: string): GameId | null {
 }
 
 /**
- * A game page's address with the ticket as `#t=`, keeping an existing query string. A plaza in Low
- * adds `g=low`: games live on another origin and cannot read its setting (`graphicsHint` in the SDK).
+ * The 18+ question for a launch from the plaza. `ask`: put it to the player first, then come back with the
+ * answer. `stay`: the answer was no. `store`: it was yes, and goes on the account before the ticket.
  */
-export function portalUrl(page: string, ticket: string, graphics: 'high' | 'low' = 'high'): string {
+export type MatureStep = 'go' | 'ask' | 'store' | 'stay';
+
+/** `said`: the account has said yes before. `answer`: what the player has pressed just now, if anything. */
+export function matureStep(game: { mature?: boolean }, said: boolean, answer?: boolean): MatureStep {
+  if (answer !== undefined) return answer ? 'store' : 'stay';
+  return needsMatureConfirm(game, said ? '1' : null) ? 'ask' : 'go';
+}
+
+/** `page` with this fragment, keeping an existing query string. */
+function pageWithHash(page: string, hash: string): string {
   const absolute = page.startsWith('http://') || page.startsWith('https://');
   const url = new URL(page, 'http://hub.local');
-  url.hash = graphics === 'low' ? `t=${ticket}&g=low` : `t=${ticket}`;
+  url.hash = hash;
   if (absolute) return url.toString();
   return `${url.pathname}${url.search}${url.hash}`;
+}
+
+/** Games live on another origin and cannot read the plaza's graphics setting (`graphicsHint` in the SDK). */
+const lowHint = (graphics: 'high' | 'low'): string => (graphics === 'low' ? '&g=low' : '');
+
+/**
+ * A game page's address with the ticket as `#t=`, keeping an existing query string. A plaza in Low
+ * adds `g=low`.
+ */
+export function portalUrl(page: string, ticket: string, graphics: 'high' | 'low' = 'high'): string {
+  return pageWithHash(page, `t=${ticket}${lowHint(graphics)}`);
+}
+
+/** A game's Sign in button: `#signin=<game id>&state=<43 characters>`. The hub only echoes the state. */
+export interface SignInRequest {
+  game: GameId;
+  state: string;
+}
+
+const SIGN_IN_STATE = /^[A-Za-z0-9_-]{43}$/;
+
+/** Null for anything but a live game's id with a proper state: the plaza opens as usual. */
+export function parseSignIn(hash: string): SignInRequest | null {
+  const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
+  const id = params.get('signin');
+  const state = params.get('state') ?? '';
+  const game = LIVE_GAMES.find((live) => live.id === id)?.id;
+  return game && SIGN_IN_STATE.test(state) ? { game, state } : null;
+}
+
+/**
+ * The way back to the game that asked: with a ticket, or `null` for "did not sign in". The ticket comes
+ * first, because Arcade's page looks for it at the start or after `&`.
+ */
+export function signInReturnUrl(page: string, state: string, ticket: string | null, graphics: 'high' | 'low'): string {
+  return pageWithHash(page, `${ticket === null ? 'signin=cancelled' : `t=${ticket}`}&state=${state}${lowHint(graphics)}`);
 }
 
 export function portalContaining(portals: readonly PortalConfig[], x: number, z: number): PortalConfig | null {

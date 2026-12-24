@@ -95,7 +95,10 @@ declare namespace nkruntime {
     cursor?: string;
   }
 
-  /** Mode 0 with a user id as `subject` lists that user's open sockets. */
+  /**
+   * Mode 0 with a user id as `subject` lists that user's open sockets. Leave out a key that has no value:
+   * Nakama throws on `subject: undefined`.
+   */
   interface Stream {
     mode: number;
     subject?: string;
@@ -183,13 +186,20 @@ declare namespace nkruntime {
     /** 1 to 1000 bytes. */
     secureRandomBytes(count: number): ArrayBuffer;
     base16Encode(data: ArrayBuffer | string): string;
-    /** Without tokens: every token of the user made in an earlier second. Kept in memory, so a restart forgets it. */
+    /**
+     * Without tokens: every token of the user made in an earlier second. Kept in memory, so a restart forgets it.
+     * Throws on a token that is not this user's, is of the other kind, or has run out.
+     */
     sessionLogout(userId: string, token?: string, refreshToken?: string): void;
     /** Closes one socket. A session that is gone is no error. `reason` is 0 to 4. */
     sessionDisconnect(sessionId: string, reason?: number): void;
     streamUserList(stream: Stream, includeHidden?: boolean, includeNotHidden?: boolean): StreamPresence[];
     streamCount(stream: Stream): number;
     notificationSend(userId: string, subject: string, content: { [key: string]: unknown }, code: number, senderId?: string | null, persistent?: boolean): void;
+    /**
+     * `limit` 1 to 1000, 100 without one. `state` 0 to 3, or -1 or null for all. By state, then the oldest first.
+     * `cursor` is there only when more rows follow. It throws with another `state` than that of the next row.
+     */
     friendsList(userId: string, limit?: number, state?: number | null, cursor?: string): FriendList;
     /** Throws without `metadata`. Does nothing, without an error, when either of the two has blocked the other. */
     friendsAdd(userId: string, username: string, userIds: string[] | null, usernames: string[] | null, metadata: { [key: string]: unknown }): void;
@@ -229,7 +239,19 @@ declare namespace nkruntime {
     registerBeforeUnlinkDevice(fn: BeforeHook): void;
     registerBeforeLinkEmail(fn: BeforeHook): void;
     registerBeforeUnlinkEmail(fn: BeforeHook): void;
-    registerBeforeDeleteAccount(fn: BeforeHook): void;
+    registerBeforeLinkApple(fn: BeforeHook): void;
+    registerBeforeLinkFacebook(fn: BeforeHook): void;
+    registerBeforeLinkFacebookInstantGame(fn: BeforeHook): void;
+    registerBeforeLinkGameCenter(fn: BeforeHook): void;
+    registerBeforeLinkGoogle(fn: BeforeHook): void;
+    registerBeforeLinkSteam(fn: BeforeHook): void;
+    registerBeforeUnlinkApple(fn: BeforeHook): void;
+    registerBeforeUnlinkFacebook(fn: BeforeHook): void;
+    registerBeforeUnlinkFacebookInstantGame(fn: BeforeHook): void;
+    registerBeforeUnlinkGameCenter(fn: BeforeHook): void;
+    registerBeforeUnlinkGoogle(fn: BeforeHook): void;
+    registerBeforeUnlinkSteam(fn: BeforeHook): void;
+    registerBeforeDeleteAccount(fn: BeforeAccountHook): void;
     registerBeforeUpdateAccount(fn: BeforeHook): void;
     registerAfterLinkEmail(fn: AfterHook): void;
     registerAfterDeleteAccount(fn: AfterHook): void;
@@ -241,10 +263,12 @@ declare namespace nkruntime {
     /** Accepted by Nakama 3.41 and never called, like the one for ListFriendsOfFriends. */
     registerBeforeImportSteamFriends(fn: BeforeHook): void;
     registerBeforeGetUsers(fn: BeforeHook): void;
-    registerBeforeGetAccount(fn: BeforeHook): void;
+    registerBeforeGetAccount(fn: BeforeAccountHook): void;
   }
 
   type RpcFunction = (ctx: Context, logger: Logger, nk: Nakama, payload: string) => string;
   type AfterHook = (ctx: Context, logger: Logger, nk: Nakama) => void;
   type BeforeHook = (ctx: Context, logger: Logger, nk: Nakama, data: { [key: string]: unknown }) => { [key: string]: unknown };
+  /** Get account and delete account: these requests have no body. The answer is ignored, null too; only a throw refuses the call. */
+  type BeforeAccountHook = (ctx: Context, logger: Logger, nk: Nakama, data: null) => void;
 }
