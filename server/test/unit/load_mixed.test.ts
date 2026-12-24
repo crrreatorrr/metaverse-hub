@@ -1,21 +1,22 @@
 // The mixed load test (scripts/load/mixed.ts) from start to exit code, against a made-up hub on this
 // computer (load_fake_hub.ts). It must pass when all is well, and must not pass when a whole part never
-// gets in, when matches are dead, when a boss is not paid for, or when the server stops answering.
+// gets in, when matches are dead, when a boss is not paid for, when an item, a friend or a party goes wrong,
+// or when the server stops answering.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fakeHub, type FakeHub, type Faults } from './load_fake_hub';
+import { ALL_ON, fakeHub, type FakeHub, type Faults } from './load_fake_hub';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
-interface Run { code: number | null; out: string }
-/** Runs mixed.ts against its own hub. `during` may act on the hub and the script while it runs. */
+interface Run { code: number | null; out: string; calls: FakeHub['calls'] }
+/** Runs mixed.ts against its own hub, without solo games unless `args` has some. `during` may act on the hub and the script while it runs. */
 async function run(
   faults: Faults, args: string, during: (hub: FakeHub, shows: (text: string) => Promise<void>, ctrlC: () => void) => Promise<void> = async () => undefined,
 ): Promise<Run> {
   const hub = await fakeHub(faults);
-  const child = spawn(process.execPath, ['--import', 'tsx', 'scripts/load/mixed.ts', '--url', hub.url, ...args.split(' '), '--solo', '0', '--steps', '0'], {
+  const child = spawn(process.execPath, ['--import', 'tsx', 'scripts/load/mixed.ts', '--url', hub.url, ...args.split(' '), ...(args.includes('--solo') ? [] : ['--solo', '0']), '--steps', '0'], {
     cwd: root, env: { PATH: process.env.PATH, HOME: process.env.HOME }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';
@@ -29,7 +30,7 @@ async function run(
   };
   try {
     await during(hub, shows, () => child.kill('SIGINT'));
-    return { code: await ended, out };
+    return { code: await ended, out, calls: hub.calls };
   } finally {
     child.kill('SIGKILL');
     clearTimeout(tooLong);
@@ -37,9 +38,18 @@ async function run(
   }
 }
 
+/** The numbers of the report for a script. */
+interface Report { kinds: Record<string, { answers: number; errors: number }>; items: { won: number }; friends: { planned: number; made: number; shown: number }; parties: { together: number; apart: number } }
+const report = (out: string): Report => JSON.parse(/^MIXED_REPORT (.*)$/m.exec(out)?.[1] ?? assert.fail(out)) as Report;
+
 const cases: Record<string, () => Promise<void>> = {
+  // Release 2 is switched off on this hub: the bots leave it out, and the report says so.
   'all is well': async () => {
-    const { code, out } = await run({}, '--plaza 3 --pb 3 --coop 2 --ramp 1 --hold 14');
+    const { code, out, calls } = await run({}, '--plaza 3 --pb 3 --coop 2 --ramp 1 --hold 14');
+    const line = /Features: progress import on, items OFF on this server, friends OFF on this server, parties OFF on this server$/gm;
+    assert.equal(out.match(line)?.length, 2, `at the start and in the result\n${out}`);
+    assert.doesNotMatch(out, /^(Items|Friends|Parties):/m, out);
+    assert.deepEqual([...calls.keys()].filter((name) => /^(social|friends|party|inventory|loadout)\./.test(name)), []);
     assert.match(out, /8 players: passed/, out);
     assert.equal(code, 0, out);
     assert.match(out, /Every wallet holds exactly what its bot earned/);
@@ -47,6 +57,93 @@ const cases: Record<string, () => Promise<void>> = {
     // Everyone was there, and times inside the matches are shown for each part of the test.
     assert.match(out, /^target {2,}8 {2,}8 /m, out);
     for (const kind of ['plaza ping', "The People's Bitcoin ping", 'Coop Battle ping']) assert.match(out, new RegExp(`^target: ${kind} +[1-9]\\d* +0 `, 'm'), out);
+  },
+  // The fake hub refuses whoever asks more often than the real one allows, so this shows that the bots do not.
+  'all is well with everything on': async () => {
+    const { code, out } = await run({ on: ALL_ON }, '--plaza 2 --pb 1 --coop 2 --solo 3 --ramp 1 --hold 40');
+    assert.match(out, /8 players: passed/, out);
+    assert.equal(code, 0, out);
+    assert.equal(out.match(/Features: progress import on, items on, friends on, parties on, Coop Battle rooms for parties on$/gm)?.length, 1, out);
+    const { kinds, items, friends, parties } = report(out);
+    // Two plaza players, and the two of the party.
+    assert.deepEqual([friends.planned, friends.made, friends.shown], [2, 2, 2], out);
+    assert.ok(parties.together >= 1 && !parties.apart, out);
+    assert.ok(items.won >= 1, out);
+    // Each kind of request has its own line.
+    for (const kind of ['social.beat', 'friends.list', 'friends.add', 'inventory.get', 'party.get', 'party.arrival', 'log-in']) {
+      assert.ok(kinds[kind]!.answers > 0 && !kinds[kind]!.errors, kind);
+      assert.match(out, new RegExp(`^${kind.replace('.', '\\.')} +[1-9]\\d* +0 `, 'm'), out);
+    }
+    assert.match(out, /Every inventory held each item exactly once/);
+  },
+  'without friends and parties on a hub that has them': async () => {
+    const { code, out, calls } = await run({ on: ALL_ON }, '--without social --plaza 3 --pb 0 --coop 2 --ramp 1 --hold 14');
+    assert.match(out, /5 players: passed/, out);
+    assert.equal(code, 0, out);
+    assert.equal(out.match(/items on, friends LEFT OUT \(--without social\), parties LEFT OUT \(--without social\)$/gm)?.length, 2, out);
+    assert.deepEqual([...calls.keys()].filter((name) => /^(social|friends|party)\./.test(name)), []);
+    assert.equal(calls.get('account.claim'), 5, 'the same accounts as in a run with friends');
+  },
+  'this hub opens no rooms for parties': async () => {
+    const { code, out } = await run({ on: { ...ALL_ON, rooms: false } }, '--plaza 0 --pb 0 --coop 2 --ramp 1 --hold 30');
+    assert.match(out, /parties on, Coop Battle rooms for parties OFF on this server$/m, out);
+    assert.match(out, /Parties: no team travelled as one/, out);
+    assert.match(out, /2 players: passed/, `the team plays with a room code\n${out}`);
+    assert.equal(code, 0, out);
+  },
+  // The beats, here every 15 s, bring a party together too. Whether its trip ends before the test does, does not matter.
+  'no push arrives': async () => {
+    const { out, calls } = await run({ on: ALL_ON, deaf: true }, '--plaza 0 --pb 0 --coop 2 --ramp 1 --hold 60');
+    assert.ok(calls.get('party.travel')! >= 1, out);
+    assert.doesNotMatch(out, /^Errors/m, out);
+  },
+  'a party ends up in different rooms': async () => {
+    const { code, out } = await run({ on: ALL_ON, split: true }, '--plaza 0 --pb 0 --coop 2 --ramp 1 --hold 30');
+    assert.match(out, /\d x party trip: the team did not end up in one room \(2 different rooms\)/, out);
+    assert.match(out, /2 players: NOT PASSED/, out);
+    assert.match(out, /target: parties: \d trips? did not bring the whole team to one room/, out);
+    assert.equal(code, 1);
+  },
+  'a friend is never shown online': async () => {
+    const { code, out } = await run({ on: ALL_ON, hidden: true }, '--plaza 2 --pb 0 --coop 0 --ramp 1 --hold 50');
+    assert.match(out, /2 x friends: a friend who is there is shown offline/, 'each of the two');
+    assert.match(out, /1 of 1 planned friendships made, 0 of them seen online/, out);
+    assert.match(out, /2 players: NOT PASSED/, out);
+    assert.match(out, /target: friends: 2 times a friend was not there or shown offline/, out);
+    assert.equal(code, 1);
+  },
+  // The third of three friends has the panel closed. Only the look before the end of the hold shows what it sees.
+  'one player sees all its friends offline': async () => {
+    const { code, out } = await run({ on: ALL_ON, hidden: 'third' }, '--plaza 3 --pb 0 --coop 0 --ramp 3 --hold 55');
+    assert.match(out, /Wrong friends lists\n {2}plaza-3 \(account [\w-]+\): a friend who is there is shown offline\n/, out);
+    assert.match(out, /3 players: NOT PASSED/, out);
+    assert.match(out, /target: friends: \d times? a friend was not there or shown offline/, out);
+    assert.equal(code, 1);
+  },
+  'too short to say whether anybody becomes friends': async () => {
+    const { code, out } = await run({ on: ALL_ON, unfriendly: true }, '--plaza 3 --pb 0 --coop 0 --ramp 1 --hold 12');
+    assert.match(out, /Friends: 0 of 3 planned friendships made, 0 of them seen online\.\n {2}For 3 of them no list was read after 150 s with both players there, so this run says nothing about friends\./, out);
+    assert.match(out, /3 players: passed/, out);
+    assert.equal(code, 0, out);
+  },
+  'logging in takes long': async () => {
+    const { code, out } = await run({ slowLogInMs: 2500 }, '--plaza 2 --pb 0 --coop 0 --ramp 1 --hold 10');
+    assert.match(out, /2 players: NOT PASSED\n {4}target: 95% of the answers to account\.claim and log-in took up to 2\d{3} ms, their limit is 2000 ms\n {2}With/, out);
+    assert.equal(code, 1);
+  },
+  'an item is missing after a win': async () => {
+    const { code, out } = await run({ on: ALL_ON, items: 'lost' }, '--plaza 0 --pb 0 --coop 0 --solo 1 --ramp 1 --hold 58');
+    assert.match(out, /1 x items: \w+ is missing after a win/, out);
+    assert.match(out, /1 players: NOT PASSED/, out);
+    assert.match(out, /items: \d were missing or there twice/, out);
+    assert.equal(code, 1);
+  },
+  'an item is there twice': async () => {
+    const { code, out } = await run({ on: ALL_ON, items: 'double' }, '--plaza 0 --pb 0 --coop 0 --solo 1 --ramp 1 --hold 58');
+    assert.match(out, /1 x items: \w+ is there 2 times/, out);
+    assert.match(out, /1 players: NOT PASSED/, out);
+    assert.match(out, /items: \d were missing or there twice/, out);
+    assert.equal(code, 1);
   },
   'a whole part never gets in': async () => {
     const { code, out } = await run({ full: true }, '--plaza 2 --pb 4 --coop 0 --ramp 1 --hold 8');
@@ -72,7 +169,7 @@ const cases: Record<string, () => Promise<void>> = {
     assert.equal(code, 1);
   },
   'a boss falls and the payment fails': async () => {
-    const { code, out } = await run({ unpaid: true }, '--plaza 0 --pb 0 --coop 2 --ramp 1 --hold 6');
+    const { code, out } = await run({ unpaid: true }, '--plaza 0 --pb 0 --coop 2 --ramp 1 --hold 10');
     assert.match(out, /2 players: NOT PASSED/, out);
     for (const bot of ['coop-1', 'coop-2']) {
       assert.match(out, new RegExp(`UNCLEAR {2}${bot} .*20 Tickets are not in the wallet.*the boss fell, but no receipt came.*boss 01-marina-bront in match coop\\.`), out);
