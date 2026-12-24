@@ -108,6 +108,13 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
     if (!room) rooms.set(id, (room = { id, seats: new Map(), startedAt: 0, paid: false, over: false, tick: 0 }));
     return room;
   };
+  /** The lowest free one, as on the real hub. With one that somebody still has, a bot takes the other's moves for its own. */
+  const freeSlot = (room: Room): number => {
+    const taken = new Set([...room.seats.values()].map(({ slot }) => slot));
+    let slot = 0;
+    while (taken.has(slot)) slot += 1;
+    return slot;
+  };
   const pay = (uid: string, game: string, amount: number): void => {
     const own = wallets.get(uid) ?? new Map<string, number>();
     wallets.set(uid, own.set(game, (own.get(game) ?? 0) + amount));
@@ -417,7 +424,7 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
         const room = roomOf(id);
         if (faults.refused && trips.has(id.slice('coop.'.length)) && room.seats.size) return send({ cid: e.cid, error: { code: 5, message: 'room_closed' } });
         const seat: Seat = {
-          pinged: 0, uid, slot: room.seats.size, pose: null, told: '', ready: false,
+          pinged: 0, uid, slot: freeSlot(room), pose: null, told: '', ready: false,
           send: (op, body) => send({ match_data: { match_id: id, op_code: String(op), data: Buffer.from(JSON.stringify(body)).toString('base64') } }),
         };
         room.seats.set(sock, seat);
