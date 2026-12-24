@@ -1,9 +1,9 @@
 // Friends, parties and travelling together on the live stack (docs/contracts/social-travel.md §13, tests
 // 1, 3, 25 and 26). Run it like realtime.test.ts:
 //   docker compose -f server/docker-compose.yml up --build -d && npm run test:rt
-// Real accounts, real sockets through the SDK, real Coop Battle and Sproto Fighter rooms. It kills the server
-// once, in the middle of two trips. The four switches are on only while it runs. With a word after the file name, only
-// the tests with that word in their name run.
+// Real accounts, real sockets through the SDK, real Coop Battle and Sproto Fighter rooms and a real world of The
+// People's Bitcoin. It kills the server once, in the middle of three trips. The switches are on only while it runs. With
+// a word after the file name, only the tests with that word in their name run.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRealtime, HubSdkError, type HubRealtime, type MatchData, type MatchHandle } from '../../../packages/hub-sdk/src/index.ts';
@@ -17,9 +17,12 @@ const OP = { hello: 1, welcome: 2, ready: 3, start: 4 };
 const FIGHTER = 'sproto-fighter';
 const SIM = /SPROTO_SIM_VERSION\s*=\s*['"]([0-9a-f]+)['"]/.exec(readFileSync(new URL('../../modules/vendor/sproto-sim.js', import.meta.url), 'utf8'))![1]!;
 const DUEL = { hello: 1, start: 2, inputs: 8, outcome: 6, cancel: 7, ack: 9 };
+const BITCOIN = 'peoples-bitcoin';
+const PB_PIN = JSON.parse(readFileSync(new URL('../../modules/vendor/pb-sim.pin.json', import.meta.url), 'utf8')) as { simVersion: string; protocolVersion: number };
+const WORLD = { hello: 1, welcome: 101, snapshot: 102, delta: 103, kick: 107 };
 const FLAGS = ['social_friends', 'social_party', 'party_coop_battle'];
-/** Has no row until an owner adds it, and that is off. */
-const FIGHTER_FLAG = 'party_fighter';
+/** These have no row until an owner adds it, and that is off. */
+const OWNERS_FLAGS = ['party_fighter', 'party_peoples_bitcoin'];
 
 let failures = 0;
 async function test(name: string, fn: () => Promise<void>): Promise<void> {
@@ -153,6 +156,20 @@ const arriveInFighter = (page: Page): Promise<PartyArrivalResult> => runPartyArr
 });
 const readyToFight = (page: Page, fighter: string): void => page.match!.send(DUEL.hello, { fighter, stage: 'ranch', sim: SIM });
 
+/** And for The People's Bitcoin, whose page is in the world when it has its WELCOME. */
+const arriveInWorld = (page: Page): Promise<PartyArrivalResult> => runPartyArrival(page.social, {
+  versions: { proto: String(PB_PIN.protocolVersion), sim: PB_PIN.simVersion },
+  join: async ({ matchId }) => {
+    page.matchId = matchId;
+    page.match = await page.rt.joinMatch({ matchId });
+    page.match.onMessage((message) => page.mail.push(message));
+    page.match.send(WORLD.hello, { proto: PB_PIN.protocolVersion, sim: PB_PIN.simVersion });
+    await heard(page, WORLD.welcome);
+  },
+});
+const adult = (who: Player): Promise<unknown> => who.rt.rpc('account.mature_set', { ok: true });
+interface World { world: number; matchId: string; players: number }
+
 const heard = (page: Page, op: number): Promise<MatchData> => until(`message ${op}`, () => page.mail.find((message) => message.opCode === op));
 const seats = (party: PartyView | null): Record<string, string> =>
   Object.fromEntries((party?.travel?.seats ?? []).map((seat) => [seat.userId, seat.code ? `${seat.state}:${seat.code}` : seat.state]));
@@ -160,14 +177,14 @@ const openSessions = (who: Player): string[] => psql(`SELECT session_id FROM gam
 const same = (value: string, ...players: Player[]): Record<string, string> => Object.fromEntries(players.map((one) => [one.id, value]));
 
 await waitReady();
-const before = psql(`SELECT string_agg(key || '=' || state, ' ' ORDER BY key) FROM game.server_flags WHERE key IN ('${[...FLAGS, FIGHTER_FLAG].join("','")}')`);
+const before = psql(`SELECT string_agg(key || '=' || state, ' ' ORDER BY key) FROM game.server_flags WHERE key IN ('${[...FLAGS, ...OWNERS_FLAGS].join("','")}')`);
 psql(`UPDATE game.server_flags SET state = 'on' WHERE key IN ('${FLAGS.join("','")}')`);
-psql(`INSERT INTO game.server_flags (key, state) VALUES ('${FIGHTER_FLAG}', 'on') ON CONFLICT (key) DO UPDATE SET state = 'on', updated_at = now()`);
+psql(`INSERT INTO game.server_flags (key, state) VALUES ${OWNERS_FLAGS.map((key) => `('${key}', 'on')`).join(', ')} ON CONFLICT (key) DO UPDATE SET state = 'on', updated_at = now()`);
 // A node keeps a flag for five seconds.
 await sleep(5_500);
 
 try {
-  await test("the three flags came switched off, and Sproto Fighter's has no row", async () => {
+  await test("the three flags came switched off, and Sproto Fighter's and The People's Bitcoin's have no row", async () => {
     assert.equal(before, 'party_coop_battle=off social_friends=off social_party=off');
   });
 
@@ -411,11 +428,65 @@ try {
     assert.equal(await cancelled(second.page), 'player_left');
   });
 
-  // Test 26, in the middle of two trips.
-  await test('the server crashes during two trips: both parties are still there and get going again', async () => {
-    const [ann, ben, cat, dan, eli, fay] = (await Promise.all(['ann', 'ben', 'cat', 'dan', 'eli', 'fay'].map(player))) as [Player, Player, Player, Player, Player, Player];
+  // The People's Bitcoin's version of test 25. The world is public, so a stranger comes in as well.
+  await test("three friends travel into one world of The People's Bitcoin, and a kick puts nobody out", async () => {
+    const crew = (await Promise.all(['ann', 'ben', 'cat'].map(player))) as [Player, Player, Player];
+    const [ann, ben, cat] = crew;
+    const eve = await player('eve');
+    await Promise.all([ann, ben, eve].map(adult));
+    await together(ann, ben, cat);
+    const party = (await ann.social.party.travel(BITCOIN)).travel!;
+    assert.equal(party.room, 'world');
+    // Cat has not said yet that she is 18 or older. Nothing opens before she does.
+    assert.equal(await codeOf(enter(cat, party.travelId, true, BITCOIN)), 'mature_required');
+    assert.deepEqual([openSessions(cat), seats(await ann.social.party.get())], [[], same('held', ...crew)]);
+    await adult(cat);
+
+    const pages = (await Promise.all(crew.map(async (one) => pageOf(one, await enter(one, party.travelId, undefined, BITCOIN), BITCOIN)))) as [Page, Page, Page];
+    // A page with another version than the world's hears so, and can come back.
+    assert.equal(await codeOf(pages[0].social.arrival({ proto: '1', sim: 'other' })), 'version_mismatch');
+    assert.deepEqual(await Promise.all(pages.map(arriveInWorld)), pages.map(() => ({ result: 'joined' })));
+    const matchId = pages[0].matchId!;
+    assert.deepEqual(new Set(pages.map((page) => page.matchId)), new Set([matchId]), 'one world for all');
+    assert.deepEqual(seats(await ann.social.party.get()), same('joined', ...crew));
+    // Each has a character there: the world answers their HELLO, and the version is its own.
+    await Promise.all(pages.map((page) => heard(page, WORLD.snapshot)));
+    const number = (await heard(pages[0], WORLD.welcome)).json<{ world: number }>().world;
+
+    // Somebody else picks it from the list of the worlds.
+    const stranger = await load(eve, (await openGame(eve.token, BITCOIN)).gameToken, '');
+    const listed = async (): Promise<World> => (await stranger.rt.rpc<{ worlds: World[] }>('pb.worlds', {})).worlds.find((one) => one.matchId === matchId)!;
+    assert.deepEqual(await until('three players in the list', async () => { const one = await listed(); return one.players === 3 && one; }), { ...(await listed()), world: number, players: 3 });
+    await stranger.rt.joinMatch({ matchId });
+
+    // Ben's page loads again. The world still has his character, and the new page takes it over.
+    pages[1].rt.disconnect();
+    const again = await load(ben, pages[1].token, pages[1].sid);
+    assert.deepEqual(await arriveInWorld(again), { result: 'joined' });
+    assert.equal(again.matchId, matchId);
+
+    // Cat is kicked from the party. The world goes on for her, and the trip leads there no more.
+    await ann.social.party.kick(cat.id);
+    const got = pages[2].mail.length;
+    await sleep(1_500);
+    assert.ok(pages[2].mail.length > got, 'she still hears the world');
+    for (const page of [pages[0], again, pages[2]]) assert.deepEqual(page.mail.filter((message) => message.opCode === WORLD.kick), []);
+    assert.equal(await codeOf(enter(cat, party.travelId, true, BITCOIN)), 'not_on_travel');
+  });
+
+  // Tests 26 and 26p, in the middle of three trips.
+  await test('the server crashes during three trips: the parties are still there and get going again', async () => {
+    const [ann, ben, cat, dan, eli, fay, gil, hal] = (await Promise.all(['ann', 'ben', 'cat', 'dan', 'eli', 'fay', 'gil', 'hal'].map(player))) as [Player, Player, Player, Player, Player, Player, Player, Player];
     const waiting = await together(ann, ben, cat, dan);
     const playing = await together(eli, fay);
+    // Gil is in a world of The People's Bitcoin, and Hal still in the plaza.
+    const visiting = await together(gil, hal);
+    await Promise.all([gil, hal].map(adult));
+    const visit = (await gil.social.party.travel(BITCOIN)).travel!.travelId;
+    const gils = await pageOf(gil, await enter(gil, visit, undefined, BITCOIN), BITCOIN);
+    assert.deepEqual(await arriveInWorld(gils), { result: 'joined' });
+    const numberOf = async (page: Page): Promise<number> => (await heard(page, WORLD.welcome)).json<{ world: number }>().world;
+    const world = await numberOf(gils);
     // Ann and Ben are on their way and have a room, but are not in it yet. Cat and Dan have not left the plaza.
     const early = (await ann.social.party.travel(COOP)).travel!.travelId;
     const [annsPage, bensPage] = await Promise.all([ann, ben].map(async (one) => pageOf(one, await enter(one, early)))) as [Page, Page];
@@ -435,8 +506,8 @@ try {
       one.rt = await socket(one.token);
       one.social = createSocial({ rpc: (id, body) => one.rt.rpc(id, body), realtime: one.rt });
     };
-    await Promise.all([ann, ben, cat, dan, eli, fay].map(back));
-    for (const [was, ...members] of [[waiting, ann, ben, cat, dan], [playing, eli, fay]] as [PartyView, ...Player[]][]) {
+    await Promise.all([ann, ben, cat, dan, eli, fay, gil, hal].map(back));
+    for (const [was, ...members] of [[waiting, ann, ben, cat, dan], [playing, eli, fay], [visiting, gil, hal]] as [PartyView, ...Player[]][]) {
       for (const one of members) {
         const now = (await one.social.party.get())!;
         assert.deepEqual([now.partyId, now.leaderId, now.members.map((m) => m.userId)], [was.partyId, was.leaderId, was.members.map((m) => m.userId)]);
@@ -462,11 +533,19 @@ try {
     assert.deepEqual(await Promise.all(restarted.map(arrive)), [{ result: 'joined' }, { result: 'joined' }]);
     assert.equal(new Set(restarted.map((page) => page.matchId)).size, 1);
     for (const one of [eli, fay]) assert.equal(openSessions(one).length, 1);
+
+    // The third one goes on although Gil was in the world: it has the same number and another match.
+    assert.deepEqual(seats(await gil.social.party.get()), { ...same('joined', gil), ...same('held', hal) });
+    const visitors = await Promise.all([load(gil, gils.token, gils.sid), pageOf(hal, await enter(hal, visit, undefined, BITCOIN), BITCOIN)]);
+    assert.deepEqual(await Promise.all(visitors.map(arriveInWorld)), [{ result: 'joined' }, { result: 'joined' }]);
+    assert.equal(visitors[0]!.matchId, visitors[1]!.matchId);
+    assert.notEqual(visitors[0]!.matchId, gils.matchId);
+    assert.deepEqual(await Promise.all(visitors.map(numberOf)), [world, world]);
   });
 } finally {
   for (const rt of open) rt.disconnect();
   psql(`UPDATE game.server_flags SET state = 'off' WHERE key IN ('${FLAGS.join("','")}')`);
-  psql(`DELETE FROM game.server_flags WHERE key = '${FIGHTER_FLAG}'`);
+  psql(`DELETE FROM game.server_flags WHERE key IN ('${OWNERS_FLAGS.join("','")}')`);
 }
 
 /** One message on a bare socket, as any program could send it. Returns what came back for it. */
