@@ -1,14 +1,15 @@
 // Friends, parties and travelling together on the live stack (docs/contracts/social-travel.md §13, tests
 // 1, 3, 25 and 26). Run it like realtime.test.ts:
 //   docker compose -f server/docker-compose.yml up --build -d && npm run test:rt
-// Real accounts, real sockets through the SDK, real Coop Battle and Sproto Fighter rooms. It kills the server
-// once, in the middle of two trips. The four switches are on only while it runs. With a word after the file name, only
-// the tests with that word in their name run.
+// Real accounts, real sockets through the SDK, real Coop Battle, Sproto Fighter and Sproto Duel rooms. It kills the
+// server once, in the middle of two trips. The switches are on only while it runs. With a word after the file name,
+// only the tests with that word in their name run.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRealtime, HubSdkError, type HubRealtime, type MatchData, type MatchHandle } from '../../../packages/hub-sdk/src/index.ts';
 import { createSocial, runPartyArrival, type HubSocial, type PartyArrivalResult, type PartyView } from '../../../packages/hub-sdk/src/social.ts';
 import { BASE, call, compose, guest, openGame, psql, redeemPortalTicket, sleep, sqlId, waitReady } from '../dup/harness.ts';
+import { OP as ARENA, input, result, round } from '../games/sproto_arena_script.ts';
 
 const COOP = 'sproto-coop-battle';
 const PIN = JSON.parse(readFileSync(new URL('../../modules/vendor/coop-sim.pin.json', import.meta.url), 'utf8')) as { contentSha256: string };
@@ -18,8 +19,9 @@ const FIGHTER = 'sproto-fighter';
 const SIM = /SPROTO_SIM_VERSION\s*=\s*['"]([0-9a-f]+)['"]/.exec(readFileSync(new URL('../../modules/vendor/sproto-sim.js', import.meta.url), 'utf8'))![1]!;
 const DUEL = { hello: 1, start: 2, inputs: 8, outcome: 6, cancel: 7, ack: 9 };
 const FLAGS = ['social_friends', 'social_party', 'party_coop_battle'];
-/** Has no row until an owner adds it, and that is off. */
-const FIGHTER_FLAG = 'party_fighter';
+const SPROTO = 'sproto';
+/** These have no row until an owner adds it, and that is off. */
+const OWNERS_FLAGS = ['party_fighter', 'party_duel'];
 
 let failures = 0;
 async function test(name: string, fn: () => Promise<void>): Promise<void> {
@@ -153,6 +155,17 @@ const arriveInFighter = (page: Page): Promise<PartyArrivalResult> => runPartyArr
 });
 const readyToFight = (page: Page, fighter: string): void => page.match!.send(DUEL.hello, { fighter, stage: 'ranch', sim: SIM });
 
+/** And for Sproto Duel. Its page says hello when its player is ready, too. */
+const arriveInDuel = (page: Page): Promise<PartyArrivalResult> => runPartyArrival(page.social, {
+  versions: { v: '2' },
+  join: async ({ matchId }) => {
+    page.matchId = matchId;
+    page.match = await page.rt.joinMatch({ matchId });
+    page.match.onMessage((message) => page.mail.push(message));
+  },
+});
+const readyToDuel = (page: Page): void => { page.match!.send(ARENA.HELLO, { v: '2', staff: 'duel_staff_sproto', sim: 'rt-duel-party' }); };
+
 const heard = (page: Page, op: number): Promise<MatchData> => until(`message ${op}`, () => page.mail.find((message) => message.opCode === op));
 const seats = (party: PartyView | null): Record<string, string> =>
   Object.fromEntries((party?.travel?.seats ?? []).map((seat) => [seat.userId, seat.code ? `${seat.state}:${seat.code}` : seat.state]));
@@ -160,14 +173,14 @@ const openSessions = (who: Player): string[] => psql(`SELECT session_id FROM gam
 const same = (value: string, ...players: Player[]): Record<string, string> => Object.fromEntries(players.map((one) => [one.id, value]));
 
 await waitReady();
-const before = psql(`SELECT string_agg(key || '=' || state, ' ' ORDER BY key) FROM game.server_flags WHERE key IN ('${[...FLAGS, FIGHTER_FLAG].join("','")}')`);
+const before = psql(`SELECT string_agg(key || '=' || state, ' ' ORDER BY key) FROM game.server_flags WHERE key IN ('${[...FLAGS, ...OWNERS_FLAGS].join("','")}')`);
 psql(`UPDATE game.server_flags SET state = 'on' WHERE key IN ('${FLAGS.join("','")}')`);
-psql(`INSERT INTO game.server_flags (key, state) VALUES ('${FIGHTER_FLAG}', 'on') ON CONFLICT (key) DO UPDATE SET state = 'on', updated_at = now()`);
+psql(`INSERT INTO game.server_flags (key, state) VALUES ${OWNERS_FLAGS.map((key) => `('${key}', 'on')`).join(', ')} ON CONFLICT (key) DO UPDATE SET state = 'on', updated_at = now()`);
 // A node keeps a flag for five seconds.
 await sleep(5_500);
 
 try {
-  await test("the three flags came switched off, and Sproto Fighter's has no row", async () => {
+  await test("the three flags came switched off, and Sproto Fighter's and Sproto Duel's have no row", async () => {
     assert.equal(before, 'party_coop_battle=off social_friends=off social_party=off');
   });
 
@@ -411,6 +424,123 @@ try {
     assert.equal(await cancelled(second.page), 'player_left');
   });
 
+  // Sproto Duel's version of test 25.
+  await test('two friends travel into one Sproto Duel match and play it; nobody else gets in', async () => {
+    const [ann, ben] = (await Promise.all(['ann', 'ben'].map(player))) as [Player, Player];
+    const [cat, dan] = (await Promise.all(['cat', 'dan'].map(player))) as [Player, Player];
+    await together(ann, ben);
+    const party = (await ann.social.party.travel(SPROTO)).travel!;
+    assert.equal(party.room, 'private');
+    const pages = await Promise.all([ann, ben].map(async (one) => pageOf(one, await enter(one, party.travelId, undefined, SPROTO), SPROTO))) as [Page, Page];
+    assert.deepEqual(await Promise.all(pages.map(arriveInDuel)), [{ result: 'joined' }, { result: 'joined' }]);
+    const room = pages[0].matchId!;
+    assert.equal(pages[1].matchId, room, 'one room for both');
+    assert.deepEqual(seats(await ann.social.party.get()), same('joined', ann, ben));
+
+    // Someone else with the room's id, from a game page and from the plaza.
+    const others = await Promise.all([cat, dan].map(async (one) => load(one, (await openGame(one.token, SPROTO)).gameToken, '')));
+    assert.equal(await codeOf(others[0]!.rt.joinMatch({ matchId: room })), 'match_rejected:match_full');
+    assert.equal(await codeOf(cat.rt.joinMatch({ matchId: room })), 'match_rejected:wrong_scope');
+    // Two who look for a quick duel meanwhile get a match of their own. They do not go into it.
+    const quick = await Promise.all(others.map(async ({ rt }) => {
+      const found = new Promise<string>((done) => { rt.onMatchmakerMatched(({ matchId }) => done(matchId ?? '')); });
+      await rt.addMatchmaker({ query: `+properties.game:${SPROTO} +properties.v:2`, minCount: 2, maxCount: 2, stringProperties: { game: SPROTO, v: '2' } });
+      return found;
+    }));
+    assert.ok(quick[0] && quick[0] === quick[1] && quick[0] !== room);
+
+    // Ben is ready, and his page loads again while the old connection is still there. The room sends the old one away,
+    // and the new one has to say anew that he is ready.
+    readyToDuel(pages[1]);
+    await sleep(500); // the room has to have heard it
+    const gone = new Promise<string>((done) => { pages[1].match!.onClose(done); });
+    let bens = await load(ben, pages[1].token, pages[1].sid);
+    assert.deepEqual(await arriveInDuel(bens), { result: 'joined' });
+    assert.equal(bens.matchId, room);
+    assert.match(await gone, /^(kicked|ended|left)$/);
+    pages[1].rt.disconnect();
+    readyToDuel(pages[0]);
+    await sleep(1_000);
+    assert.deepEqual([pages[0].mail.length, bens.mail.length], [0, 0], 'no start without him');
+    readyToDuel(bens);
+    type Start = { seat: number; hostSeat: number; seed: number; names: string[] };
+    const starts = (await Promise.all([pages[0], bens].map((page) => heard(page, ARENA.START)))).map((message) => message.json<Start>());
+    const { hostSeat, seed } = starts[0]!;
+    assert.deepEqual(starts.map((one) => [one.seat, one.hostSeat, one.seed, one.names]), [0, 1].map((seat) => [seat, hostSeat, seed, [ann.name, ben.name]]));
+
+    // Ann wins two rounds in 17 seconds. After three, Ben leaves the party: the hub tells the room, and the duel goes on.
+    // After seven, the page of the guest loses its connection and loads again.
+    const seat = (n: number): Page => (n === 0 ? pages[0] : bens);
+    const began = Date.now();
+    let again: Promise<Page> | null = null;
+    const back = async (): Promise<Page> => {
+      const old = seat(1 - hostSeat);
+      old.rt.disconnect();
+      const page = await load(old.who, old.token, old.sid);
+      // Ben is no longer in the party, so his page goes back by the match id it has kept.
+      if (old.who === ben) {
+        page.match = await page.rt.joinMatch({ matchId: room });
+        page.match.onMessage((message) => page.mail.push(message));
+      } else assert.deepEqual(await arriveInDuel(page), { result: 'joined' });
+      assert.equal(page.match!.matchId, room);
+      assert.deepEqual((await heard(page, ARENA.START)).json<Start>(), starts[1 - hostSeat], 'the same start, once more');
+      return page;
+    };
+    const todo: [number, () => unknown][] = [
+      [3_000, () => ben.social.party.leave()],
+      [6_000, () => seat(hostSeat).match!.send(ARENA.ROUND, round(1, 0, [1, 0]))],
+      [7_000, () => { again = back(); again.then((page) => { if (hostSeat) pages[0] = page; else bens = page; }, () => undefined); }],
+      [12_000, () => seat(hostSeat).match!.send(ARENA.ROUND, round(2, 0, [2, 0]))],
+      [17_000, () => { for (const n of [0, 1]) seat(n).match!.send(ARENA.RESULT, result(0, [2, 0], 2)); }],
+    ];
+    for (let t = 1; todo.length; t += 1) {
+      seat(1 - hostSeat).match!.send(ARENA.INPUT, input(t));
+      seat(hostSeat).match!.send(ARENA.SNAPSHOT, { t });
+      while (todo.length && Date.now() - began > todo[0]![0]) await todo.shift()![1]();
+      await sleep(Math.max(0, began + (t * 1000) / 30 - Date.now()));
+    }
+    await again;
+    const outcomes = await Promise.all([pages[0], bens].map((page) => heard(page, ARENA.OUTCOME)));
+    for (const outcome of outcomes) {
+      const { status, winnerSeat, paid } = outcome.json<Record<string, unknown>>();
+      assert.deepEqual([status, winnerSeat, paid], ['verified', 0, {}]);
+    }
+    assert.deepEqual([pages[0], bens].flatMap((page) => page.mail).filter((message) => message.opCode === ARENA.CANCEL), []);
+    const id = room.replace(/'/g, '');
+    assert.equal(await until('the row', () => psql(`SELECT status || ' ' || paid || ' ' || (winner = '${sqlId(ann.id)}') || ' ' || (loser = '${sqlId(ben.id)}') FROM game.sproto_pvp_result WHERE match_id = '${id}'`)), 'verified true true true');
+    assert.equal(psql(`SELECT value::int FROM game.ranked_score WHERE user_id = '${sqlId(ann.id)}' AND board_id = 'sproto_wins' AND variant = ''`), '1');
+  });
+
+  await test('Sproto Duel: who is dropped in the room stays until they leave; who never comes ends it', async () => {
+    const [ann, ben, cat, dan] = (await Promise.all(['ann', 'ben', 'cat', 'dan'].map(player))) as [Player, Player, Player, Player];
+    const go = async (leader: Player, friend: Player): Promise<{ id: string; page: Page }> => {
+      await together(leader, friend);
+      const id = (await leader.social.party.travel(SPROTO)).travel!.travelId;
+      const page = await pageOf(leader, await enter(leader, id, undefined, SPROTO), SPROTO);
+      assert.deepEqual(await arriveInDuel(page), { result: 'joined' });
+      return { id, page };
+    };
+    const cancelled = async (page: Page): Promise<unknown> => (await heard(page, ARENA.CANCEL)).json();
+
+    // Kicked while both are in the room, before the start.
+    const first = await go(ann, ben);
+    const bens = await pageOf(ben, await enter(ben, first.id, undefined, SPROTO), SPROTO);
+    assert.deepEqual(await arriveInDuel(bens), { result: 'joined' });
+    await ann.social.party.kick(ben.id);
+    await sleep(1_000);
+    assert.deepEqual([first.page.mail.length, bens.mail.length], [0, 0], 'nobody is put out');
+    bens.rt.disconnect();
+    assert.deepEqual(await cancelled(first.page), { reason: 'opponent_left', seat: 1 });
+    const back = await load(ben, bens.token, bens.sid);
+    assert.match(await codeOf(back.rt.joinMatch({ matchId: first.page.matchId! })), /^match_(rejected:match_over|not_found)$/);
+    assert.equal(await codeOf(enter(ben, first.id, true, SPROTO)), 'not_on_travel');
+
+    // "Stay here", while the leader waits in the room.
+    const second = await go(cat, dan);
+    await dan.social.party.stay(second.id);
+    assert.deepEqual(await cancelled(second.page), { reason: 'opponent_left', seat: 1 });
+  });
+
   // Test 26, in the middle of two trips.
   await test('the server crashes during two trips: both parties are still there and get going again', async () => {
     const [ann, ben, cat, dan, eli, fay] = (await Promise.all(['ann', 'ben', 'cat', 'dan', 'eli', 'fay'].map(player))) as [Player, Player, Player, Player, Player, Player];
@@ -466,7 +596,7 @@ try {
 } finally {
   for (const rt of open) rt.disconnect();
   psql(`UPDATE game.server_flags SET state = 'off' WHERE key IN ('${FLAGS.join("','")}')`);
-  psql(`DELETE FROM game.server_flags WHERE key = '${FIGHTER_FLAG}'`);
+  psql(`DELETE FROM game.server_flags WHERE key IN ('${OWNERS_FLAGS.join("','")}')`);
 }
 
 /** One message on a bare socket, as any program could send it. Returns what came back for it. */
