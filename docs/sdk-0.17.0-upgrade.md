@@ -162,6 +162,7 @@ Most need a feature of the hub. After `init`, ask `sdk.supports?.('<feature>')`,
 
 - Its own `assign` goes to the address it is given. One that always goes to the hub sends `signIn()` to the wrong place.
 - After a sign-in the ticket is in the address again: `beginHubVisit` puts back what the player left, with `#t=<ticket>`. A game that hides the ticket takes it out once more.
+- A ticket that got no answer comes back through the page's `writeHash`, but only the newest one. An older ticket never replaces the session of a newer one.
 - A page that takes the ticket out of its address before the SDK has loaded gives the SDK the first address, as `visit`. To come back from a sign-in to where the player is now, it passes that too: `sdk.signIn(game, { search: location.search, hash: location.hash })`.
 - With its own `readHash` and `writeHash` the query (`?room=`) is put back in `init`. A game that reads it earlier calls `beginHubVisit` first.
 
@@ -174,7 +175,7 @@ Most need a feature of the hub. After `init`, ask `sdk.supports?.('<feature>')`,
 
 Small differences that need no work are in the [changelog](../packages/hub-sdk/README.md), "Version 0.17.0": a portal ticket is not used when the browser says that another site sent it, a full Ticket cap no longer deletes a reward that `init` sends again, `submitScore` can answer the reason `guest` on HPOS10I's open board, and the rest of the page address keeps its exact text. All nine games give the SDK the hub's right address (`hubUrl`), so tickets from the plaza are accepted. With a wrong one the game opens without the account and says nothing.
 
-Four small faults are known and planned for 0.17.1. [sign-in-import.md §15.1](contracts/sign-in-import.md#151-known-in-sdk-0170-planned-for-0171) lists them, and what a game does until then.
+Five small faults are known and planned for 0.17.1. [sign-in-import.md §15.1](contracts/sign-in-import.md#151-known-in-sdk-0170-planned-for-0171) lists them, and what a game does until then.
 
 ## 5. Size
 

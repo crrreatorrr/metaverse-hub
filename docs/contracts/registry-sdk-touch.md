@@ -376,7 +376,7 @@ Then it:
 
 The new copy is made beside the old one and swapped in at the end. When a step fails, the old copy is left as it was.
 
-A run that is stopped from outside leaves its folder, `vendor/.hub-sdk-XXXXXX`. The next run removes it and says so. The file `.owner` in that folder holds the process id of its run. While that process is running, a second run refuses, and a folder without the file is somebody else's and is left alone. If a run was stopped while it swapped the files in, the next run refuses, because the copy has uncommitted changes, and prints the git commands that bring the old copy back. They throw away every other uncommitted change in that folder, notes in `VENDOR.md` too. A leftover with a file of the old copy that is not in the last commit is never removed: the command names it and stops.
+A run that is stopped from outside leaves its folder, `vendor/.hub-sdk-XXXXXX`. The next run removes it and says so. The file `.owner` in that folder holds the process id of its run. While that process is running, a second run refuses, and a folder without the file is somebody else's and is left alone. **Only runs of the same user on the same computer are seen.** So two people, or a person and a container, that share one folder do not run the command at the same time. If a run was stopped while it swapped the files in, the next run refuses, because the copy has uncommitted changes, and prints the git commands that bring the old copy back. They throw away every other uncommitted change in that folder, notes in `VENDOR.md` too. A leftover with a file of the old copy that is not in the last commit is never removed: the command names it and stops.
 
 It never commits or pushes. At the end it says when the game's `.gitignore` would keep some of the copied files out of a commit, and how to add them. Other ignored files, such as a `.DS_Store`, it leaves out of both. `scripts/vendor-sdk.test.mjs` tests the copy, the refusals about the two checkouts and the options, and `scripts/sdk-release.test.mjs` the refusals about the release.
 
@@ -433,9 +433,9 @@ esbuild leaves out a comment above a statement, and keeps one inside an object l
 | `/touch` with its imports, bundled | | 13,576 | 24,000 |
 | `hub-touch.iife.js`, minified | | 7,891 | 14,000 |
 | `registry.gen.js` | | 1,149 | 4,000 |
-| a game's copy | 707,089 | 962,100 | 1,000,000 |
-| the same with the mock hub | | 1,316,819 | 1,400,000 |
-| the same with `src/` (Fighter) | 1,068,417 | 1,473,265 | 1,550,000 |
+| a game's copy | 707,089 | 962,451 | 1,000,000 |
+| the same with the mock hub | | 1,317,170 | 1,400,000 |
+| the same with `src/` (Fighter) | 1,068,417 | 1,473,616 | 1,550,000 |
 
 ## 8. Touch and phones
 

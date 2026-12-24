@@ -819,15 +819,20 @@ for (const how of ['the hub says so', 'the login is refused'] as const) {
   const env = envOf(tab.page.reload());
   const { rpc } = env.client!;
   let reads = 0;
+  let through = (): void => undefined;
+  const firstIsThrough = new Promise<void>((resolve) => { through = resolve; });
   env.client!.rpc = async (id, body, opts) => {
     if (id === 'profile.get' && (reads += 1) === 2) {
-      await wait(30);
+      await firstIsThrough;
       await hub.plaza().rpc('account.sign_out');
     }
     return rpc(id, body, opts);
   };
   const sdk = createHubSdk(env);
-  assert.equal((await Promise.all([sdk.init(GAME), sdk.init(GAME)]))[0].playerId, 'player-1');
+  const [first, second] = [sdk.init(GAME), sdk.init(GAME)];
+  assert.equal((await first).playerId, 'player-1');
+  through();
+  await second;
   assert.deepEqual(sdk.sessionState!(), { status: 'ended', reason: 'signed_out', savesContinue: false });
   await over(sdk.earnTickets(5, 'level_end', 'after'), { queued: true, waiting: 1 });
   await enter(hub);
@@ -941,17 +946,22 @@ for (const [how, tickets, steps, left] of [
   ['the newest one is refused', ['silent', 'refused'], '>0 >1 1 0', null],
   ['the page goes on with the session of the newest one', ['silent', 'own'], '>0 >1 0 1', null],
   ['the same, and the older one is answered last', ['silent', 'own'], '>0 >1 1 0', null],
+  ['the newest one is used, and its session is still in the tab; the good one before it is answered last', ['good', 'own'], '>0 >1 1 0', null],
+  ['the same, and the good one is answered first', ['good', 'own'], '>0 >1 0 1', null],
 ] as const) {
   const hub = newHub();
   const own = await hub.enter(GAME, { player: 'player-2' });
   const page = hub.page(GAME, { hash: own });
   const holds = tickets.some((ticket) => ticket === 'own');
   if (holds) await createHubSdk(envOf(page)).init(GAME);
-  const env = envOf(page.reload(''));
+  const shown = page.reload('');
+  const env = envOf(shown);
+  const { authenticateCustom } = env.client!;
   const answer: (() => void)[] = [];
-  env.client!.authenticateCustom = async () => {
+  env.client!.authenticateCustom = async (...args) => {
     const kind = tickets[answer.length];
     await new Promise<void>((go) => void answer.push(go));
+    if (kind === 'good') return authenticateCustom!(...args);
     throw kind === 'silent' || kind === 'again' ? new TypeError('Failed to fetch') : new HubSdkError('auth_failed', 'refused', 401);
   };
   const hashes: string[] = [];
@@ -972,7 +982,9 @@ for (const [how, tickets, steps, left] of [
     }
   }
   assert.equal(env.readHash!(), left === null ? '' : hashes[left], how);
-  assert.equal(sdk.getSession!()?.playerId, holds ? 'player-2' : undefined, how);
+  const good = tickets.some((ticket) => ticket === 'good');
+  assert.equal(sdk.getSession!()?.playerId, good ? 'player-1' : holds ? 'player-2' : undefined, how);
+  if (good) assert.equal((await createHubSdk(envOf(shown.reload())).init(GAME)).playerId, 'player-1', `${how}: after a reload`);
 }
 
 // The login is renewed while the page loads, and the browser takes no more data for this tab. The session stays all the same.

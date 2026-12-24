@@ -342,6 +342,9 @@ try {
   // --- A run that is still copying keeps its folder, and no second one starts beside it. ---
   for (const repo of [hub, plain]) {
     const copyBefore = read(join(repo, 'vendor/hub-sdk'));
+    // Process 1 always runs, and it is another user's.
+    leaveRun(repo, '.hub-sdk-Kl90Mn', 'dist/index.js', 1);
+    assert.match(gameProblem(repo), /Another run of this command, process 1, is copying/);
     leaveRun(repo, '.hub-sdk-Kl90Mn', 'dist/index.js', process.pid);
     const busy = new RegExp(`Another run of this command, process ${process.pid}, is copying into vendor/\\.hub-sdk-Kl90Mn`);
     assert.match(gameProblem(repo), busy);
