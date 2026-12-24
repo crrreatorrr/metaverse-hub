@@ -713,7 +713,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     const reward = REWARD_RPCS.has(rpc);
     const write: OutboxRecord = { rpc, body, key, token: session.token, gameId: session.game };
     const over = active !== session || live.isOver();
-    if (over && !reward && !(await readWrite(box, rowId(write)))) throw await overError(session, false, false);
+    if (over && !reward && !(await readWrite(box, rowId(write)))) throw await overError(session, false, inBrowser.has(rowId(write)));
     const { row, known } = await remember(box, write);
     // Only a key sent before is worth asking about: the hub looks the key up before the session.
     if (over && (!known || active !== session)) throw await overError(session, reward, true);

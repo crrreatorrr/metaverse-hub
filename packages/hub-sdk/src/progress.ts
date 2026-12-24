@@ -296,6 +296,9 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
     emit();
     const startRevision = revision;
     pushing = (async () => {
+      // First `pushing` is set, then anything may fail: otherwise this push would clear it too early, and everything
+      // after it would wait for it for ever.
+      await null;
       try {
         checkPlayer();
         let remote: SaveResult = await api.loadSave!();
@@ -464,10 +467,16 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
   async function addDevice(rules: ProgressImport<T>, o: ProgressOwner & { kind: 'account' }, api: ProgressCloud, at: number): Promise<'added' | 'pending' | 'failed'> {
     let remote: SaveResult = await api.loadSave!();
     const takenBefore = importedBy();
-    const missing = (account: T): boolean => rules.from(readSlot({ kind: 'device' }), account) !== null;
-    /** Nothing was added, so the mark goes back, unless another tab of this player has added it meanwhile. */
+    const hasAll = (account: T): boolean => !rules.from(readSlot({ kind: 'device' }), account);
+    /** Nothing was added, so the mark goes back, unless the account has it all by now: another tab has added it. */
     const refused = (): 'failed' => {
-      if (takenBefore === null && importedBy() === o.playerId && missing(readSlot(o))) writeMark(importedByKey, null);
+      let keep = takenBefore !== null || importedBy() !== o.playerId;
+      try {
+        keep ||= hasAll(readSlot(o));
+      } catch {
+        // The game's own error, which it has heard about already.
+      }
+      if (!keep) writeMark(importedByKey, null);
       return 'failed';
     };
     try {
@@ -505,6 +514,8 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
           if (current || isFinal(error)) throw error;
           lost = error;
         }
+        // Again: another tab of this player that was refused may have taken it back.
+        if (importedBy() === null) writeMark(importedByKey, o.playerId);
         if (at !== epoch) return 'pending';
         // The hub has it, or may have it: from here on an error in the game's own code is no refusal.
         try {
@@ -524,7 +535,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
           }
           if (theirs && stable(account) !== stable(ours)) options.onRemote?.(value);
           emit();
-          return status === 'synced' && !missing(value) ? 'added' : 'pending';
+          return status === 'synced' && hasAll(value) ? 'added' : 'pending';
         } catch (error) {
           options.onError?.(error);
           return 'pending';

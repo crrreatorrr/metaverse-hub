@@ -184,7 +184,7 @@ The state changes from the hub's answer. Only when the 6 hours are over and the 
 | `reportEvent`, `earnTickets` | Stay in the outbox. The call rejects with `session_closed`, `details.queued: true` and `details.waiting`: how many rewards wait on this device for this player and game |
 | `exchange`, `spendTickets`, `sellItem`, session known to be over | Rejected at once with `session_closed`, `details.queued: false`. Nothing is stored |
 | The same three, when this very call finds out | The hub answers `session_closed` or `session_superseded`, or the refresh is refused before the first send: the SDK **deletes the outbox row** and rejects with `details.queued: false` |
-| The same three, when the browser cannot delete that row, or its storage has stopped answering | The next visit sends it again. The refusal, whatever it was, says `details.queued: true` |
+| The same three, when the browser cannot delete that row, or its storage has stopped answering since the row was stored | The next visit may send it again. The refusal, whatever it was, says `details.queued: true` |
 | The same three, when the answer decides nothing: no answer, `timeout`, `rate_limited`, `maintenance`, an HTTP error | The row stays, and the next visit sends it again. These errors carry no `details.queued`, as in 0.16.1 |
 | The same three, when an earlier send of that key got no answer | The row stays: the first send may have worked, and the same key gives its answer. `details.queued: true` |
 
@@ -536,11 +536,11 @@ Buttons: "Add it", "Not mine". Closing it stores nothing, and it comes back next
 | 1 | Reads the cloud save, the device copy and the `imported-by` mark as they are **now**, not as they were when the question opened, and runs `from()` on them. No cloud save to read, or the device copy went to another account meanwhile: `'failed'` | nothing changed |
 | 2 | Checks the size. Too large: `'failed'` | nothing changed |
 | 3 | Marks the device copy as added to this account, so that no other account is offered it. The browser cannot store that: `'failed'` | next visit asks again |
-| 4 | Writes the result to the cloud. Another device was quicker: again from step 1, with its save. Refused: takes the mark back, unless another tab has added it, `'failed'`. No answer: keeps the result in the account's copy on this device, `'pending'` | next visit asks again, or records it without asking if the hub has it. After "no answer": sends it and records it, without asking |
+| 4 | Writes the result to the cloud. Another device was quicker: again from step 1, with its save. Refused: takes the mark back, unless the account's copy here has it all by now (another tab added it), `'failed'`. No answer: keeps the result in the account's copy on this device, `'pending'` | next visit asks again, or records it without asking if the hub has it. After "no answer": sends it and records it, without asking |
 | 5 | Writes the result into the account's copy on this device, and runs `from()` once more with both copies as they are now. Not null, or the player played on meanwhile: `'pending'` | next visit asks again if something is missing, else records it |
 | 6 | `account.import_decide {decision: 'imported'}`, then `'imported'` | `'pending'`; next visit sees there is nothing to add and records it, without asking |
 
-After `'failed'` nothing has changed, and the player may press again. Doing it twice changes nothing. **The device copy is never changed or deleted.**
+After `'failed'` nothing was added, and the player may press again. Doing it twice changes nothing. **The device copy is never changed or deleted.**
 
 Nothing that is too large ever gets into the account's copy on the device by an import: every later save would carry it and fail. Two devices of one account that were both offline can still have more together than fits; that is a matter of `toCloud`, with or without an import.
 
@@ -1126,5 +1126,6 @@ Small things that were left for after the merge. None of them loses a purchase, 
 | A plaza page that the browser restores | When `event.persisted` is true and the remembered account is another one, the page should load again |
 | Controller | "Back to <game>" does not react while a log-in is running. After a wrong password the focus should go back into the form |
 | A sign-up whose answer is lost | The browser stores nothing. The player logs in with the new name and password |
+| A purchase pressed again while the browser's storage does not answer | When the row is from an earlier visit and the storage was silent from the start of this one, the page does not know of it, so a refusal carries no `details.queued`. When a deletion takes longer than 2 s, `details.queued: true` is said although the row is gone in the end |
 | Two tabs of one game | A save that ends in one tab clears the "unsynced" mark for what the other tab has just played, so the other tab sends nothing when it closes. The next visit on this device sends it |
 | Back twice during a sign-up from a game | The second press leaves the page at once, and the log-in after the sign-up may not be stored. The player logs in with the new name and password |

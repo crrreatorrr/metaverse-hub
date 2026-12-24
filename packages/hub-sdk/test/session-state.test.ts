@@ -272,6 +272,27 @@ for (const [storage, refused] of [
   }
 }
 
+// A purchase without an answer waits in the browser. The session ends and the storage stops answering: pressed again, it
+// is not sent now, and it still waits.
+{
+  const hub = newHub();
+  const tab = await enter(hub);
+  hub.player().tickets[GAME] = 100;
+  hub.fail('tickets.exchange', 'offline');
+  await assert.rejects(tab.sdk.exchange(10, 'p1'), TypeError);
+  hub.advance(6 * HOUR);
+  await over(earn(tab, 'r1'), { queued: true, waiting: 1 });
+  const { get } = IDBObjectStore.prototype;
+  IDBObjectStore.prototype.get = () => ({}) as IDBRequest;
+  try {
+    await over(tab.sdk.exchange(10, 'p1'), { queued: true }, 'known from this visit');
+    await over(tab.sdk.exchange(10, 'p2'), { queued: false }, 'never sent');
+  } finally {
+    IDBObjectStore.prototype.get = get;
+  }
+  assert.deepEqual(await rows(), ['p1', 'r1']);
+}
+
 // The hub paid, then the answer was lost and the session ended: the same key gets the first answer.
 for (const reason of ['expired', 'superseded', 'closed'] as const) {
   const hub = newHub();
