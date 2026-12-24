@@ -57,17 +57,48 @@ namespace PartyTravel {
 
   // ---------------------------------------------------------------- the room of a trip
 
-  /** Tells a room that someone is not coming. The change is committed, so nothing here may fail it. */
-  export function drop(at: SocialCall.Server, game: string, matchId: string, userId: string): void {
+  /** True when the room knows that someone is not coming, or there is none to tell. Never throws. */
+  function told(at: SocialCall.Server, game: string, matchId: string, userId: string): boolean {
     var adapter = adapterOf(game);
-    if (!adapter) return;
-    var confirmed = false;
     try {
-      confirmed = adapter.drop(at.nk, at.logger, matchId, userId);
+      if (!adapter || adapter.drop(at.nk, at.logger, matchId, userId) || !at.nk.matchGet(matchId)) return true;
     } catch (e) {
       at.logger.warn("party drop " + matchId + " " + String(e));
     }
-    if (!confirmed) at.logger.info("party drop not confirmed " + game + " " + matchId);
+    at.logger.info("party drop not confirmed " + game + " " + matchId);
+    return false;
+  }
+
+  function due(at: SocialCall.Server, matchId: string, userId: string, again: boolean): void {
+    at.nk.sqlExec(
+      "UPDATE game.party_seat s SET drop_due = $3::boolean FROM game.party_travel t WHERE t.travel_id = s.travel_id AND t.match_id = $1::text AND s.user_id = $2::uuid",
+      [matchId, userId, again],
+    );
+  }
+
+  /**
+   * Tells a room that someone is not coming. The change is committed, so nothing here may fail it. Until the
+   * room has confirmed it, that person could still walk in with the match id, so the party's sweep asks again.
+   */
+  export function drop(at: SocialCall.Server, game: string, matchId: string, userId: string): void {
+    if (told(at, game, matchId, userId)) return;
+    try {
+      due(at, matchId, userId, true);
+    } catch (e) {
+      at.logger.warn("party drop not noted " + matchId + " " + String(e));
+    }
+  }
+
+  /** The rooms of this party that have not confirmed a drop yet. */
+  export function dropAgain(at: SocialCall.Server, partyId: string): void {
+    var rows = at.nk.sqlQuery(
+      "SELECT t.game_id, t.match_id, s.user_id::text AS user_id FROM game.party_travel t JOIN game.party_seat s USING (travel_id)"
+        + " WHERE t.party_id = $1::uuid AND s.drop_due AND t.match_id IS NOT NULL",
+      [partyId],
+    ) || [];
+    for (var i = 0; i < rows.length; i++) {
+      if (told(at, String(rows[i].game_id), String(rows[i].match_id), String(rows[i].user_id))) due(at, String(rows[i].match_id), String(rows[i].user_id), false);
+    }
   }
 
   /** The match of a trip has ended. "retry": another room may be made. */
@@ -117,7 +148,7 @@ namespace PartyTravel {
     var game = typeof body.game === "string" ? body.game : "";
     if (!GameRegistry.isLive(game)) throw SocialCall.refuse("bad_game");
     var adapter = adapterOf(game);
-    if (adapter && !Flags.on(nk, adapter.flag, me, call.logger)) adapter = null;
+    if (adapter && !SocialCall.on(nk, adapter.flag, me, call.logger)) adapter = null;
     var options = optionsIn(body, adapter);
     var refused = adapter ? adapter.check(call.ctx, call.logger, nk, options) : "";
     if (refused === "bad_options") throw SocialCall.refuse("bad_options");
@@ -198,7 +229,7 @@ namespace PartyTravel {
   export function ask(nk: nkruntime.Nakama, logger: nkruntime.Logger, userId: string, game: string, body: SocialCall.Json): Ask {
     var out: Ask = { error: "", travelId: "", confirm: body.confirm === true };
     if (!SocialCall.isId(body.travel) || (body.confirm !== undefined && typeof body.confirm !== "boolean") || body.ranked === true) out.error = "bad_json";
-    else if (!Flags.on(nk, "social_party", userId, logger)) out.error = "unsupported";
+    else if (!SocialCall.on(nk, "social_party", userId, logger)) out.error = "unsupported";
     else {
       var entry = GameRegistry.get(game);
       if (entry && entry.mature && !SocialPresence.matureOk(nk, logger, userId)) out.error = "mature_required";
@@ -325,7 +356,8 @@ namespace PartyTravel {
       if (!seat) return { arrival: null };
       if (seat.state === "failed") return answer(call, seat, "ended", { code: seat.code });
       var adapter = seat.room === "none" ? null : adapterOf(seat.game);
-      if (!adapter) return answer(call, seat, "solo", {});
+      // With the game's switch off no new room opens. A room that runs goes on.
+      if (!adapter || (!seat.matchId && !SocialCall.on(call.nk, adapter.flag, seat.leaderId, call.logger))) return answer(call, seat, "solo", {});
 
       var want = adapter.versions();
       if (!sameVersions(want, versions as SocialCall.Json)) {

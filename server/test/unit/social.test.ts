@@ -33,14 +33,33 @@ const BOTH = ['social_friends', 'social_party'];
   }
 }
 
-// Each flag opens only its own half.
+// Friends work without parties. Parties need the heartbeat of the friends, so without it they are off as well.
 {
   const friends = load(['social_friends']);
   for (const rpc of Object.keys(PARTY)) assert.equal(friends.call<Answer>(rpc, HUB, {}).error, 'unsupported', rpc);
   assert.notEqual(friends.call<Answer>('friends.list', HUB, {}).error, 'unsupported');
   const party = load(['social_party']);
-  for (const rpc of Object.keys(FRIENDS)) assert.equal(party.call<Answer>(rpc, HUB, {}).error, 'unsupported', rpc);
-  assert.notEqual(party.call<Answer>('party.leave', HUB, {}).error, 'unsupported');
+  for (const [rpc] of RPCS) assert.equal(party.call<Answer>(rpc, HUB, {}).error, 'unsupported', rpc);
+  const both = load(BOTH);
+  assert.notEqual(both.call<Answer>('party.leave', HUB, {}).error, 'unsupported');
+  const listed = (mod: LoadedModule) => (mod.global.HubFeatures as { list(...args: unknown[]): string[] }).list(mod.nk, A, mod.logger).filter((name) => /^(?:friends|party)\./.test(name));
+  assert.deepEqual([friends, party, both].map((mod) => [...listed(mod)].sort()), [['friends.v1'], [], ['friends.v1', 'party.v1']]);
+}
+
+// A switch that cannot be read is not one that is off: a page would believe that and stop its heartbeat.
+{
+  for (const away of BOTH) {
+    const mod = load(BOTH);
+    mod.nk.onSql('FROM game.server_flags', (args) => {
+      if (args[0] === away) throw new Error('the database is away');
+      return [{ result: JSON.stringify({ state: 'on' }) }];
+    });
+    for (const [rpc, scope] of RPCS) {
+      if (away === 'social_party' && rpc in FRIENDS && rpc !== 'social.beat') continue;
+      const answer = mod.call<Answer>(rpc, scope === 'game' ? GAME : HUB, {});
+      assert.equal(answer.error, 'rpc_failed', `${rpc} without ${away}`);
+    }
+  }
 }
 
 // No login, the wrong kind of session, and a session that is closed.
@@ -74,7 +93,7 @@ const BOTH = ['social_friends', 'social_party'];
 {
   const mod = load(BOTH);
   const limits: Record<string, number> = {
-    'friends.list': 12, 'friends.add': 30, 'friends.remove': 30, 'friends.block': 30, 'friends.unblock': 30, 'social.beat': 6, 'social.prefs': 30, 'social.report': 30,
+    'friends.list': 12, 'friends.add': 30, 'friends.remove': 300, 'friends.block': 30, 'friends.unblock': 30, 'social.beat': 6, 'social.prefs': 30, 'social.report': 30,
     'party.get': 30, 'party.invite': 30, 'party.respond': 20, 'party.join': 10, 'party.leave': 20, 'party.set': 30, 'party.travel': 30, 'party.stay': 20, 'party.arrival': 40, 'party.arrived': 20,
   };
   assert.deepEqual(Object.keys(limits).sort(), RPCS.map(([rpc]) => rpc).sort());

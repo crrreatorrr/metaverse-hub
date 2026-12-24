@@ -181,7 +181,7 @@ function openSession(db: string): PgSession {
 
 type Friends = LoadedModule['nk']['friends'];
 
-/** Makes user_edge hold what the fake friends map holds for these users. Rows that stay keep their time. */
+/** Makes user_edge hold what the fake friends map holds for these users. Rows that stay keep their position, as Nakama's do when a request is accepted. */
 function writeEdges(run: Pg['run'], friends: Friends, users: string[]): void {
   const edges = users.flatMap((from) => (friends.get(from)?.friends ?? []).map((f) => ({ from, to: f.user.userId, state: f.state })));
   run(
@@ -193,7 +193,7 @@ function writeEdges(run: Pg['run'], friends: Friends, users: string[]): void {
      )
      INSERT INTO user_edge AS u (source_id, destination_id, state, position)
      SELECT source_id, destination_id, state, (extract(epoch FROM clock_timestamp()) * 1000000)::bigint * 1000 + row_number() OVER () FROM want
-     ON CONFLICT (source_id, destination_id) DO UPDATE SET state = EXCLUDED.state, position = EXCLUDED.position, update_time = now()
+     ON CONFLICT (source_id, destination_id) DO UPDATE SET state = EXCLUDED.state, update_time = now()
      WHERE u.state <> EXCLUDED.state`,
     [users.join(','), JSON.stringify(edges)],
   );

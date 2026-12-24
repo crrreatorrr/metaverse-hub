@@ -89,7 +89,7 @@ Version 0.5.0 added the realtime client (`createRealtime`, `realtimeFromSdk`), a
 
 ## Progress per account
 
-Progress belongs to the hub account that earned it, and follows that account to any device. Play outside a hub session keeps its own progress in the browser. Progress from one account never appears in another, and progress from play outside the hub never moves into an account.
+Progress belongs to the hub account that earned it, and follows that account to any device. Play outside a hub session keeps its own progress in the browser. Progress from one account never appears in another. Progress from play outside the hub moves into an account only when the game supplies `import` and the player says yes, once for each game and account (0.17.0, below).
 
 ```ts
 import { createProgressStore, hubVisitStarting, type ProgressModel } from '@metaverse/hub-sdk';
@@ -117,7 +117,9 @@ addEventListener('storage', (e) => { if (progress.watches(e.key)) progress.refre
 - **Progress only advances.** `merge` keeps everything either copy earned: unions for unlocks and clears, the better value for records. It must give the same result in any order. Every copy (other tabs, other devices, the cloud) is combined with it, so nothing earned is overwritten. Settings, the current run and anything else that can go back do not belong in the store.
 - **Owners.** `device` is play without a hub session, under `key`. An account's copy is `key@<playerId>` in the browser plus its cloud save. `pending` holds a visit's progress in memory until `attach` (it goes to the account) or `release` (it goes to the device).
 - **Cloud sync.** `attach` reads the cloud save, merges and writes back when they differ. Each `update` pushes the same way after `pushDelayMs`. Every write names the cloud version it merged with (0.13.0), so when another device wrote in between the server refuses it and the store merges that copy and writes again; `onRemote` tells the game when progress came from the cloud. A failed push is retried with backoff and, after a reload, on the next `attach`. `toCloud`/`fromCloud` give a compact cloud form when the plain one is near `SAVE_MAX_BYTES`. A save that is too large stops syncing (`sync() === 'error'`); test the largest possible save in the game's own tests.
-- **Old keys.** `readLegacy` merges progress from older keys into the device copy only. An account starts from its own cloud save.
+- **Progress made before sign-in (0.17.0).** Give the store `import: { from(device, account), summary? }`, and after `attach` ask `await progress.importOffer?.()`. It gives null when there is nothing to ask, else an offer: show `IMPORT_TEXT.question(offer)` as plain text with the buttons `IMPORT_TEXT.accept` and `IMPORT_TEXT.decline`, and call `offer.accept()` or `offer.decline()`. `accept` answers `imported`, `pending` (added, and the next visit finishes it) or `failed` (nothing was added; the player may try again). `from` must keep all of the account and leave out what is worth something to others, such as Tickets, items and board times; `merge` is not a safe replacement for it. Full rules: `docs/contracts/sign-in-import.md` §5.
+- **Another player on the same page.** Call `hold()` before every `init` that may bring another player. If a game forgets it, a store that got the SDK itself notices (0.17.0): it saves nothing more, `sync()` is `error`, `onError` gets `session_closed`, and the progress waits on the device for its own player.
+- **Old keys.** `readLegacy` merges progress from older keys into the device copy only. An account starts from its own cloud save. `importOffer` also offers what `readLegacy` finds.
 - Saves never grant Relics, Tickets or items.
 
 ## Install

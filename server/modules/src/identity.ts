@@ -161,9 +161,9 @@ BEGIN
   END IF;
   -- The lock and the count also without an account, so that quick requests wait for each other in both cases.
   PERFORM pg_advisory_xact_lock(hashtextextended('account-mail:' || COALESCE(v_user::text, p_identifier), 0));
-  -- Sent, or account_mail_claim may still send it.
+  -- Sent, or account_mail_claim may still send it. A link that was used is no help any more, so it does not count.
   SELECT count(*) INTO v_recent FROM game.account_mail
-  WHERE user_id = v_user AND created_at > now() - interval '30 minutes'
+  WHERE user_id = v_user AND token_used_at IS NULL AND created_at > now() - interval '30 minutes'
     AND (state = 'sent' OR (state IN ('queued', 'claimed')
       AND created_at > now() - interval '15 minutes' AND (attempts < 3 OR claimed_until > now())));
   IF v_recent >= 3 THEN
@@ -663,11 +663,17 @@ namespace HubIdentity {
     var body = HubRpc.parse(payload);
     if (!importView(nk, who.userId, who.game)) return signInRequired();
     if (body.decision !== "imported") return HubRpc.fail("bad_decision", "Only \"imported\" is stored");
+    // The login is checked in the same statement. Without a row to return, a refused login looks like a second time.
     var rows = nk.sqlQuery(
-      "INSERT INTO game.progress_import (user_id, game_id, decision) VALUES ($1::uuid, $2::text, 'imported') ON CONFLICT (user_id, game_id) DO NOTHING RETURNING 1 AS result",
-      [who.userId, who.game],
+      "WITH login AS (SELECT game.login_ok($1::uuid, $3::bigint) AS ok),"
+        + " noted AS (INSERT INTO game.progress_import (user_id, game_id, decision)"
+        + " SELECT $1::uuid, $2::text, 'imported' FROM login WHERE ok ON CONFLICT (user_id, game_id) DO NOTHING RETURNING 1)"
+        + " SELECT login.ok::text AS ok, EXISTS (SELECT 1 FROM noted)::text AS first FROM login",
+      [who.userId, who.game, loginAt(ctx)],
     );
-    return JSON.stringify({ decision: "imported", first: !!rows && rows.length > 0 });
+    if (!rows || !rows.length) throw new Error("empty_result");
+    if (!isTrue(rows[0].ok)) throw new Error("unauthorized");
+    return JSON.stringify({ decision: "imported", first: isTrue(rows[0].first) });
   }
 
   // ---------------------------------------------------------------- profile.get

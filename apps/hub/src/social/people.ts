@@ -2,7 +2,7 @@
  * The friends list as the hub last told it: friends, requests both ways and blocks. One reader for the
  * panel, the badge on the button and the chat, so that together they stay under the hub's 12 reads a minute.
  */
-import type { HubSocial, SocialFriend, SocialTimers } from '@metaverse/hub-sdk';
+import { isMissing, type HubSocial, type SocialFriend, type SocialTimers } from '@metaverse/hub-sdk';
 import { codeOf } from './texts';
 
 /** While the panel is open the list is read again this often: a friend's place changes without a push. */
@@ -17,6 +17,8 @@ export interface People {
   readonly rows: readonly SocialFriend[];
   /** The first answer is here. */
   readonly loaded: boolean;
+  /** The panel is open, and the read for it has ended: with a new list, or without one. */
+  readonly fresh: boolean;
   /** Why the last read failed, or null. */
   readonly failure: unknown;
   readonly blocked: ReadonlySet<string>;
@@ -43,10 +45,13 @@ export function createPeople(options: { social: HubSocial; timers: SocialTimers;
   let requests = 0;
 
   let watched = false;
+  /** When the panel opened, and when the last read that has ended began. */
+  let watchedAt = 0;
+  let endedAt = -Infinity;
   let reading = false;
   /** Own actions since the read on its way began. Its answer may not know them yet. */
   const since = new Map<string, SocialFriend | null>();
-  /** Failed reads. They only count until the first list is here. */
+  /** Failed reads in a row. */
   let failures = 0;
   let stopped = false;
   /** News that no read has answered yet. */
@@ -96,16 +101,20 @@ export function createPeople(options: { social: HubSocial; timers: SocialTimers;
       take(next, since);
       loaded = true;
       failure = null;
+      failures = 0;
     } catch (error) {
       if (stopped) return;
       failure = error;
       failures += 1;
     } finally {
       reading = false;
+      endedAt = readAt;
     }
-    const over = ['unsupported', 'unauthorized'].includes(codeOf(failure));
+    // A hub that has friends switched off at this moment may have them back at the next try.
+    const over = isMissing(failure) || codeOf(failure) === 'unauthorized';
     if (wanted) plan(0);
-    if (watched) plan(OPEN_EVERY_MS);
+    // One lost answer is asked for again soon: until then the panel shows an old list.
+    if (watched) plan(failures === 1 ? GAP_OPEN_MS : OPEN_EVERY_MS);
     else if (!loaded && !over) plan(retryMs());
     options.changed();
   }
@@ -113,6 +122,7 @@ export function createPeople(options: { social: HubSocial; timers: SocialTimers;
   return {
     get rows() { return rows; },
     get loaded() { return loaded; },
+    get fresh() { return loaded && watched && endedAt >= watchedAt - GAP_OPEN_MS; },
     get failure() { return failure; },
     get blocked() { return blocked; },
     get requests() { return requests; },
@@ -125,6 +135,7 @@ export function createPeople(options: { social: HubSocial; timers: SocialTimers;
       if (!reading && (!loaded || wanted || watched)) plan(0);
     },
     watch(on) {
+      if (on && !watched) watchedAt = timers.now();
       watched = on;
       if (on) return plan(0);
       // The next read was for the screen. Only news and a list that never came still need one.

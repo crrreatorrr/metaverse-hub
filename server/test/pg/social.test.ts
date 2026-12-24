@@ -423,12 +423,92 @@ for (const end of ['declined', 'taken back', 'blocked again'] as const) {
   assert.deepEqual(add(ann, ben), { state: 1 });
   ok(plaza(pg, ben, 'friends.unblock', { userId: ann }));
   assert.equal(row(ann, ben)?.state, 1);
-  assert.deepEqual(add(ben, ann), { state: 1 });
-  assert.equal(row(ann, ben)?.state, 2);
+  assert.deepEqual(add(ben, ann), { state: 0 });
+  assert.equal(row(ann, ben)?.state, 0);
   if (end === 'declined') ok(plaza(pg, ann, 'friends.remove', { userId: ben }));
   else ok(plaza(pg, ben, end === 'taken back' ? 'friends.remove' : 'friends.block', { userId: ann }));
   assert.equal(row(ann, ben), undefined, end);
   assert.equal((add(ann, ben) as Refused).error, 'rate_limited', end);
+}
+
+// They asked while the other one blocked them, or were only ignored. Then the other one asks them. Both are friends at
+// once in both cases, and hear the same: anything else would show that there was a block.
+{
+  /** Codes only: the text has the sender's name in it. */
+  const heard = (who: string) => sentTo(pg, who).map(([code]) => code);
+  const views = ['blocks', 'ignores'].map((how) => {
+    const [me, other, third] = ['me', 'other', 'third'].map((one) => person(pg, `crossed ${how} ${one}`)) as [string, string, string];
+    /** Which friend came last. */
+    const newest = (who: string) => plaza<{ friends: { userId: string }[] }>(pg, who, 'friends.list', { state: 0 }).friends.map((one) => (one.userId === third ? 'third' : 'the other'));
+    if (how === 'blocks') ok(plaza(pg, other, 'friends.block', { userId: me }));
+    const seen: unknown[] = [add(me, other)];
+    if (how === 'blocks') ok(plaza(pg, other, 'friends.unblock', { userId: me }));
+    seen.push(row(me, other)?.state, heard(me));
+    makeFriends(pg, third, me);
+    makeFriends(pg, third, other);
+    heard(me);
+    assert.deepEqual(add(other, me), { state: 0 });
+    seen.push(row(me, other)?.state, heard(me), edges(me, other));
+    assert.deepEqual(pg.run('SELECT 1 AS found FROM game.friend_ask WHERE hidden AND from_user = $1::uuid', [me]), [], 'the clean-up would keep a hidden row for good');
+    assert.deepEqual([newest(me), newest(other)], [['the other', 'third'], ['the other', 'third']], how);
+    // And afterwards.
+    ok(plaza(pg, other, 'friends.remove', { userId: me }));
+    seen.push(row(me, other), heard(me), typeof (add(me, other) as { retryAt?: number }).retryAt);
+    return seen;
+  });
+  assert.deepEqual(views[0], views[1]);
+  assert.deepEqual(views[0]!.slice(3, 6), [0, [-3, 1104], ['a0', 'b0']]);
+}
+
+// The hub stops in the middle of two requests that meet: the hidden one has gone out, and the note about it is old. A
+// "no" to it is a "no": to the sender it does not go on looking like one that waits.
+{
+  const [ann, ben] = [person(pg, 'stop_meet_ann'), person(pg, 'stop_meet_ben')];
+  ok(plaza(pg, ben, 'friends.block', { userId: ann }));
+  assert.deepEqual(add(ann, ben), { state: 1 });
+  ok(plaza(pg, ben, 'friends.unblock', { userId: ann }));
+  const nk = pg.mod.nk as unknown as { friendsAdd(...args: unknown[]): void };
+  const real = nk.friendsAdd;
+  nk.friendsAdd = (...args) => {
+    nk.friendsAdd = real;
+    real(...args);
+    throw new Error('the hub stops');
+  };
+  assert.equal((add(ben, ann) as { error?: string }).error, 'rpc_failed');
+  assert.deepEqual(list(ben).map((one) => [one.userId, one.state]), [[ann, 2]]);
+  ok(plaza(pg, ben, 'friends.remove', { userId: ann }));
+  assert.deepEqual([list(ann), list(ben)], [[], []]);
+  assert.equal((add(ann, ben) as { error?: string }).error, 'rate_limited');
+}
+
+// The same while something else happens: they take their request back, the other tab asks too, Nakama is away.
+for (const during of ['taken back', 'asked twice', 'nakama is away', 'blocked back'] as const) {
+  const name = during.replaceAll(' ', '_');
+  const [ann, ben] = [person(pg, `meet_${name}_a`), person(pg, `meet_${name}_b`)];
+  ok(plaza(pg, ben, 'friends.block', { userId: ann }));
+  assert.deepEqual(add(ann, ben), { state: 1 });
+  ok(plaza(pg, ben, 'friends.unblock', { userId: ann }));
+  const nk = friendCalls(pg);
+  const real = nk.friendsAdd;
+  nk.friendsAdd = (...args) => {
+    nk.friendsAdd = real;
+    if (during === 'taken back') ok(plaza(pg, ann, 'friends.remove', { userId: ben }));
+    if (during === 'asked twice') assert.deepEqual(add(ben, ann), { state: 0 });
+    if (during === 'nakama is away') throw new Error(during);
+    if (during === 'blocked back') ok(plaza(pg, ann, 'friends.block', { userId: ben }));
+    real(...args);
+  };
+  const answer = add(ben, ann) as Refused;
+  nk.friendsAdd = real;
+  if (during === 'taken back') {
+    // Ann wants nothing any more, so this is a request of Ben's like any other.
+    assert.deepEqual([answer, edges(ann, ben)], [{ state: 1 }, ['a2', 'b1']]);
+  } else if (during === 'blocked back') {
+    assert.deepEqual([answer, edges(ann, ben), row(ben, ann)?.state], [{ state: 1 }, ['a3'], 1]);
+  } else if (during === 'nakama is away') {
+    assert.deepEqual([answer.error, edges(ann, ben), row(ann, ben)?.state], ['rpc_failed', [], 1]);
+    assert.deepEqual(add(ben, ann), { state: 0 });
+  } else assert.deepEqual([answer, edges(ann, ben)], [{ state: 0 }, ['a0', 'b0']]);
 }
 
 // A request that never went out: the hub stopped after noting it, and the sender saw an error. A block does not make it wait.
@@ -487,6 +567,75 @@ for (const how of ['declined', 'taken back', 'friends no more', 'blocked while i
   assert.deepEqual(from('friends.remove', cat), { ok: true });
   assert.deepEqual(from('friends.block', ben), { ok: true });
   assert.equal(from('friends.unblock', ben).error, 'wrong_scope');
+}
+
+// A block works from a game's page too, because it protects people. Five friends an hour, so that a broken page cannot
+// empty the list. Strangers do not count, and the plaza has only the common limit.
+{
+  const ann = person(pg, 'broken_ann');
+  const friends = Array.from({ length: 7 }, (_, n) => person(pg, `broken_friend_${n}`));
+  for (const one of friends) makeFriends(pg, ann, one);
+  const sid = openGameSession(pg, ann, 'nobu');
+  const block = (userId: string) => page<Refused>(pg, ann, 'nobu', sid, 'friends.block', { userId }).error;
+  assert.deepEqual(friends.map(block), [undefined, undefined, undefined, undefined, undefined, 'rate_limited', 'rate_limited']);
+  assert.deepEqual(friends.map((one) => row(ann, one)!.state), [3, 3, 3, 3, 3, 0, 0]);
+  assert.equal(block(person(pg, 'broken_stranger')), undefined);
+  ok(plaza(pg, ann, 'friends.block', { userId: friends[5] }));
+}
+
+// Saying no to many people is not held up by the limit for taking back and unfriending, nor the other way round.
+{
+  const ann = person(pg, 'many_ann');
+  const crowd = pg.run("INSERT INTO users (id, username) SELECT gen_random_uuid(), 'many_' || n FROM generate_series(1, 121) n RETURNING id::text AS id").map((one) => one.id!);
+  for (const one of crowd) friendCalls(pg).friendsAdd(one, 'many', [ann], null, {});
+  const remove = (userId: string) => plaza<Refused>(pg, ann, 'friends.remove', { userId }).error;
+  assert.equal(crowd.slice(0, 120).map(remove).indexOf('rate_limited'), -1);
+  assert.equal(remove(crowd[120]!), 'rate_limited');
+  const nobody = person(pg, 'many_nobody');
+  assert.deepEqual([...new Set(Array.from({ length: 30 }, () => remove(nobody)))], [undefined]);
+  assert.equal(remove(nobody), 'rate_limited');
+}
+
+// For a game's server code: friends and blocks are kept for a while, and never an answer from before a change.
+{
+  const [ann, ben] = [person(pg, 'kept_ann'), person(pg, 'kept_ben')];
+  const lists = pg.mod.global.HubFriends as Record<'friendIds' | 'blockedIds', (nk: unknown, userId: string) => string[]>;
+  const read = (which: 'friendIds' | 'blockedIds', who: string) => plain(lists[which](pg.mod.nk, who));
+  const nk = pg.mod.nk as unknown as { sqlQuery(sql: string, args?: unknown[]): unknown };
+  makeFriends(pg, ann, ben);
+  assert.deepEqual([read('friendIds', ann), read('blockedIds', ben)], [[ben], []]);
+  const before = pg.mod.nk.sqlCalls.length;
+  assert.deepEqual([read('friendIds', ann), read('blockedIds', ben)], [[ben], []]);
+  assert.equal(pg.mod.nk.sqlCalls.length, before, 'read once');
+  // The block comes just after both lists were read, and before they are kept.
+  cache.clear();
+  for (const [which, who] of [['friendIds', ann], ['blockedIds', ben]] as const) {
+    const real = nk.sqlQuery;
+    nk.sqlQuery = (sql, args) => {
+      const rows = real(sql, args);
+      if (!/^SELECT destination_id::text AS id FROM user_edge/.test(sql)) return rows;
+      nk.sqlQuery = real;
+      ok(plaza(pg, ann, 'friends.block', { userId: ben }));
+      return rows;
+    };
+    read(which, who);
+    nk.sqlQuery = real;
+    assert.deepEqual([read('friendIds', ann), read('blockedIds', ben), read('blockedIds', ann)], [[], [ann], [ben]], which);
+    ok(plaza(pg, ann, 'friends.unblock', { userId: ben }));
+    assert.deepEqual([read('blockedIds', ben), read('blockedIds', ann)], [[], []], which);
+    makeFriends(pg, ann, ben);
+    cache.clear();
+  }
+  // The block is there, and what comes after it fails.
+  read('friendIds', ann);
+  const real = nk.sqlQuery;
+  nk.sqlQuery = (sql, args) => {
+    if (sql.includes('game.party_block(')) throw new Error('the database is away');
+    return real(sql, args);
+  };
+  assert.equal(plaza<Refused>(pg, ann, 'friends.block', { userId: ben }).error, 'rpc_failed');
+  nk.sqlQuery = real;
+  assert.deepEqual([read('friendIds', ann), read('blockedIds', ben)], [[], [ann]]);
 }
 
 // ---------------------------------------------------------------- reports
@@ -646,6 +795,36 @@ const now = Math.floor(Date.now() / 1000);
   assert.equal(beat(here), 'unauthorized', 'after a restart');
   assert.equal(row(ann, ben)!.place!.where, 'offline');
   assert.equal(beat(phone), undefined);
+}
+
+// Signing out matters more than the note about it and the hourly clean-up. Neither can fail it, and it is not left half done.
+for (const [what, breaks] of [
+  ['the note', /social_signed_out/],
+  ['the clean-up', /^UPDATE game\.maint_sweep SET ran_at = now\(\) WHERE name = 'social'/],
+  ['the memory of the clean-up', /^soc:sweep$/],
+] as const) {
+  const name = what.replaceAll(' ', '_');
+  const [ann, ben] = [person(pg, `firm_${name}_a`), person(pg, `firm_${name}_b`)];
+  makeFriends(pg, ann, ben);
+  const here = login(ben, now - 500);
+  const sid = openGameSession(pg, ben, 'nobu');
+  ok(page(pg, ben, 'nobu', sid, 'social.beat'));
+  cache.delete('soc:sweep');
+  const nk = pg.mod.nk as unknown as Record<'sqlExec' | 'sqlQuery' | 'localcacheGet', (first: string, ...more: unknown[]) => unknown>;
+  const real = { ...nk };
+  let broken = 0;
+  for (const call of ['sqlExec', 'sqlQuery', 'localcacheGet'] as const) {
+    nk[call] = (first, ...more) => {
+      if (!breaks.test(first)) return real[call].call(pg.mod.nk, first, ...more);
+      broken += 1;
+      throw new Error('the database is away');
+    };
+  }
+  const answer = pg.mod.call<Refused>('account.sign_out', here, {});
+  Object.assign(nk, real);
+  assert.deepEqual([broken, answer.error], [1, undefined], what);
+  assert.equal(pg.run("SELECT 1 AS x FROM game.game_session WHERE user_id = $1::uuid AND state = 'open'", [ben]).length, 0, what);
+  assert.equal(row(ann, ben)!.place!.where, 'offline', what);
 }
 
 // The hub or its database fails in the middle of a sign-out. The page has forgotten the account and does not ask again.

@@ -71,7 +71,7 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
   let worn: Look | undefined;
   let state: HubSessionState = NONE;
   let leaseTimer: ReturnType<typeof setTimeout> | null = null;
-  let asking: Promise<void> | null = null;
+  let asking: { of: string; answer: Promise<void> } | null = null;
   /** Counts `init` calls. */
   let visit = 0;
   /**
@@ -166,10 +166,10 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
     readSession(body.session, body.serverTime);
   }
 
-  /** Reads the profile again. One request at a time. */
+  /** Reads the profile again. One request at a time for each session: another player's answer is of no use. */
   function ask(): Promise<void> {
-    if (asking) return asking;
     const asked = here();
+    if (asking?.of === asked) return asking.answer;
     askedAt = link.resolved.now();
     const request = link
       .call<object>('profile.get', {})
@@ -177,9 +177,9 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
         if (asked === here() && link.active()) read(profile);
       })
       .finally(() => {
-        if (asking === request) asking = null;
+        if (asking?.answer === request) asking = null;
       });
-    asking = request;
+    asking = { of: asked, answer: request };
     return request;
   }
 

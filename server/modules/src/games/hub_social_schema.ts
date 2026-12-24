@@ -118,13 +118,14 @@ HubSchema.register({
     "CREATE UNIQUE INDEX IF NOT EXISTS party_travel_open ON game.party_travel (party_id) WHERE closed_at IS NULL",
     "CREATE INDEX IF NOT EXISTS party_travel_party ON game.party_travel (party_id, created_at)",
     "CREATE INDEX IF NOT EXISTS party_travel_leader ON game.party_travel (leader_id, created_at)",
-    // sid: the game session the seat is bound to.
+    // sid: the game session the seat is bound to. drop_due: the room has not confirmed yet that they are not coming.
     `CREATE TABLE IF NOT EXISTS game.party_seat (
   travel_id uuid NOT NULL REFERENCES game.party_travel ON DELETE CASCADE,
   user_id   uuid NOT NULL,
   sid       uuid,
   state     text NOT NULL DEFAULT 'held' CHECK (state IN ('held','entered','joined','failed','declined')),
   code      text NOT NULL DEFAULT '' CHECK (code ~ '^[a-z0-9_]{0,40}$'),
+  drop_due  boolean NOT NULL DEFAULT false,
   PRIMARY KEY (travel_id, user_id)
 )`,
     "CREATE UNIQUE INDEX IF NOT EXISTS party_seat_sid ON game.party_seat (sid) WHERE sid IS NOT NULL",
@@ -185,7 +186,7 @@ DECLARE
   v_waiting integer;
   v_until   timestamptz;
 BEGIN
-  PERFORM game.social_lock('friend-ask', p_from);
+  PERFORM game.social_lock('friend-ask', p_from, p_to);
   SELECT state INTO v_mine FROM user_edge WHERE source_id = p_from AND destination_id = p_to;
   v_blocked := EXISTS (SELECT 1 FROM user_edge WHERE source_id = p_to AND destination_id = p_from AND state = 3);
   SELECT * INTO v_row FROM game.friend_ask WHERE from_user = p_from AND to_user = p_to;
@@ -204,6 +205,12 @@ BEGIN
     RETURN jsonb_build_object('state', CASE WHEN v_mine = 0 THEN 'friends' ELSE 'accept' END);
   END IF;
   IF v_mine = 3 THEN RETURN jsonb_build_object('error', 'blocked_by_you'); END IF;
+  -- The other one asked while p_from blocked them. The block is gone and their request still waits, so this
+  -- is the answer to it. As a new request it would show them that there was a block.
+  IF NOT v_blocked AND EXISTS (SELECT 1 FROM game.friend_ask WHERE from_user = p_to AND to_user = p_from AND hidden AND NOT ended) THEN
+    IF v_friends + v_waiting >= 200 THEN RETURN jsonb_build_object('error', 'friends_full'); END IF;
+    RETURN jsonb_build_object('state', 'meet');
+  END IF;
   -- One that is on its way to Nakama waits as well, or a second call at the same moment would show who blocks.
   IF v_mine = 1 OR v_row.hidden OR (NOT v_row.ended AND v_row.asked_at > now() - interval '10 seconds') THEN
     RETURN jsonb_build_object('state', 'waiting');
@@ -331,21 +338,19 @@ BEGIN
     p_drops || (v_check->'drops'));
 END;
 $fn$`,
-    // In every trip of the party, closed ones too: a closed trip's room can still be running. A joined
-    // seat stays, but its room is told: someone who joined and left it again may not come back.
+    // In every trip of the party, closed ones too: a closed trip's room can still be running. Someone who
+    // has joined may be playing there, so the seat stays joined. Its code says that nobody enters with it
+    // again, and the room is told.
     `CREATE OR REPLACE FUNCTION game.party_seats_drop(p_party uuid, p_user uuid) RETURNS jsonb LANGUAGE sql AS $fn$
   WITH gone AS (
-    UPDATE game.party_seat s SET state = 'failed', code = 'removed' FROM game.party_travel t
-    WHERE t.travel_id = s.travel_id AND t.party_id = p_party AND s.user_id = p_user AND s.state IN ('held', 'entered')
+    UPDATE game.party_seat s SET state = CASE WHEN s.state = 'joined' THEN 'joined' ELSE 'failed' END, code = 'removed'
+    FROM game.party_travel t
+    WHERE t.travel_id = s.travel_id AND t.party_id = p_party AND s.user_id = p_user
+      AND s.state IN ('held', 'entered', 'joined') AND s.code <> 'removed'
     RETURNING t.match_id, t.game_id
-  ), told AS (
-    SELECT match_id, game_id FROM gone
-    UNION ALL
-    SELECT t.match_id, t.game_id FROM game.party_travel t JOIN game.party_seat s USING (travel_id)
-    WHERE t.party_id = p_party AND s.user_id = p_user AND s.state = 'joined'
   )
   SELECT COALESCE(jsonb_agg(jsonb_build_object('matchId', match_id, 'game', game_id, 'userId', p_user)), '[]'::jsonb)
-  FROM told WHERE match_id IS NOT NULL
+  FROM gone WHERE match_id IS NOT NULL
 $fn$`,
     // Takes one member out, for whatever reason. A leader is followed by the longest-standing member who
     // is here, or without one by the longest-standing member.
@@ -679,7 +684,7 @@ BEGIN
   PERFORM game.social_lock('party', t.party_id);
   SELECT * INTO t FROM game.party_travel WHERE travel_id = p_travel;
   SELECT * INTO s FROM game.party_seat WHERE travel_id = p_travel AND user_id = p_user;
-  IF NOT FOUND OR (s.state = 'failed' AND s.code = 'removed') THEN RETURN jsonb_build_object('error', 'not_on_travel'); END IF;
+  IF NOT FOUND OR s.code = 'removed' THEN RETURN jsonb_build_object('error', 'not_on_travel'); END IF;
   IF s.state NOT IN ('held', 'entered') THEN RETURN game.party_settle(t.party_id, false, v_drops, '{}'); END IF;
   UPDATE game.party_seat SET state = 'declined', code = '' WHERE travel_id = p_travel AND user_id = p_user;
   IF t.match_id IS NOT NULL THEN
@@ -716,7 +721,7 @@ BEGIN
   SELECT * INTO v_trip FROM game.party_travel WHERE travel_id = p_travel;
   IF NOT FOUND THEN RETURN jsonb_build_object('error', 'not_on_travel'); END IF;
   SELECT * INTO v_seat FROM game.party_seat WHERE travel_id = p_travel AND user_id = p_user;
-  IF NOT FOUND OR (v_seat.state = 'failed' AND v_seat.code = 'removed') THEN
+  IF NOT FOUND OR v_seat.code = 'removed' THEN
     RETURN jsonb_build_object('error', 'not_on_travel');
   END IF;
   IF v_trip.game_id <> p_game THEN RETURN jsonb_build_object('error', 'travel_wrong_game'); END IF;
@@ -871,6 +876,8 @@ BEGIN
       v_notify := game.party_tell(t.party_id, '{}');
     ELSE
       UPDATE game.party_travel SET match_id = NULL, creating_at = NULL WHERE travel_id = p_travel;
+      -- Nobody can walk into the old room any more, and the next one opens without them.
+      UPDATE game.party_seat SET drop_due = false WHERE travel_id = p_travel AND drop_due;
       v_result := 'retry';
     END IF;
   END IF;
@@ -893,7 +900,8 @@ $fn$`,
     `CREATE OR REPLACE FUNCTION game.party_trip_json(t game.party_travel) RETURNS jsonb LANGUAGE sql STABLE AS $fn$
   SELECT jsonb_build_object('travelId', t.travel_id, 'game', t.game_id, 'room', t.room, 'matchId', t.match_id,
     'enterBy', game.social_ms(t.enter_by), 'rooms', t.rooms, 'closedAt', game.social_ms(t.closed_at),
-    'seats', (SELECT COALESCE(jsonb_agg(jsonb_build_object('userId', s.user_id, 'state', s.state, 'code', s.code) ORDER BY s.user_id), '[]'::jsonb)
+    'seats', (SELECT COALESCE(jsonb_agg(jsonb_build_object('userId', s.user_id,
+                'state', CASE WHEN s.code = 'removed' THEN 'failed' ELSE s.state END, 'code', s.code) ORDER BY s.user_id), '[]'::jsonb)
               FROM game.party_seat s WHERE s.travel_id = t.travel_id))
 $fn$`,
     // One statement, so one moment: members, trips and seats belong together.
@@ -911,7 +919,7 @@ $fn$`,
         'closed', (SELECT COALESCE(jsonb_agg(game.party_trip_json(c.t) ORDER BY (c.t).created_at DESC), '[]'::jsonb)
                    FROM (SELECT t FROM game.party_travel t JOIN game.party_seat s USING (travel_id)
                          WHERE t.party_id = p.party_id AND t.closed_at IS NOT NULL AND t.match_id IS NOT NULL
-                           AND s.user_id = p_user AND s.state IN ('entered', 'joined')
+                           AND s.user_id = p_user AND s.state IN ('entered', 'joined') AND s.code <> 'removed'
                          ORDER BY t.created_at DESC LIMIT 5) c))
       FROM game.party p JOIN game.party_member me USING (party_id) WHERE me.user_id = p_user))
 $fn$`,

@@ -33,7 +33,7 @@ export function tripFields(trip?: PartyLaunch): { travel?: string; confirm?: tru
 export interface SocialHost {
   app: HTMLElement;
   hud: HTMLElement;
-  chat: Pick<Chat, 'setBlocked' | 'onSpeaker' | 'system'>;
+  chat: Pick<Chat, 'open' | 'setBlocked' | 'onSpeaker' | 'system'>;
   /** The plaza's own yes / no dialog. */
   confirm(question: string, detail: string, yes: string, no: string): Promise<boolean>;
   /** Enters a game with the party, as a normal launch does. Resolves with the error, or null when the page is leaving. */
@@ -42,6 +42,8 @@ export interface SocialHost {
   saidMature?(): void;
   /** Something lies over the trip card (cover.ts): its countdown waits, and the keys are not for it. */
   busy(): boolean;
+  /** What has the focus got it from a click or a tap. The plaza's keys pass such a button by. */
+  clicked(): boolean;
   /** Before the panel opens: let go of the keys and the mouse, and close what is in its place. */
   clearScreen(): void;
   releasePointer(): void;

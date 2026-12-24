@@ -115,11 +115,12 @@ The port is part of the host. A referrer that is not an http(s) address counts a
 | Signed in | "Continue to NOBU as **kenji**", "Use another account", "Back to NOBU" |
 | Remembered, but the login has expired | Log-in form with the name filled in, "Back to NOBU" |
 | Guest or new | Create account / Log in, and "Back to NOBU without signing in" |
-| Pressed Back | Returns with `signin=cancelled`. No ticket is made |
+| Pressed Back | Returns with `signin=cancelled`. No ticket is made. A sign-up that the hub may already have is finished first, for at most 12 s: "Saving your account first." The browser then remembers the new account |
 | Answers No to the 18+ question | Returns as Back does |
 | `rate_limited`, `GATE_LOCKED`, offline | The message, "Try again", "Back to NOBU" |
 
 - Creating an account keeps the guest's things, because `account.claim` turns the same user into the account. Logging in to another account does not, and the form says so.
+- In the plaza, "Sign up or log in" of a guest always opens the form, with "Continue as **kenji**" when this browser remembers an account. A guest who got an account in another tab goes on as that account.
 - One tap, because a ticket closes the player's game in another tab, and because the browser may be shared.
 - A room code can run out while the player signs in. The game shows its normal "room is gone" message.
 
@@ -183,6 +184,8 @@ The state changes from the hub's answer. Only when the 6 hours are over and the 
 | `reportEvent`, `earnTickets` | Stay in the outbox. The call rejects with `session_closed`, `details.queued: true` and `details.waiting`: how many rewards wait on this device for this player and game |
 | `exchange`, `spendTickets`, `sellItem`, session known to be over | Rejected at once with `session_closed`, `details.queued: false`. Nothing is stored |
 | The same three, when this very call finds out | The hub answers `session_closed` or `session_superseded`, or the refresh is refused before the first send: the SDK **deletes the outbox row** and rejects with `details.queued: false` |
+| The same three, when the browser cannot delete that row, or its storage has stopped answering since the row was stored | The next visit may send it again. The refusal, whatever it was, says `details.queued: true` |
+| The same three, when the answer decides nothing: no answer, `timeout`, `rate_limited`, `maintenance`, an HTTP error | The row stays, and the next visit sends it again. These errors carry no `details.queued`, as in 0.16.1 |
 | The same three, when an earlier send of that key got no answer | The row stays: the first send may have worked, and the same key gives its answer. `details.queued: true` |
 
 The session is known to be over once `sessionState()` says `ended`. From then on the SDK sends only a key that was sent before, and only while it still has the session, because the hub looks the key up before the session and gives the first answer.
@@ -191,7 +194,7 @@ The session is known to be over once `sessionState()` says `ended`. From then on
 
 A page that **loads** after the login is gone (`signed_out`) plays standalone: rewards answer `no_session` and are not stored, as in 0.16.1. What waited before stays for the player's next session.
 
-A purchase must not happen by itself days later. A game that says "will be sent later" reads `details.queued`. Duel's `stillQueued` follows it.
+A purchase must not happen by itself days later without the player knowing. A game that says "will be sent later" reads `details.queued`, and treats an answer that decides nothing in the same way. Duel's `stillQueued` follows it.
 
 **Sending what waits.** `init` sends the rows only when the session is open. A refused row does not drop the session any more, because that would also stop the saves. The exception is an older hub (§3.1).
 
@@ -252,9 +255,11 @@ A reset or a deletion on another device closes the plaza's socket, but the store
 - **At a portal.** When the hub refuses a launch because of the login, and only then, the plaza asks for a new one with the stored refresh token. It asks once for each refusal, also when another tab has stored a newer login since: that one may be over too. It waits 4 s for the answer.
 - **By itself**, in the last 5 minutes of the token, when it renews the login as it always does.
 
+The wallet and Sprotel's pet store ask in the same way as a portal: `tickets.balances`, `verse.exchange`, `pets.store` and `pets.buy`.
+
 | Answer | What the player sees |
 |---|---|
-| The login is renewed | At a portal: "Could not open <game>. Try again." The next try uses the new login. By itself: nothing |
+| The login is renewed | At a portal: "Could not open <game>. Try again." The next try uses the new login. An exchange or a purchase says that nothing was taken and to try again; it is never sent again by itself. Balances and the shelf load once more. By itself: nothing |
 | The login is over | One page load, then the log-in form with the name filled in: "Your session ended. Log in again." |
 | Another tab has switched to another account | One page load, then the plaza as that account |
 | The player has signed out in another tab | One page load, then the form for somebody new, without a name and without a sentence |
@@ -340,7 +345,7 @@ A login is refused when its time is before the cutoff. An account without a cuto
 
 | Place | When refused |
 |---|---|
-| `portal.enter`, `recovery.create`, `sproto.standalone_session`, `account.sign_out`, `account.mature_set` | `unauthorized` |
+| `portal.enter`, `recovery.create`, `sproto.standalone_session`, `account.sign_out`, `account.mature_set`, `account.import_decide` | `unauthorized` |
 | `hubLoginOnly`. `beforeHubLoginChange` (link email, unlink email, delete account) and `beforeLinkDevice` (link device, unlink device) already call it for the hub scope. The check goes into it, so all five get it | code 16 |
 | `beforeSessionRefresh` | code 16 |
 
@@ -351,6 +356,7 @@ Rules for the code:
    - True: the RPC makes the login, as today.
    - False: `restore_failed`, and the device never left the guest. There is nothing to link back. If a reset was the reason, it has deleted the recovery code too: the new password is the way in. If `login_ok` still holds, the device had left the guest meanwhile: `game.recovery_release` makes the code usable again, as today.
 3. **A client cannot add a login to an account with an email, or take the email away.** Link email and link device refuse it with `account_claimed`, after `hubLoginOnly`. Otherwise someone with an open session could replace the password without knowing it, and a link that is halfway through could land after the reset. No page of ours uses either call. A guest may still link, as today. **Unlink email is refused in the same way.** Otherwise a stolen session could remove the email and then claim the account as if it were a guest's, and an unlink that is halfway through could remove the new password. The check is **not** for unlinking a device or deleting the account. So `main.ts` registers link email **and unlink email** with a function of their own, which calls `beforeHubLoginChange` and then checks, and unlink device with `beforeHubLoginChange`. The hub scope is always checked first: a game page gets `not_hub_session`.
+   No player here logs in through an outside account (Apple, Facebook, Game Center, Google, Steam), so linking and unlinking one is closed for every session, like the log-ins themselves (`beforeClosed` in `main.ts`).
 4. **`beforeSessionRefresh`** reads `uid`, `iat` and `vrs.auth_at` from the middle part of the refresh token with `nk.base64UrlDecode(part, false)`. The `false` matters: with padding expected, two of three token lengths fail. A token that cannot be read is code 16. Nakama checks the signature right after, so a changed token gains nothing. A database error is a server error, never a refusal, or one hiccup would sign players out.
 
 ### 4.5 Every way back in, and what refuses it
@@ -395,7 +401,7 @@ Before a reset, someone with an open hub session can still delete the account, a
 |---|---|---|
 | `reset_request`, per calling user | 5 per hour | `rate_limited` |
 | `reset_request`, per IP | 20 per hour | `rate_limited` |
-| Mails per account | 3 per 30 min, counting mails that were sent and rows that can still be sent | Nothing. The answer stays the same |
+| Mails per account | 3 per 30 min, counting mails that were sent and rows that can still be sent, without those whose link was used | Nothing. The answer stays the same |
 | `reset_confirm`, per calling user / IP | 10 / 30 per 10 min | `rate_limited` |
 
 - The first two and the last use `HubRealtimeRpc.allow` with `ctx.clientIp`. The mail limit is in SQL.
@@ -514,7 +520,7 @@ Types: `packages/hub-sdk/src/progressImport.ts`; `import` and `importOffer()` in
 - this device's progress was not added to another account, and this player did not say "Not mine" here
 - `from()` gives something, and the result fits into a cloud save (`encodeSave`)
 
-**Pass the SDK itself to `attach()`.** A wrapper around it must also pass on `importStatus` and `recordImport`; without them the question never appears. When the game supplies `import` and one of the two is missing, the store writes one warning to the console.
+**Pass the SDK itself to `attach()`.** A wrapper around it must also pass on `importStatus` and `recordImport`; without them the question never appears. With `getSession` the store also notices that another player than `playerId` is signed in on the page, and saves nothing more until the game moves it on. When the game supplies `import` and one of the two is missing, the store writes one warning to the console.
 
 ### 5.2 The question
 
@@ -526,14 +532,16 @@ Buttons: "Add it", "Not mine". Closing it stores nothing, and it comes back next
 
 | # | `accept()` | If it stops here |
 |---|---|---|
-| 1 | Runs `from()` on the account's copy as it is **now**, not as it was when the question opened | nothing changed |
+| 1 | Reads the cloud save, the device copy and the `imported-by` mark as they are **now**, not as they were when the question opened, and runs `from()` on them. No cloud save to read, or the device copy went to another account meanwhile: `'failed'` | nothing changed |
 | 2 | Checks the size. Too large: `'failed'` | nothing changed |
-| 3 | Writes the result into the account's copy on this device and marks the device copy as added to this account | next visit sends it and records it, without asking |
-| 4 | Pushes to the cloud. No success: `'pending'` | the same |
-| 5 | Runs `from()` once more on the merged copy. Not null: `'pending'`. Another device wrote meanwhile and the game's `merge` dropped something | next visit asks again |
+| 3 | Marks the device copy as added to this account, so that no other account is offered it. The browser cannot store that: `'failed'` | next visit asks again |
+| 4 | Writes the result to the cloud. Another device was quicker: again from step 1, with its save. Refused: takes the mark back, unless the account's copy here has it all by now (another tab added it), `'failed'`. No answer: keeps the result in the account's copy on this device, `'pending'` | next visit asks again, or records it without asking if the hub has it. After "no answer": sends it and records it, without asking |
+| 5 | Writes the result into the account's copy on this device, and runs `from()` once more with both copies as they are now. Not null, or the player played on meanwhile: `'pending'` | next visit asks again if something is missing, else records it |
 | 6 | `account.import_decide {decision: 'imported'}`, then `'imported'` | `'pending'`; next visit sees there is nothing to add and records it, without asking |
 
-Doing it twice changes nothing. **The device copy is never changed or deleted.**
+After `'failed'` nothing was added, and the player may press again. Doing it twice changes nothing. **The device copy is never changed or deleted.**
+
+Nothing that is too large ever gets into the account's copy on the device by an import: every later save would carry it and fail. Two devices of one account that were both offline can still have more together than fits; that is a matter of `toCloud`, with or without an import.
 
 ### 5.4 What is stored where
 
@@ -600,6 +608,8 @@ The SDK cannot check the first two.
 | `portal.enter` | Refuses a `mature` game with `mature_required` while flag `portal_mature_gate` is on. For a party trip it always refuses ([social-travel.md](social-travel.md)) |
 | The People's Bitcoin, opened directly | Asks itself. Signed in: stored on the account. Otherwise: per browser |
 | Inventory | Hides `mature` items while `matureOk` is false ([items-rewards.md](items-rewards.md)) |
+
+In the plaza, a yes counts as soon as it is stored, also when the ticket then fails. A recovery code brings another player to the page, so the answer is unknown again until their profile is read.
 
 `portal_mature_gate` stays off until the new plaza is live. An old plaza page does not know the answer `mature_required`, so its players could not open the game.
 
@@ -812,9 +822,9 @@ BEGIN
   END IF;
   -- The lock and the count also without an account, so that quick requests wait for each other in both cases.
   PERFORM pg_advisory_xact_lock(hashtextextended('account-mail:' || COALESCE(v_user::text, p_identifier), 0));
-  -- Sent, or account_mail_claim may still send it.
+  -- Sent, or account_mail_claim may still send it. A link that was used is no help any more, so it does not count.
   SELECT count(*) INTO v_recent FROM game.account_mail
-  WHERE user_id = v_user AND created_at > now() - interval '30 minutes'
+  WHERE user_id = v_user AND token_used_at IS NULL AND created_at > now() - interval '30 minutes'
     AND (state = 'sent' OR (state IN ('queued', 'claimed')
       AND created_at > now() - interval '15 minutes' AND (attempts < 3 OR claimed_until > now())));
   IF v_recent >= 3 THEN
@@ -1044,7 +1054,7 @@ The tables stay, and older images ignore them.
 |---|---|
 | `packages/hub-sdk/test/visit.test.ts` | Every row of §2.3 and §2.4. The default `hubUrl` on `play.<domain>` with the apex as referrer is `verified`. `?room=ABCD` and a fragment survive the trip, and so does `g=low`. 15 minutes. Blocked storage. A second call. Reload. Arcade's forward. A refused ticket written as `#t=`, `#%74=` and `#?t=`, and put back a second time, through `init` and `redeemTicket` |
 | `packages/hub-sdk/test/session-state.test.ts` | Each reason. A network error is no ending. Saves go on after `expired`, `superseded` and `closed`, and stop after `signed_out`. A wrong device clock. A reward after the end arrives exactly once. The purchase that finds the ending leaves no row; one whose first answer was lost does. Caps and `too_soon` while sending. A game that sends a waiting key itself is paid once. An older hub, where `init`, a call or the timer finds the ending |
-| `packages/hub-sdk/test/progress-import.test.ts` | Each condition of §5.1. A stop after every step of §5.3. Cloud read failed. Another device writes during the push. Too large. Shared device. "Not mine" on one device, asked on another. The words. The warning about a wrapper |
+| `packages/hub-sdk/test/progress-import.test.ts` | Each condition of §5.1. A stop after every step of §5.3. Cloud read failed. Another device writes before or during the push, also when both together are too large. A second tab plays on. Two accounts with the question open. A page from the hub, another ticket in its address, then a reload. Another player's `init` on the same page. Shared device. "Not mine" on one device, asked on another. The words. The warning about a wrapper |
 | `server/test/unit/identity_reset.test.ts` | Same answer for known, unknown and over the limit. Every error. The order of §4.2. A failure at each step. Passwords of 72 and 73 bytes, with emoji. Token parts of every length modulo 4. The 7200 constant against both config files |
 | `server/test/unit/identity_import.test.ts`, `identity_mature.test.ts` | Game from the token. Guests. Both flag states |
 | `server/test/pg/identity.test.ts` | Two confirms at once, with one link and with two. Expiry. Changed email. Claim and retry. A steady attacker and one request from the owner. Each state of §3.2. `portal_ticket_store` and `recovery_create_checked` against `account_revoke` in both orders. 0091 runs twice. **Deletion (§4.10):** an account with a row in every table is erased twice; the test finds every `uuid` column in schema `game` by itself, and only the tables of the "kept" rows may still have the id; no text or JSON has the name or the email; the other player's rows are untouched; `audit.sql` passes |
@@ -1053,7 +1063,7 @@ The tables stay, and older images ignore them.
 | `server/test/dup/accounts.ts` | An import leaves Tickets, Relics, items and boards as they were |
 | `apps/hub/test/signin.test.ts`, `reset.test.ts` | Each card. No plaza chunk in sign-in mode. Both texts of §4.9. Sign-out when the call fails or hangs. No answer to `reset_confirm`: the text of `reset_failed`, and the link is not sent again |
 | `apps/hub/test/open-plaza.test.ts` | Each row of §3.7, a guest, a second login that ended, a plaza that opened offline. Other errors ask nothing. One page load, never two |
-| `scripts/caddy-headers.test.mjs` or beside it | 404 for `/v2/rpc/account.mail_claim` on both hosts |
+| `scripts/caddy-headers.test.mjs`, with a real Caddy in the `verify` job | 404 for `/v2/rpc/account.mail_claim` on both hosts |
 | Each game | §5.6 |
 | By hand | Safari and Chrome on a phone: there and back, the referrer, a tab the phone closed and restored |
 
@@ -1066,7 +1076,7 @@ The tables stay, and older images ignore them.
 | Device log-in between link and check in `recovery.redeem` | `pg`, `dup` | `recovery_move_device` against `account_revoke`, in both orders. Then log-ins with the device without a pause while a redeem and a reset run: none of them can enter a game, refresh or make a recovery code afterwards |
 | Guest named like an email | `pg` | The mail goes to the owner's address, whichever of the two rows was written last |
 | Token refreshed in the same second as the reset | `dup` | 12 resets against a client that refreshes all the time. Its last token is refused every time, without a restart |
-| Request after a mail outage | `pg` | Three rows that used up their tries do not count: the next request is `queued`. The fourth of four quick requests is still dropped |
+| Request after a mail outage | `pg` | Three rows that used up their tries do not count, and neither do three whose link was used: the next request is `queued`. The fourth of four quick requests is still dropped |
 | Used link claimed again | `pg` | The link was used and `mail_done` was lost: `account_mail_claim` does not give the row out again |
 | Sign-out and entry waiting for one lock | `pg` | A third transaction holds `portal:`, then sign-out and `portal.enter` wait for it. The new session is `open` |
 
@@ -1102,3 +1112,19 @@ Tests that exist and must change:
 | Friends and parties | `account.guest`. Hub sign-out and a reset close the session, so its `sid` is no longer open. Party travel goes through `portal.enter`, so it gets the login check, `mature_required` and `game.portal_ticket_store` |
 | Any new table with a player's id | It is in one row of §4.10, and its area's `erase` deletes it, or the list says why it stays |
 | Any new RPC that makes a login, ticket or code | It calls `HubIdentity.loginAt` and `game.login_ok`, and stores what it made under the `portal:` lock. It also gets a row in §4.5 |
+
+## 15. Open points
+
+Small things that were left for after the merge. None of them loses a purchase, a reward or an account.
+
+| Where | What |
+|---|---|
+| `game.portal_ticket_store` | It checks the login, not yet that the game session is still open. A refusal for that needs an answer of its own, one the player can try again |
+| `recovery.redeem` | Using up the code and moving the device are two steps, with `recovery_release` for the case between them. One SQL function would do both |
+| Deleting an account | A Coop checkpoint that also names living players should stay for them. The worker should take first clean-ups before second ones. The README's query should also find accounts that only left Coop checkpoints or limits |
+| A plaza page that the browser restores | When `event.persisted` is true and the remembered account is another one, the page should load again |
+| Controller | "Back to <game>" does not react while a log-in is running. After a wrong password the focus should go back into the form |
+| A sign-up whose answer is lost | The browser stores nothing. The player logs in with the new name and password |
+| A purchase pressed again while the browser's storage does not answer | When the row is from an earlier visit and the storage was silent from the start of this one, the page does not know of it, so a refusal carries no `details.queued`. When a deletion takes longer than 2 s, `details.queued: true` is said although the row is gone in the end |
+| Two tabs of one game | A save that ends in one tab clears the "unsynced" mark for what the other tab has just played, so the other tab sends nothing when it closes. The next visit on this device sends it |
+| Back twice during a sign-up from a game | The second press leaves the page at once, and the log-in after the sign-up may not be stored. The player logs in with the new name and password |

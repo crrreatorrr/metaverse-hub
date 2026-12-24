@@ -349,6 +349,36 @@ async function room(travel: string): Promise<string> {
   }
   await write('INSERT INTO game.friend_ask (from_user, to_user, hidden) VALUES ($1, $2, true)', [yes, senders[40]]);
   await refused(['friend_ask_claim', yes, senders[40], false], 'friends_full');
+
+  // The answer to a request that a block had hidden is a new friend too. Below two hundred it goes through.
+  const [ann, ben] = await people(2) as [string, string];
+  await edges(ann, 199, 0);
+  await write('INSERT INTO game.friend_ask (from_user, to_user, hidden) VALUES ($1, $2, true)', [ben, ann]);
+  assert.deepEqual(await sql('friend_ask_claim', ann, ben, false), { state: 'meet' });
+  await edge(ann, next, 0);
+  await refused(['friend_ask_claim', ann, ben, false], 'friends_full');
+}
+
+// The one who asked has blocked back, and their own request was noted in that moment, so it has not ended. It
+// is no meeting: Nakama would add nobody, and the answer would show the block. The request waits like any other.
+{
+  const [ann, ben] = await people(2) as [string, string];
+  await write('INSERT INTO game.friend_ask (from_user, to_user, hidden) VALUES ($1, $2, true)', [ann, ben]);
+  await edge(ann, ben, 3);
+  assert.deepEqual(await sql('friend_ask_claim', ben, ann, false), { state: 'new', hidden: true });
+}
+
+// One request is still being hidden when the block goes and the other person asks: that waits, and finds it.
+{
+  const [ann, ben] = await people(2) as [string, string];
+  await edge(ann, ben, 3);
+  await holder.run('BEGIN');
+  assert.deepEqual(await send(holder, ['friend_ask_claim', ben, ann, false]), { state: 'new', hidden: true });
+  await write('DELETE FROM user_edge WHERE source_id = $1 AND destination_id = $2', [ann, ben]);
+  const answer: Call = ['friend_ask_claim', ann, ben, false];
+  await waiter.waits(...text(answer));
+  await holder.run('COMMIT');
+  assert.deepEqual(await answerTo(answer, waiter.done()), { state: 'meet' });
 }
 
 // ---------------------------------------------------------------- invites
@@ -1057,11 +1087,11 @@ for (const way of ['kick', 'leave', 'block'] as const) {
   const [, removed] = await race(entry(e, again), out(d, e));
   assert.deepEqual(removed.drops, [drop(match, e)], 'the room is told');
 
-  // party.arrived before that, with a room: the seat stays joined, and the room hears of it all the same.
+  // party.arrived before that, with a room: the seat stays joined for the room, and leads nowhere any more. The room hears of it all the same.
   const sid = await enter(f, again);
   const [arrived, gone] = await race(['party_arrived', f, sid, again, true, null], out(d, f));
   assert.equal(arrived.error, undefined);
-  assert.deepEqual([gone.drops, await seat(again, f)], [[drop(match, f)], 'joined ']);
+  assert.deepEqual([gone.drops, await seat(again, f)], [[drop(match, f)], 'joined removed']);
   // After it: the report finds no seat.
   const three = await partyOf(3);
   const [g, h, i] = three.users as [string, string, string];
@@ -1489,7 +1519,7 @@ async function holding(id: string): Promise<string[]> {
   const next = await rev(alone.id) + 1;
   assert.deepEqual(await sql('social_erase', z), { notify: told(alone.id, next, [z]), drops: [drop(place, z)] });
   assert.deepEqual(await holding(z), []);
-  assert.deepEqual([await leader(alone.id), await closed(open), await seat(shared, gone)], [null, 'closed ', 'joined ']);
+  assert.deepEqual([await leader(alone.id), await closed(open), await seat(shared, gone)], [null, 'closed ', 'joined removed']);
   assert.equal((await sql('party_arrival_read', gone, page)).matchId, place, 'who is in the room still finds it');
   const end = await state();
   assert.deepEqual(await sql('social_erase', z), NONE);

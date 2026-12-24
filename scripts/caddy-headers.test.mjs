@@ -1,7 +1,7 @@
 // Serves a sample tree with deploy/Caddyfile and checks precompression,
 // Cache-Control and the closed RPCs of the workers on both hosts. Needs a caddy binary: CADDY_BIN, or caddy on
 // PATH. Without one it prints a skip line and exits 0, so `npm test` still
-// runs on machines without Caddy.
+// runs on machines without Caddy. On GitHub (`CI`) that is a failure.
 //
 // The deploy file is used as is, except: the Cloudflare import is dropped,
 // the origin-cert tls lines are dropped, the two site addresses become plain
@@ -50,6 +50,7 @@ export const CSP = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'";
 }
 
 if (spawnSync(caddy, ['version'], { stdio: 'ignore' }).status !== 0) {
+  assert.ok(!process.env.CI, 'no caddy binary (set CADDY_BIN): on GitHub this check must run');
   console.log('[caddy-headers] skipped: no caddy binary (set CADDY_BIN)');
   process.exit(0);
 }

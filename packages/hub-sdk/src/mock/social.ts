@@ -178,8 +178,9 @@ function createServer(hub: MockHubCore) {
   function addFriend(me: string, other: string): FriendState {
     const mine = person(me);
     if (mine.friends.has(other)) return 0;
-    // Their request comes before one of the caller's that a block swallowed earlier.
-    if (person(other).sent.has(me)) {
+    // Their request comes before one of the caller's that a block swallowed earlier. So does one that a block of the
+    // caller's swallowed, once that is lifted: both want this, and anything else would show that there was a block.
+    if (person(other).sent.has(me) || (person(other).hidden.has(me) && !blocked(me, other))) {
       if (mine.friends.size + mine.sent.size + mine.hidden.size >= FRIENDS_MAX) throw refuse('friends_full');
       befriend(me, other);
       friendsChanged(me, other);
@@ -323,7 +324,9 @@ function createServer(hub: MockHubCore) {
     party.members = party.members.filter((member) => member.id !== id);
     for (const trip of trips) {
       const seat = trip.party === party.id ? trip.seats.get(id) : undefined;
-      if (seat && (seat.state === 'held' || seat.state === 'entered')) Object.assign(seat, { state: 'failed', code: 'removed' });
+      if (!seat || seat.state === 'failed' || seat.state === 'declined') continue;
+      // Whoever is in the room stays `joined` for their page, and plays on. The seat leads nowhere any more.
+      Object.assign(seat, { state: seat.state === 'joined' ? 'joined' : 'failed', code: 'removed' });
     }
     handOver(party);
     checkTrip(party.id);
@@ -378,7 +381,10 @@ function createServer(hub: MockHubCore) {
 
   function viewOf(party: Party, ctx: MockCtx): PartyView {
     const me = ctx.player.id;
-    const mayRejoin = (one: Trip): boolean => one.party === party.id && ['entered', 'joined'].includes(one.seats.get(me)?.state ?? '') && isAlive(one.matchId);
+    const mayRejoin = (one: Trip): boolean => {
+      const seat = one.seats.get(me);
+      return one.party === party.id && !!seat && ['entered', 'joined'].includes(seat.state) && seat.code !== 'removed' && isAlive(one.matchId);
+    };
     const trip = openTrip(party.id) ?? trips.filter(mayRejoin).pop();
     const plaza = person(party.leader).plaza;
     const leaderShard = ctx.scope === 'hub' && placeOf(party.leader, me).where === 'plaza' ? plaza?.shard : undefined;
@@ -408,7 +414,7 @@ function createServer(hub: MockHubCore) {
       game: trip.game,
       room: trip.room,
       enterBy: trip.enterBy,
-      seats: [...trip.seats].map(([userId, { state, code }]) => ({ userId, state, ...(code ? { code } : {}) })),
+      seats: [...trip.seats].map(([userId, { state, code }]) => ({ userId, state: code === 'removed' ? 'failed' : state, ...(code ? { code } : {}) })),
     };
   }
 
@@ -588,7 +594,7 @@ function createServer(hub: MockHubCore) {
     if (isMature(game) && !ctx.player.matureOk) throw refuse('mature_required');
     const trip = trips.find((one) => one.id === travelId);
     const seat = trip?.seats.get(me);
-    if (!trip || !seat || (seat.state === 'failed' && seat.code === 'removed')) throw refuse('not_on_travel');
+    if (!trip || !seat || seat.code === 'removed') throw refuse('not_on_travel');
     if (trip.game !== game) throw refuse('travel_wrong_game');
     if (seat.state === 'failed' || seat.state === 'declined') throw refuse('travel_closed');
     const open = trip.closedAt === null && hub.now() < trip.enterBy;
@@ -650,6 +656,8 @@ function createServer(hub: MockHubCore) {
   }
 
   function setCode(trip: Trip, seat: Seat, code: string): void {
+    // Joined is final: only leaving the party still marks it.
+    if (seat.state !== 'entered') return;
     if (seat.code === code) return;
     seat.code = code;
     tripChanged(trip);

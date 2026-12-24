@@ -1,7 +1,7 @@
 import { type GameId, type PortalEnterResult, type ProfileResult } from '@metaverse/hub-sdk';
-import { AuthError, RETRY_LATER, SESSION_ENDED, continueAs, forgetAccount, hubClient, loginRefused, rememberedUsername, resume, saidMature, storeMatureYes, type SignedIn } from './auth';
+import { AUTH_TIMEOUT_MS, AuthError, RETRY_LATER, SESSION_ENDED, claimUnderWay, continueAs, forgetAccount, hubClient, loginRefused, rememberedUsername, resume, saidMature, storeMatureYes, type SignedIn } from './auth';
 import { graphicsTier } from './core/graphics';
-import { SERVER_SILENT_TEXT, launchErrorText } from './core/launch-errors';
+import { SERVER_SILENT_TEXT, launchErrorText, withTimeout } from './core/launch-errors';
 import { MATURE_QUESTION } from './game-list';
 import { gameUrlEnv } from './game-url-env.gen';
 import { gameUrl, playDomain } from './games';
@@ -90,8 +90,13 @@ export function startSignIn(gate: Gate, { game, state }: SignInRequest, page: st
   function returnToGame(ticket: string | null): void {
     if (left) return;
     left = true;
-    gate.card({ ribbon: 'Sign in', title: ticket === null ? `Back to ${label}…` : `Opening ${label}…`, buttons: [] });
-    goTo(signInReturnUrl(page, state, ticket, graphicsTier().id));
+    // A sign-up that the hub may have in hand is finished first. Without its login this browser would come back as a new, empty guest.
+    const claim = claimUnderWay();
+    const text = claim ? 'Saving your account first.' : '';
+    gate.card({ ribbon: 'Sign in', title: ticket === null ? `Back to ${label}…` : `Opening ${label}…`, text, buttons: [] });
+    const go = (): void => goTo(signInReturnUrl(page, state, ticket, graphicsTier().id));
+    if (claim) void withTimeout(claim, AUTH_TIMEOUT_MS).then(go, go);
+    else go();
   }
 
   const back: GateButton = { label: `Back to ${label}`, run: () => returnToGame(null) };

@@ -8,7 +8,7 @@ off, its RPCs answer `unsupported`, a game's page finds no party, and the plaza 
 | Switch | Opens |
 | --- | --- |
 | `social_friends` | friends, blocks, settings and who is online |
-| `social_party` | parties and trips |
+| `social_party` | parties and trips. Only works while `social_friends` is on too |
 | `party_coop_battle` | one shared Coop Battle room for a party. Off: everyone plays their own run |
 
 A player needs an account with an email. A guest can block and report, nothing else.
@@ -42,6 +42,8 @@ if (social) {
 - A game without a shared room needs only `social.start()`. Its players still travel together.
 - `social.onParty` tells an open game page that the party goes somewhere else. "Go" calls `hub.exit()`,
   "Stay here" calls `social.party.stay(travelId)`.
+- When `join` finds that the room is over (`match_ended` or `match_not_found`), `runPartyArrival` asks the hub
+  again. When it finds that you are still in your last match (`already_in_match`), it tries again.
 - `runPartyArrival` always ends: after 30 s without a room, and after 60 s in `join`. In a room that starts
   its match, `join` should return when the player is in the lobby, not when the match begins.
 - A game page cannot invite, kick, lead or start a trip. That is for the plaza.
@@ -76,9 +78,45 @@ the page, so `apps/hub/test/social-*.test.ts` runs without a browser.
 ## Running it
 
 **Order of a release:** the server with migration 0093, then the plaza, then Coop Battle with an SDK that has
-`runPartyArrival`. Then `party_coop_battle`, `social_friends` and `social_party`, in this order. To go back,
-turn a switch off. Friends and parties stay in the database, running rooms go on, and a page that is still
-on its way to a room shows its normal menu.
+`runPartyArrival`. Then the switches.
+
+**Turning it on**, in this order. Each step can wait for days. How to send a line of SQL to the server is in
+[deploy/README.md](../deploy/README.md#turning-reset-on-and-off).
+
+```sql
+UPDATE game.server_flags SET state = 'on', updated_at = now() WHERE key = 'party_coop_battle';
+UPDATE game.server_flags SET state = 'on', updated_at = now() WHERE key = 'social_friends';
+UPDATE game.server_flags SET state = 'on', updated_at = now() WHERE key = 'social_party';
+```
+
+**For a few testers first.** Everyone who should meet has to be in the list, for both `social_` switches.
+For `party_coop_battle` only the leader of a party counts. Write each login name in small letters, as it is
+stored. A name that does not exist is left out without an error, so look at the list afterwards:
+
+```sql
+UPDATE game.server_flags SET state = 'allowlist', updated_at = now(),
+  allowlist = ARRAY(SELECT id FROM users WHERE username IN ('first-tester', 'second_tester'))
+WHERE key IN ('party_coop_battle', 'social_friends', 'social_party');
+
+SELECT f.key, f.state, u.username FROM game.server_flags f LEFT JOIN users u ON u.id = ANY (f.allowlist)
+WHERE f.key IN ('party_coop_battle', 'social_friends', 'social_party') ORDER BY 1, 3;
+```
+
+**Turning it off**, parties first and friends last:
+
+```sql
+UPDATE game.server_flags SET state = 'off', updated_at = now() WHERE key = 'social_party';
+UPDATE game.server_flags SET state = 'off', updated_at = now() WHERE key = 'social_friends';
+```
+
+- The server follows a switch within 10 seconds. A page that is open learns it when it is loaded again:
+  until then the friends screen of an old plaza page stays, and its buttons answer that it does not work now.
+  A party goes from the screen with the next beat, and the chat says "You are not in the party any more."
+- Friends, blocks and parties stay in the database. When it was off for more than 30 minutes, a party falls
+  apart with the first member who is back: the others count as gone.
+- Rooms that run go on. A page that is still on its way to one tries for 30 seconds and shows its normal menu.
+- `party_coop_battle` alone can go off at any time. No new room opens and everyone plays their own run. A
+  room that runs goes on, and whoever is on the way to it still gets in.
 
 **Reports.** `social.report` writes to `game.chat_report`, where chat reports go too. Nobody is told about a
 new one. Somebody has to look:

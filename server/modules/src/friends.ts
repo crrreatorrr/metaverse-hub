@@ -10,6 +10,12 @@ namespace HubFriends {
   var BLOCKS_MAX = 500;
   var RECEIVED_SHOWN = 100;
   var LISTS_CACHE_S = 30;
+  /** In an hour. A game page may be broken or hostile, and a block ends a friendship. */
+  var GAME_BLOCKS_FRIENDS = 5;
+  /** In an hour. Declining has its own limit: a list can hold a hundred requests. A refused call counts in the third only. */
+  var REMOVES = 30;
+  var DECLINES = 120;
+  var REMOVE_CALLS = 300;
   /** Longer than any call runs. */
   var BLOCKING_S = 60;
   var REASONS = ["harassment", "hate", "sexual", "spam", "cheating", "name", "other"];
@@ -60,11 +66,7 @@ namespace HubFriends {
 
   function changed(nk: nkruntime.Nakama, logger: nkruntime.Logger, ids: string[]): void {
     SocialPresence.forget(nk, ids);
-    for (var i = 0; i < ids.length; i++) {
-      nk.localcacheDelete("soc:f:" + ids[i]);
-      nk.localcacheDelete("soc:x:" + ids[i]);
-      SocialPresence.push(nk, logger, ids[i], 1104, "friends_changed", {});
-    }
+    for (var i = 0; i < ids.length; i++) SocialPresence.push(nk, logger, ids[i], 1104, "friends_changed", {});
   }
 
   // ---------------------------------------------------------------- friends.list
@@ -76,9 +78,11 @@ namespace HubFriends {
     var me = call.who.userId;
     // A hidden request looks like any other that waits (§5.1), also in its place: Nakama's position is
     // the time in nanoseconds. One that is on its way to Nakama is shown too, so the two look the same from the start.
+    // Friends stand by the time they became friends. Nakama keeps the position of the request, which for one that a
+    // block had hidden is a new one, so its order would show the block.
     var rows = nk.sqlQuery(
       "SELECT e.id::text AS id, e.state, u.username, COALESCE(p.presence, 'friends') AS presence FROM ("
-        + "(SELECT destination_id AS id, 0 AS state, position FROM user_edge WHERE source_id = $1::uuid AND state = 0 ORDER BY position DESC LIMIT " + String(FRIENDS_MAX) + ")"
+        + "(SELECT destination_id AS id, 0 AS state, (extract(epoch FROM update_time) * 1000000000)::bigint AS position FROM user_edge WHERE source_id = $1::uuid AND state = 0 ORDER BY 3 DESC LIMIT " + String(FRIENDS_MAX) + ")"
         + " UNION ALL (SELECT destination_id, 1, position FROM user_edge WHERE source_id = $1::uuid AND state = 1 ORDER BY position DESC LIMIT " + String(FRIENDS_MAX) + ")"
         + " UNION ALL (SELECT a.to_user, 1, (extract(epoch FROM a.asked_at) * 1000000000)::bigint FROM game.friend_ask a WHERE a.from_user = $1::uuid AND " + WAITS
         + " AND NOT EXISTS (SELECT 1 FROM user_edge x WHERE x.source_id = $1::uuid AND x.destination_id = a.to_user))"
@@ -151,6 +155,16 @@ namespace HubFriends {
       changed(nk, logger, [me]);
       return ASKED;
     }
+    if (claim.state === "meet") {
+      // Their request goes out now, and the one below accepts it.
+      nk.friendsAdd(other, nameOf(nk, other), [me], null, {});
+      nk.sqlExec("UPDATE game.friend_ask SET hidden = false WHERE from_user = $1::uuid AND to_user = $2::uuid", [other, me]);
+      if (hasEnded(nk, other, me)) {
+        // They took it back at this moment, so the caller is the only one who asks.
+        part(nk, me, other);
+        return ask(nk, logger, me, other, moved);
+      }
+    }
     try {
       // Nakama throws without the last argument.
       nk.friendsAdd(me, nameOf(nk, me), [other], null, {});
@@ -165,7 +179,7 @@ namespace HubFriends {
       nk.sqlExec("UPDATE game.friend_ask SET hidden = true WHERE from_user = $1::uuid AND to_user = $2::uuid AND NOT ended", [me, other]);
     }
     var seen = now !== null;
-    if (now === ASKED && (claim.state === "accept" || hasEnded(nk, me, other))) {
+    if (now === ASKED && (claim.state !== "new" || hasEnded(nk, me, other))) {
       // The caller took it back before Nakama had it, or the request they said yes to was gone. Then nothing waits.
       part(nk, me, other);
       now = null;
@@ -193,11 +207,17 @@ namespace HubFriends {
     return !!(rows && rows.length);
   }
 
-  export var remove = SocialCall.serve({ rpc: "friends.remove", flag: "social_friends", scope: "any", limit: 30, windowMs: SocialCall.HOUR_MS }, function (call) {
+  function allow(call: SocialCall.Call, what: string, limit: number): void {
+    if (!HubRealtimeRpc.allow(call.nk, "soc:r:" + what + ":" + call.who.userId, limit, SocialCall.HOUR_MS, Date.now())) throw SocialCall.refuse("rate_limited");
+  }
+
+  export var remove = SocialCall.serve({ rpc: "friends.remove", flag: "social_friends", scope: "any", limit: REMOVE_CALLS, windowMs: SocialCall.HOUR_MS }, function (call) {
     var nk = call.nk;
     var me = call.who.userId;
     var other = SocialCall.idIn(call.body, "userId");
     var state = other ? edge(nk, me, other) : null;
+    if (state === ASKED_ME) allow(call, "friends.decline", DECLINES);
+    else allow(call, "friends.undo", REMOVES);
     // Nakama's delete would also lift a block.
     if (!other || state === BLOCKED) throw SocialCall.refuse("not_found");
     if (state === null) {
@@ -230,6 +250,7 @@ namespace HubFriends {
     );
     if (!found || !found.length) throw new Error("empty_result");
     var state = Number(found[0].state);
+    if (state === FRIEND && call.who.scope !== "hub") allow(call, "friends.block.friend", GAME_BLOCKS_FRIENDS);
     if (state !== BLOCKED) {
       var blocks = nk.sqlQuery("SELECT count(*)::integer AS n FROM user_edge WHERE source_id = $1::uuid AND state = 3", [me]);
       if (blocks && blocks.length && Number(blocks[0].n) >= BLOCKS_MAX) throw SocialCall.refuse("blocks_full");
@@ -250,6 +271,8 @@ namespace HubFriends {
       nk.localcacheDelete("soc:bk:" + me + ":" + other);
       throw e;
     }
+    // At once, because what follows may have to wait or fail: no kept list may miss a block that is there.
+    SocialPresence.forget(nk, [me, other]);
     // A request of theirs that came since the state was read went with the block, and they were told
     // nothing. It has to look like one that waits. An older row without an answer never went out.
     nk.sqlExec(
@@ -258,8 +281,6 @@ namespace HubFriends {
     );
     // Last: from here on nobody can join past the block, and whoever did before is taken out.
     HubParty.settle(call, SocialCall.sql(nk, "SELECT game.party_block($1::uuid, $2::uuid)::text AS result", [me, other]) || {});
-    SocialPresence.forget(nk, [me, other]);
-    nk.localcacheDelete("soc:x:" + other);
     changed(nk, call.logger, knew ? [me, other] : [me]);
     return { ok: true };
   });
@@ -274,7 +295,7 @@ namespace HubFriends {
     // Again: another tab may have blocked them just now, and the delete has lifted that too. Its note would make a
     // later removal block them.
     call.nk.localcacheDelete("soc:bk:" + call.who.userId + ":" + other);
-    call.nk.localcacheDelete("soc:x:" + other);
+    SocialPresence.forget(call.nk, [other]);
     changed(call.nk, call.logger, [call.who.userId]);
     return { ok: true };
   });
@@ -356,12 +377,15 @@ namespace HubFriends {
   // ---------------------------------------------------------------- for a game's own server code (§10)
 
   function cachedIds(nk: nkruntime.Nakama, key: string, sql: string, userId: string): string[] {
-    var hit = nk.localcacheGet(key + userId);
-    if (typeof hit === "string" && hit) return JSON.parse(hit) as string[];
+    // Kept under the mark from before the read: every change of a friend or a block sets a new one.
+    var at = SocialCall.mark(nk, "counts", userId);
+    var kept = nk.localcacheGet(key + userId);
+    var hit = typeof kept === "string" && kept ? (JSON.parse(kept) as { at: string; ids: string[] }) : null;
+    if (hit && hit.at === at) return hit.ids;
     var ids: string[] = [];
     var rows = nk.sqlQuery(sql, [userId]) || [];
     for (var i = 0; i < rows.length; i++) ids.push(String(rows[i].id));
-    nk.localcachePut(key + userId, JSON.stringify(ids), LISTS_CACHE_S);
+    nk.localcachePut(key + userId, JSON.stringify({ at: at, ids: ids }), LISTS_CACHE_S);
     return ids;
   }
 

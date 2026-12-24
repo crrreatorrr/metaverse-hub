@@ -442,7 +442,7 @@ for (const message of ['bad_password', PASSWORD_TEXT, 'Password must be at least
   // The button in core/shell.ts, which needs WebGL to run: a guest is not signing out, so nobody is told.
   const shell = readFileSync(new URL('../src/core/shell.ts', import.meta.url), 'utf8');
   const button = /signOutButton\.addEventListener\('click'[\s\S]*?\n {6}\}\);/.exec(shell)?.[0] ?? '';
-  assert.match(button, /if \(!session\.username\) \{[^}]*signOut\(true, session\.userId\);\s+window\.location\.reload\(\);\s+return;\s+\}/);
+  assert.match(button, /if \(!session\.username\) \{[^}]*leaveGuest\(session\.userId\);\s+window\.location\.reload\(\);\s+return;\s+\}/);
   assert.match(button, /leaveAccount\(async \(\) => session\.client\.rpc\('account\.sign_out'[\s\S]*, session\.userId\)\s+\.then\(\(\) => window\.location\.reload\(\)\)/);
 }
 console.log('auth resume ok');

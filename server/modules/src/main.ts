@@ -639,9 +639,22 @@ function InitModule(
   initializer.registerBeforeDeleteAccount(beforeDeleteAccount);
   initializer.registerAfterDeleteAccount(afterDeleteAccount);
   initializer.registerAfterLinkEmail(afterLinkEmail);
-  // Provider-agnostic link and unlink are closed: this runtime registers no providers.
+  // No outside accounts: none of these is set up, so nobody links or unlinks one. The hooks without a name are for
+  // providers that a runtime registers itself, and this one registers none.
   initializer.registerBeforeLink(beforeClosed);
   initializer.registerBeforeUnlink(beforeClosed);
+  initializer.registerBeforeLinkApple(beforeClosed);
+  initializer.registerBeforeLinkFacebook(beforeClosed);
+  initializer.registerBeforeLinkFacebookInstantGame(beforeClosed);
+  initializer.registerBeforeLinkGameCenter(beforeClosed);
+  initializer.registerBeforeLinkGoogle(beforeClosed);
+  initializer.registerBeforeLinkSteam(beforeClosed);
+  initializer.registerBeforeUnlinkApple(beforeClosed);
+  initializer.registerBeforeUnlinkFacebook(beforeClosed);
+  initializer.registerBeforeUnlinkFacebookInstantGame(beforeClosed);
+  initializer.registerBeforeUnlinkGameCenter(beforeClosed);
+  initializer.registerBeforeUnlinkGoogle(beforeClosed);
+  initializer.registerBeforeUnlinkSteam(beforeClosed);
   // Plaza shard 1 lives for the whole process; more shards open on demand (hub.join).
   nk.matchCreate("hub", { shard: "1" });
   logger.info("metaverse hub runtime ready");

@@ -927,7 +927,7 @@ function rpcSprotoRoomJoin(ctx: nkruntime.Context, logger: nkruntime.Logger, nk:
   return SprotoArena.rpcRoomJoin(ctx, logger, nk, payload);
 }
 function rpcSprotoStandaloneSession(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
-  return SprotoStandalone.session(ctx, logger, nk, payload);
+  return HubRpc.guard(SprotoStandalone.session, ctx, logger, nk, payload);
 }
 
 HubGames.register({ game: SprotoArena.GAME_ID, matchmaker: SprotoArena.onMatched });

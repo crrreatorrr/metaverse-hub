@@ -172,16 +172,33 @@ async function blockedPersonCannotTell(): Promise<void> {
   }
   assert.deepEqual(await lost('block'), await lost('remove'));
 
-  // Bob asked while he was blocked. Ann unblocks him and asks him herself: his next request is a yes.
+  // Bob asked while he was blocked. Ann unblocks him and asks him herself: friends at once, as if he had never been blocked.
+  async function crossed(block: boolean): Promise<unknown[]> {
+    const hub = createMockHub({ player: { id: 'ann', name: 'Ann' } });
+    const ann = hub.plaza('ann').social;
+    const bob = hub.plaza('bob').social;
+    const socket = hub.realtime.connect({ userId: 'bob' });
+    await socket.connect();
+    const pushes: number[] = [];
+    socket.onNotification(({ code }) => pushes.push(code));
+    if (block) await ann.friends.block('bob');
+    await bob.friends.add({ userId: 'ann' });
+    if (block) await ann.friends.unblock('bob');
+    const state = await ann.friends.add({ userId: 'bob' });
+    await hub.realtime.flush();
+    socket.disconnect();
+    return [state, (await bob.friends.list()).map((f) => f.state), (await ann.friends.list()).map((f) => f.state), pushes];
+  }
+  assert.deepEqual(await crossed(true), await crossed(false));
+  assert.deepEqual((await crossed(true)).slice(1, 3), [[0], [0]]);
+
+  // While either of them blocks, it stays what it was.
   const hub = createMockHub({ player: { id: 'ann', name: 'Ann' } });
-  const ann = hub.plaza('ann').social;
-  const bob = hub.plaza('bob').social;
+  const [ann, bob] = [hub.plaza('ann').social, hub.plaza('bob').social];
   await ann.friends.block('bob');
   await bob.friends.add({ userId: 'ann' });
-  await ann.friends.unblock('bob');
-  await ann.friends.add({ userId: 'bob' });
-  await bob.friends.add({ userId: 'ann' });
-  assert.deepEqual((await bob.friends.list()).map((f) => f.state), [0]);
+  assert.equal(await codeOf(ann.friends.add({ userId: 'bob' })), 'blocked_by_you');
+  assert.deepEqual((await bob.friends.list()).map((f) => f.state), [1]);
 }
 
 /** The leader learns who cannot come, and only that member why. Also when the trip does not start. */
@@ -489,6 +506,22 @@ async function kicked(): Promise<void> {
   hub.advance(MINUTE);
   await at('ann').party.invite('bob');
   assert.equal((await at('bob').party.invites()).length, 1);
+
+  // Out of the party while in the room: they play on there, and nothing offers the way back in.
+  const last = await partyOf('ann', 'bob', 'cat');
+  const third = (await last.at('ann').party.travel(COOP)).travel!.travelId;
+  const inRoom = await open(await enter(last.hub, 'bob', COOP, third), COOP);
+  assert.deepEqual(await runPartyArrival(inRoom.social, game()), { result: 'joined' });
+  await last.at('ann').party.kick('bob');
+  assert.equal((await inRoom.social.arrival(VERSIONS))!.state, 'ready');
+  last.hub.advance(MINUTE);
+  await last.at('ann').party.invite('bob');
+  await last.at('bob').party.respond((await last.at('bob').party.invites())[0]!.inviteId, true);
+  assert.deepEqual((await last.at('bob').party.get())!.travel!.seats.find((seat) => seat.userId === 'bob'), { userId: 'bob', state: 'failed', code: 'removed' });
+  assert.equal(await codeOf(last.hub.enter(COOP, { player: 'bob', travel: third, confirm: true })), 'not_on_travel');
+  assert.equal(await codeOf(last.at('bob').party.stay(third)), 'not_on_travel');
+  await last.at('ann').party.cancelTravel();
+  assert.equal((await last.at('bob').party.get())!.travel, null);
 }
 
 /** A trip never ends a game that is being played, unless the player says so. */
@@ -751,7 +784,7 @@ async function arrivalRules(): Promise<void> {
   assert.deepEqual((await play([{ ...base, state: 'ended', code: 'removed' }])).result, { result: 'failed', code: 'removed' });
   let run = await play([wait, wait, base]);
   assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'joined' }, [ok], 1]);
-  for (const error of [refused('room_failed'), refused('timeout'), refused('rate_limited'), refused('rpc_failed', 503), new TypeError('Failed to fetch')]) {
+  for (const error of [refused('room_failed'), refused('timeout'), refused('rate_limited'), refused('rpc_failed', 503), refused('unsupported'), new TypeError('Failed to fetch')]) {
     run = await play([error, base]);
     assert.deepEqual([run.result, run.seconds], [{ result: 'joined' }, 2], error.message);
   }
@@ -759,6 +792,12 @@ async function arrivalRules(): Promise<void> {
     run = await play([refused(code)]);
     assert.deepEqual([run.result, run.asked, run.reports], [{ result: 'failed', code }, 1, []]);
   }
+  // A switch that is off at this moment, all the time: the trip is not known, so there is nothing to report.
+  run = await play([refused('unsupported')]);
+  assert.deepEqual([run.result, run.asked, run.reports, run.seconds], [{ result: 'failed', code: 'room_failed' }, 15, [], 30]);
+  // A hub that does not have parties is asked once.
+  run = await play([refused('rpc_failed', 404)]);
+  assert.deepEqual([run.result, run.asked, run.reports], [{ result: 'none' }, 1, []]);
   run = await play([wait]);
   assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'failed', code: 'room_failed' }, [no('room_failed')], 30]);
   run = await play([new TypeError('Failed to fetch')]);
@@ -781,6 +820,15 @@ async function arrivalRules(): Promise<void> {
   assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'joined' }, [ok], 6]);
   run = await play([base], [busy]);
   assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'failed', code: 'already_in_match' }, [no('already_in_match')], 20]);
+  // The room closed just before this page came. The seat is not given up: the hub opens another room, or says it is over.
+  for (const code of ['match_rejected:match_ended', 'match_not_found']) {
+    run = await play([base, wait, { ...base, matchId: 'm2' }], [refused(code), null]);
+    assert.deepEqual([run.result, run.tried, run.reports, run.seconds], [{ result: 'joined' }, 2, [ok], 2.5], code);
+    run = await play([base, { ...base, state: 'ended', code: 'room_ended' }], [refused(code)]);
+    assert.deepEqual([run.result, run.tried, run.reports, run.seconds], [{ result: 'failed', code: 'room_ended' }, 1, [], 2], code);
+    run = await play([base], [refused(code)]);
+    assert.deepEqual([run.result, run.reports, run.seconds], [{ result: 'failed', code: 'room_failed' }, [no('room_failed')], 30], code);
+  }
   run = await play([base], [refused('match_rejected:full')]);
   assert.deepEqual([run.result, run.tried], [{ result: 'failed', code: 'full' }, 1]);
   run = await play([base], [new Error('<b>Something</b> broke')]);
@@ -838,9 +886,18 @@ async function heartbeat(): Promise<void> {
   await clock.advance(45 * SECOND);
   assert.deepEqual([beats.splice(0).length, friendNews], [2, 1]);
 
-  for (const code of ['session_closed', 'unauthorized', 'no_session', 'unsupported']) {
+  // One answer from a hub whose switch was off, or could not be read, at that moment. The next beat is sent all the same.
+  answer = () => {
+    throw new HubSdkError('unsupported', 'unsupported');
+  };
+  await clock.advance(45 * SECOND);
+  answer = () => ({ rev: 0, party: null, invites: 0, requests: 3, nextMs: 45_000 });
+  await clock.advance(45 * SECOND);
+  assert.deepEqual([beats.splice(0).length, friendNews, clock.pending()], [2, 2, 1]);
+
+  for (const [code, status] of [['session_closed'], ['unauthorized'], ['no_session'], ['unsupported', 404]] as const) {
     answer = () => {
-      throw new HubSdkError(code, code);
+      throw new HubSdkError(code, code, status);
     };
     social.start();
     await clock.advance(200 * SECOND);

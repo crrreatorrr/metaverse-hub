@@ -251,6 +251,15 @@ body.gated .social-panel {
   scrollbar-color: var(--blue-3) transparent;
 }
 
+.social-foot {
+  margin: 10px 0 0;
+  outline: 0;
+}
+
+.social-foot:empty {
+  display: none;
+}
+
 .social-note {
   margin: 10px 0 0;
   color: var(--yellow-2);
@@ -289,6 +298,26 @@ body.gated .social-panel {
   background: var(--navy);
   box-shadow: inset 4px 0 0 0 var(--yellow);
   padding-left: 14px;
+}
+
+/* Under places that may be old, in the panel and in the party bar. */
+.social-old {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px 6px 14px;
+  background: var(--navy);
+  box-shadow: inset 4px 0 0 0 var(--yellow);
+}
+
+.party-bar .social-old {
+  box-shadow: inset 4px 0 0 0 var(--yellow), 0 0 0 2px var(--ink);
+}
+
+.social-old-text {
+  flex: 1 1 0;
 }
 
 .social-add {
@@ -642,6 +671,7 @@ html[data-touch] #hud .party-head {
 }
 
 html[data-touch] .party-members,
+html[data-touch] .party-bar .social-old,
 html[data-touch] .party-bar [data-key="travel"] {
   display: none;
 }
@@ -683,7 +713,8 @@ html[data-touch] #hud .chat.open.names .chat-line.from {
 
 /* A low window on a computer: the names would run into the chat. */
 @media (max-height: 559px) {
-  .party-members {
+  .party-members,
+  .party-bar .social-old {
     display: none;
   }
 }

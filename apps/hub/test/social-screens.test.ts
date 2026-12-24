@@ -61,6 +61,7 @@ class El extends Target {
     return this.className.split(/\s+/).filter(Boolean);
   }
   get children(): El[] { return this.childNodes; }
+  get firstElementChild(): El | null { return this.childNodes[0] ?? null; }
   get parentElement(): El | null { return this.parentNode; }
   get nextSibling(): El | null {
     const all = this.parentNode?.childNodes ?? [];
@@ -81,6 +82,7 @@ class El extends Target {
   }
   setAttribute(name: string, value: string): void { this.attributes.set(name, value); }
   getAttribute(name: string): string | null { return this.attributes.get(name) ?? null; }
+  removeAttribute(name: string): void { this.attributes.delete(name); }
   contains(node: El | null): boolean {
     for (let at = node; at; at = at.parentNode) if (at === this) return true;
     return false;
@@ -125,11 +127,14 @@ class PageDocument extends Target {
     this.page().made += 1;
     return new El(tag, this.page());
   }
+  querySelector(selector: string): El | null { return selector === '#hud' ? this.page().hud : null; }
 }
 
 class Page {
   made = 0;
-  readonly window = new Target();
+  /** What has the focus got it from the mouse. */
+  clicked = false;
+  readonly window = Object.assign(new Target(), { setTimeout: () => 0, clearTimeout() {} });
   readonly document: PageDocument = new PageDocument(() => this);
   readonly app: El = new El('div', this);
   readonly hud: El = new El('div', this);
@@ -151,6 +156,8 @@ global('document', () => inPage.getStore()!.document);
 global('window', () => inPage.getStore()!.window);
 global('HTMLElement', () => El);
 
+const { createChat } = await import('../src/chat');
+const { createLink } = await import('../src/social/link');
 const { createSocialScreens } = await import('../src/social/social');
 const { tripFields } = await import('../src/social/types');
 const { PAD } = await import('../src/core/gamepad');
@@ -222,12 +229,16 @@ interface Tab {
   busy: boolean;
   blocked: ReadonlySet<string>;
   press: Parameters<SocialHost['chat']['onSpeaker']>[0];
+  /** The plaza's chat box, as shell.ts makes it. */
+  chat: ReturnType<typeof createChat>;
+  /** A key in the chat's field. */
+  chatKey(key: string, more?: { repeat?: boolean }): void;
   /** Runs in this page. */
   do<T>(run: () => T): T;
   buttons(root?: El): string[];
   has(words: string): boolean;
   click(words: string): Promise<void>;
-  key(code: string, target?: El | null): boolean;
+  key(code: string, target?: El | null, repeat?: boolean): boolean;
   /** A press on the controller. True when the social screens took it. */
   pad(button: number): boolean;
   /** Keeps the hub's answers to this call from the page until the function that comes back is run. */
@@ -253,6 +264,8 @@ function world(options: MockHubOptions = {}) {
     const one: Tab = {
       page, launches: [], saidMature: 0, left: null, said: [], asked: [], yes: true, signIns: 0, busy: false, blocked: new Set(), press: null, edit: null,
       screens: null as never,
+      chat: inside(() => createChat({ name: () => id, onOpen() {}, onClose() {}, onEscape: () => one.screens.answerTrip() })),
+      chatKey: (key, more = {}) => inside(() => page.hud.querySelector('.chat-field')!.emit('keydown', { key, stopPropagation() {}, ...more })),
       do: inside,
       buttons: (root = page.app) => root.all((node) => (node.tagName === 'button') && node.shown).map((node) => node.textContent.replace(/Esc$/, '')),
       has: (words) => one.buttons().includes(words),
@@ -268,7 +281,7 @@ function world(options: MockHubOptions = {}) {
         await hub.realtime.flush();
         await settle();
       },
-      key: (code, target = page.document.activeElement) => inside(() => one.screens.handleKey({ code, key: code, repeat: false, target, preventDefault() {} } as unknown as KeyboardEvent)),
+      key: (code, target = page.document.activeElement, repeat = false) => inside(() => one.screens.handleKey({ code, key: code, repeat, target, preventDefault() {} } as unknown as KeyboardEvent)),
       pad: (button) => inside(() => one.screens.pad({ nav: null, pressed: (pressed) => pressed === button })),
       hold(rpc) {
         let open = (): void => {};
@@ -287,10 +300,13 @@ function world(options: MockHubOptions = {}) {
       text: (name) => page.app.querySelectorAll(`.${name}`).filter((node) => node.shown).map((node) => node.textContent).join(' / '),
       shown: (name) => page.app.querySelectorAll(`.${name}`).some((node) => node.shown),
     };
+    // Only what the social screens make counts.
+    page.made = 0;
     one.screens = inside(() => createSocialScreens({
       app: page.app as never,
       hud: page.hud as never,
       chat: {
+        get open() { return one.chat.open; },
         setBlocked: (ids) => { one.blocked = ids; },
         onSpeaker: (run) => { one.press = run; },
         system: (words) => { one.said.push(words); },
@@ -313,6 +329,7 @@ function world(options: MockHubOptions = {}) {
         }
       },
       busy: () => one.busy,
+      clicked: () => page.clicked,
       clearScreen() {},
       releasePointer() {},
       padFocus: { move() {}, activate() {}, clear() {} },
@@ -503,6 +520,7 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   await ann.click('Block: Cat');
   assert.deepEqual([...ann.blocked], ['cat'], 'the chat hears of the block at once');
   assert.ok(!ann.asked.at(-1)!.detail.includes('party'), 'no party is shared');
+  await w.pass(1000);
   await ann.click('Unblock: Cat');
   assert.equal(ann.blocked.size, 0);
 
@@ -589,6 +607,24 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   assert.equal(reads(), 7, 'with the list here, the closed panel reads no more');
 }
 {
+  // Friends are switched off on the hub at this moment. That is no hub without friends: the list is still asked for.
+  const w = world();
+  await w.hub.plaza('ann').social.friends.block('bob');
+  w.hub.fail('friends.list', { error: 'unsupported' }, 2);
+  const ann = await w.tab('ann');
+  await w.pass(100);
+  assert.equal(w.hub.calls('friends.list').length, 1);
+  await w.pass(6000);
+  assert.deepEqual([...ann.blocked], ['bob'], 'the lines of blocked players are hidden once it is back');
+
+  // A hub that has no such function is not asked again.
+  const v = world();
+  v.hub.fail('friends.list', { error: 'unsupported', status: 404 }, 5);
+  await v.tab('ann');
+  await v.pass(60_000);
+  assert.equal(v.hub.calls('friends.list').length, 1);
+}
+{
   // News while the first list is on its way: that list still says who is blocked.
   const w = world();
   await w.hub.plaza('ann').social.friends.block('bob');
@@ -630,6 +666,330 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   await release();
   assert.equal(ann.text('social-title'), 'Settings', 'the panel does not jump');
   assert.equal(ann.text('social-note'), 'Report sent.');
+}
+
+{
+  // The settings do not come: the page says so, and asks again at a press.
+  const w = world();
+  const ann = await w.tab('ann');
+  w.hub.fail('social.prefs', { error: 'rpc_failed', status: 500 });
+  await ann.click('Friends and party');
+  await ann.click('Settings');
+  assert.match(ann.text('social-body'), /The hub is not answering/);
+  assert.ok(!ann.text('social-body').includes('Loading'));
+  const release = ann.hold('social.prefs');
+  await ann.click('Try again');
+  assert.match(ann.text('social-body'), /Loading your settings/);
+  await release();
+  assert.match(ann.text('social-body'), /Who sees where you are/);
+  assert.equal(w.hub.calls('social.prefs').length, 2);
+}
+
+// ---------- Rows stay where they are while the panel is open
+
+{
+  const w = world();
+  for (const id of ['eve', 'fay', 'gus']) w.hub.player(id).name = id[0]!.toUpperCase() + id.slice(1);
+  const ann = await w.tab('ann');
+  const rows = (): string[] => ann.page.app.querySelectorAll('.social-name').filter((node) => node.shown).map((node) => node.textContent);
+  w.hub.player('ann').befriend('bob');
+  w.hub.player('ann').befriend('cat');
+  await w.hub.plaza('dan').social.friends.add({ userId: 'ann' });
+  await w.pass(40_000);
+  // Cat came to the plaza since the last list: the order is the one of the list that is read for this opening.
+  await w.tab('cat');
+  await ann.click('Friends and party, 1 new');
+  await w.pass(6000);
+  assert.deepEqual(rows(), ['Dan', 'Cat', 'Bob']);
+
+  await w.hub.plaza('eve').social.friends.add({ userId: 'ann' });
+  await w.tab('bob');
+  w.hub.player('ann').befriend('fay');
+  await w.pass(31_000);
+  assert.deepEqual(rows(), ['Dan', 'Cat', 'Bob', 'Fay', 'Eve'], 'what is new stands below, and nobody moves up for being here');
+  assert.match(ann.text('social-body'), /BobIn the plaza/);
+  await ann.click('Party');
+  await ann.click('Friends, 2 new');
+  assert.deepEqual(rows(), ['Dan', 'Cat', 'Bob', 'Fay', 'Eve']);
+
+  await ann.click('Close');
+  await ann.click('Friends and party, 2 new');
+  await w.pass(6000);
+  assert.deepEqual([rows().slice(0, 2).sort(), rows().slice(2)], [['Dan', 'Eve'], ['Bob', 'Cat', 'Fay']], 'opened again: requests on top, then by place');
+
+  // The first reads for this opening fail. The rows on the screen keep their places when one goes through.
+  await ann.click('Close');
+  await w.pass(31_000);
+  w.hub.fail('friends.list', { error: 'rpc_failed', status: 500 }, 2);
+  await ann.click('Friends and party, 2 new');
+  const stood = rows();
+  await w.hub.plaza('gus').social.friends.add({ userId: 'ann' });
+  await w.pass(60_000);
+  assert.deepEqual(rows(), [...stood, 'Gus']);
+
+  // The same for invites, in the party tab.
+  await ann.click('Party');
+  const invite = async (id: string): Promise<void> => {
+    w.hub.player(id).befriend('ann');
+    await w.hub.plaza(id).social.party.invite('ann');
+    await w.hub.realtime.flush();
+    await settle();
+  };
+  const before = rows();
+  await invite('bob');
+  await invite('cat');
+  assert.deepEqual(rows(), [...before, 'Bob invites you to a party', 'Cat invites you to a party']);
+  await ann.click('Close');
+  await ann.click('Friends and party, 5 new');
+  assert.deepEqual(rows().slice(0, 2), ['Bob invites you to a party', 'Cat invites you to a party']);
+}
+{
+  // Two invites wait. An answer to the first does not put the keyboard on a button of the second.
+  const w = world();
+  const ann = await w.tab('ann');
+  for (const id of ['bob', 'cat']) {
+    w.hub.player(id).befriend('ann');
+    await w.hub.plaza(id).social.party.invite('ann');
+  }
+  await w.hub.realtime.flush();
+  await settle();
+  assert.match(ann.text('invite-card'), /Bob invites you/);
+  await ann.click('Not now');
+  assert.match(ann.text('invite-card'), /Cat invites you/);
+  const card = ann.page.app.querySelector('.invite-card');
+  assert.equal(ann.page.document.activeElement, card, 'the next Tab finds the buttons, and Enter presses none');
+  assert.equal(card?.tabIndex, -1, 'or a browser would not focus it');
+}
+
+{
+  // Two requests. A double tap on "No" for the first does not answer the second, which has moved up.
+  const w = world();
+  const ann = await w.tab('ann');
+  for (const id of ['bob', 'cat']) await w.hub.plaza(id).social.friends.add({ userId: 'ann' });
+  await w.pass(31_000);
+  await ann.click('Friends and party, 2 new');
+  await w.pass(6000);
+  const waiting = (): number => ann.page.app.querySelectorAll('.asks').length;
+  await ann.click('No');
+  assert.equal(waiting(), 1);
+  await ann.click('No');
+  assert.equal(waiting(), 1);
+  await w.pass(1000);
+  await ann.click('No');
+  assert.equal(waiting(), 0);
+}
+
+{
+  // The same on the screen of one player: "Take back request" comes where "Add friend" was.
+  const w = world();
+  const ann = await w.tab('ann');
+  ann.do(() => ann.press!('bob', 'Bob', null));
+  await w.pass(6000);
+  await ann.click('Add friend: Bob');
+  await ann.click('Take back request: Bob');
+  assert.deepEqual([w.hub.calls('friends.add').length, w.hub.calls('friends.remove').length], [1, 0]);
+  // The clock of the computer is set back: that is no reason to wait for it.
+  w.clock.jump(-3_600_000);
+  await ann.click('Take back request: Bob');
+  assert.equal(w.hub.calls('friends.remove').length, 1);
+}
+{
+  // The line under the list goes: a list that is scrolled to its end comes down, under the finger.
+  const w = world();
+  w.hub.player('ann').befriend('bob');
+  const ann = await w.tab('ann');
+  await ann.click('Friends and party');
+  await w.pass(6000);
+  const reads = (): number => w.hub.calls('friends.list').length;
+  w.hub.fail('friends.list', { error: 'rpc_failed', status: 500 }, 2);
+  while (!ann.text('social-foot')) await w.pass(1000);
+  const answer = ann.hold('friends.list');
+  for (const before = reads(); reads() === before;) await w.pass(1000);
+  await answer();
+  assert.equal(ann.text('social-foot'), '');
+  await ann.click('Invite: Bob');
+  assert.equal(w.hub.calls('party.invite').length, 0);
+  await w.pass(1000);
+  await ann.click('Invite: Bob');
+  assert.equal(w.hub.calls('party.invite').length, 1);
+}
+{
+  // The hub tells the newest request first. A row that is there stays where it is, and the new one comes below.
+  const w = world();
+  for (const id of ['bob', 'cat', 'dan']) await w.hub.plaza('ann').social.friends.add({ userId: id });
+  const ann = await w.tab('ann');
+  ann.edit = (rpc, answer) => (rpc === 'friends.list' ? { ...(answer as object), friends: [...(answer as { friends: unknown[] }).friends].reverse() } : answer);
+  await ann.click('Friends and party');
+  await w.pass(6000);
+  const names = (): string[] => ann.page.app.querySelectorAll('.social-row').filter((row) => row.shown).map((row) => /Bob|Cat|Dan|Eve/.exec(row.textContent)![0]);
+  assert.deepEqual(names(), ['Dan', 'Cat', 'Bob']);
+  w.hub.player('eve').name = 'Eve';
+  await w.hub.plaza('ann').social.friends.add({ userId: 'eve' });
+  await w.pass(31_000);
+  assert.deepEqual(names(), ['Dan', 'Cat', 'Bob', 'Eve']);
+  // Blocked players too.
+  for (const id of ['bob', 'cat']) await w.hub.plaza('ann').social.friends.block(id);
+  await w.pass(31_000);
+  await ann.click('Settings');
+  assert.deepEqual(names(), ['Cat', 'Bob']);
+  await w.hub.plaza('ann').social.friends.block('dan');
+  await w.pass(31_000);
+  assert.deepEqual(names(), ['Cat', 'Bob', 'Dan']);
+}
+
+// ---------- Places that nobody can check now
+
+{
+  const { hub, pages: [ann, bob], pass } = await party(['ann', 'bob']);
+  const old = /No news from the hub\. This may be old\./;
+  await ann!.click('Your party: 2 of 6. Open the party screen');
+  await pass(6000);
+  // One lost answer is asked for again before anybody reads about it.
+  const reads = (): number => hub.calls('friends.list').filter((call) => call.userId === 'ann').length;
+  const before = reads();
+  hub.fail('friends.list', { error: 'rpc_failed', status: 500 });
+  while (reads() === before) await pass(1000);
+  assert.ok(!ann!.shown('social-old'));
+  await pass(5000);
+  assert.equal(reads(), before + 2, 'not only after 30 seconds');
+  await pass(5000);
+  assert.ok(!ann!.shown('social-old'));
+
+  for (const rpc of ['friends.list', 'social.beat', 'party.get']) hub.fail(rpc, { error: 'rpc_failed', status: 500 }, 20);
+  await pass(60_000);
+  assert.match(ann!.text('social-foot'), old);
+  assert.match(ann!.text('party-bar'), old, 'the members are shown, and nobody knows where they are now');
+  assert.match(ann!.text('party-bar'), /BobIn the plaza/);
+  await ann!.click('Friends');
+  assert.match(ann!.text('social-foot'), old);
+  const body = ann!.page.app.querySelector('.social-body')!;
+  assert.deepEqual([body.nextSibling?.className, ann!.text('social-body').includes('old')], ['social-foot', false], 'under the rows, which stay where they are');
+  assert.ok(!ann!.has('Log in'), 'a login would not help');
+  await ann!.click('More about Bob');
+  assert.match(ann!.text('social-body'), /^Your friend {2}· {2}In the plaza/);
+  assert.match(ann!.text('social-foot'), old);
+  // Without a panel the bar finds out by itself.
+  assert.match(bob!.text('party-bar'), old);
+}
+{
+  const { hub, pages: [ann], pass } = await party(['ann', 'bob']);
+  await pass(6000);
+  hub.fail('social.beat', { error: 'rpc_failed', status: 500 });
+  hub.fail('party.get', { error: 'rpc_failed', status: 500 });
+  await pass(52_000);
+  assert.ok(ann!.shown('social-old'), 'the second look, 5 seconds after the first');
+  await pass(45_000);
+  assert.ok(!ann!.shown('social-old'), 'the next beat goes through');
+}
+{
+  // The login is good again. The keyboard was on "Log in", and stays in the panel.
+  const { hub, pages: [ann], pass } = await party(['ann', 'bob']);
+  await ann!.click('Friends and party');
+  await pass(6000);
+  for (const rpc of ['friends.list', 'social.beat', 'party.get']) hub.fail(rpc, { error: 'unauthorized', status: 401 });
+  while (!ann!.shown('social-foot') || !ann!.text('social-foot')) await pass(1000);
+  ann!.page.app.querySelector('.social-foot')!.all((node) => node.tagName === 'button')[0]!.focus();
+  assert.equal(ann!.page.document.activeElement?.textContent, 'Log in');
+  while (ann!.text('social-foot')) await pass(1000);
+  assert.deepEqual([ann!.text('social-foot'), ann!.page.document.activeElement?.className], ['', 'social-body']);
+}
+{
+  // Only the friends list fails. What the party says is news, and does not make the places of the friends new.
+  const { hub, pages: [ann], pass } = await party(['ann', 'bob']);
+  await ann!.click('Friends and party');
+  await pass(6000);
+  hub.fail('friends.list', { error: 'rpc_failed', status: 500 }, 20);
+  await pass(60_000);
+  for (let i = 0; i < 90; i += 1) {
+    assert.deepEqual([/This may be old/.test(ann!.text('social-foot')), /old/.test(ann!.text('party-bar'))], [true, false]);
+    await pass(1000);
+  }
+  await ann!.click('More about Bob');
+  assert.match(ann!.text('social-foot'), /This may be old/, 'it is the friend whose place stands here');
+  await ann!.click('Back');
+  await ann!.click('Settings');
+  assert.equal(ann!.text('social-foot'), '', 'no places here');
+}
+{
+  // Two calls of one moment that both fail are one lost answer.
+  const clock = handClock();
+  const link = createLink({ rpc: () => Promise.reject(new Error('no answer')), timers: clock.timers, again() {}, loginBack() {}, changed() {} });
+  const lose = (...ids: string[]) => Promise.allSettled(ids.map((id) => link.rpc(id, {})));
+  await lose('party.get', 'social.beat');
+  assert.equal(link.old('party'), null);
+  await clock.pass(5000);
+  await lose('party.get');
+  assert.deepEqual([link.old('party'), link.old('friends')], ['silent', null]);
+}
+{
+  // A new party says where its members are, whatever call brings it. An answer without one does not.
+  const clock = handClock();
+  let answer: object | null = null;
+  const link = createLink({ rpc: <T>() => (answer ? Promise.resolve(answer as T) : Promise.reject(new Error('no answer'))), timers: clock.timers, again() {}, loginBack() {}, changed() {} });
+  for (let i = 0; i < 2; i += 1) {
+    await Promise.allSettled([link.rpc('party.get', {})]);
+    await clock.pass(5000);
+  }
+  answer = { party: null };
+  await link.rpc('party.respond', {});
+  assert.equal(link.old('party'), 'silent');
+  answer = { party: { partyId: 'p' } };
+  await link.rpc('party.respond', {});
+  assert.equal(link.old('party'), null);
+}
+{
+  // The friends of a member who does not lead are not on the party screen, so nothing there is old with them.
+  const { hub, pages: [ann, bob], pass } = await party(['ann', 'bob']);
+  for (const one of [ann!, bob!]) await one.click('Your party: 2 of 6. Open the party screen');
+  await pass(6000);
+  hub.fail('friends.list', { error: 'rpc_failed', status: 500 }, 40);
+  await pass(60_000);
+  assert.deepEqual([ann!, bob!].map((one) => one.shown('social-old')), [true, false]);
+}
+{
+  // The heartbeat ends with the login. When the hub takes it again, it goes on.
+  const w = world();
+  w.hub.player('ann').befriend('bob');
+  const ann = await w.tab('ann', { shard: 'where-ann-is' });
+  await ann.click('Friends and party');
+  await w.pass(6000);
+  w.hub.fail('social.beat', { error: 'unauthorized', status: 401 });
+  while (!ann.text('social-foot')) await w.pass(1000);
+  while (ann.text('social-foot')) await w.pass(1000);
+  const before = w.hub.calls('social.beat').length;
+  await w.pass(100_000);
+  const beats = w.hub.calls('social.beat').slice(before);
+  assert.ok(beats.length >= 2, `${beats.length} beats`);
+  assert.deepEqual(beats.at(-1)!.body, { shard: 'where-ann-is' });
+}
+{
+  // A beat that fails after the player has signed out: nothing is asked with the old login any more.
+  const { hub, pages: [ann], pass } = await party(['ann', 'bob']);
+  await pass(6000);
+  const answer = ann!.hold('social.beat');
+  hub.fail('social.beat', { error: 'rpc_failed', status: 500 });
+  await pass(46_000);
+  ann!.do(() => ann!.screens.close());
+  await answer();
+  const calls = (): number => hub.calls().filter((call) => call.userId === 'ann').length;
+  const before = calls();
+  await pass(10_000);
+  assert.equal(calls(), before);
+}
+{
+  // The login is over: said at once, with the way to a new one, wherever places are shown.
+  const { hub, pages: [ann], pass } = await party(['ann', 'bob']);
+  await ann!.click('Your party: 2 of 6. Open the party screen');
+  await pass(6000);
+  for (const rpc of ['friends.list', 'social.beat', 'party.get']) hub.fail(rpc, { error: 'unauthorized', status: 401 }, 20);
+  await pass(30_000);
+  for (const name of ['social-foot', 'party-bar']) assert.match(ann!.text(name), /Your login has ended\. This may be old\.Log in/, name);
+  for (const tab of ['Friends', 'Settings']) {
+    await ann!.click(tab);
+    assert.match(ann!.text('social-foot'), /Your login has ended\. This may be old\.Log in/, tab);
+  }
+  await ann!.click('Log in');
+  assert.equal(ann!.signIns, 1);
 }
 
 // ---------- A guest: says why, and shows the way
@@ -727,6 +1087,169 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   assert.equal(bob!.launches.length, 0);
   assert.equal(hub.calls('party.stay').length, 1);
   assert.ok(bob!.shown('party-bar'), 'staying is not leaving the party');
+}
+
+{
+  // While the player writes in the chat: the trip waits, and the first Esc is for the card, not for the line.
+  const { pages: [, bob], start, seat, pass } = await party(['ann', 'bob']);
+  const field = bob!.page.hud.querySelector('.chat-field')!;
+  const write = (words: string): void => {
+    bob!.do(() => bob!.chat.show());
+    field.value = words;
+  };
+  write('wait for me');
+  await start(COOP);
+  await pass(20_000);
+  assert.equal(bob!.launches.length, 0, 'nobody is taken away in the middle of a sentence');
+  assert.deepEqual([bob!.text('trip-line'), bob!.shown('trip-seconds')], ['3This waits until you close the chat.', false]);
+  assert.equal(bob!.page.document.activeElement, field);
+  bob!.chatKey('Escape');
+  await settle();
+  assert.deepEqual([await seat('bob'), bob!.shown('trip-card')], ['declined', false]);
+  assert.deepEqual([bob!.chat.open, field.value, bob!.page.document.activeElement], [true, 'wait for me', field], 'the line is still there');
+  bob!.chatKey('Escape', { repeat: true });
+  assert.equal(bob!.chat.open, true, 'the same press, held down');
+  bob!.chatKey('Escape');
+  assert.equal(bob!.chat.open, false);
+
+  // Enter sends as ever. Then the three seconds start, and the card has the keyboard.
+  write('on my way');
+  await start(COOP);
+  await pass(5000);
+  bob!.chatKey('Enter');
+  assert.equal(bob!.chat.open, false);
+  assert.match(bob!.text('chat-log'), /on my way/);
+  await pass(2900);
+  assert.match(bob!.text('trip-line'), /^\dGet ready!$/);
+  assert.ok(bob!.shown('trip-seconds'));
+  assert.ok(bob!.page.app.querySelector('.trip-card')!.contains(bob!.page.document.activeElement));
+  assert.equal(bob!.launches.length, 0, 'three whole seconds');
+  await pass(300);
+  assert.equal(bob!.launches.length, 1);
+}
+{
+  // The same for a report that is being written. A field that is empty holds nobody back.
+  const { pages: [, bob], start, pass } = await party(['ann', 'bob']);
+  bob!.do(() => bob!.press!('cat', 'Cat', null));
+  await bob!.click('Report: Cat');
+  const story = bob!.page.app.querySelector('.social-story')!;
+  story.focus();
+  story.value = 'They said';
+  await start(COOP);
+  await pass(10_000);
+  assert.deepEqual([bob!.launches.length, bob!.page.document.activeElement], [0, story]);
+  assert.match(bob!.text('trip-line'), /This waits until you are done writing\./);
+  // On the way to "Send report" the focus is on another button, or on a phone nowhere.
+  await bob!.click('Mean to me or others');
+  await pass(5000);
+  bob!.page.document.activeElement?.blur();
+  await pass(5000);
+  assert.deepEqual([bob!.launches.length, bob!.shown('social-story')], [0, true]);
+  story.value = ' ';
+  await pass(3200);
+  assert.equal(bob!.launches.length, 1);
+}
+
+// ---------- After "Stay here" the keyboard is where it was
+
+{
+  // Esc held down answers the card. It does not go on to close the panel and throw the report away.
+  const { pages: [, bob], start, pass } = await party(['ann', 'bob']);
+  bob!.do(() => bob!.press!('cat', 'Cat', null));
+  await bob!.click('Report: Cat');
+  await start(COOP);
+  await pass(1000);
+  assert.ok(bob!.key('Escape'));
+  for (let i = 0; i < 5; i += 1) assert.ok(bob!.key('Escape', null, true));
+  assert.deepEqual([bob!.shown('trip-card'), bob!.shown('social-story')], [false, true]);
+  assert.ok(bob!.key('Escape'));
+  assert.ok(!bob!.shown('social-story'));
+}
+{
+  // A window lies over the card. The Esc that closes it, held down, does not answer the card nobody has seen.
+  const { pages: [, bob], start, seat, pass } = await party(['ann', 'bob']);
+  bob!.busy = true;
+  await start(COOP);
+  assert.equal(bob!.key('Escape'), false, 'it is for the window');
+  bob!.busy = false;
+  for (let i = 0; i < 5; i += 1) assert.equal(bob!.key('Escape', null, true), true);
+  await pass(500);
+  assert.deepEqual([await seat('bob'), bob!.shown('trip-card')], ['held', true]);
+  assert.equal(bob!.key('Escape'), true);
+  await settle();
+  assert.equal(await seat('bob'), 'declined');
+}
+{
+  const { hub, pages: [, bob], start, pass } = await party(['ann', 'bob']);
+  const { document } = bob!.page;
+  const toggle = bob!.page.app.querySelector('.social-btn')!;
+  const card = bob!.page.app.querySelector('.trip-card')!;
+  const focused = (): El | null => document.activeElement;
+  toggle.focus();
+  await start(COOP);
+  assert.equal(document.activeElement, card);
+  bob!.key('Escape');
+  await settle();
+  assert.equal(document.activeElement, toggle);
+
+  // Space jumps when a button was clicked. After a way back by script it would press the button instead.
+  bob!.page.clicked = true;
+  await start(COOP);
+  bob!.key('Escape');
+  await settle();
+  assert.equal(focused(), null);
+  bob!.page.clicked = false;
+
+  // In the panel the button is drawn again meanwhile. The one in its place counts.
+  bob!.do(() => bob!.screens.handleKey({ code: 'KeyP', key: 'p', target: null, preventDefault() {} } as unknown as KeyboardEvent));
+  await bob!.click('Party');
+  await pass(6000);
+  bob!.page.app.querySelector('.social-panel')!.all((node) => node.dataset.key === 'leave')[0]!.focus();
+  await start(COOP);
+  assert.equal(document.activeElement, card);
+  bob!.key('Escape');
+  await settle();
+  assert.equal(focused()?.dataset.key, 'leave');
+  assert.ok(focused()?.shown);
+
+  // An element that has gone, and nothing in its place: the plaza has the keys, as before.
+  await bob!.click('Close');
+  const gone = bob!.do(() => (globalThis.document as unknown as PageDocument).createElement('button'));
+  bob!.page.app.append(gone);
+  gone.focus();
+  await start(COOP);
+  gone.remove();
+  bob!.key('Escape');
+  assert.equal(document.activeElement, null);
+
+  // A launch gives nothing back: the page goes. When it is refused, the card remembers.
+  toggle.focus();
+  hub.fail('portal.enter', { error: 'rate_limited' });
+  await start(COOP);
+  await pass(3000);
+  assert.match(bob!.text('trip-card'), /Not so fast/);
+  assert.equal(document.activeElement, card);
+  await bob!.click('Stay here');
+  assert.equal(document.activeElement, toggle);
+  await start(COOP);
+  await pass(3000);
+  assert.deepEqual([bob!.left, document.activeElement], [COOP, null]);
+}
+for (const panel of [false, true]) {
+  // The bar is drawn again with the trip. The focus goes back to the bar, not to a button of the panel with the same work.
+  const { pages: [ann], start } = await party(['ann', 'bob']);
+  const { document, app } = ann!.page;
+  const bar = app.querySelector('.party-bar')!;
+  if (panel) await ann!.click('Your party: 2 of 6. Open the party screen');
+  for (const [key, back] of [['travel', undefined], ['head', 'head']] as const) {
+    bar.all((node) => node.dataset.key === key)[0]!.focus();
+    await start(COOP);
+    assert.equal(document.activeElement, app.querySelector('.trip-card'));
+    ann!.key('Escape');
+    await settle();
+    assert.deepEqual([bar.contains(document.activeElement), document.activeElement?.dataset.key], [true, back]);
+  }
+  assert.equal(bar.tabIndex, -1, 'or a browser would not focus it');
 }
 
 // ---------- Kick, leave, block

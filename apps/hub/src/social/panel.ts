@@ -1,8 +1,12 @@
 /** The Friends panel: one window under the top-right buttons, with tabs, a way back and one line of news. */
 import { audio } from '../audio';
 import { button, el, redraw } from './dom';
+import { oldLine } from './party-bar';
 import type { Screens, Tab, View } from './screens';
-import { addForm, friendsView, partyView, personView, pickView, reportDraft, reportView, settingsView, travelView, type ReportDraft } from './views';
+import { addForm, friendsView, oldOf, partyView, personView, pickView, reportDraft, reportView, settingsView, travelView, type ReportDraft } from './views';
+
+/** Nobody means the button that has come under their finger since a shorter time than this. */
+const MOVED_MS = 400;
 
 const TAB_NAMES: Record<Tab, string> = { friends: 'Friends', party: 'Party', settings: 'Settings' };
 
@@ -11,6 +15,8 @@ export interface Panel {
   readonly tab: Tab;
   readonly view: View;
   readonly root: HTMLElement;
+  /** A moment ago the rows moved, or another button came in the place of one. */
+  readonly moved: boolean;
   show(tab?: Tab, view?: View): void;
   close(): void;
   /** One step back, or closed when there is none. */
@@ -50,15 +56,21 @@ export function createPanel(options: PanelOptions): Panel {
   tabBar.setAttribute('aria-label', 'Sections');
   const body = el('div', 'social-body');
   body.tabIndex = -1;
+  // Under the rows, so that they stay where they are when it comes and goes.
+  const foot = el('div', 'social-foot');
   const news = el('p', 'social-note');
   news.setAttribute('role', 'status');
-  root.append(head, tabBar, body, news);
+  root.append(head, tabBar, body, foot, news);
   options.hud.append(root);
 
   let tab: Tab = options.tabs[0]!;
   let view: View = { at: 'main' };
   let draft: ReportDraft | null = null;
   let openedFrom: HTMLElement | null = null;
+  /** The screen that is drawn, its rows and buttons for one person, and when they last changed places. */
+  let drawn = '';
+  let rows: (string | undefined)[] = [];
+  let movedAt = -Infinity;
   const form = addForm(options.screens);
 
   function draw(): Node[] {
@@ -96,7 +108,18 @@ export function createPanel(options: PanelOptions): Panel {
         return node;
       }));
     }
+    const c = options.screens();
     redraw(body, draw());
+    const inFoot = foot.contains(document.activeElement);
+    const hadFoot = foot.firstElementChild !== null;
+    redraw(foot, oldLine(oldOf(c, tab, view), () => c.signIn()));
+    // "Log in" has gone with the keyboard on it.
+    if (inFoot && !foot.firstElementChild) body.focus({ preventScroll: true });
+    const before = drawn === tab + view.at ? rows : [];
+    drawn = tab + view.at;
+    rows = [...Array.from(body.querySelectorAll<HTMLElement>('.social-row'), (row) => row.dataset.row), ...Array.from(body.querySelector('.social-column')?.children ?? [], (node) => (node as HTMLElement).dataset.key)];
+    // Without the foot the list is taller, and one that is scrolled to its end comes down.
+    if (before.some((row, i) => i < rows.length && rows[i] !== row) || (before.length > 0 && hadFoot && !foot.firstElementChild)) movedAt = c.now();
   }
 
   function go(next: View): void {
@@ -132,6 +155,7 @@ export function createPanel(options: PanelOptions): Panel {
     const hadFocus = root.contains(document.activeElement);
     root.hidden = true;
     body.replaceChildren();
+    drawn = '';
     view = { at: 'main' };
     draft = null;
     if (hadFocus) {
@@ -159,6 +183,11 @@ export function createPanel(options: PanelOptions): Panel {
     get open() { return !root.hidden; },
     get tab() { return tab; },
     get view() { return view; },
+    get moved() {
+      const passed = options.screens().now() - movedAt;
+      // A clock that was set back says nothing.
+      return passed >= 0 && passed < MOVED_MS;
+    },
     root,
     show,
     close,

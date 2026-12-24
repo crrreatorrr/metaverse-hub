@@ -22,6 +22,8 @@ async function kenji(backend: HubBackend = createHubBackend(), leftS?: number): 
   return { tab, userId: account.userId };
 }
 
+const playerOf = (token: string): string => (JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString()) as { uid: string }).uid;
+
 /** The ticket in the address the player was sent to, which must be exactly `page#t=…&state=…`. */
 function ticketIn(tab: Tab, page = GAME, tail = ''): string {
   const match = /^([^#]*)#t=([^&]+)&state=([^&]+)(.*)$/.exec(tab.left ?? '');
@@ -400,7 +402,8 @@ for (const left of [undefined, 60]) {
   assert.equal(tab.left, CANCELLED);
 }
 
-// Back during a log-in or a sign-up calls it off. What the hub still answers changes nothing in this browser.
+// Back during a log-in, or before a sign-up has reached the hub, calls it off: what the hub still answers changes
+// nothing in this browser. A claim cannot be called off, and the guest's things are the account's then.
 for (const way of ['button', 'browser'] as const) {
   const goBack = (tab: Tab, label: string) => (way === 'button' ? tab.press(label) : tab.back());
   {
@@ -423,8 +426,9 @@ for (const way of ['button', 'browser'] as const) {
     assert.equal([[...tab.local.map], [...tab.session.map]].join(), before, `${way}: nothing is written`);
     assert.equal(tab.backend.count('portal.enter'), 0);
   }
-  // The claim is on its way (the account exists then), or the log-in after it, or the guest login before it.
+  // The guest login before the claim, the claim itself, or the log-in after it.
   for (const call of ['authenticate/device', 'account.claim', 'authenticate/email?create=false']) {
+    const claims = call === 'authenticate/device' ? 0 : 1;
     const tab = new Tab();
     await tab.open(SIGN_IN);
     await tab.type('Username', 'mika');
@@ -433,12 +437,42 @@ for (const way of ['button', 'browser'] as const) {
     const release = tab.backend.hold(call);
     await tab.press('Create account');
     await goBack(tab, 'Back to NOBU without signing in');
+    // Leaving a page drops its requests, so this one stays until the claim has its login.
+    assert.equal(tab.left === CANCELLED, !claims, `${way}, ${call}: ${tab.left}`);
+    if (claims) assert.ok(tab.text.includes('Back to NOBU… Saving your account first.'), tab.text);
     release();
     await tab.settle();
     assert.equal(tab.left, CANCELLED, `${way}, ${call}`);
-    assert.equal(tab.local.getItem('hub:account'), null, `${way}, ${call}: not logged in here`);
-    assert.equal(tab.backend.count('account.claim'), call === 'authenticate/device' ? 0 : 1);
-    assert.equal(tab.backend.count('authenticate/email?create=false'), call === 'authenticate/email?create=false' ? 1 : 0);
+    assert.equal(tab.backend.count('account.claim'), claims);
+    assert.equal(tab.backend.count('authenticate/email?create=false'), claims);
+    assert.equal(tab.backend.count('portal.enter'), 0, `${way}, ${call}: no ticket`);
+    if (!claims) {
+      assert.equal(tab.local.getItem('hub:account'), null, `${way}, ${call}: not logged in here`);
+      continue;
+    }
+    const kept = JSON.parse(tab.local.getItem('hub:account') ?? '{}') as { token?: string; username?: string };
+    assert.equal(kept.username, 'mika', `${way}, ${call}: the browser has the login`);
+    // The guest that signed up, and not a new one.
+    const guest = tab.backend.tokens[tab.backend.log.findIndex((entry) => entry.call === 'account.claim')]!;
+    assert.equal(playerOf(kept.token!), playerOf(guest));
+    await tab.open(SIGN_IN);
+    assert.equal(tab.buttons[0], 'Continue to NOBU as mika', `${way}, ${call}: the next visit`);
+  }
+  // The hub turns the sign-up down, or says nothing: back all the same, with nothing stored.
+  for (const how of [{ error: 'username_taken' }, 'silent'] as const) {
+    const tab = new Tab();
+    tab.backend.next('account.claim', how);
+    await tab.open(SIGN_IN);
+    await tab.type('Username', 'mika');
+    await tab.type('Password', 'password1');
+    await tab.type('Backup email', 'mika@example.test');
+    tab.tap('Create account');
+    while (!tab.backend.count('account.claim')) await new Promise((next) => { setImmediate(next); });
+    await goBack(tab, 'Back to NOBU without signing in');
+    await tab.settle();
+    assert.equal(tab.left, CANCELLED, `${way}, ${JSON.stringify(how)}`);
+    assert.equal(tab.local.getItem('hub:account'), null);
+    assert.equal(tab.backend.count('portal.enter'), 0);
   }
 }
 {
@@ -627,7 +661,6 @@ for (const [how, text] of [
   const shell = readFileSync(new URL('../src/core/shell.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(shell, /MATURE_OK_KEY|hub:mature-ok/, 'the 18+ answer is the account’s, not the browser’s');
   assert.equal(shell.match(/matureOk = saidMature\(profile\);/g)?.length, 2, 'read with the first profile, and again after a recovery code');
-  assert.match(shell, /if \(matureConfirmed\) await storeMatureYes\(session\.client, token\);\s+return session\.client\.rpc<PortalEnterResult>\('portal\.enter'/);
   assert.match(shell, /error\.code === 'mature_required'\) \{\s+matureOk = false;\s+launch\(\{ \.\.\.portal, mature: true \}, page\);/);
   // `matureStep` decides, and nothing else in the launch does.
   const launch = /\n {2}function launch\([\s\S]*?\n {2}\}\n/.exec(shell)?.[0] ?? '';

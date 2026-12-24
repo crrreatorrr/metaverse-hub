@@ -83,6 +83,20 @@ namespace SocialCall {
     nk.localcachePut("soc:m:" + kind + ":" + userId, nk.uuidv4(), MARK_S);
   }
 
+  /**
+   * Is this switch on for them? Parties need the heartbeat of `social_friends`: without it everyone in one would be
+   * away. So they are off without it. Throws when the switch cannot be read: a page must not take that for "off".
+   */
+  export function on(nk: nkruntime.Nakama, flag: string, userId: string, logger: nkruntime.Logger): boolean {
+    var flags = flag === "social_party" ? ["social_friends", flag] : [flag];
+    for (var i = 0; i < flags.length; i++) {
+      if (Flags.on(nk, flags[i], userId, logger)) continue;
+      if (Flags.on(nk, flags[i], userId, logger, { onReadError: true })) throw new Error("switch not read " + flags[i]);
+      return false;
+    }
+    return true;
+  }
+
   /** The caller's session is still the account's open one. Only its state counts, not the lease. */
   function sessionOpen(nk: nkruntime.Nakama, userId: string, sid: string, at: string): boolean {
     if (!UUID.test(sid)) return false;
@@ -128,7 +142,7 @@ namespace SocialCall {
       try {
         var userId = String(ctx.userId || "").toLowerCase();
         if (!UUID.test(userId)) throw refuse("unauthorized");
-        if (!Flags.on(nk, rule.flag, userId, logger)) throw refuse("unsupported");
+        if (!on(nk, rule.flag, userId, logger)) throw refuse("unsupported");
         var vars = ctx.vars || {};
         var scope = vars.scope || "hub";
         if (scope !== "hub" && scope !== "game") throw refuse("wrong_scope");
@@ -249,6 +263,7 @@ namespace SocialPresence {
    * The player signs out: `end` does the rest of it. Another tab with the same login may not know yet, and
    * would put them back in the plaza with its next beat, also after a restart of the hub. So the login is
    * stored first: the page asks only once, whatever becomes of the call. A login on another device goes on.
+   * Signing out matters more than the note and the clean-up, so neither of them can fail it.
    */
   export function signOut(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, userId: string, end: () => void): void {
     try {
@@ -256,6 +271,10 @@ namespace SocialPresence {
         "INSERT INTO game.social_signed_out (user_id, login_at) SELECT $1::uuid, $2::bigint WHERE $2::bigint IS NOT NULL ON CONFLICT DO NOTHING",
         [userId, HubIdentity.loginAt(ctx)],
       );
+    } catch (e) {
+      logger.error("sign-out: the login is not noted " + String(e));
+    }
+    try {
       end();
     } finally {
       clear(nk, userId);
@@ -410,7 +429,7 @@ namespace SocialPresence {
     }
     SocialCleanup.maybe(nk, call.logger);
 
-    var parties = Flags.on(nk, "social_party", me, call.logger);
+    var parties = SocialCall.on(nk, "social_party", me, call.logger);
     var now = counts(nk, me);
     var party = parties && now.party ? HubParty.beat(call) : null;
     return {
@@ -428,14 +447,14 @@ namespace SocialCleanup {
   var PARTIES_PER_RUN = 500;
 
   export function maybe(nk: nkruntime.Nakama, logger: nkruntime.Logger): void {
-    // The claim is one indexed write that finds nothing most of the time. Asking once a minute is enough.
-    if (nk.localcacheGet("soc:sweep") === "1") return;
-    nk.localcachePut("soc:sweep", "1", 60);
     try {
+      // The claim is one indexed write that finds nothing most of the time. Asking once a minute is enough.
+      if (nk.localcacheGet("soc:sweep") === "1") return;
+      nk.localcachePut("soc:sweep", "1", 60);
       var claimed = nk.sqlQuery("UPDATE game.maint_sweep SET ran_at = now() WHERE name = 'social' AND ran_at < now() - interval '1 hour' RETURNING name", []);
       if (claimed && claimed.length) run(nk);
     } catch (e) {
-      // A beat must not fail because of it. The next hour tries again.
+      // Neither a beat nor a sign-out may fail because of it. The next hour tries again.
       logger.warn("social clean-up failed " + String(e));
     }
   }

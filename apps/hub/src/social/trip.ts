@@ -8,8 +8,8 @@
  */
 import type { GameId, HubParty, HubSdkError, PartyView, SocialTimers, TravelView } from '@metaverse/hub-sdk';
 import { audio } from '../audio';
-import { button, el, redraw } from './dom';
-import { codeOf, errorText, refusalOf, type RefusalAct } from './texts';
+import { button, byKey, el, redraw } from './dom';
+import { WAIT_TEXTS, codeOf, errorText, refusalOf, type RefusalAct } from './texts';
 import type { PartyLaunch } from './types';
 
 export const COUNT_MS = 3000;
@@ -50,6 +50,12 @@ export interface TripOptions {
   visible(): boolean;
   /** Something lies over the card. */
   busy(): boolean;
+  /** Where the player is writing something: the trip waits until they are done, says so, and takes no focus. */
+  typing(): keyof typeof WAIT_TEXTS | null;
+  /** What has the focus got it from a click or a tap. */
+  clicked(): boolean;
+  /** The part around this button that is drawn again as a whole, with a new button for the old one. */
+  homeOf(node: HTMLElement): HTMLElement | null;
   signIn(): void;
   showParty(): void;
   releasePointer(): void;
@@ -96,10 +102,14 @@ export function createTripCard(options: TripOptions): TripCard {
   let tickedAt = 0;
   /** The page was hidden: is the seat still ours? The countdown waits for the answer. */
   let checking = false;
-  /** At the last look, something lay over the card. */
-  let covered = false;
+  /** At the last look, something lay over the card, or the player was typing. */
+  let paused = false;
+  /** What had the focus before the card took it, and the part of the page around it. */
+  let from: HTMLElement | null = null;
+  let home: HTMLElement | null = null;
   let stopped = false;
   let secondsNode: HTMLElement | null = null;
+  let lineNode: HTMLElement | null = null;
 
   const say = (seconds: number): string => String(Math.max(1, seconds));
 
@@ -111,7 +121,13 @@ export function createTripCard(options: TripOptions): TripCard {
     halt();
     const drawn = next !== null && next.kind !== 'leaving';
     if (!drawn) {
-      if (root.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+      if (root.contains(document.activeElement)) {
+        // With a launch the page goes, or a refusal comes back to this card.
+        if (!next && from) (from.isConnected ? from : home && byKey(home, from.dataset.key))?.focus({ preventScroll: true });
+        // Nothing took it.
+        if (root.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+      }
+      if (!next) from = null;
       root.hidden = true;
       root.replaceChildren();
       return;
@@ -120,17 +136,26 @@ export function createTripCard(options: TripOptions): TripCard {
     draw(next);
     if (opens) {
       audio.play(next.kind === 'refused' ? 'ui_error' : 'ui_notify');
-      covered = options.busy();
-      if (!covered) takeFocus();
+      paused = isPaused();
+      if (!paused) takeFocus();
     }
-    // Nothing tells when the window over the card is gone, so a covered card looks for it.
-    if (next.kind === 'count' || covered) tickSoon();
+    // Nothing tells when the window over the card is gone or the line is sent, so the card looks for it.
+    if (next.kind === 'count' || paused) tickSoon();
   }
 
-  /** The buttons need the mouse, and the next Tab should reach them. A line being typed is left alone. */
+  const isPaused = (): boolean => options.busy() || options.typing() !== null;
+
+  /** The buttons need the mouse, and the next Tab should reach them. A field is left alone. */
   function takeFocus(): void {
     options.releasePointer();
-    if (!isTyping(document.activeElement)) root.focus({ preventScroll: true });
+    const active = document.activeElement as HTMLElement | null;
+    if (isTyping(active)) return;
+    // Space is Jump on a button that was clicked. After a way back by script it would press it.
+    if (active && active !== document.body && !root.contains(active) && !options.clicked()) {
+      from = active;
+      home = options.homeOf(active);
+    }
+    root.focus({ preventScroll: true });
   }
 
   function draw(now: Exclude<Card, { kind: 'leaving' }>): void {
@@ -139,13 +164,16 @@ export function createTripCard(options: TripOptions): TripCard {
     const row = el('div', 'guide-row');
     const parts: HTMLElement[] = [title];
     secondsNode = null;
+    lineNode = null;
     root.setAttribute('role', now.kind === 'count' ? 'status' : 'alertdialog');
     root.setAttribute('aria-label', title.textContent ?? '');
     if (now.kind === 'count') {
       const line = el('p', 'trip-line');
-      secondsNode = el('span', 'trip-seconds', say(Math.ceil(now.left / 1000)));
+      secondsNode = el('span', 'trip-seconds');
       secondsNode.setAttribute('aria-hidden', 'true');
-      line.append(secondsNode, el('span', '', now.trip.room === 'none' ? 'Everyone plays their own run.' : 'Get ready!'));
+      lineNode = el('span', '');
+      line.append(secondsNode, lineNode);
+      count(now);
       const no = answer('Stay here', 'no', leave);
       const key = el('span', 'trip-key key-help', options.usingPad() ? 'Y' : 'Esc');
       key.setAttribute('aria-hidden', 'true');
@@ -163,6 +191,17 @@ export function createTripCard(options: TripOptions): TripCard {
     }
     root.hidden = false;
     redraw(root, [...parts, row]);
+  }
+
+  /** The seconds that are left, or why they stand still. */
+  function count(now: Card & { kind: 'count' }): void {
+    if (!secondsNode || !lineNode) return;
+    const writes = options.typing();
+    secondsNode.hidden = writes !== null;
+    secondsNode.textContent = say(Math.ceil(now.left / 1000));
+    const words = writes ? WAIT_TEXTS[writes] : now.trip.room === 'none' ? 'Everyone plays their own run.' : 'Get ready!';
+    // The card is read out when it changes, so only a change is written.
+    if (lineNode.textContent !== words) lineNode.textContent = words;
   }
 
   function answer(text: string, kind: 'yes' | 'no', run: () => void, off = false): HTMLButtonElement {
@@ -186,16 +225,16 @@ export function createTripCard(options: TripOptions): TripCard {
   function tick(): void {
     timer = null;
     const passed = Math.min(Math.max(0, timers.now() - tickedAt), STEP_MS);
-    const was = covered;
-    covered = options.busy();
-    if (was && !covered) takeFocus();
+    const was = paused;
+    paused = isPaused();
+    if (was && !paused) takeFocus();
     if (card?.kind === 'count') {
-      // Three whole seconds from the moment the card can be seen, as after a hidden page.
-      if (was || covered) card.left = COUNT_MS;
+      // Three whole seconds from the moment the player can look at the card, as after a hidden page.
+      if (was || paused) card.left = COUNT_MS;
       else if (options.visible() && !checking) card.left -= passed;
       if (card.left <= 0) return go(card.trip, { confirm: false, rejoin: false });
-      if (secondsNode) secondsNode.textContent = say(Math.ceil(card.left / 1000));
-    } else if (!covered) return;
+      count(card);
+    } else if (!paused) return;
     tickSoon();
   }
 
