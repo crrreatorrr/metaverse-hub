@@ -43,8 +43,8 @@ function start(opts: { paid?: boolean; ranked?: string } = {}): Arena {
   const earns: unknown[][] = [];
   const wins: unknown[][] = [];
   const payRows: unknown[][] = [];
-  mod.nk.onSql('game.sproto_pvp_result', (args) => {
-    payRows.push(args);
+  mod.nk.onSql('game.sproto_pvp_result', (_args, sql) => {
+    if (sql.includes('INSERT')) payRows.push([sql]);
     return [{ paid: opts.paid !== false }];
   });
   mod.nk.onSql('game.earn_tickets', (args) => {
@@ -526,7 +526,7 @@ function staleWin(a: Arena, rounds: { round: number; winnerSeat: number | null; 
   assert.deepEqual(plain(out.paid), {});
   assert.equal(a.earns.length, 0);
   assert.equal(a.payRows.length, 1);
-  assert.deepEqual(plain(a.payRows[0]!.slice(4)), [5, 10], 'pair and daily caps');
+  assert.match(String(a.payRows[0]![0]), /GREATEST\(w, l\)\) < 5 AND .* AND r\.winner = w\) < 10 /, 'pair and daily caps');
   assert.equal(a.wins.length, 0, 'over the caps, sproto_wins is not posted');
 }
 

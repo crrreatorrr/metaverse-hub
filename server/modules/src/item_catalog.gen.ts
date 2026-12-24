@@ -34,7 +34,7 @@ namespace ItemCatalog {
   }
 
   /** The first 16 hex digits of the sha256 of ITEMS and TARGET_NAMES. */
-  export var VERSION = "a808c230bf548df1";
+  export var VERSION = "25e681400e817a9e";
 
   /** What can be worn where. */
   export var SLOTS: { [target: string]: string[] } = {"hub":["title","trail","outfit","held"],"hpos10i":["feet","pet"],"nobu":["raft","trail"],"sproto":["staff_look","bolt"],"sproto-fighter":["nameplate"],"sproto-arcade":["vehicle","pet"],"sproto-coop-battle":["weapon","outfit","pet"],"sproto-open-world":["trail","outfit","pet"],"sproto-racer":["trail","passenger","decal"]};
@@ -59,6 +59,7 @@ namespace ItemCatalog {
     {"id":"pet_scrapjaw","name":"Scrapjaw","type":"pet","sourceGame":"sproto-open-world","howTo":"Beat Scrapjaw in Sproto Open World.","art":{},"uses":{"hub":{"slot":"pet","kind":"look","text":"Follows you."},"hpos10i":{"slot":"pet","kind":"look","text":"Follows you."},"sproto-arcade":{"slot":"pet","kind":"look","text":"Follows you."},"sproto-racer":{"slot":"passenger","kind":"look","text":"Rides in your kart."}},"maxQty":1,"accountBound":true,"mature":false,"status":"live","sort":240,"signedInOnly":false},
     {"id":"racer_racing_stripes","name":"Racing Stripes","type":"wearable","sourceGame":"sproto-racer","howTo":"Win an online race in Sproto Racer.","art":{},"uses":{"hpos10i":{"slot":"feet","kind":"look","text":"Striped shoes."},"nobu":{"slot":"raft","kind":"look","text":"A striped raft."},"sproto-arcade":{"slot":"vehicle","kind":"look","text":"Stripes on your vehicle."}},"maxQty":1,"accountBound":true,"mature":false,"status":"live","sort":250,"signedInOnly":true},
     {"id":"fighter_duelist_title","name":"Duelist","type":"title","sourceGame":"sproto-fighter","howTo":"Win an online duel in Sproto Fighter.","art":{},"uses":{"hub":{"slot":"title","kind":"look","text":"Shown with your name in the plaza, and in games that draw titles."}},"maxQty":1,"accountBound":true,"mature":false,"status":"live","sort":260,"signedInOnly":true},
+    {"id":"duel_spellbreaker_title","name":"Spellbreaker","type":"title","sourceGame":"sproto","howTo":"","art":{},"uses":{"hub":{"slot":"title","kind":"look","text":"Shown with your name in the plaza, and in games that draw titles."}},"maxQty":1,"accountBound":true,"mature":false,"status":"unreleased","sort":265,"signedInOnly":true},
     {"id":"arc_the_remote","name":"The Remote","type":"trophy","sourceGame":"sproto-arcade","howTo":"Finish the campaign in Sproto Arcade.","art":{},"uses":{"hub":{"slot":"held","kind":"look","text":"Hold it in the plaza."},"sproto":{"slot":"bolt","kind":"look","text":"Your bolts look like TV static."}},"maxQty":1,"accountBound":true,"mature":false,"status":"live","sort":270,"signedInOnly":false},
     {"id":"arcade_player_two_title","name":"Player Two","type":"title","sourceGame":"sproto-arcade","howTo":"","art":{},"uses":{"hub":{"slot":"title","kind":"look","text":"Shown with your name in the plaza, and in games that draw titles."}},"maxQty":1,"accountBound":true,"mature":false,"status":"unreleased","sort":275,"signedInOnly":true},
     {"id":"pet_starter","name":"Spark","type":"pet","sourceGame":"hub","howTo":"Everyone has it.","art":{"model":"/world/v2/pets/pet_starter.glb"},"uses":{"hub":{"slot":"pet","kind":"look","text":"Follows you."}},"maxQty":1,"accountBound":true,"mature":false,"status":"live","sort":300,"signedInOnly":false},
@@ -168,6 +169,7 @@ namespace ItemCatalog {
     {"game":"peoples-bitcoin","event":"pb.quest_complete","match":{"questId":"quest_way_out"},"itemId":"pb_gavel","trust":"verified","requires":[],"qty":1,"dayLimit":null,"held":false},
     {"game":"sproto-racer","event":"srv.racer.race_won","match":{"online":true},"itemId":"racer_racing_stripes","trust":"verified","requires":[],"qty":1,"dayLimit":null,"held":false},
     {"game":"sproto-fighter","event":"srv.fighter.duel_won","match":{"online":true},"itemId":"fighter_duelist_title","trust":"verified","requires":[],"qty":1,"dayLimit":null,"held":false},
+    {"game":"sproto","event":"srv.sproto.duel_won","match":{"checked":true},"itemId":"duel_spellbreaker_title","trust":"verified","requires":[],"qty":1,"dayLimit":null,"held":false},
     {"game":"sproto-arcade","event":"srv.arcade.coop_cleared","match":{"checked":true},"itemId":"arcade_player_two_title","trust":"verified","requires":[],"qty":1,"dayLimit":null,"held":false},
   ];
 }
