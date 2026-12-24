@@ -35,8 +35,13 @@ interface RacerStanding {
   driver: string;
   /** Finish time in microseconds, or null for a kart that did not finish. */
   finishUs: number | null;
+  /** The seat's player drove as this was decided: over the line, or at the end for a kart that did not finish. */
   human: boolean;
   name: string;
+  /** Ticks from GO to this kart's finish, or to the end of the race. */
+  raceTicks: number;
+  /** How many of those its player drove. Silence does not count, an open page with hands off does. */
+  drivenTicks: number;
 }
 
 interface RacerResults {
@@ -74,11 +79,14 @@ interface RacerHostOptions {
   seatCount?: number;
   maxHumans?: number;
   minPlayers?: number;
+  /** Players the lobby waits for by id, whoever else is there. `start()` does not wait. */
+  expected?: string[];
   allowLateJoin?: boolean;
 }
 
 interface RacerMatchHost {
-  join(playerId: string, meta?: { name?: string }): boolean;
+  /** `relics`: what the server says this player owns. HELLO's car and driver are checked against it. */
+  join(playerId: string, meta?: { name?: string; relics?: string[] }): boolean;
   leave(playerId: string): boolean;
   /** Never throws. Malformed or over-rate input is dropped and counted in `stats`. */
   receive(playerId: string, opCode: number, data: Uint8Array | string): boolean;
