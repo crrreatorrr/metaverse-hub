@@ -100,6 +100,7 @@ Most need a feature of the hub. After `init`, ask `sdk.supports?.('<feature>')`,
 
 - The game draws it, as text and never as HTML: a player chose the account name in it. **Let it ignore input for its first half second.** It opens without being asked for, and its answer cannot be undone.
 - The order at the start: `beginHubVisit`, `progress.hold()`, `init`, then `attach`, or `release` without a session. Give `attach` the SDK itself. A wrapper must pass on `importStatus` and `recordImport`, or there is no question.
+- **When `store.sync()` is `syncing`, call `await store.flush()` before `importOffer()`.** Something saved while the store was reading the cloud, such as a setting or a story scene, waits for the next push, and until then there is no question.
 - "Ask me later" only closes it. After "Add it", show `IMPORT_TEXT[await offer.accept()]`.
 - A saved field that also means "already paid" is not imported.
 
