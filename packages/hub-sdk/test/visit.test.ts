@@ -28,7 +28,7 @@ interface Load {
   /** Default: what a game on `play.hub.test` gives. Null: the game gives none. */
   hubUrl?: string | null;
   referrer?: string;
-  navigation?: string;
+  navigation?: HubVisitEnv['navigation'];
   tab?: KeyValue;
   now?: number;
 }
@@ -210,21 +210,28 @@ const REFUSED = { kind: 'refused', reason: 'origin' };
   empty.env.location!.hash = '#t=one';
   assert.deepEqual(empty.begin(), UNVERIFIED, 'the page came without a ticket');
 
-  for (const navigation of ['reload', 'back_forward']) {
+  for (const type of ['reload', 'back_forward']) {
+    const navigation = { type, name: 'https://play.hub.test/nobu/' };
     const tab = memoryKeyValue();
     assert.deepEqual(load({ tab, hash: '#t=one', referrer }).begin(), VERIFIED);
-    assert.deepEqual(load({ tab, hash: '#t=one', referrer, navigation }).begin(), VERIFIED, `${navigation}: the first verdict`);
-    assert.deepEqual(load({ tab, hash: '#t=two', referrer, navigation }).begin(), UNVERIFIED, navigation);
+    assert.deepEqual(load({ tab, hash: '#t=one', referrer, navigation }).begin(), VERIFIED, `${type}: the first verdict`);
+    assert.deepEqual(load({ tab, hash: '#t=two', referrer, navigation }).begin(), UNVERIFIED, type);
     assert.deepEqual(load({ tab, hash: '#t=two', referrer }).begin(), UNVERIFIED, 'and it stays so');
     assert.deepEqual(load({ tab, hash: '#t=three', referrer }).begin(), VERIFIED, 'through the hub again');
     assert.deepEqual(load({ hash: '#t=one', referrer: 'https://evil.example/', navigation }).begin(), REFUSED);
   }
 
+  // The ticket was exchanged while the page was still loading.
+  const navigation = { type: 'navigate', name: 'https://play.hub.test/nobu/#t=one' };
+  assert.deepEqual(load({ hash: '#t=one', referrer, navigation }).begin(), VERIFIED);
+  assert.deepEqual(load({ hash: '#t=two', referrer, navigation }).begin(), UNVERIFIED);
+  assert.deepEqual(load({ hash: '#t=one', referrer, navigation: { ...navigation, name: 'https://play.hub.test/nobu/' } }).begin(), VERIFIED, 'a browser that keeps no fragment');
+
   // The browser says it itself. An old one that does not, and one that has nothing to say, count as a fresh page.
   const real = performance.getEntriesByType;
   const says = (answer: () => unknown[]) => Object.defineProperty(performance, 'getEntriesByType', { configurable: true, writable: true, value: answer });
   try {
-    says(() => [{ type: 'reload' }]);
+    says(() => [{ type: 'reload', name: 'https://play.hub.test/nobu/' }]);
     assert.deepEqual(load({ hash: '#t=one', referrer }).begin(), UNVERIFIED);
     says(() => []);
     assert.deepEqual(load({ hash: '#t=one', referrer }).begin(), VERIFIED);
@@ -399,6 +406,28 @@ for (const extra of ['', '&state=unknown', '&signin=cancelled']) {
   const sdk = createHubSdk({ ...env, readHash: () => kept, writeHash: () => { kept = ''; } });
   await sdk.init(GAME);
   assert.equal(sdk.getSession!()?.playerId, 'player-1', extra);
+}
+
+// A game with its own `readHash` asks twice on one page. The second ticket did not come from the hub.
+{
+  const hub = createMockHub();
+  let kept = await hub.enter(GAME);
+  const { visit: _visit, ...env } = hub.page(GAME).env;
+  const browser = { document: { referrer: 'https://hub.test/' }, window: { location: { host: 'play.hub.test', pathname: '/nobu/', search: '' } } };
+  for (const [name, value] of Object.entries(browser)) Object.defineProperty(globalThis, name, { configurable: true, value });
+  try {
+    const sdk = createHubSdk({ ...env, hubUrl: 'https://hub.test/', readHash: () => kept, writeHash: (hash) => { kept = hash; } });
+    const mark = () => (JSON.parse(env.session!.getItem(`hub:${GAME}:visit`)!) as { verified: boolean }).verified;
+    await sdk.init(GAME);
+    assert.equal(mark(), true);
+    hub.player('mallory');
+    kept = await hub.enter(GAME, { player: 'mallory' });
+    await sdk.init(GAME);
+    assert.deepEqual([sdk.getSession!()?.playerId, mark()], ['mallory', false]);
+    assert.equal(await sdk.importStatus!(), null, 'and nobody is asked to add their progress there');
+  } finally {
+    for (const name of Object.keys(browser)) Reflect.deleteProperty(globalThis, name);
+  }
 }
 
 // However a game hands the ticket over, one from another site opens no session. The second kind forgets it when it has been read.

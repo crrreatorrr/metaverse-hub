@@ -79,7 +79,7 @@ The port is part of the host. A referrer that is not an http(s) address counts a
 | Another host, hub host known | `refused`, reason `origin`. The ticket is removed, and nothing redeems it |
 
 - **"The developer's own machine"** is `localhost`, a name under `.localhost`, `127.0.0.1` or `[::1]`, with any port. A page on `play.<domain>` is never that, so there a referrer on `localhost` is refused like any other host.
-- **The referrer is about the page, not about the ticket.** It stays the hub while the page is open and after a reload. A ticket from another place can get into that address, for example a pasted link. So a ticket counts as the hub's only when the browser says that the page was opened anew (`navigate`, not `reload` or `back_forward`) and the ticket was there from the start. Entering through the hub again always counts.
+- **The referrer is about the page, not about the ticket.** It stays the hub while the page is open and after a reload. A ticket from another place can get into that address, for example a pasted link. So a ticket counts as the hub's only when the browser says that the page was opened anew (`navigate`, not `reload` or `back_forward`) and the ticket was there from the start. Where the browser still knows the fragment it opened the page with, that decides. Entering through the hub again always counts.
 - **Names in the fragment are compared decoded**, both to read a key and to remove it: `#%74=` and `#?t=` are a `t` too. All other keys keep their exact text.
 - `init` and `redeemTicket` both ask `beginHubVisit` before they use a ticket. After `refused` they take none. A refused ticket that is put into the address again is refused and removed again.
 
