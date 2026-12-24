@@ -19,7 +19,9 @@ mod.nk.onSql('game.sproto_wager_settle', () => [{ r: JSON.stringify({ status: 's
 mod.nk.onSql('game.sproto_wager_refund', () => [{ r: JSON.stringify({ status: 'refunded' }) }]);
 mod.nk.onSql('game.award_event', () => [{ result: JSON.stringify({ granted_items: ['fighter_duelist_title'] }) }]);
 let broken = false;
+let watch = () => {};
 mod.nk.onSql('game.fighter_duel_record', () => {
+  watch();
   if (broken) throw new Error('database is down');
   return [{ result: '{"recorded": true}' }];
 });
@@ -124,10 +126,24 @@ for (const wager of [false, true]) {
     return { calls, messages };
   });
   assert.deepEqual(seen[1], seen[0], wager ? 'wager' : 'quick');
-  assert.deepEqual(seen[0]!.calls, [...(wager ? ['sproto_wager_settle'] : []), 'fighter_duel_record', 'award_event'], 'the wager is paid before the record is written');
+  assert.deepEqual(seen[0]!.calls, [...(wager ? ['sproto_wager_settle'] : []), 'award_event', 'fighter_duel_record'], 'the wager and the title come before the record');
   assert.deepEqual(JSON.parse(String(seen[0]!.messages.at(-1)![1])), {
     status: 'settled', winnerSeat: 0, reason: 'verified', wager, stake: 10, deltas: wager ? { [A]: 10, [B]: -10 } : {},
   });
+}
+
+// ---- the database is slow: when the record is written, both players have the result. Nothing they see waits for it.
+for (const wager of [false, true]) {
+  for (const [why, winner, , end] of ends) {
+    if (winner === undefined) continue;
+    fight(null);
+    const duel = playing(wager);
+    let told: unknown[] = [];
+    watch = () => { told = duel.m.dispatcher.sent<{ reason: string }>(OP.OUTCOME).map((message) => message.body.reason); };
+    end(duel);
+    watch = () => {};
+    assert.deepEqual(told, [why], `${wager ? 'wager' : 'quick'} ${why}: OUTCOME is out before the record`);
+  }
 }
 
 // ---- fighter.record

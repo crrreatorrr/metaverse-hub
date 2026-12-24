@@ -109,10 +109,11 @@ players, the winner (null for a draw), the reason, the mode, both fighters, the 
 time. The reasons are `verified`, `draw`, `time_up` and `forfeit`. A cancelled duel, `both_left` and
 `timeout` have no result and no row. Rematches count like any other duel.
 
-The match writes the row with `game.fighter_duel_record` when it closes a duel, after the wager and
-before `OUTCOME`. That function is the only writer of the table, and the first call for a match id is the
-one that counts. If the write fails, one line `record not written` is logged as an error, and the result,
-the wager and the `OUTCOME` stay as they are.
+The match writes the row with `game.fighter_duel_record` when it closes a duel. That is the last thing it
+does, after the wager, `OUTCOME` and the Duelist title: a slow database delays the row and nothing else.
+So a page that asks for the record in the moment `OUTCOME` arrives may get the list without that duel.
+The function is the only writer of the table, and the first call for a match id is the one that counts.
+If the write fails, one line `record not written` is logged as an error, and nothing else changes.
 
 `fighter.record` answers with the caller's own record. It takes no account id, so nobody can read
 somebody else's. It works on the hub login and on a Sproto Fighter game session, for guests too.
