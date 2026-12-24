@@ -94,7 +94,7 @@ function run(script: string, args: string[]): { status: number; stderr: string }
     return { status: failed.status ?? -1, stderr: failed.stderr ?? '' };
   }
 }
-for (const script of ['plaza-bots.ts', 'coop-bots.ts', 'coop-acceptance.ts', 'mixed.ts']) {
+for (const script of ['plaza-bots.ts', 'coop-bots.ts', 'coop-acceptance.ts', 'mixed.ts', 'open-world-bots.ts']) {
   const silent = run(script, []);
   assert.equal(silent.status, 2, `${script} refuses to start without a target (stderr: ${silent.stderr.trim()})`);
   assert.match(silent.stderr, /--url.*NAKAMA_URL/, `${script} says how to name the target`);
