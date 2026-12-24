@@ -87,14 +87,17 @@ export function oldOf(c: Screens, tab: Tab, view: View): Old | null {
   return shown ?? (c.old('friends') === 'login' ? 'login' : null);
 }
 
+/** Instead of a list that is not here yet: why. With a login that is over the panel says so by itself. */
+function unread(c: Screens, loading: string): Node[] {
+  const { failure } = c.people!;
+  return c.old('friends') === 'login' ? [] : [text(failure ? errorText(failure, c.now()) : loading, 'soft')];
+}
+
 export function friendsView(c: Screens, form: HTMLElement): Node[] {
   const people = c.people!;
   if (c.guest) return [guestPart(c)];
   const nodes: Node[] = [form];
-  if (!people.loaded) {
-    if (c.old('friends') !== 'login') nodes.push(text(people.failure ? errorText(people.failure, c.now()) : 'Looking for your friends…', 'soft'));
-    return nodes;
-  }
+  if (!people.loaded) return [...nodes, ...unread(c, 'Looking for your friends…')];
   const of = (state: SocialFriend['state']): SocialFriend[] => people.rows.filter((row) => row.state === state);
   const received = c.order.arrange('received', of(2), idOf, people.fresh);
   const sent = inPlace(c, 'sent', of(1));
@@ -264,12 +267,14 @@ export function settingsView(c: Screens): Node[] {
     if (c.invites) nodes.push(part('Who can invite you to a party', who('invites')));
   }
   const blocked = inPlace(c, 'blocked', people.rows.filter((row) => row.state === 3));
-  nodes.push(part('Blocked players', blocked.length
-    ? list(blocked.map((row) => {
-      const one = someone(row);
-      return personRow(c, one, 'Blocked', [forWho(c, 'Unblock', 'unblock', one, () => unblock(c, one), { look: 'quiet' })], 'offline');
-    }))
-    : text('You have not blocked anybody.', 'soft')));
+  const known: Node[] = blocked.length ? [list(blocked.map((row) => {
+    const one = someone(row);
+    return personRow(c, one, 'Blocked', [forWho(c, 'Unblock', 'unblock', one, () => unblock(c, one), { look: 'quiet' })], 'offline');
+  }))] : [];
+  // Before the first list there are only those whom the player has blocked just now.
+  if (!people.loaded) known.push(...unread(c, 'Looking for the players you blocked…'));
+  else if (!known.length) known.push(text('You have not blocked anybody.', 'soft'));
+  if (known.length) nodes.push(part('Blocked players', ...known));
   return nodes;
 }
 

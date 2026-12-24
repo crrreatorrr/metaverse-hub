@@ -59,7 +59,8 @@ const BOTH = ['social_friends', 'social_party'];
     for (const [rpc, scope] of RPCS) {
       if (away === 'social_party' && rpc in FRIENDS && rpc !== 'social.beat') continue;
       const answer = mod.call<Answer>(rpc, scope === 'game' ? GAME : HUB, {});
-      assert.equal(answer.error, 'rpc_failed', `${rpc} without ${away}`);
+      // Whoever came with a party reads that there is a seat: a page whose list has no parties would give up otherwise.
+      assert.equal(answer.error, rpc === 'party.arrival' ? 'room_failed' : 'rpc_failed', `${rpc} without ${away}`);
     }
     // Whoever came to a game without a party does not wait for the switch. Unless nobody can tell.
     seat = () => [];

@@ -35,7 +35,7 @@ if (social) {
 
 | `result` | The page shows |
 | --- | --- |
-| `none` | its normal menu: nobody travelled here |
+| `none` | its normal menu: nobody travelled here, or parties are off and the hub cannot be reached |
 | `solo` | its normal play: this game has no shared room |
 | `joined` | the lobby that `join` opened |
 | `failed` | its normal menu, with its own words for `code`. Never the code itself |
@@ -47,8 +47,9 @@ if (social) {
 - When `join` finds that the room is over (`match_ended` or `match_not_found`), `runPartyArrival` asks the hub
   again. When it finds that you are still in your last match (`already_in_match`), or the connection is lost on
   the way, it calls `join` again: open a new connection there each time.
-- `runPartyArrival` always ends: after 30 s without a room, and after 60 s in `join`. In a room that starts
-  its match, `join` should return when the player is in the lobby, not when the match begins.
+- `runPartyArrival` always ends: after 30 s without a room, after about 6 s when the hub lists no parties and
+  cannot be reached, and after 60 s in `join`. In a room that starts its match, `join` should return when the
+  player is in the lobby, not when the match begins.
 - A game page cannot invite, kick, lead or start a trip. That is for the plaza.
 - A page on SDK 0.16.1 keeps working. Friends see its player as long as the game holds a hub socket.
 

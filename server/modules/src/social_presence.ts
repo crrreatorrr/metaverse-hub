@@ -48,7 +48,7 @@ namespace SocialCall {
     scope: "any" | "hub" | "game";
     limit: number;
     windowMs?: number;
-    /** While the switch cannot be read: the answer for a caller whom this call does not concern. Null for everybody else, who asks again. */
+    /** While the switch cannot be read: the answer for a caller whom this call does not concern. Null, or a refusal, for everybody else, who asks again. */
     unread?: (nk: nkruntime.Nakama, userId: string, sid: string) => Json | null;
   }
 
