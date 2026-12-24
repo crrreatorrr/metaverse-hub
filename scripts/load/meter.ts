@@ -3,8 +3,8 @@
 import { pct } from './bots';
 import type { Part } from './plan';
 
-/** Checklist section 5. */
-export const PASS = { p95Ms: 250, errorShare: 0.001 } as const;
+/** Checklist section 5. `passwordMs` is a choice of this script, for the two calls the checklist's limit does not fit. */
+export const PASS = { p95Ms: 250, errorShare: 0.001, passwordMs: 2000 } as const;
 export const STOP = {
   errorShare: 0.01,
   /** The share is taken over the last minute, so an hour without errors does not hide a bad one. */
@@ -15,17 +15,30 @@ export const STOP = {
 
 /**
  * Making an account and logging in: the hub hashes a password, which takes about half a second on purpose.
- * Their errors count like all others, but their times stay out of the limit for all requests: while the bots
- * join they would be the slowest 5% of every run.
+ * Their errors count like all others, but their times have a limit of their own: while the bots join they would
+ * be the slowest 5% of every run.
  */
 export const PASSWORDS: ReadonlySet<string> = new Set(['account.claim', 'log-in']);
+
+/** Errors that no request had. One is enough not to pass: as a share of all requests nobody would see them. */
+export const TRIP = 'party trip';
+export const FRIENDS = 'friends';
 
 export interface Row { kind: string; answers: number; errors: number; p50: number; p95: number; p99: number }
 /**
  * `inside`: what running matches answered, and how often they stayed silent. Kept apart: there are many
  * more of these than requests, so in one share they would hide failing requests.
  */
-export interface PhaseRow extends Row { lost: number; inside: { answers: number; silent: number } }
+export interface PhaseRow extends Row {
+  lost: number;
+  inside: { answers: number; silent: number };
+  /** Making an account and logging in. */
+  passwords: Row;
+  /** Teams that travelled as a party and did not end up in one room. */
+  apart: number;
+  /** How often a friend was not there or shown offline. */
+  friendless: number;
+}
 
 interface Bucket { ms: Map<string, number[]>; errors: Map<string, number>; lost: number; worldMs: Map<string, number[]>; silent: Map<string, number> }
 
@@ -144,13 +157,15 @@ export class Meter {
   /** All requests of one phase together. The times are without the passwords. */
   phaseRow(name: string): PhaseRow {
     const bucket = this.phases.get(name);
-    if (!bucket) return { ...row(name, [], 0), lost: 0, inside: { answers: 0, silent: 0 } };
+    const passwords = row('passwords', [...PASSWORDS].flatMap((kind) => bucket?.ms.get(kind) ?? []), 0);
+    if (!bucket) return { ...row(name, [], 0), lost: 0, inside: { answers: 0, silent: 0 }, passwords, apart: 0, friendless: 0 };
     const sum = (counts: Iterable<number>): number => [...counts].reduce((a, b) => a + b, 0);
     const size = (lists: Map<string, number[]>): number => sum([...lists.values()].map((ms) => ms.length));
     return {
       ...row(name, [...bucket.ms].flatMap(([kind, ms]) => (PASSWORDS.has(kind) ? [] : ms)), sum(bucket.errors.values())),
       answers: size(bucket.ms), lost: bucket.lost,
       inside: { answers: size(bucket.worldMs), silent: sum(bucket.silent.values()) },
+      passwords, apart: bucket.errors.get(TRIP) ?? 0, friendless: bucket.errors.get(FRIENDS) ?? 0,
     };
   }
 
@@ -181,12 +196,17 @@ export function errorShare(r: PhaseRow): number {
 export function misses(r: PhaseRow): string[] {
   const out: string[] = [];
   if (r.p95 >= PASS.p95Ms) out.push(`95% of answers took up to ${Math.round(r.p95)} ms, the limit is ${PASS.p95Ms} ms`);
+  if (r.passwords.p95 >= PASS.passwordMs) {
+    out.push(`95% of the answers to ${[...PASSWORDS].join(' and ')} took up to ${Math.round(r.passwords.p95)} ms, their limit is ${PASS.passwordMs} ms`);
+  }
   const share = errorShare(r);
   if (share >= PASS.errorShare) out.push(`${(share * 100).toFixed(2)}% errors, the limit is ${PASS.errorShare * 100}%`);
   const { answers, silent } = r.inside;
   if (silent && silent / (answers + silent) >= PASS.errorShare) {
     out.push(`running matches were silent, ${silent} of ${answers + silent} times (${((silent / (answers + silent)) * 100).toFixed(2)}%), the limit is ${PASS.errorShare * 100}%`);
   }
+  if (r.apart) out.push(`parties: ${r.apart} ${r.apart === 1 ? 'trip' : 'trips'} did not bring the whole team to one room`);
+  if (r.friendless) out.push(`friends: ${r.friendless} ${r.friendless === 1 ? 'time' : 'times'} a friend was not there or shown offline`);
   return out;
 }
 

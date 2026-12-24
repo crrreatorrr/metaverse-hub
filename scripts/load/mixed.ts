@@ -6,13 +6,14 @@
 import { NAKAMA_URL } from './require-target';
 import { botClient, guestDeviceId, pct } from './bots';
 import { Offered } from './features';
-import { FriendWatch } from './friend-watch';
+import { FriendWatch, FRIENDS_WITHIN_MS } from './friend-watch';
 import { errorShare, Meter, PASS, PASSWORDS, STOP, verdict, type Ran, type Row } from './meter';
 import { inPlace } from './places';
 import { buildPlan, OptionError, parseOptions, PART_NAME, PARTS, phaseAt, total, USAGE, type LoadOptions, type Part } from './plan';
 import { Player, reasonOf, Seen, Stop, type Field } from './player';
 import { coopTeam, pbPlayer, plazaPlayer, soloPlayer } from './players';
 import { compare, rehearse, RewardBook } from './rewards';
+import { LOOK } from './social';
 import { isThisComputer } from './target';
 import { readWallets, WALLETS } from './wallets';
 
@@ -91,6 +92,7 @@ const field: Field = {
   offered: new Offered(opts.social),
   friends: new FriendWatch(),
   groups: new Map(),
+  pages: new Set(),
   seen: new Seen(),
 };
 const { meter, stop, offered, seen } = field;
@@ -141,6 +143,7 @@ const PLAN_DONE = 'the plan is finished';
 const progressMs = Math.min(30_000, Math.max(5000, plan.endMs / 12));
 let nextProgress = progressMs;
 let shown = '';
+let looked = '';
 while (stop.reason === null) {
   const ms = performance.now() - from;
   const phase = phaseAt(plan, ms);
@@ -152,6 +155,10 @@ while (stop.reason === null) {
   }
   if (phase.name !== shown) say(`${phase.name}: ${phase.joining ? 'going to' : 'at'} ${phase.players} players for ${clock(phase.endMs - phase.startMs)}`);
   shown = phase.name;
+  if (!phase.joining && looked !== phase.name && ms >= phase.endMs - LOOK.beforeEndMs) {
+    looked = phase.name;
+    for (const page of field.pages) void page.look();
+  }
   if (ms >= nextProgress) {
     nextProgress += progressMs;
     const now = meter.phaseRow(phase.name);
@@ -215,25 +222,16 @@ const own = (r: Row): string => `${r.kind} (${r.answers} answers, 95% within ${M
 const slow = meter.kinds().filter((r) => r.p95 >= PASS.p95Ms && !PASSWORDS.has(r.kind)).map(own);
 const passwords = meter.kinds().filter((r) => PASSWORDS.has(r.kind) && r.answers).map(own);
 
-/** What was wrong for the whole run with friends, parties and items, however few errors that makes. */
-function wrongFeatures(): string[] {
-  return [
-    ...(seen.itemsWrong.length ? [`items: ${seen.itemsWrong.length} were missing or there twice, see above`] : []),
-    ...(seen.friendsWrong.length ? [`friends: ${seen.friendsWrong.length} times a friend was not there or shown offline, see above`] : []),
-    ...(seen.apart && !seen.together ? ['parties: no team ended up in one room'] : []),
-  ];
-}
-
 /** The result for each number of players. `rewards`: what is wrong with them, or null. */
 function conclude(rewards: string | null): boolean {
-  console.log(`\nResult from outside, limits: 95% of answers under ${PASS.p95Ms} ms, errors under ${PASS.errorShare * 100}%, all players in place, no silent matches, no missing or double rewards or items`);
+  console.log(`\nResult from outside, limits: 95% of answers under ${PASS.p95Ms} ms, errors under ${PASS.errorShare * 100}%, all players in place, no silent matches, no missing or double rewards or items, no friend missing or shown offline, every party in one room`);
   console.log(`  ${offered.line()}`);
   let passed = false;
   for (const [players, ran] of groups) {
     const why = verdict(ran);
-    // The wallets are read for the whole run, so a wrong reward counts against the target.
+    // The wallets are read for the whole run, so a wrong reward counts against the target. A wrong item does too.
     if (players === targetSize && rewards) why.push(`rewards: ${rewards}`);
-    if (players === targetSize) why.push(...wrongFeatures());
+    if (players === targetSize && seen.itemsWrong.length) why.push(`items: ${seen.itemsWrong.length} were missing or there twice, see above`);
     if (players === targetSize) passed = !why.length;
     console.log(`  ${players} players: ${why.length ? 'NOT PASSED' : 'passed'}`);
     for (const line of why) console.log(`    ${line}`);
@@ -241,7 +239,7 @@ function conclude(rewards: string | null): boolean {
       if (!joining && !row.answers && !row.errors) console.log(`    ${name}: nobody sent a request in this time, only the connections and the matches were watched`);
     }
   }
-  if (passwords.length) console.log(`  Not in the time limit, because hashing a password takes about half a second on purpose: ${passwords.join(', ')}`);
+  if (passwords.length) console.log(`  With a limit of their own, ${PASS.passwordMs} ms, because hashing a password takes about half a second on purpose: ${passwords.join(', ')}`);
   if (slow.length) console.log(`  Over ${PASS.p95Ms} ms by themselves, which the limit for all requests together can hide: ${slow.join(', ')}`);
   console.log(`  Ended after ${clock(lastedMs)}: ${stop.reason}.`);
   if (ownLateMs > 50) {
@@ -299,8 +297,9 @@ if (offered.used('items')) {
   list('Wrong inventories', itemsWrong);
 }
 if (offered.used('friends')) {
-  const { planned, made, shown } = field.friends.counts;
+  const { planned, made, shown, open } = field.friends.counts;
   console.log(`\nFriends: ${planned ? `${made} of ${planned} planned friendships made, ${shown} of them seen online` : 'nobody in this run has any: that takes two plaza players or a Coop Battle party'}.`);
+  if (open) console.log(`  For ${open} of them no list was read after ${FRIENDS_WITHIN_MS / 1000} s with both players there, so this run says nothing about ${open === planned ? 'friends' : 'those'}.`);
   list('Wrong friends lists', seen.friendsWrong);
 }
 if (offered.used('parties')) {
@@ -323,7 +322,7 @@ for (const [what, command] of SERVER) console.log(`  ${what}\n    ${command}`);
 
 console.log(`\nMIXED_REPORT ${JSON.stringify({
   target: NAKAMA_URL, startedAt: since, lastedS: Math.round(lastedMs / 1000), ended: stop.reason, players: opts.players, passed,
-  phases: phases.map(({ phase, row, there }) => ({ name: phase.name, players: phase.players, inPlace: there.count, complete: whole(phase), inside: row.inside, answers: row.answers, errors: row.errors, lost: row.lost, p50: Math.round(row.p50), p95: Math.round(row.p95), p99: Math.round(row.p99) })),
+  phases: phases.map(({ phase, row, there }) => ({ name: phase.name, players: phase.players, inPlace: there.count, complete: whole(phase), inside: row.inside, answers: row.answers, errors: row.errors, lost: row.lost, p50: Math.round(row.p50), p95: Math.round(row.p95), p99: Math.round(row.p99), passwordsP95: Math.round(row.passwords.p95), apart: row.apart, friendless: row.friendless })),
   // What each player was offered and took part in, and each kind of request for itself.
   features: { line: offered.line(), without: opts.social ? [] : ['social'], players: offered.players, offeredTo: offered.to, partyRooms: offered.partyRooms },
   kinds: Object.fromEntries(meter.kinds().map((r) => [r.kind, { answers: r.answers, errors: r.errors, p50: Math.round(r.p50), p95: Math.round(r.p95), p99: Math.round(r.p99) }])),

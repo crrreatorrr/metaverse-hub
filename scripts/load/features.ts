@@ -9,14 +9,15 @@ const LISTED: Record<Feature, string> = { import: 'import.v1', items: 'items.v1'
 /** `--without social` leaves these out. */
 const SOCIAL: readonly Feature[] = ['friends', 'parties'];
 
-/** The hub does not list this one. A trip tells it: with a room for the whole party, or without. */
-export type PartyRooms = 'on' | 'off' | null;
+/** The hub does not list this one. A trip tells it: with a room for the whole party, or without. The hub asks its switch for each leader. */
+export type PartyRooms = 'on' | 'off' | 'some' | null;
 
 export class Offered {
   /** How many bots have read their profile, and how many of them the hub offers each feature. */
   players = 0;
   readonly to: Record<Feature, number> = { import: 0, items: 0, friends: 0, parties: 0 };
-  partyRooms: PartyRooms = null;
+  /** Whether the hub opened a room for a team's party, by team. */
+  private readonly rooms = new Map<string, boolean>();
 
   /** `social` false: this run leaves friends and parties out. */
   constructor(readonly social: boolean) {}
@@ -35,6 +36,20 @@ export class Offered {
     return this.to[feature] > 0 && (this.social || !SOCIAL.includes(feature));
   }
 
+  /** What this team's trip told. */
+  room(team: string, opened: boolean): void {
+    this.rooms.set(team, opened);
+  }
+
+  private get opened(): number {
+    return [...this.rooms.values()].filter(Boolean).length;
+  }
+
+  get partyRooms(): PartyRooms {
+    if (!this.rooms.size) return null;
+    return this.opened === this.rooms.size ? 'on' : this.opened ? 'some' : 'off';
+  }
+
   /** One line for the report. Whatever a run did not have stands in capitals. */
   line(): string {
     if (!this.players) return 'Features: UNKNOWN, no bot could read its profile';
@@ -45,7 +60,8 @@ export class Offered {
       if (!this.used(feature)) return `${name} LEFT OUT (--without social)`;
       return n === this.players ? `${name} on` : `${name} ON FOR ONLY ${n} of ${this.players} players`;
     };
-    const rooms = this.partyRooms === 'on' ? 'on' : this.partyRooms === 'off' ? 'OFF on this server' : 'NOT TRIED';
-    return `Features: ${FEATURES.map(say).join(', ')}${this.used('parties') ? `, Coop Battle rooms for parties ${rooms}` : ''}`;
+    const rooms = { on: 'on', off: 'OFF on this server', some: `ON FOR ONLY ${this.opened} of ${this.rooms.size} teams` };
+    const partyRooms = this.partyRooms ? rooms[this.partyRooms] : 'NOT TRIED';
+    return `Features: ${FEATURES.map(say).join(', ')}${this.used('parties') ? `, Coop Battle rooms for parties ${partyRooms}` : ''}`;
   }
 }

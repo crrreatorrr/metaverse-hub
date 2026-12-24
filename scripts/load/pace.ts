@@ -10,7 +10,7 @@ const SPARE_MS = 5000;
 const A_MINUTE: Readonly<Record<string, number>> = {
   'social.beat': 6, 'friends.list': 12, 'friends.add': 30,
   'party.get': 30, 'party.invite': 12, 'party.respond': 20, 'party.travel': 4, 'party.arrival': 40, 'party.arrived': 20,
-  'inventory.get': 30, 'loadout.equip': 60, 'hub.join': 6, 'portal.enter': 10,
+  'inventory.get': 30, 'loadout.equip': 60, 'hub.join': 6, 'portal.enter': 10, 'coop.room_create': 5,
 };
 const AN_HOUR: Readonly<Record<string, number>> = { 'friends.add': 10, 'party.invite': 60, 'party.travel': 30 };
 

@@ -2,13 +2,22 @@
 // game's (packages/hub-sdk/src/social.ts). The bots do the same, at the same times.
 import type { HubRealtime } from '../../packages/hub-sdk/src/index';
 import type { FriendRow } from './friend-watch';
-import { fault, tell, type BeatAnswer, type Beats, type PartyView, type Player } from './player';
+import { FRIENDS } from './meter';
+import { between, fault, tell, type BeatAnswer, type Beats, type PartyView, type Player } from './player';
 
 /** An open friends panel reads the list again this often. */
 const PANEL_MS = 30_000;
 /** After news, the least time between two reads of the list with the panel open, and closed. */
 const GAP_OPEN_MS = 5000;
 const GAP_CLOSED_MS = 30_000;
+/** A first list that did not come is asked for again after 2, 4, 8, 16 and then every 30 s. */
+const RETRY_MS = 2000;
+
+/**
+ * Before the end of each hold every player with friends looks at the list twice, all of them spread over some
+ * seconds. Most have the panel closed, and would not see otherwise that a friend is missing or shown offline.
+ */
+export const LOOK = { beforeEndMs: 45_000, spreadMs: 20_000, againMs: 6000 } as const;
 
 /** The hub's pushes. Below zero: Nakama's own, for a friend request and an accepted one. */
 const FRIENDS_CHANGED = new Set([1104, -2, -3]);
@@ -36,6 +45,11 @@ export class PlazaPage {
   private readonly beats: Beats | null = null;
   private requests = 0;
   private listing = false;
+  /** There was a first list. */
+  private loaded = false;
+  /** Lists in a row that did not come. */
+  private failures = 0;
+  private looking = false;
   private newsAgain = false;
   private readAt = -Infinity;
   private listAt = Infinity;
@@ -45,6 +59,7 @@ export class PlazaPage {
 
   constructor(private readonly player: Player, rt: HubRealtime, private readonly options: PageOptions = {}) {
     if (!player.features.has('friends')) return;
+    player.field.pages.add(this);
     rt.onNotification(({ code, content }) => this.pushed(code, (content ?? {}) as Record<string, unknown>));
     this.beats = player.openPage(() => player.hub(), () => (this.shard ? { shard: this.shard } : {}), (answer) => this.heard(answer));
     this.news();
@@ -60,6 +75,7 @@ export class PlazaPage {
   /** Resolves when no beat of this page is on its way any more. */
   async close(): Promise<void> {
     this.open = false;
+    this.player.field.pages.delete(this);
     clearTimeout(this.listTimer);
     await this.beats?.stop();
   }
@@ -91,10 +107,32 @@ export class PlazaPage {
     else this.plan(0);
   }
 
+  /** The player opens the panel for a moment, and once more: the first list can have been on its way when something changed. */
+  async look(): Promise<void> {
+    const { field, userId } = this.player;
+    if (!field.friends.expects(userId)) return;
+    for (const ms of [between(0, LOOK.spreadMs), LOOK.againMs]) {
+      await field.stop.sleep(ms);
+      if (!this.open || field.stop.reason !== null) return;
+      this.looking = true;
+      this.news();
+      this.looking = false;
+    }
+  }
+
+  private retryMs(): number {
+    return Math.min(RETRY_MS * 2 ** Math.max(0, this.failures - 1), PANEL_MS);
+  }
+
+  private gap(): number {
+    if (!this.loaded) return Math.min(this.retryMs(), GAP_OPEN_MS);
+    return this.options.panel || this.looking ? GAP_OPEN_MS : GAP_CLOSED_MS;
+  }
+
   private plan(waitMs: number): void {
     if (!this.open) return;
     const now = performance.now();
-    const at = Math.max(now + waitMs, this.readAt + (this.options.panel ? GAP_OPEN_MS : GAP_CLOSED_MS));
+    const at = Math.max(now + waitMs, this.readAt + this.gap());
     if (this.listAt <= at) return;
     clearTimeout(this.listTimer);
     this.listAt = at;
@@ -106,50 +144,57 @@ export class PlazaPage {
 
   private async readList(): Promise<void> {
     const { player } = this;
+    const { field } = player;
     this.listing = true;
     this.newsAgain = false;
     this.readAt = performance.now();
-    let read = false;
+    // Until the list is here.
+    this.failures += 1;
     try {
       const token = await player.hub();
       await player.turn('friends.list');
       const askedAt = performance.now();
       const { friends } = await player.call<{ friends: FriendRow[] }>('friends.list', {}, token);
-      read = true;
+      this.loaded = true;
+      this.failures = 0;
       this.friends = friends;
-      for (const wrong of player.field.friends.listed(player.userId, friends, askedAt)) {
-        fault(player.field, 'friends', wrong);
-        player.field.seen.friendsWrong.push(`${player.name} (account ${player.userId}): ${wrong}`);
+      // At the end of the test the pages close, one after the other.
+      for (const wrong of field.stop.reason === null ? field.friends.listed(player.userId, friends, askedAt) : []) {
+        fault(field, FRIENDS, wrong);
+        field.seen.friendsWrong.push(`${player.name} (account ${player.userId}): ${wrong}`);
       }
       if (this.open) await this.answerFriends();
     } catch (error) {
-      tell(player.field, error);
+      tell(field, error);
     }
     this.listing = false;
     if (this.newsAgain) this.plan(0);
-    if (this.options.panel || !read) this.plan(PANEL_MS);
+    if (this.options.panel) this.plan(this.failures === 1 ? GAP_OPEN_MS : PANEL_MS);
+    else if (!this.loaded) this.plan(this.retryMs());
   }
 
-  /** Accepts whoever asked, and asks whom this player wants as a friend and does not find in its list. */
+  /**
+   * Accepts whoever asked, and asks whom this player wants as a friend and does not find in its list. Then the list
+   * is read again, also when the request failed: it shows what the hub has.
+   */
   private async answerFriends(): Promise<void> {
     const { player } = this;
     const token = await player.hub();
     for (const row of this.friends) {
       if (row.state !== 2) continue;
-      await player.rpc('friends.add', { userId: row.userId }, token);
       this.newsAgain = true;
+      await player.rpc('friends.add', { userId: row.userId }, token);
     }
     for (const mate of this.options.ask?.() ?? []) {
       if (player.asked.has(mate.userId) || this.friends.some(({ userId }) => userId === mate.userId)) continue;
       player.asked.add(mate.userId);
+      this.newsAgain = true;
       try {
         await player.rpc('friends.add', { username: mate.username }, token);
       } catch (error) {
-        // The next list shows whether the hub has the request.
         player.asked.delete(mate.userId);
         throw error;
       }
-      this.newsAgain = true;
     }
   }
 

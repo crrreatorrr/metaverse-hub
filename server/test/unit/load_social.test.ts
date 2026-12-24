@@ -2,7 +2,7 @@
 // the pause the hub names, and never while it is closed. The clock here is made up.
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
-import type { HubRealtime } from '../../../packages/hub-sdk/src/index';
+import { HubSdkError, type HubRealtime } from '../../../packages/hub-sdk/src/index';
 import { Offered } from '../../../scripts/load/features';
 import { FriendWatch } from '../../../scripts/load/friend-watch';
 import { Meter } from '../../../scripts/load/meter';
@@ -29,12 +29,17 @@ let beat = { party: null as object | null, invites: 0, requests: 0, nextMs: 45_0
 let friends: object[] = [];
 let parties: { party: object | null; invites: object[] } = { party: null, invites: [] };
 let slow: Promise<void> | null = null;
+/** So many of the next calls with this name fail. */
+const fail = new Map<string, number>();
 const token = `x.${Buffer.from(JSON.stringify({ uid: 'me', exp: Date.now() / 1000 + 7200 })).toString('base64url')}.x`;
 const client = {
   authenticateDevice: async () => ({ token, userId: 'me' }),
   logIn: async () => ({ token, refreshToken: 'r', userId: 'me' }),
   async rpc(id: string, body: object): Promise<unknown> {
     calls.push([Math.round(now / 1000), id, body]);
+    const left = fail.get(id) ?? 0;
+    fail.set(id, left - 1);
+    if (left > 0) throw new HubSdkError('rpc_failed', 'no', 500);
     if (id === 'social.beat') {
       await slow;
       return beat;
@@ -50,7 +55,7 @@ const meter = new Meter(() => now);
 meter.phase = 'target';
 const field: Field = {
   url: '', client, meter, book: new RewardBook(), stop: new Stop(), bytes: { down: 0, up: 0 }, players: [], playing: new Set(), bossesFallen: new Set(),
-  offered: new Offered(true), friends: new FriendWatch(), groups: new Map(), seen: new Seen(),
+  offered: new Offered(true), friends: new FriendWatch(), groups: new Map(), pages: new Set(), seen: new Seen(),
 };
 let push: (code: number, content?: object) => void = () => undefined;
 const rt = { onNotification: (cb: (n: { code: number; content: unknown }) => void) => { push = (code, content = {}) => cb({ code, content }); return () => undefined; } } as unknown as HubRealtime;
@@ -200,4 +205,75 @@ assert.deepEqual(calls, []);
 await quiet.close();
 
 assert.deepEqual([...meter.reasons], []);
+
+// --- a list that does not come: the page's own pauses
+
+/** The same seconds, give or take one. */
+const about = (id: string, seconds: number[]): void => {
+  const real = at(id);
+  assert.ok(real.length === seconds.length && real.every((s, i) => Math.abs(s - seconds[i]!) <= 1), `${id} at ${real.join()} instead of ${seconds.join()}`);
+};
+parties = { party: null, invites: [] };
+beat = { ...beat, party: null };
+fail.set('friends.list', 6);
+page = await fresh();
+await pass(150_000);
+about('friends.list', [0, 2, 6, 14, 30, 60, 90]);
+await page.close();
+page = await fresh({ panel: true });
+await pass(20_000);
+fail.set('friends.list', 2);
+await pass(60_000);
+about('friends.list', [0, 30, 35, 65]);
+await page.close();
+// A request that failed is sent again after the next list, although nobody has news for this page.
+friends = [];
+fail.set('friends.add', 1);
+page = await fresh({ ask: () => [mate] });
+await pass(35_000);
+about('friends.add', [0, 30]);
+await page.close();
+meter.reasons.clear();
+
+// --- before the end of a hold: whoever has the panel closed looks twice, so nobody's friends go unseen
+
+/** A page with a closed panel, open for two hours next to its mate's. */
+async function twoHours(): Promise<void> {
+  page = await fresh();
+  field.friends = new FriendWatch();
+  field.friends.plan('me', 'mate');
+  for (let s = 0; s < 7200; s += 60) {
+    for (const who of ['me', 'mate']) field.friends.beat(who);
+    await pass(60_000);
+  }
+  for (const who of ['me', 'mate']) field.friends.beat(who);
+}
+const faults = (): [string, number][] => [...meter.reasons];
+for (const [row, wrong] of [
+  [{ userId: 'mate', state: 1, online: false }, 'not friends after 150 s'],
+  [{ userId: 'mate', state: 0, online: false }, 'a friend who is there is shown offline'],
+  [{ userId: 'mate', state: 0, online: true }, ''],
+] as const) {
+  friends = [row];
+  await twoHours();
+  const reads = at('friends.list').length;
+  assert.deepEqual([reads, faults()], [1, []], 'the page alone notices nothing');
+  assert.ok(field.pages.has(page));
+  for (const open of field.pages) void open.look();
+  await pass(40_000);
+  assert.equal(at('friends.list').length, reads + 2);
+  assert.deepEqual(faults(), wrong ? [[`friends: ${wrong}`, 1]] : []);
+  assert.equal(field.seen.friendsWrong.length, wrong ? 1 : 0);
+  field.seen.friendsWrong.length = 0;
+  meter.reasons.clear();
+  await page.close();
+  assert.equal(field.pages.size, 0);
+}
+// Nobody else looks: a player without friends in this test has nothing to see.
+page = await fresh();
+field.friends = new FriendWatch();
+void page.look();
+await pass(40_000);
+assert.equal(at('friends.list').length, 1);
+await page.close();
 console.log('load social ok');

@@ -7,16 +7,24 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 
-/** The switches of Release 2. All are off unless a test turns them on. */
-export interface Switches { items?: boolean; friends?: boolean; parties?: boolean; rooms?: boolean }
+/** The switches of Release 2. All are off unless a test turns them on. `rooms` 'first': only for the leader who sets out first. */
+export interface Switches { items?: boolean; friends?: boolean; parties?: boolean; rooms?: boolean | 'first' }
 export const ALL_ON: Switches = { items: true, friends: true, parties: true, rooms: true };
 
 export interface Faults {
   on?: Switches;
   /** Each member of a party gets a room of its own. */
   split?: boolean;
-  /** The hub answers every beat, and shows everybody offline. */
-  hidden?: boolean;
+  /** Whoever comes second to a party's room is turned away. */
+  refused?: boolean;
+  /** A party's first question for its room fails, and so does its word that it is there. */
+  shaky?: boolean;
+  /** The hub answers every beat, and shows everybody offline: to all, or only to the third player who made an account. */
+  hidden?: boolean | 'third';
+  /** Asking for a friend is answered, and nothing comes of it. */
+  unfriendly?: boolean;
+  /** So long takes each log-in. */
+  slowLogInMs?: number;
   /** An item that was won is not in the inventory, or is there twice. */
   items?: 'lost' | 'double';
   /** No push arrives, as on a bad connection. Then only the beats tell. */
@@ -47,7 +55,7 @@ const OVER_MS = 8000;
 /** Calls a minute for one player, as on the real hub, from the first call on. */
 const A_MINUTE: Record<string, number> = {
   'social.beat': 6, 'friends.list': 12, 'friends.add': 30, 'party.get': 30, 'party.invite': 12, 'party.respond': 20, 'party.travel': 4,
-  'party.arrival': 40, 'party.arrived': 20, 'inventory.get': 30, 'loadout.equip': 60, 'hub.join': 6, 'portal.enter': 10,
+  'party.arrival': 40, 'party.arrived': 20, 'inventory.get': 30, 'loadout.equip': 60, 'hub.join': 6, 'portal.enter': 10, 'coop.room_create': 5,
 };
 interface ItemData {
   items: { id: string; uses?: { hub?: { slot: string } } }[];
@@ -80,6 +88,9 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
   const beats = new Map<string, number>();
   const invites = new Map<string, { to: string; party: Party; from: string }>();
   const parties = new Set<Party>();
+  /** The trips so far, and who led the first one. */
+  const trips = new Set<string>();
+  let firstLeader = '';
   const rooms = new Map<string, Room>();
   const open = new Set<Duplex>();
   const listeners = new Map<string, Set<(value: unknown) => void>>();
@@ -124,6 +135,7 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
     if (!edges.has(uid)) edges.set(uid, new Map());
     return edges.get(uid)!;
   };
+  const hiddenFrom = (uid: string): boolean => (faults.hidden === 'third' ? [...accounts.keys()][2] === uid : !!faults.hidden);
   const partyOf = (uid: string): Party | undefined => [...parties].find((party) => party.members.includes(uid));
   const changed = (party: Party): void => {
     party.rev += 1;
@@ -133,7 +145,7 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
     const party = partyOf(uid);
     if (!party) return null;
     const { id, rev, members, trip } = party;
-    const travel = trip && { travelId: trip.id, game: trip.game, room: on.rooms ? 'private' : 'none', seats: [...trip.seats].map(([userId, state]) => ({ userId, state })) };
+    const travel = trip && { travelId: trip.id, game: trip.game, room: on.rooms === true || (on.rooms === 'first' && members[0] === firstLeader) ? 'private' : 'none', seats: [...trip.seats].map(([userId, state]) => ({ userId, state })) };
     return { partyId: id, rev, leaderId: members[0], members: members.map((userId) => ({ userId })), travel };
   };
   const invitesTo = (uid: string): [string, { party: Party; from: string }][] => [...invites].filter(([, invite]) => invite.to === uid);
@@ -149,13 +161,14 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
     if (name === 'friends.list') {
       return {
         friends: [...edgesOf(uid)].map(([userId, state]) => ({
-          userId, username: accounts.get(userId)!.username, state, online: state === 0 && !faults.hidden && Date.now() - (beats.get(userId) ?? 0) < 150_000,
+          userId, username: accounts.get(userId)!.username, state, online: state === 0 && !hiddenFrom(uid) && Date.now() - (beats.get(userId) ?? 0) < 150_000,
         })),
       };
     }
     if (name === 'friends.add') {
       const to = body.userId ?? [...accounts].find(([, account]) => account.username === body.username)?.[0];
       if (!to) return no('user_not_found');
+      if (faults.unfriendly) return { state: 1 };
       const accepts = edgesOf(uid).get(to) === 2;
       edgesOf(uid).set(to, accepts ? 0 : 1);
       edgesOf(to).set(uid, accepts ? 0 : 2);
@@ -184,6 +197,10 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
     if (name === 'party.travel') {
       if (party?.members[0] !== uid || game) return no('not_leader');
       party.trip = body.cancel ? null : { id: randomUUID(), game: body.game!, seats: new Map(party.members.map((member) => [member, 'held'])), asked: new Set() };
+      if (party.trip) {
+        trips.add(party.trip.id);
+        firstLeader ||= uid;
+      }
       changed(party);
       for (const member of party.trip ? party.members : []) push(member, 1103, { partyId: party.id, travelId: party.trip!.id, game: body.game });
       return { party: view(uid) };
@@ -194,9 +211,11 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
       // Whoever asks first has to wait once.
       const state = trip.asked.has(uid) ? 'ready' : 'wait';
       trip.asked.add(uid);
+      if (faults.shaky && state === 'wait') return no('room_failed');
       return { arrival: { travelId: trip.id, game, room: 'private', state, ...(state === 'wait' ? { retryMs: 300 } : { matchId: `coop.${trip.id}${faults.split ? `.${uid}` : ''}` }) } };
     }
     if (name === 'party.arrived') {
+      if (faults.shaky) return no('timeout');
       trip.seats.set(uid, 'joined');
       changed(party!);
       return { ok: true };
@@ -303,7 +322,7 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
       } else if (url.pathname.endsWith('/authenticate/email')) {
         const uid = [...accounts].find(([, { username, password }]) => username === url.searchParams.get('username') && password === body.password)?.[0];
         if (!uid) res.statusCode = 401;
-        answer(uid ? tokenOf(uid) : { code: 16, message: 'Invalid credentials.' });
+        setTimeout(() => answer(uid ? tokenOf(uid) : { code: 16, message: 'Invalid credentials.' }), faults.slowLogInMs ?? 0);
       } else if (url.pathname.endsWith('/session/refresh')) answer(tokenOf(body.token!.slice('refresh '.length)));
       else answer(rpc(decodeURIComponent(url.pathname.split('/v2/rpc/')[1]!), body, whoIn((req.headers.authorization ?? '').slice(7))));
     });
@@ -396,6 +415,7 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
         const id = e.match_join.match_id;
         if (faults.full && id.startsWith('pb')) return send({ cid: e.cid, error: { code: 5, message: 'world_full' } });
         const room = roomOf(id);
+        if (faults.refused && trips.has(id.slice('coop.'.length)) && room.seats.size) return send({ cid: e.cid, error: { code: 5, message: 'room_closed' } });
         const seat: Seat = {
           pinged: 0, uid, slot: room.seats.size, pose: null, told: '', ready: false,
           send: (op, body) => send({ match_data: { match_id: id, op_code: String(op), data: Buffer.from(JSON.stringify(body)).toString('base64') } }),

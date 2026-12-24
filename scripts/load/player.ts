@@ -11,6 +11,7 @@ import type { Part } from './plan';
 import type { Pulse } from './pulse';
 import type { Ledger, RewardBook } from './rewards';
 import type { FriendWatch } from './friend-watch';
+import type { PlazaPage } from './social';
 
 /** The end of the test. Waiting bots wake up at once, so all of them can finish. */
 export class Stop {
@@ -56,6 +57,8 @@ export interface Field {
   friends: FriendWatch;
   /** The plaza players who are friends of each other, by group. */
   groups: Map<number, Player[]>;
+  /** The plaza's pages that are open on a hub with friends. */
+  pages: Set<PlazaPage>;
   seen: Seen;
 }
 
@@ -97,6 +100,12 @@ export function fault(field: Field, kind: string, reason: string): Error {
   if (field.stop.reason === null) field.meter.error(kind, reason);
   counted.add(error);
   return error;
+}
+
+/** A request that got no answer, or one that says to try again. The hub's and the games' pages ask again then. It is in the report already. */
+export function mayPass(error: unknown): boolean {
+  if (error instanceof HubSdkError) return error.retryable || error.code === 'room_failed';
+  return error instanceof Error && counted.has(error);
 }
 
 /** Not from a request: a fault in this script. It must show, not look like a quiet server. */
@@ -223,9 +232,10 @@ export class Player {
   /**
    * The first visit: a guest who makes an account at once, because friends and parties are only for
    * accounts, and logs in with it. Then what the rest of the test counts from. After a failure the next
-   * try goes on where this one ended.
+   * try goes on where this one ended. `plaza` false: this bot goes into its game without a stay in the plaza, so
+   * it asks here for what the plaza's page asks at its start.
    */
-  async begin(): Promise<void> {
+  async begin(plaza = true): Promise<void> {
     if (this.begun) return;
     const { client } = this.field;
     if (!this.guest) {
@@ -247,6 +257,9 @@ export class Player {
     this.features = this.field.offered.read(await this.rpc('profile.get', {}, await this.hub()));
     this.begun = true;
     if (this.features.has('items')) await this.readItems(await this.hub());
+    if (plaza) return;
+    if (this.features.has('friends')) await this.rpc('friends.list', {}, await this.hub());
+    if (this.features.has('parties')) await this.rpc('party.get', {}, await this.hub());
   }
 
   /** Whether this bot has been here before: it has an account and knows what the hub offers. */

@@ -101,15 +101,34 @@ const cases: Record<string, () => Promise<void>> = {
     const { code, out } = await run({ on: ALL_ON, split: true }, '--plaza 0 --pb 0 --coop 2 --ramp 1 --hold 30');
     assert.match(out, /\d x party trip: the team did not end up in one room \(2 different rooms\)/, out);
     assert.match(out, /2 players: NOT PASSED/, out);
-    assert.match(out, /parties: no team ended up in one room/, out);
+    assert.match(out, /target: parties: \d trips? did not bring the whole team to one room/, out);
     assert.equal(code, 1);
   },
   'a friend is never shown online': async () => {
     const { code, out } = await run({ on: ALL_ON, hidden: true }, '--plaza 2 --pb 0 --coop 0 --ramp 1 --hold 50');
-    assert.match(out, /1 x friends: a friend who is there is shown offline/, out);
+    assert.match(out, /2 x friends: a friend who is there is shown offline/, 'each of the two');
     assert.match(out, /1 of 1 planned friendships made, 0 of them seen online/, out);
     assert.match(out, /2 players: NOT PASSED/, out);
-    assert.match(out, /friends: 1 times a friend was not there or shown offline/, out);
+    assert.match(out, /target: friends: 2 times a friend was not there or shown offline/, out);
+    assert.equal(code, 1);
+  },
+  // The third of three friends has the panel closed. Only the look before the end of the hold shows what it sees.
+  'one player sees all its friends offline': async () => {
+    const { code, out } = await run({ on: ALL_ON, hidden: 'third' }, '--plaza 3 --pb 0 --coop 0 --ramp 3 --hold 55');
+    assert.match(out, /Wrong friends lists\n {2}plaza-3 \(account [\w-]+\): a friend who is there is shown offline\n/, out);
+    assert.match(out, /3 players: NOT PASSED/, out);
+    assert.match(out, /target: friends: \d times? a friend was not there or shown offline/, out);
+    assert.equal(code, 1);
+  },
+  'too short to say whether anybody becomes friends': async () => {
+    const { code, out } = await run({ on: ALL_ON, unfriendly: true }, '--plaza 3 --pb 0 --coop 0 --ramp 1 --hold 12');
+    assert.match(out, /Friends: 0 of 3 planned friendships made, 0 of them seen online\.\n {2}For 3 of them no list was read after 150 s with both players there, so this run says nothing about friends\./, out);
+    assert.match(out, /3 players: passed/, out);
+    assert.equal(code, 0, out);
+  },
+  'logging in takes long': async () => {
+    const { code, out } = await run({ slowLogInMs: 2500 }, '--plaza 2 --pb 0 --coop 0 --ramp 1 --hold 10');
+    assert.match(out, /2 players: NOT PASSED\n {4}target: 95% of the answers to account\.claim and log-in took up to 2\d{3} ms, their limit is 2000 ms\n {2}With/, out);
     assert.equal(code, 1);
   },
   'an item is missing after a win': async () => {
@@ -150,7 +169,7 @@ const cases: Record<string, () => Promise<void>> = {
     assert.equal(code, 1);
   },
   'a boss falls and the payment fails': async () => {
-    const { code, out } = await run({ unpaid: true }, '--plaza 0 --pb 0 --coop 2 --ramp 1 --hold 6');
+    const { code, out } = await run({ unpaid: true }, '--plaza 0 --pb 0 --coop 2 --ramp 1 --hold 10');
     assert.match(out, /2 players: NOT PASSED/, out);
     for (const bot of ['coop-1', 'coop-2']) {
       assert.match(out, new RegExp(`UNCLEAR {2}${bot} .*20 Tickets are not in the wallet.*the boss fell, but no receipt came.*boss 01-marina-bront in match coop\\.`), out);

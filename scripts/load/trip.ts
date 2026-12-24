@@ -2,7 +2,8 @@
 // plaza, and the one room the hub has made for them.
 import { COOP_SEATS } from './plan';
 import type { CoopPin } from './bots';
-import { fault, Link, tell, type Field, type Player, type Trip, type Visit } from './player';
+import { TRIP } from './meter';
+import { fault, Link, mayPass, tell, type Field, type Player, type Trip, type Visit } from './player';
 import { openPlaza, type PlazaStay } from './plaza';
 
 /** With every push lost, the beats still bring a team together in this time. */
@@ -21,11 +22,22 @@ export interface Placed extends Seat { matchId: string; travelId?: string }
 /** The hub takes 30 trips an hour from one leader. A team that has made them all uses a room code meanwhile. */
 const MOST_WAIT_MS = 60_000;
 
-/** Every second team travels as a party, starting with the first. The others use a room code, as before. */
+/** Every second team sets out from the plaza for each match, starting with the first team. The others stay in the game, as before. */
+export function setsOut(players: readonly Player[]): boolean {
+  return players.length > 1 && Math.floor((players[0]!.number - 1) / COOP_SEATS) % 2 === 0;
+}
+
+/** Whether a team that sets out can travel as a party now. */
 export function isParty(players: readonly Player[]): boolean {
-  const [first] = players;
-  return players.length > 1 && Math.floor((first!.number - 1) / COOP_SEATS) % 2 === 0 && first!.field.offered.partyRooms !== 'off'
-    && players.every((player) => player.features.has('parties')) && first!.delay('party.travel') < MOST_WAIT_MS;
+  return setsOut(players) && players.every((player) => player.features.has('parties')) && players[0]!.delay('party.travel') < MOST_WAIT_MS;
+}
+
+/** The same way without a party, each for itself. So a run without parties has the same plaza and the same matches. */
+export async function passPlaza(player: Player, game: string): Promise<void> {
+  const stay = await openPlaza(player);
+  await player.field.stop.sleep(COUNT_MS);
+  stay.bye(game);
+  await stay.close();
 }
 
 /** Something that had to happen on the way and did not. */
@@ -41,7 +53,7 @@ async function until(field: Field, what: string, ready: () => boolean): Promise<
 }
 
 /** All of them, also when one fails: nobody may still be on the way when the team starts over. */
-async function all<T>(work: readonly Promise<T>[]): Promise<T[]> {
+export async function all<T>(work: readonly Promise<T>[]): Promise<T[]> {
   const done = await Promise.allSettled(work);
   const failed = done.find((row) => row.status === 'rejected');
   if (failed) throw failed.reason;
@@ -52,7 +64,7 @@ async function all<T>(work: readonly Promise<T>[]): Promise<T[]> {
 function apart(field: Field, error: unknown): Error {
   if (!(error instanceof Missing)) tell(field, error);
   if (field.stop.reason === null) field.seen.apart += 1;
-  return fault(field, 'party trip', `the team did not end up in one room${error instanceof Missing ? ` (${error.message})` : ''}`);
+  return fault(field, TRIP, `the team did not end up in one room${error instanceof Missing ? ` (${error.message})` : ''}`);
 }
 
 /** Everybody in the leader's party. The first player leads; the others are its friends. */
@@ -81,12 +93,18 @@ async function arrive(seat: Seat, versions: CoopPin): Promise<Placed> {
   const { player, visit } = seat;
   const giveUpAt = performance.now() + ARRIVAL_GIVE_UP_MS;
   for (;;) {
-    const { arrival } = await player.rpc<{ arrival: { travelId: string; state: string; matchId?: string; code?: string; retryMs?: number } | null }>(
-      'party.arrival', { versions: { protocol: String(versions.protocol), fingerprint: versions.fingerprint } }, visit.token,
-    );
-    if (arrival?.state === 'ready' && arrival.matchId) return { ...seat, matchId: arrival.matchId, travelId: arrival.travelId };
-    if (arrival?.state !== 'wait') throw new Missing(`no room: ${arrival ? [arrival.state, arrival.code].filter(Boolean).join(' ') : 'the hub knows no trip'}`);
-    const wait = arrival.retryMs ?? ARRIVAL_RETRY_MS;
+    let wait = ARRIVAL_RETRY_MS;
+    try {
+      const { arrival } = await player.rpc<{ arrival: { travelId: string; state: string; matchId?: string; code?: string; retryMs?: number } | null }>(
+        'party.arrival', { versions: { protocol: String(versions.protocol), fingerprint: versions.fingerprint } }, visit.token,
+      );
+      if (arrival?.state === 'ready' && arrival.matchId) return { ...seat, matchId: arrival.matchId, travelId: arrival.travelId };
+      if (arrival?.state !== 'wait') throw new Missing(`no room: ${arrival ? [arrival.state, arrival.code].filter(Boolean).join(' ') : 'the hub knows no trip'}`);
+      wait = arrival.retryMs ?? ARRIVAL_RETRY_MS;
+    } catch (error) {
+      if (!mayPass(error)) throw error;
+    }
+    if (player.field.stop.reason !== null) throw new Missing('the test ends');
     if (performance.now() + wait > giveUpAt) throw new Missing(`no room after ${ARRIVAL_GIVE_UP_MS / 1000} s`);
     await player.field.stop.sleep(wait);
   }
@@ -108,13 +126,13 @@ export async function travelAsParty(field: Field, players: readonly Player[], ga
     const { page } = await gather(field, stays);
     await page.change('party.travel', { game });
     const trip = page.party?.travel as Trip;
-    if (trip.room === 'none') {
+    const opened = trip.room !== 'none';
+    field.offered.room(players[0]!.name, opened);
+    if (!opened) {
       await page.change('party.travel', { cancel: true });
-      field.offered.partyRooms = 'off';
       await Promise.all(stays.map((stay) => stay.close()));
       return null;
     }
-    field.offered.partyRooms = 'on';
     return await all(stays.map(async (stay, i) => {
       await until(field, 'the trip', () => stay.page.party?.travel?.travelId === trip.travelId);
       await field.stop.sleep(COUNT_MS);
@@ -134,15 +152,14 @@ export async function travelAsParty(field: Field, players: readonly Player[], ga
   }
 }
 
-/** Everybody takes a place with `sit`. A party must come to one room. */
-export async function sitTogether<T>(field: Field, seats: readonly Placed[], sit: (seat: Placed) => Promise<T>): Promise<T[]> {
-  if (!seats[0]!.travelId) return Promise.all(seats.map(sit));
+/** Everybody takes a place with `sit`, or has tried to when this fails. A party must come to one room. */
+export async function sitTogether(field: Field, seats: readonly Placed[], sit: (seat: Placed) => Promise<void>): Promise<void> {
+  if (!seats[0]!.travelId) return void await all(seats.map(sit));
   try {
     const rooms = new Set(seats.map(({ matchId }) => matchId)).size;
     if (rooms > 1) throw new Missing(`${rooms} different rooms`);
-    const hands = await all(seats.map(sit));
+    await all(seats.map(sit));
     field.seen.together += 1;
-    return hands;
   } catch (error) {
     throw apart(field, error);
   }

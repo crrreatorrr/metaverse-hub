@@ -5,11 +5,11 @@ import { HubSdkError, type MatchData, type MatchHandle } from '../../packages/hu
 import { COOP_DEVICE, COOP_OP, coopHello, coopReady, mailHas, sleep, type CoopPin } from './bots';
 import { coopBoss, coopFallen, coopKeys, CoopView, type CoopEnvelope, type CoopPicture } from './coop-brain';
 import { Goals, type ItemGoal } from './items';
-import { between, keepGoing, Link, LONGEST_VISIT_MS, reasonOf, type Field, type Player, type Visit } from './player';
+import { between, keepGoing, Link, LONGEST_VISIT_MS, reasonOf, tell, type Field, type Player, type Visit } from './player';
 import { openPlaza } from './plaza';
 import { Pulse } from './pulse';
 import type { Reward } from './rewards';
-import { isParty, sitTogether, travelAsParty, type Placed, type Seat } from './trip';
+import { all, isParty, passPlaza, setsOut, sitTogether, travelAsParty, type Placed, type Seat } from './trip';
 
 export const PB = 'peoples-bitcoin';
 export const COOP = 'sproto-coop-battle';
@@ -53,7 +53,7 @@ interface PbWorlds { sim: string; worlds: { world: number; matchId: string; play
 export async function pbPlayer(player: Player): Promise<void> {
   const { field } = player;
   await keepGoing(field, async () => {
-    await player.begin();
+    await player.begin(false);
     const visit = await player.enter(PB);
     const link = new Link(player, () => visit.token);
     let timer: ReturnType<typeof setInterval> | undefined;
@@ -290,20 +290,25 @@ async function byCode(seats: readonly Seat[]): Promise<Placed[]> {
 /** A party's room can still find a player in its last match. The page tries again for this long (packages/hub-sdk/src/social.ts). */
 const JOIN_GIVE_UP_MS = 20_000;
 const JOIN_RETRY_MS = 2000;
+/** It also tries again for this long when the connection was lost on the way. */
+const JOIN_LOST_MS = 60_000;
+const JOIN_LOST: ReadonlySet<string> = new Set(['rt_disconnected', 'rt_timeout', 'rt_closed']);
 
 /** Takes the seat's place in the room. A party tells the hub that it is there. */
 async function sit(seat: Placed, pin: CoopPin): Promise<CoopHand> {
   const { player, visit, link, matchId, travelId } = seat;
-  const giveUpAt = performance.now() + JOIN_GIVE_UP_MS;
+  const from = performance.now();
   for (;;) {
     try {
       // snapDelta: pictures as differences, which the real client asks for too.
       const hand = new CoopHand(seat, await link.join(matchId, { snapDelta: '1' }), pin);
-      if (travelId) await player.rpc('party.arrived', { travelId, ok: true }, visit.token);
+      // The page goes on without an answer: the player is in the room.
+      if (travelId) await player.rpc('party.arrived', { travelId, ok: true }, visit.token).catch((error: unknown) => tell(player.field, error));
       return hand;
     } catch (error) {
-      const busy = error instanceof HubSdkError && error.code === 'match_rejected:already_in_match';
-      if (!travelId || !busy || performance.now() > giveUpAt) throw error;
+      const code = error instanceof HubSdkError ? error.code : '';
+      const most = code === 'match_rejected:already_in_match' ? JOIN_GIVE_UP_MS : JOIN_LOST.has(code) ? JOIN_LOST_MS : 0;
+      if (!travelId || player.field.stop.reason !== null || performance.now() - from > most) throw error;
       await player.field.stop.sleep(JOIN_RETRY_MS);
     }
   }
@@ -311,8 +316,9 @@ async function sit(seat: Placed, pin: CoopPin): Promise<CoopHand> {
 
 /** Plays one match from the room to the end screen, or until the test stops. */
 async function coopMatch(field: Field, seats: readonly Placed[], pin: CoopPin): Promise<void> {
-  const hands = await sitTogether(field, seats, (seat) => sit(seat, pin));
+  const hands: CoopHand[] = [];
   try {
+    await sitTogether(field, seats, async (seat) => { hands.push(await sit(seat, pin)); });
     const seated = await Promise.all(hands.map((hand) => mailHas(hand.mail, COOP_OP.WELCOME, 10_000)));
     for (const hand of hands) coopReady(hand.match);
     const started = await Promise.all(hands.map((hand) => mailHas(hand.mail, COOP_OP.START, 10_000)));
@@ -334,6 +340,9 @@ async function coopMatch(field: Field, seats: readonly Placed[], pin: CoopPin): 
 
 /** Up to four bots who play Coop Battle together, match after match. */
 export async function coopTeam(field: Field, players: Player[]): Promise<void> {
+  const fromPlaza = setsOut(players);
+  /** Until a trip tells that the hub opens no room for this team's party. */
+  let rooms = true;
   let seats: Seat[] = [];
   let pin: Promise<CoopPin> | null = null;
   /** A real game page knows its versions. The team asks once. */
@@ -354,8 +363,12 @@ export async function coopTeam(field: Field, players: Player[]): Promise<void> {
     try {
       let party: Placed[] | null = null;
       if (!seats.length) {
-        await Promise.all(players.map((player) => player.begin()));
-        if (isParty(players)) seats = party = await travelAsParty(field, players, COOP, versionsOf) ?? [];
+        await Promise.all(players.map((player) => player.begin(fromPlaza)));
+        if (rooms && isParty(players)) {
+          seats = party = await travelAsParty(field, players, COOP, versionsOf) ?? [];
+          rooms = !!party.length;
+        } else if (fromPlaza) await all(players.map((player) => passPlaza(player, COOP)));
+        if (field.stop.reason !== null) return;
       }
       if (!seats.length) {
         const taken = await Promise.allSettled(players.map(takeSeat));
@@ -366,8 +379,7 @@ export async function coopTeam(field: Field, players: Player[]): Promise<void> {
       const versions = await versionsOf(seats[0]!.link);
       await coopMatch(field, party?.length ? party : await byCode(seats), versions);
       await Promise.all(players.map((player) => player.readWallet()));
-      // A party goes back to the plaza and sets out from there again.
-      if (party?.length || field.stop.reason !== null || Date.now() - seats[0]!.visit.since > LONGEST_VISIT_MS) await goHome();
+      if (fromPlaza || field.stop.reason !== null || Date.now() - seats[0]!.visit.since > LONGEST_VISIT_MS) await goHome();
       else await field.stop.sleep(between(3000, 6000));
     } catch (error) {
       await goHome().catch(() => undefined);

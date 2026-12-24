@@ -17,7 +17,7 @@ let code = 'match_rejected:world_full';
 const client = { rpc: async () => { throw new HubSdkError(code, 'no'); } } as unknown as Field['client'];
 const field: Field = {
   url: '', client, meter, book: new RewardBook(), stop: new Stop(), bytes: { down: 0, up: 0 }, players: [], playing: new Set(), bossesFallen: new Set(),
-  offered: new Offered(true), friends: new FriendWatch(), groups: new Map(), seen: new Seen(),
+  offered: new Offered(true), friends: new FriendWatch(), groups: new Map(), pages: new Set(), seen: new Seen(),
 };
 const bot = new Player(field, 'pb', 1);
 const ask = (): Promise<void> => assert.rejects(bot.rpc('join', {}, ''));

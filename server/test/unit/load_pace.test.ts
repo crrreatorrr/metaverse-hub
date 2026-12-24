@@ -23,6 +23,8 @@ assert.equal(inTime('friends.list', 60_000), 12);
 assert.equal(inTime('friends.list', 5000), 0, 'some seconds to spare: the next call can be faster on its way');
 assert.equal(inTime('friends.list', 500), 12);
 assert.equal(inTime('social.beat', 60_000), 6);
+for (let i = 0; i < 5; i += 1) pace.sent('coop.room_create');
+assert.ok(pace.wait('coop.room_create') > 0, 'a team whose rooms fail opens five a minute');
 // Another call has its own count, and a call without a limit never waits.
 assert.equal(pace.wait('party.get'), 0);
 for (let i = 0; i < 1000; i += 1) pace.sent('save.put');
