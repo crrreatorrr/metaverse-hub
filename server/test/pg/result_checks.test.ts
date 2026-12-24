@@ -598,7 +598,8 @@ waits('the account cannot be read', () => fail.read.add(ben), () => fail.read.cl
 
 {
   const id = play()!;
-  pg.run("DELETE FROM game.schema_migrations WHERE id LIKE '0094%'");
+  // Later ones too: the runner applies nothing below the newest it has recorded.
+  pg.run("DELETE FROM game.schema_migrations WHERE split_part(id, '_', 1)::int >= 94");
   const again = fresh.reload();
   assert.deepEqual(again.logger.lines.filter((line) => line.level === 'error'), []);
   assert.equal(stateOf(id), 'waiting tries=0 reason= record=t');

@@ -1,4 +1,5 @@
 import type { GameId, HubSocial, PartyInvite, PartyMember, PartyView, SocialPrefs } from '@metaverse/hub-sdk';
+import type { Fresh } from './fresh';
 import type { Invites } from './invites';
 import type { Old, Places } from './link';
 import type { Order } from './order';
@@ -19,7 +20,7 @@ export type View =
   | { at: 'report'; who: Someone }
   | { at: 'travel' }
   /** Who goes: the party is too big for the game, or somebody cannot come. */
-  | { at: 'pick'; game: GameId; seats: number; chosen: ReadonlySet<string>; cannot: ReadonlySet<string> };
+  | { at: 'pick'; game: GameId; seats: number; chosen: ReadonlySet<string>; cannot: ReadonlySet<string>; /** The last pick, for the second press of a double tap. */ last?: { userId: string; fresh: Fresh } };
 
 /** What the parts of the panel share. */
 export interface Screens {
@@ -33,7 +34,7 @@ export interface Screens {
   readonly party: PartyView | null;
   /** Why the places of the friends or of the party may be old, or null when they are current. */
   old(places: Places): Old | null;
-  /** The buttons have just changed places, or another screen came up: a second tap was for the first button. */
+  /** The buttons have just changed places, another screen came up, or what lay over them has closed: a second tap was for the first button. */
   readonly moved: boolean;
   /** Where the rows stand while the panel is open. */
   readonly order: Order;

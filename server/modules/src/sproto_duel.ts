@@ -205,6 +205,8 @@ namespace SprotoDuel {
     ackDue: boolean[];
     doneTick: number;
     outcome: { [key: string]: unknown } | null;
+    /** What a private room adds (games/fighter_rooms.ts). Null for a matchmade duel. */
+    room: FighterRooms.Room | null;
   }
 
   function seatOf(state: DuelState, userId: string): number {
@@ -265,8 +267,10 @@ namespace SprotoDuel {
       if (shown.status !== expected || shown.wagerError) logOutcome(logger, ctx, state, "wager " + shown.status, "error=" + String(shown.wagerError));
     }
     finish(dispatcher, tick, state, outcome);
-    // Last, so the title can neither delay nor change the wager and the result.
+    // After the result, so the title can neither delay nor change it or the wager.
     if (winnerSeat !== null) awardDuelist(nk, logger, ctx, state, winnerSeat, reason);
+    // Last: the match stands still during a write, and nothing the players get may wait for this one.
+    FighterRecords.write(nk, logger, String(ctx.matchId), state, winnerSeat, reason);
   }
 
   /**
@@ -323,6 +327,7 @@ namespace SprotoDuel {
     state.doneTick = tick;
     state.outcome = { status: "cancelled", reason: reason, seat: seat };
     if (expected) state.outcome.expected = expected;
+    FighterRooms.releaseCode(nk, state);
     broadcast(dispatcher, state, OP_CANCEL, state.outcome);
   }
 
@@ -444,27 +449,30 @@ namespace SprotoDuel {
     matchInit: function (_ctx, _logger, _nk, params) {
       var players = JSON.parse(String(params["players"])) as string[];
       var names = HubMatch.cleanNameMap(JSON.parse(String(params["names"] || "{}")), 32);
+      var room = FighterRooms.fromParams(params, TICK_RATE);
       var state: DuelState = {
-        players: players, wager: params["wager"] === "1", sim: String(params["sim"]), names: names,
+        players: players, wager: !room && params["wager"] === "1", sim: String(params["sim"]), names: names,
         present: {}, hello: {}, phase: "joining", createdTick: 0, startedTick: -1, leftTick: {},
         inputs: [[], []], inputBase: 0, streamTick: [0, 0], game: null, simFrame: 0, logHash: FNV_START, checks: {},
         claims: [[], []], checking: [false, false], checked: [-1, -1], verdict: null, msgCount: [0, 0], msgWindow: 0, ackDue: [false, false],
-        doneTick: -1, outcome: null,
+        doneTick: -1, outcome: null, room: room,
       };
       return { state: state, tickRate: TICK_RATE, label: JSON.stringify({ game: GAME_ID, wager: state.wager }) };
     },
-    matchJoinAttempt: function (_ctx, _logger, _nk, _dispatcher, _tick, state, presence) {
+    matchJoinAttempt: function (_ctx, _logger, _nk, _dispatcher, tick, state, presence) {
       if (state.phase === "done") return { state: state, accept: false, rejectMessage: "match_over" };
       if (seatOf(state, presence.userId) < 0) return { state: state, accept: false, rejectMessage: "not_a_player" };
+      if (state.room) FighterRooms.expect(state, presence.userId, tick);
       return { state: state, accept: true };
     },
-    matchJoin: function (_ctx, _logger, _nk, dispatcher, _tick, state, joined) {
+    matchJoin: function (_ctx, _logger, nk, dispatcher, tick, state, joined) {
       for (var i = 0; i < joined.length; i++) {
         // A second socket of the same player (reconnect, another tab) takes the seat; the old one goes.
         var old = state.present[joined[i].userId];
         if (old && old.sessionId !== joined[i].sessionId) dispatcher.matchKick([old]);
         state.present[joined[i].userId] = joined[i];
         delete state.leftTick[joined[i].userId];
+        if (state.room) FighterRooms.joined(nk, state, joined[i], tick);
         // A rejoin mid-match: tell the new socket where to resume its stream (FIGHT-ON-004).
         var seat = seatOf(state, joined[i].userId);
         if (state.phase === "playing" && seat >= 0) sendTo(dispatcher, state, joined[i].userId, OP_ACK, { have: heldFrames(state, seat) });
@@ -559,8 +567,9 @@ namespace SprotoDuel {
               wager: state.wager ? { stake: STAKE, pot: STAKE * 2 } : null,
             });
           }
-        } else if (tick - state.createdTick > JOIN_TIMEOUT) {
-          cancel(nk, logger, dispatcher, ctx, tick, state, "join_timeout", null);
+        } else {
+          var over = state.room ? FighterRooms.over(nk, state, tick, TICK_RATE) : tick - state.createdTick > JOIN_TIMEOUT ? "join_timeout" : "";
+          if (over) cancel(nk, logger, dispatcher, ctx, tick, state, over, null);
         }
         return { state: state };
       }
@@ -599,8 +608,11 @@ namespace SprotoDuel {
       if (state.phase !== "done") cancel(nk, logger, dispatcher, ctx, tick, state, "server_shutdown", null);
       return { state: state };
     },
-    matchSignal: function (_ctx, _logger, _nk, _dispatcher, _tick, state, data) {
-      return { state: state, data: data };
+    matchSignal: function (ctx, logger, nk, dispatcher, tick, state, data) {
+      if (!state.room) return { state: state, data: data };
+      var heard = FighterRooms.hear(state, data, tick);
+      if (heard.ends) cancel(nk, logger, dispatcher, ctx, tick, state, heard.ends, null);
+      return { state: state, data: JSON.stringify(heard.error ? { ok: false, error: heard.error } : { ok: true }) };
     },
   };
 

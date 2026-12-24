@@ -196,6 +196,10 @@ const BEAT_MS = 45_000;
 /** How long, and how often, a page asks for its party's room. */
 const ARRIVAL_GIVE_UP_MS = 30_000;
 const ARRIVAL_RETRY_MS = 2_000;
+/** A page without parties in its list asks for this long: three tries when each fails at once. */
+const ARRIVAL_UNLISTED_MS = 6_000;
+/** The hub only answers these after it has found the player's seat. */
+const SEATED: readonly unknown[] = ['version_mismatch', 'room_failed', 'game_unavailable'];
 /** A game keeps a player's last match for a few seconds after they leave it. */
 const LAST_MATCH_MS = 20_000;
 const JOIN_RETRY_MS = 2_000;
@@ -264,6 +268,9 @@ function readInvite(content: unknown): PartyInvite | null {
   if (typeof size !== 'number' || typeof expiresAt !== 'number') return null;
   return { inviteId, partyId, from: { userId: from, name: typeof name === 'string' ? name : '' }, size, expiresAt };
 }
+
+/** Whether a page's own list has parties, for `runPartyArrival`. Rejects while nobody can read the list. */
+const listsParties = new WeakMap<HubSocial, () => Promise<boolean>>();
 
 /** Friends and parties over any RPC function: the plaza's own client, or a game's `HubSdk.rpc`. */
 export function createSocial(options: SocialOptions): HubSocial {
@@ -478,7 +485,7 @@ export function createSocial(options: SocialOptions): HubSocial {
     return answer;
   };
 
-  return {
+  const social: HubSocial = {
     friends: {
       list: (state) => rest.list(state),
       add: (target) => changing(rest.add(target)),
@@ -575,6 +582,8 @@ export function createSocial(options: SocialOptions): HubSocial {
     onInviteGone: inviteGone.on,
     onFriends: (cb) => friendsChanged.on(() => cb()),
   };
+  listsParties.set(social, () => listed('party.v1'));
+  return social;
 }
 
 /** For game pages, after `init()`. Null without a hub session, or on an SDK from before 0.17.0. */
@@ -612,10 +621,13 @@ function within<T, L>(work: Promise<T>, ms: number, late: L, timers: SocialTimer
  * Brings a player who came with a party into its room. Call it after `init()`, at every page load.
  * Never throws, and always ends: `none` as soon as the hub says that there is no trip, or does not have parties.
  * It asks for a room for up to 30 s and tries to get into it for up to 60 s, also after a lost connection or while
- * the hub cannot answer. Unless the result is `joined`, show the game's normal menu: the session is still open.
+ * the hub cannot answer. Without parties in the page's list it gives up within 6 s, with `none`, unless an answer
+ * has shown that there is a trip. Unless the result is `joined`, show the game's normal menu: the session is
+ * still open.
  */
 export async function runPartyArrival(social: HubSocial, adapter: PartyGameAdapter, timers: SocialTimers = realTimers): Promise<PartyArrivalResult> {
   const giveUpAt = timers.now() + ARRIVAL_GIVE_UP_MS;
+  const unlistedUntil = timers.now() + ARRIVAL_UNLISTED_MS;
   const left = (): number => giveUpAt - timers.now();
   const wait = (ms: number): Promise<void> => new Promise((done) => void timers.set(done, ms));
   const failed = (code: string): PartyArrivalResult => ({ result: 'failed', code });
@@ -624,10 +636,27 @@ export async function runPartyArrival(social: HubSocial, adapter: PartyGameAdapt
     within(social.arrived(travelId, result).catch(() => undefined), REPORT_WAIT_MS, undefined, timers);
 
   let travelId: string | null = null;
+  let seated = false;
+  /**
+   * Nothing speaks for a trip: no refusal has shown one, and the page's list has no parties. An answer that names a
+   * trip puts them in the list. False while nobody can tell: nothing waits for the list.
+   */
+  const noTrip = async (): Promise<boolean> => {
+    const lists = listsParties.get(social);
+    if (seated || !lists) return false;
+    return !(await within(lists().catch(() => true), 0, true, timers));
+  };
   for (;;) {
     let again = ARRIVAL_RETRY_MS;
     try {
-      const arrival = await within(social.arrival(adapter.versions), left(), 'late' as const, timers);
+      const asking = social.arrival(adapter.versions);
+      let arrival: PartyArrival | null | 'late' = 'late';
+      const soon = unlistedUntil - timers.now();
+      if (!seated && soon > 0) {
+        arrival = await within(asking, soon, 'late' as const, timers);
+        if (arrival === 'late' && (await noTrip())) return { result: 'none' };
+      }
+      if (arrival === 'late') arrival = await within(asking, left(), 'late' as const, timers);
       if (!arrival) return { result: 'none' };
       if (arrival !== 'late') {
         if (arrival.state === 'solo') return { result: 'solo' };
@@ -650,6 +679,8 @@ export async function runPartyArrival(social: HubSocial, adapter: PartyGameAdapt
       const { code, retryable } = (error ?? {}) as { code?: unknown; retryable?: unknown };
       // No code at all: the request got no answer. "unsupported": the hub's switch is off at this moment.
       const passes = typeof code !== 'string' || code === 'room_failed' || code === 'unsupported' || retryable === true;
+      if (SEATED.includes(code)) seated = true;
+      if ((!passes || timers.now() + again >= unlistedUntil) && (await noTrip())) return { result: 'none' };
       if (!passes) return failed(codeOf(error));
     }
     if (left() > 0) await wait(Math.min(again, left()));
