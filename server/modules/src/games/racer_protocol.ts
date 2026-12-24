@@ -12,8 +12,9 @@
 // server/test/games/racer_match.test.ts fails when the file, the pin and these constants disagree.
 //
 // Match name sproto_racer. Game id sproto-racer. 60 Hz. A race grants nothing: no Tickets, no
-// Relic, no score, no storage row besides the room code. New rooms need the racer_online server
-// flag (src/flags.ts); with no row in game.server_flags the flag is off.
+// Relic, no score, no storage row besides the room code and the room's slot. Making a room and
+// joining one need the racer_online server flag (src/flags.ts); with no row in game.server_flags
+// the flag is off.
 
 namespace RacerProto {
   export var GAME_ID = "sproto-racer";
@@ -21,9 +22,9 @@ namespace RacerProto {
   export var KIND = "sproto_racer";
   export var MODE = "race";
   export var REPO = "crrreatorrr/Sproto-Racer";
-  export var COMMIT = "9650cb412fbe7cd0d014f53e2168ca4cf298fa30";
-  export var BUNDLE_SHA256 = "71041957a2100035ca84e79633500130d59c966eb97c99432398b49671e0faca";
-  export var SIM_VERSION = "a27274df62801974";
+  export var COMMIT = "281cf8080cf43b8987507cbc4da1ecc8983e071c";
+  export var BUNDLE_SHA256 = "847e58df2772b4d2f8b22ca8931a9edf4962938001879a94174aa52d1a731cfa";
+  export var SIM_VERSION = "994199a227169990";
   export var NET_VERSION = "5";
   export var FLAG = "racer_online";
 
@@ -31,6 +32,11 @@ namespace RacerProto {
   export var OP_HELLO = 1;
   export var OP_RESULT = 7;
   export var OP_ERROR = 19;
+  // Racing again as a group is between the hub and the game; the host never sees these two.
+  /** Player to hub, after the finish: {"yes":true}. */
+  export var OP_REMATCH = 20;
+  /** Hub to player: {"phase":"open"|"started"|"closed","waitS":n,"matchId"?,"name"?,"reason"?}. */
+  export var OP_REMATCH_STATE = 21;
 
   export var TICK_RATE = 60;
   /** Karts on the grid. The AI drives every seat no player holds. */
@@ -54,10 +60,18 @@ namespace RacerProto {
   export var LOBBY_MAX_S = 900;
   /** A public lobby starts this long after its first player is in, ready or not. */
   export var PUBLIC_START_S = 45;
+  /** How long a forced start (that one, or a rematch that waited long enough) holds back for somebody whose HELLO is still on its way. */
+  export var START_GRACE_S = 5;
   /** A race every player has left ends after this long. A player who comes back sooner keeps the seat. */
   export var ABANDON_S = 30;
   /** A finished race stays open this long, so a player who reconnects still gets the result. */
   export var LINGER_S = 20;
+  /** With players still in it, a finished race stays open this long: the time they have to say "race again". */
+  export var REMATCH_S = 60;
+  /** A rematch waits this long for the rest of the group, then starts once everyone who came is ready. */
+  export var REMATCH_WAIT_S = 30;
+  /** Requests to race again that one account may send in one match. */
+  export var REMATCH_ASKS = 20;
   /** A join that was accepted but never arrived frees its place after this long. */
   export var JOINING_S = 10;
   /** A quick-race room keeps a place for each matched account this long. */
@@ -104,6 +118,7 @@ namespace RacerProto {
     if (info.tickRate !== TICK_RATE) return "tick_mismatch";
     var op = info.op;
     if (!op || op["HELLO"] !== OP_HELLO || op["RESULT"] !== OP_RESULT || op["ERROR"] !== OP_ERROR) return "opcode_mismatch";
+    if (op["REMATCH"] !== OP_REMATCH || op["REMATCH_STATE"] !== OP_REMATCH_STATE) return "opcode_mismatch";
     return null;
   }
 
