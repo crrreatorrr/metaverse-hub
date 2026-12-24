@@ -227,3 +227,7 @@ function rpcPbBench(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkrunt
 function rpcPbWorlds(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
   return PbRpcs.rpcWorlds(ctx, logger, nk, payload);
 }
+
+function rpcPbFriendsMove(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return HubRpc.guard(PbSocial.move, ctx, logger, nk, payload);
+}

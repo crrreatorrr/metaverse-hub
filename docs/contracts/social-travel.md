@@ -152,6 +152,7 @@ A call that exists keeps its code. A new one takes the code of the file it is bu
 | `party.stay` | any | `{ travelId }` | `{ ok: true }` | `not_on_travel` | 20/min |
 | `party.arrival` | game | `{ versions?: { [key]: string } }` | `{ arrival: PartyArrival \| null }` | `version_mismatch { want }`, `game_unavailable { code }`, `room_failed` | 40/min |
 | `party.arrived` | game | `{ travelId, ok: boolean, code? }` | `{ ok: true }` | `not_on_travel` | 20/min |
+| `pb.friends_move` | game, only `peoples-bitcoin` | `{}` or `{ ask: userId[] }` | §10.1 | `sign_in_required`; for each person §10.1 | 20/min |
 | `portal.enter` (exists) | hub | adds `travel?: travelId`, `confirm?: boolean` (missing = false) | unchanged | adds `not_on_travel`, `travel_wrong_game`, `travel_closed`, `already_travelling`, `in_game`, `mature_required` | 10/min, as today |
 
 ### 4.2 Friends
@@ -1114,6 +1115,7 @@ One list for the server and the mock. The server keeps it as constants in `frien
 | `ASK_AGAIN_H` (same person) | 24 | `rate_limited` |
 | `ASKS_PER_HOUR` (new requests) | 10 | `rate_limited` |
 | `PB_MOVE_MAX` (once per account) | 50 | `rate_limited` |
+| `PB_MOVE_ASKS` (people in one `pb.friends_move`) | 10 | `bad_json` |
 | `PARTY_MAX` | 6 | `party_full` |
 | `INVITE_TTL_MIN` | 10 | `invite_invalid` |
 | `INVITE_AGAIN_S` (same person) | 60 | `rate_limited` |
@@ -1207,15 +1209,75 @@ COPY modules/lua/social_hooks.lua /nakama/data/modules/social_hooks.lua
 
 | Today, in the game | Then |
 |---|---|
-| One-sided friends list | the player picks people to send hub requests to. Never automatic, because hub friends need consent. This has its own allowance of 50 per account, once, outside the hourly limit. The limit of 50 waiting requests still holds |
+| One-sided friends list | **done in the worlds:** the old names first, then the hub friends who are not among them. **Done on the server** (§10.1), the page follows: the player picks people to send hub requests to. Never automatic, because hub friends need consent. This has its own allowance of 50 per account, once, outside the hourly limit. The limit of 50 waiting requests still holds |
 | Ignore list | **done:** copied to hub blocks, each person once, silently. After that the list is the hub's blocks, and who is ignored in this game only |
 | Private filter on / friends / off | stays in the game. The hub setting `dms` cannot take its place: it has no value for "everyone", it starts at `friends`, and only the plaza may set it |
 | Private messages | stay in the game. **Done:** they check hub blocks, both ways, and so do trade requests |
 | No reports | `social.report` |
 
-For that, `friends.ts` has server functions that `pb_world.ts` can call: `HubFriends.friendIds(nk, userId)` and `HubFriends.blockedIds(nk, userId)`, each kept for up to 30 s, and only until the player's friends or blocks change (the counts mark of §5.3), `HubFriends.askMoved(…)` (the allowance) and `HubFriends.report(…)`. No RPC takes the `moved` argument.
+For that, `friends.ts` has server functions that `pb_world.ts` can call: `HubFriends.friendIds(nk, userId)` and `HubFriends.blockedIds(nk, userId)`, each kept for up to 30 s, and only until the player's friends or blocks change (the counts mark of §5.3), `HubFriends.askMoved(…)` (the allowance) and `HubFriends.report(…)`. `askMoved` makes the checks of `friends.add` for the other person and for a muted caller. Only `pb.friends_move` calls it, and no RPC takes the `moved` argument.
 
-`HubFriends.blockFor(server, me, others)` blocks many people with one call of Nakama and answers who did not fit into the 500. `friends.block` uses it too. It has no hourly limit of its own: the RPC and the game count before they call it, and the copy does not count. What the worlds do with it is in [pb-world.md](../games/pb-world.md#blocks-of-the-hub).
+`HubFriends.blockFor(server, me, others)` blocks many people with one call of Nakama and answers who did not fit into the 500. `friends.block` uses it too. It has no hourly limit of its own: the RPC and the game count before they call it, and the copy does not count. What the worlds do with it is in [pb-world.md](../games/pb-world.md#blocks-of-the-hub), and what they do with the hub friends [right after it](../games/pb-world.md#friends-of-the-hub).
+
+### 10.1 Old names become hub friends: `pb.friends_move`
+
+An *old name* is somebody whom the player has made a friend in the game. The other person was never asked. With this RPC the player asks those they choose. Nothing is sent by itself.
+
+It needs `social_friends` and an open game session of `peoples-bitcoin`. The whole call can be refused with `unauthorized`, `unsupported`, `wrong_scope` (the plaza, or another game), `session_closed`, `bad_json`, `rate_limited` (20 calls a minute) and `sign_in_required` (a guest). The answer is then `{ error, message }`, and nobody was asked.
+
+**`{}` lists the old names:**
+
+```ts
+{
+  names: {
+    userId: string;
+    name: string;                               // as the game has it on the list
+    state: 'ask' | 'waits' | 'friends' | 'no';
+    retryAt?: number;                           // epoch ms, only with 'no'
+  }[];                                          // in the order of the game's list, up to 200
+  left: number;                                 // of the 50 requests, how many the player still has
+}
+```
+
+| `state` | Means |
+|---|---|
+| `ask` | can be asked. Also somebody who has asked the player: then asking makes them friends at once and costs none of the 50 |
+| `waits` | the player has asked, and there is no answer yet |
+| `friends` | already friends in the hub |
+| `no` | cannot be asked: a guest, an account that is gone, or somebody whom the player has blocked. With `retryAt`: a request to them has ended less than 24 hours ago, and they can be asked again then |
+
+The list is the character as it was last saved, so a name that the player adds or removes in a world shows here after about a minute. Friends who are on the game's list only because of the hub are not in it: a page that wants to tell the two apart takes everybody on its list who is not in `names`.
+
+**`{ ask: [userId, …] }` asks 1 to 10 of them:**
+
+```ts
+{
+  asked: (
+    | { userId: string; state: 'waits' }        // the request is sent, or was already waiting
+    | { userId: string; state: 'friends' }      // they are friends now, or were already
+    | { userId: string; error: string; retryAt?: number }
+  )[];                                          // in the order of the request, each person once
+  left: number;
+}
+```
+
+Anything but a list of 1 to 10 account ids is `bad_json`. Each person is a request of their own, so one who is refused stops none of the others:
+
+| `error` | When |
+|---|---|
+| `self` | the player's own id |
+| `not_found` | not an old name of this player, no such account, or a guest |
+| `muted` | the player is muted in the hub. Somebody who has asked them can still be accepted |
+| `blocked_by_you` | the player has blocked them |
+| `friends_full` | the player has 200 friends and waiting requests |
+| `requests_full` | 50 requests of the player wait, also counted with those from the plaza |
+| `rate_limited` | with `retryAt`: asked in the last 24 hours. Without it: the 50 are used up, for good. The player adds everybody else in the plaza |
+
+- The hourly limit of `friends.add` does not count here. Each account has the 50 once. A request counts when it is sent, whatever becomes of it. Accepting, a request that already waits and every refusal cost nothing.
+- **Nobody can tell a block.** Somebody who has blocked the player is `ask` before and `waits` after, costs one of the 50, and is on `friends.list` like any request without an answer (§5.1). The server does the same work for both, so the answer takes about as long.
+- `rpc_failed` means that the call stopped on the way. Whoever was asked before that stays asked, and the one it stopped at costs nothing. The page can send the same call again.
+- Requests that wait for the player are not here. A game page has them from `friends.list` and answers with `friends.add` and `friends.remove`, as any game's page.
+- A page from before this RPC does not call it, and nothing in the messages of the worlds has changed for it.
 
 ## 11. The mock
 
@@ -1297,7 +1359,8 @@ The load test adds beats at this rate before launch. With a second Nakama node, 
 10g. Without `social_friends`, `party.v1` is not listed and its RPCs answer `unsupported`. A flag that cannot be read answers `rpc_failed`. With `party_coop_battle` off during a trip, no room opens and a running one goes on.
 10g2. While `social_party` cannot be read, `party.arrival` answers a session without a seat `null` at once and one with a seat `room_failed`. When the seat cannot be read either, it answers `rpc_failed`.
 10h. 120 requests can be declined in an hour, 5 friends blocked from a game page. `friendIds` and `blockedIds` never keep a list that was read before a change.
-10i. Blocks in The People's Bitcoin's worlds: `server/test/games/pb_social.test.ts`, and on Postgres `server/test/pg/pb_social.test.ts` and `social_block_for.test.ts`.
+10i. Blocks and friends of the hub in The People's Bitcoin's worlds: `server/test/games/pb_social.test.ts`, and on Postgres `server/test/pg/pb_social.test.ts` and `social_block_for.test.ts`. With the switch off, `server/test/unit/pb_worlds_pin.test.ts`.
+10j. `pb.friends_move`: `server/test/pg/pb_friends.test.ts`, and on the live stack `server/test/rt/party.test.ts`. Each state and each refusal, the 50 and what does not count towards them, both sides ask, a call that stops on the way. Somebody who blocks the player and somebody who never answers give the same answers, the same calls to Nakama and the same log lines.
 
 **Database** (`server/test/pg/party.test.ts`; the rig needs a stand-in for Nakama's `user_edge`)
 

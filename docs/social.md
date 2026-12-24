@@ -79,6 +79,20 @@ The match itself has four duties:
 Give the adapter its own switch, and leave it off until the game's page calls `runPartyArrival`. The switch needs no
 migration: a key without a row in `game.server_flags` is off.
 
+## The People's Bitcoin
+
+Its worlds have their own list of friends and their own ignore list. With `social_friends` on for a player, both work
+together with the hub:
+
+- Hub friends are on the list of friends in the worlds, after the player's own old names there. A new or ended friendship
+  shows within 30 s. Only the plaza removes a hub friend.
+- An ignore in a world is a block in the hub, and the other way round.
+- An old name is nobody's hub friend by itself. The game's page can offer to send each of them a request:
+  `rt.rpc('pb.friends_move', {})` lists them, and `rt.rpc('pb.friends_move', { ask: ids })` asks up to ten. An account can
+  send 50 this way, once. Shapes and errors: [contracts/social-travel.md §10.1](contracts/social-travel.md#101-old-names-become-hub-friends-pbfriends_move).
+
+How the worlds do it: [games/pb-world.md](games/pb-world.md#blocks-of-the-hub).
+
 ## The plaza
 
 The screens are in `apps/hub/src/social/`, and `core/shell.ts` mounts them. Text and rules are kept apart from

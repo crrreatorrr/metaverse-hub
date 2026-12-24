@@ -1,14 +1,18 @@
-// Blocks of the hub in The People's Bitcoin's worlds (docs/games/pb-world.md, "Blocks of the hub").
+// Blocks and friends of the hub in The People's Bitcoin's worlds (docs/games/pb-world.md, "Blocks of the hub" and
+// "Friends of the hub").
 //
 // The game keeps lists of friends and ignores in its characters, and the pinned bundle works with them. This file keeps
-// the ignores equal to the player's blocks in the hub, through host.viewOf, and looks at what goes in and out of the
-// host. Only for players who have the switch `social_friends`: for everybody else the world is as it was.
+// the ignores equal to the player's blocks in the hub and adds their hub friends to the friends, through host.viewOf, and
+// looks at what goes in and out of the host. Only for players who have the switch `social_friends`: for everybody else
+// the world is as it was.
 
 namespace PbSocial {
   /**
-   * One row per player: { only: [ids], hub: [ids] }. The list itself is in the character. The row says who decides about
-   * the people on it. `only`: this game, they are ignored here and not blocked in the hub. `hub`: the hub, they leave the
-   * list with their block. Somebody in neither was ignored by the game alone. They stay, and the next copy takes them.
+   * One row per player: { only: [ids], hub: [ids], friends?: [ids] }. The lists themselves are in the character. The row
+   * says who decides about the people on them. `only`: this game, they are ignored here and not blocked in the hub.
+   * `hub`: the hub, they leave the list with their block. Somebody in neither was ignored by the game alone. They stay,
+   * and the next copy takes them. `friends`: who is on the list of friends because of the hub, and leaves it with the
+   * friendship. Every other friend is an old name of the game.
    */
   export var MARKER = { collection: "pb_social", key: "main" };
   /** 30 s. The host sends every list of friends in these same loops, so each goes out right after a read. */
@@ -22,13 +26,17 @@ namespace PbSocial {
   var SAVES_PER_LOOP = 10;
   /** As in the host: a `pb_online` row this old belongs to a world that has stopped. */
   var HELD_MS = 90000;
-  /** The host's own limit for ignores. It cuts a saved list there when it loads it. */
+  /** The host's own limits for ignores and for friends. It cuts a saved list there when it loads it. */
   var HOST_MAX = 100;
+  var FRIENDS_MAX = 200;
   /** In an hour, from the game. The second one as for any game's page: a block ends a friendship. */
   var BLOCKS = 30;
   var FRIENDS_BLOCKED = 5;
   var FULL = "Your ignore list is full.";
   var PLAZA = "Unblock players in the plaza, under Friends.";
+  var FRIENDS_PLAZA = "Remove friends in the plaza.";
+  /** People in one call of pb.friends_move. */
+  var ASKS = 10;
 
   interface Ids {
     [userId: string]: boolean;
@@ -40,14 +48,23 @@ namespace PbSocial {
     view: PbSimView;
     only: Ids;
     hub: Ids;
-    /** Was their row read? Until then the two above hold only what happened here. */
+    friends: Ids;
+    /** Was their row read? Until then the three above hold only what happened here. */
     read: boolean;
+    /** Who stands under `friends` in the stored row. Nobody else of them may enter the list. */
+    stored: Ids;
+    /** Whom the player has made a friend in the game: old names, whatever the stored row says. */
+    mine: Ids;
     /** Of their row, "*" when there is none. */
     version: string;
     unsaved: boolean;
     savedAt: number;
     /** Whom they have blocked, as last read. */
     own: PbSimNamed[];
+    /** Their friends in the hub, the newest first, as last read. Null: never read. */
+    pals: PbSimNamed[] | null;
+    /** The ones among them who show nobody where they are. */
+    quiet: Ids;
     /** Everybody with a block between them and this player, whoever set it. Null: not read. */
     apart: Ids | null;
     /** The last answer as it came. Most rounds bring the same one, and then nothing is worked out again. */
@@ -82,6 +99,8 @@ namespace PbSocial {
     mayGo(data: string): boolean;
     /** A signal from another world, with the host's answer. */
     came(room: Room, data: string, answer: string): void;
+    /** The characters of these players are stored with the lists that they have now. */
+    saved(room: Room, userIds: string[]): void;
     /** What the host sends after a loop, as it may go out. */
     out(room: Room, messages: PbSimOutbound[]): PbSimOutbound[];
   }
@@ -121,20 +140,22 @@ namespace PbSocial {
     return { collection: of.collection, key: of.key, userId: userId };
   }
 
-  /** The two parts of a row. */
-  function rowIn(value: unknown): { only: Ids; hub: Ids } {
-    var row = (value || {}) as { only?: unknown; hub?: unknown };
+  /** The three parts of a row. */
+  function rowIn(value: unknown): { only: Ids; hub: Ids; friends: Ids } {
+    var row = (value || {}) as { only?: unknown; hub?: unknown; friends?: unknown };
     var part = function (list: unknown): Ids {
       var out: Ids = {};
       for (var i = 0; isList(list) && i < list.length; i++) if (SocialCall.isId(list[i])) out[String(list[i])] = true;
       return out;
     };
-    return { only: part(row.only), hub: part(row.hub) };
+    return { only: part(row.only), hub: part(row.hub), friends: part(row.friends) };
   }
 
   /** Answers the new version. Throws when the row is no longer the one of `version`. */
-  function writeRow(nk: nkruntime.Nakama, userId: string, only: Ids, hub: Ids, version: string): string {
-    var value = { only: Object.keys(only), hub: Object.keys(hub) };
+  function writeRow(nk: nkruntime.Nakama, userId: string, row: { only: Ids; hub: Ids; friends: Ids }, version: string): string {
+    var value: { [part: string]: string[] } = { only: Object.keys(row.only), hub: Object.keys(row.hub) };
+    var friends = Object.keys(row.friends);
+    if (friends.length) value.friends = friends;
     return nk.storageWrite([{ collection: MARKER.collection, key: MARKER.key, userId: userId, value: value, version: version, permissionRead: 0, permissionWrite: 0 }])[0].version;
   }
 
@@ -142,14 +163,23 @@ namespace PbSocial {
     return Object.prototype.toString.call(value) === "[object Array]";
   }
 
-  /** The people on a saved list, as many as the host loads. Only what has an id: a list from an old save may hold anything. */
-  function named(list: unknown): string[] {
-    var out: string[] = [];
-    for (var i = 0; isList(list) && i < Math.min(list.length, HOST_MAX); i++) {
-      var one = list[i] as { id?: unknown } | null;
-      if (one && SocialCall.isId(one.id) && out.indexOf(one.id.toLowerCase()) < 0) out.push(one.id.toLowerCase());
+  /**
+   * The people on a list of a saved character, as many as the host loads. Only what has an id: a list from an old save may
+   * hold anything.
+   */
+  function savedList(character: unknown, which: "friends" | "ignores", max: number): PbSimNamed[] {
+    var save = (character as { save?: { player?: { social?: { [list: string]: unknown } } } | null }).save;
+    var list = save && save.player && save.player.social && save.player.social[which];
+    var out: PbSimNamed[] = [];
+    for (var i = 0; isList(list) && i < Math.min(list.length, max); i++) {
+      var one = list[i] as { id?: unknown; name?: unknown } | null;
+      if (one && SocialCall.isId(one.id) && !find(out, one.id.toLowerCase())) out.push({ id: one.id.toLowerCase(), name: shownName(one.name) });
     }
     return out;
+  }
+
+  function shownName(name: unknown): string {
+    return HubMatch.cleanName(typeof name === "string" ? name : "") || "player";
   }
 
   // ---------------------------------------------------------------- the copy
@@ -177,8 +207,7 @@ namespace PbSocial {
           row = rowIn(rows[r].value);
           version = rows[r].version;
         } else {
-          var save = (rows[r].value as { save?: { player?: { social?: { ignores?: unknown } } } | null }).save;
-          ignores = named(save && save.player && save.player.social && save.player.social.ignores);
+          ignores = savedList(rows[r].value, "ignores", HOST_MAX).map(function (one) { return one.id; });
         }
       }
       var fresh = ignores.filter(function (id) { return !row.only[id] && !row.hub[id]; });
@@ -200,20 +229,81 @@ namespace PbSocial {
         var here = row.only[ignores[i]] || (!row.hub[ignores[i]] && (stays[ignores[i]] || full.indexOf(ignores[i]) >= 0));
         (here ? only : hub)[ignores[i]] = true;
       }
-      writeRow(nk, me, only, hub, version);
+      writeRow(nk, me, { only: only, hub: hub, friends: row.friends }, version);
     } catch (e) {
       at.logger.warn("[pb_social] ignores of " + me + " not copied " + String(e));
     }
   }
 
+  // ---------------------------------------------------------------- the old names
+
+  /** The player's friends in the game without the hub's, as their character was last saved. */
+  function oldNames(nk: nkruntime.Nakama, me: string): PbSimNamed[] {
+    // In one read: whoever came from the hub is in the row before they are in the character.
+    var rows = nk.storageRead([keyOf(MARKER, me), keyOf(PbWorld.CHARACTER, me)]);
+    var hubs: Ids = {};
+    var list: PbSimNamed[] = [];
+    for (var r = 0; r < rows.length; r++) {
+      if (rows[r].collection === MARKER.collection) hubs = rowIn(rows[r].value).friends;
+      else list = savedList(rows[r].value, "friends", FRIENDS_MAX);
+    }
+    return list.filter(function (one) { return !hubs[one.id]; });
+  }
+
+  /**
+   * pb.friends_move, for the pages of this game (docs/contracts/social-travel.md §10.1). {} answers the player's old names
+   * and what a request to each of them would do. { ask: [ids] } sends a request to those of them whom the player has chosen.
+   */
+  export var move = SocialCall.serve({ rpc: "pb.friends_move", flag: "social_friends", scope: "game", limit: 20 }, function (call) {
+    var nk = call.nk;
+    var me = call.who.userId;
+    var ask = call.body.ask;
+    if (call.who.game !== PbWorld.GAME_ID) throw SocialCall.refuse("wrong_scope");
+    if (ask !== undefined && !(isList(ask) && ask.length > 0 && ask.length <= ASKS && ask.every(SocialCall.isId))) throw SocialCall.refuse("bad_json");
+    SocialCall.signedIn(call);
+    var old = oldNames(nk, me);
+    if (ask === undefined) {
+      var states = HubFriends.movable(nk, me, old.map(function (one) { return one.id; }));
+      var names = old.map(function (one) {
+        var row: SocialCall.Json = { userId: one.id, name: one.name, state: states[one.id].state };
+        if (states[one.id].retryAt) row.retryAt = states[one.id].retryAt;
+        return row;
+      });
+      return { names: names, left: HubFriends.movesLeft(nk, me) };
+    }
+    var ids = (ask as string[]).map(function (id) { return id.toLowerCase(); });
+    var asked: SocialCall.Json[] = [];
+    for (var i = 0; i < ids.length; i++) {
+      if (ids.indexOf(ids[i]) < i) continue;
+      var answer: SocialCall.Json = { userId: ids[i] };
+      try {
+        if (ids[i] !== me && !find(old, ids[i])) throw SocialCall.refuse("not_found");
+        answer.state = HubFriends.askMoved(nk, call.logger, me, ids[i]) === 0 ? "friends" : "waits";
+      } catch (e) {
+        var no = SocialCall.refused(e);
+        if (!no) throw e;
+        answer.error = no.error;
+        if (no.retryAt) answer.retryAt = no.retryAt;
+      }
+      asked.push(answer);
+    }
+    return { asked: asked, left: HubFriends.movesLeft(nk, me) };
+  });
+
   // ---------------------------------------------------------------- in a world
 
-  /** One row per player: their own blocks, the newest first, and everybody who has blocked them. */
+  /**
+   * One row per player: their own blocks, the newest first, everybody who has blocked them, and their friends, in the
+   * order of friends.list.
+   */
   var BLOCKS_SQL =
     "SELECT p.id::text AS id,"
     + " (SELECT json_agg(json_build_object('id', e.destination_id, 'name', u.username) ORDER BY e.position DESC, e.destination_id)::text"
     + " FROM user_edge e JOIN users u ON u.id = e.destination_id WHERE e.source_id = p.id AND e.state = 3) AS own,"
-    + " (SELECT json_agg(e.source_id)::text FROM user_edge e WHERE e.destination_id = p.id AND e.state = 3) AS others"
+    + " (SELECT json_agg(e.source_id)::text FROM user_edge e WHERE e.destination_id = p.id AND e.state = 3) AS others,"
+    + " (SELECT json_agg(json_build_object('id', e.destination_id, 'name', u.username, 'quiet', COALESCE(s.presence = 'nobody', false))"
+    + " ORDER BY e.update_time DESC, e.destination_id)::text FROM user_edge e JOIN users u ON u.id = e.destination_id"
+    + " LEFT JOIN game.social_prefs s ON s.user_id = e.destination_id WHERE e.source_id = p.id AND e.state = 0) AS friends"
     + " FROM unnest($1::uuid[]) AS p(id)";
 
   /**
@@ -297,6 +387,11 @@ namespace PbSocial {
           var row = rowIn(was && was.value);
           for (var o in row.only) if (!k.hub[o]) k.only[o] = true;
           for (var h in row.hub) if (!k.only[h]) k.hub[h] = true;
+          for (var f in row.friends) {
+            if (k.mine[f]) k.unsaved = true;
+            else k.friends[f] = true;
+          }
+          k.stored = row.friends;
           k.version = was ? was.version : "*";
           k.read = true;
           k.raw = "";
@@ -318,10 +413,15 @@ namespace PbSocial {
         return;
       }
       try {
-        k.version = writeRow(room.nk, userId, k.only, k.hub, k.version);
+        k.version = writeRow(room.nk, userId, k, k.version);
         k.unsaved = false;
+        k.stored = {};
+        for (var id in k.friends) k.stored[id] = true;
+        if (here) fillFriends(k);
       } catch (e) {
         warn(room, "row of " + userId + " not saved", e);
+        // It may have been. So nobody else enters the list before a write that is known.
+        k.stored = idsOf(k.view.player.social.friends);
         if (!PbWorld.isVersionError(e)) savesFrom = pause(from, SAVE_EVERY_MS);
         // Somebody else has written it. If that is the world where the player is now, its row is the newer one.
         else if (here) k.read = false;
@@ -334,13 +434,16 @@ namespace PbSocial {
       if (known[userId].unsaved) save(room, userId);
     }
 
-    /** Reads the blocks of these players, in one query for all of them, and brings their lists up to date. */
+    /** Reads the blocks and friends of these players, in one query for all of them, and brings their lists up to date. */
     function pull(room: Room, userIds: string[], joining?: boolean): void {
       if (!room.host.viewOf) return;
       var on = switched(room, userIds).filter(function (id) {
         var view = viewOf(room, id);
         if (view && !known[id]) {
-          known[id] = { view: view, only: {}, hub: {}, read: false, version: "", unsaved: false, savedAt: 0, own: [], apart: null, raw: "", readAt: 0, mark: "", worlds: {}, late: !joining };
+          known[id] = {
+            view: view, only: {}, hub: {}, friends: {}, read: false, stored: {}, mine: {}, version: "", unsaved: false, savedAt: 0,
+            own: [], pals: null, quiet: {}, apart: null, raw: "", readAt: 0, mark: "", worlds: {}, late: !joining,
+          };
         }
         return !!view;
       });
@@ -355,15 +458,18 @@ namespace PbSocial {
         for (var r = 0; r < rows.length; r++) {
           var id = String(rows[r].id);
           var k = known[id];
-          var raw = String(rows[r].own || "[]") + String(rows[r].others || "[]");
+          var raw = String(rows[r].own || "[]") + String(rows[r].others || "[]") + String(rows[r].friends || "[]");
           if (!k.apart || k.raw !== raw) {
-            k.own = (JSON.parse(String(rows[r].own || "[]")) as PbSimNamed[]).map(function (one) {
-              return { id: one.id, name: HubMatch.cleanName(one.name) || "player" };
-            });
+            var shown = function (one: PbSimNamed): PbSimNamed { return { id: one.id, name: shownName(one.name) }; };
+            k.own = (JSON.parse(String(rows[r].own || "[]")) as PbSimNamed[]).map(shown);
+            var pals = JSON.parse(String(rows[r].friends || "[]")) as (PbSimNamed & { quiet: boolean })[];
             var others = JSON.parse(String(rows[r].others || "[]")) as string[];
+            k.pals = pals.map(shown);
+            k.quiet = idsOf(pals.filter(function (one) { return one.quiet; }));
             k.apart = idsOf(k.own);
             for (var o = 0; o < others.length; o++) k.apart[others[o]] = true;
             fill(k);
+            fillFriends(k);
             k.raw = raw;
           }
           k.readAt = now;
@@ -386,6 +492,31 @@ namespace PbSocial {
       var list = social.ignores.filter(function (one) { return !own[one.id] && !k.hub[one.id]; }).concat(k.own);
       for (var id in own) decide(k, id, k.hub);
       if (!same(list, social.ignores)) social.ignores = list;
+    }
+
+    /**
+     * Writes the player's list of friends: the old names, and the hub's friends who are not among them, as many as the host
+     * keeps. Whoever is ignored here stays off it. A new one waits until the stored row names them: an end of the world in
+     * between would leave an old name that never goes.
+     */
+    function fillFriends(k: Known): void {
+      if (!k.read || !k.pals) return;
+      var social = k.view.player.social;
+      var list = social.friends.filter(function (one) { return !k.friends[one.id]; });
+      var there = idsOf(list);
+      var ignored = idsOf(social.ignores);
+      var room = FRIENDS_MAX - list.length;
+      for (var i = 0; i < k.pals.length && room > 0; i++) {
+        var pal = k.pals[i];
+        if (there[pal.id] || ignored[pal.id]) continue;
+        room -= 1;
+        if (!k.friends[pal.id]) {
+          k.friends[pal.id] = true;
+          k.unsaved = true;
+        }
+        if (k.stored[pal.id]) list.push(pal);
+      }
+      if (!same(list, social.friends)) social.friends = list;
     }
 
     /** Puts somebody into one of the two parts of the row, and out of the other. */
@@ -484,24 +615,52 @@ namespace PbSocial {
       var shown = body.op === "addIgnore" ? HOST_MAX - 1 : ignores.length;
       var rest = ignores.slice(shown);
       social.ignores = ignores.slice(0, shown);
-      social.friends = friends.slice();
+      // Only the old names count towards its two hundred friends. And it takes away the first of a name, so those whom only
+      // the plaza can remove come last: also an old name who is a friend in the hub now.
+      var adding = body.op === "addFriend";
+      var removing = body.op === "delFriend";
+      var fromHub = k.friends;
+      var pals = idsOf(removing && k.pals || []);
+      var hubs = friends.filter(function (one) { return fromHub[one.id] || pals[one.id]; });
+      var old = without(friends, hubs);
+      social.friends = adding ? old.slice() : removing ? old.concat(hubs) : friends.slice();
+      var met: PbSimNamed | undefined;
       try {
         give();
+        if (adding) met = social.friends[old.length];
       } finally {
         social.ignores = social.ignores.concat(rest);
+        if (adding) social.friends = social.friends.concat(without(hubs, social.friends)).slice(0, FRIENDS_MAX);
       }
       var undo = function (text: string): void {
         social.ignores = ignores;
         social.friends = friends;
         tell(d, sender, text);
       };
+      // Also a hub friend from a moment ago, who enters the list with the next row.
+      if (met && (find(hubs, met.id) || (fromHub[met.id] && find(k.pals || [], met.id)))) return undo(met.name + " is already on your list.");
+      if (removing) {
+        var left = without(friends, social.friends)[0];
+        if (left && find(hubs, left.id)) return undo(FRIENDS_PLAZA);
+        social.friends = left ? without(friends, [left]) : friends;
+        if (left) delete k.mine[left.id];
+      }
       var gone = without(ignores, social.ignores)[0];
       if (gone && k.hub[gone.id]) return undo(PLAZA);
       if (gone && k.only[gone.id]) {
         delete k.only[gone.id];
         k.unsaved = true;
       }
-      if (social.ignores.length <= ignores.length) return;
+      if (met) {
+        k.mine[met.id] = true;
+        if (k.friends[met.id]) {
+          // The hub's until a moment ago. The row has to say so before the character is saved with them.
+          delete k.friends[met.id];
+          k.unsaved = true;
+          k.savedAt = 0;
+        }
+      }
+      if (social.ignores.length <= ignores.length) return fillFriends(k);
       var added = social.ignores[Math.min(shown, ignores.length)];
       if (find(ignores, added.id)) return undo(added.name + " is already on your list.");
       var block = blockInHub(room, me, added.id);
@@ -516,6 +675,7 @@ namespace PbSocial {
       if (here.length >= HOST_MAX) return undo(FULL);
       social.ignores = here.concat([added], without(ignores, here));
       decide(k, added.id, k.only);
+      fillFriends(k);
       tell(d, sender, added.name + " could not be blocked in the hub. They are ignored in this game only.");
     }
 
@@ -525,9 +685,10 @@ namespace PbSocial {
     }
 
     /**
-     * The list of friends, where everybody with a block between them is offline, and before it the lines about who has
-     * come and gone since the last one. They follow from what the page shows, so an end or a start of a block reads as
-     * any other. While the blocks cannot be read, everybody is offline without a word, and `worlds` stays for later.
+     * The list of friends, where everybody with a block between them is offline, and a friend in the hub who hides where
+     * they are, and before it the lines about who has come and gone since the last one. They follow from what the page
+     * shows, so an end or a start of a block reads as any other. While the blocks cannot be read, everybody is offline
+     * without a word, and `worlds` stays for later.
      */
     function friendsOut(room: Room, userId: string, m: PbSimOutbound, lines: PbSimOutbound[]): PbSimOutbound[] {
       var k = fresh(room, userId);
@@ -540,22 +701,26 @@ namespace PbSocial {
       var between = equal ? k.apart : null;
       var texts = lines.map(function (line) { return String((parse(line.data) || {}).text); });
       var out: PbSimOutbound[] = [];
+      var worlds: { [userId: string]: number | null } = {};
       var changed = false;
       for (var i = 0; i < body.friends.length; i++) {
         var one = body.friends[i];
-        var world = between && !between[friends[i].id] ? one.world : null;
+        var world = between && !between[friends[i].id] && !k.quiet[friends[i].id] ? one.world : null;
         if (between) {
           var was = k.worlds[friends[i].id];
           if (was === undefined && k.late) was = texts.indexOf(logged(one.name, "in")) >= 0 ? null : texts.indexOf(logged(one.name, "out")) >= 0 ? 0 : one.world;
           if (was !== undefined && (was === null) !== (world === null)) {
             out.push({ op: ops().CHAT_OUT, data: JSON.stringify({ ch: "system", text: logged(one.name, was === null ? "in" : "out") }), to: m.to });
           }
-          k.worlds[friends[i].id] = world;
+          worlds[friends[i].id] = world;
         }
         if (one.world !== world) changed = true;
         one.world = world;
       }
-      if (between) k.late = false;
+      if (between) {
+        k.worlds = worlds;
+        k.late = false;
+      }
       return out.concat([changed ? { op: m.op, data: JSON.stringify(body), to: m.to } : m]);
     }
 
@@ -669,6 +834,21 @@ namespace PbSocial {
         if (body.t !== "pm") return;
         var to = String(body.to);
         (far[to] = far[to] || []).push({ id: String(body.from), name: String(body.fromName), world: Number(body.fromWorld) });
+      },
+      saved: function (room, userIds) {
+        safely(room, function () {
+          for (var i = 0; i < userIds.length; i++) {
+            var k = known[userIds[i]];
+            if (!k) continue;
+            var there = idsOf(k.view.player.social.friends);
+            for (var id in k.friends) {
+              if (there[id] || !k.stored[id]) continue;
+              // No saved list has them any more, so nobody can take them for an old name. The game may make them one again.
+              delete k.friends[id];
+              k.unsaved = true;
+            }
+          }
+        });
       },
       out: function (room, messages) {
         var list: PbSimOutbound[] = Object.keys(known).length ? [] : messages;

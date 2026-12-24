@@ -63,6 +63,12 @@ namespace SocialCall {
     return { refusal: out };
   }
 
+  /** What a refusal answers, or null for any other exception. */
+  export function refused(e: unknown): Json | null {
+    var mine = e as Refusal | null;
+    return mine && typeof mine === "object" && mine.refusal ? mine.refusal : null;
+  }
+
   /** Throws when a SQL function refused, with the details it gave. */
   export function check(result: Json): Json {
     if (!result.error) return result;
@@ -173,8 +179,8 @@ namespace SocialCall {
         }
         return JSON.stringify(run({ who: who, body: body, mark: at, ctx: ctx, logger: logger, nk: nk }));
       } catch (e) {
-        var mine = e as Refusal | null;
-        if (mine && typeof mine === "object" && mine.refusal) return JSON.stringify(mine.refusal);
+        var no = refused(e);
+        if (no) return JSON.stringify(no);
         throw e;
       }
     };

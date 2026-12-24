@@ -37,7 +37,7 @@ namespace PbWorld {
     presences: { [userId: string]: nkruntime.Presence };
     /** The hub's chat mute of whoever typed here: its end (0 = none), when it was read, when the player was last told. */
     mutes: { [userId: string]: { until: number; readAt: number; toldAt: number } };
-    /** The hub's blocks, for players who have `social_friends`. */
+    /** The hub's blocks and friends, for players who have `social_friends`. */
     social: PbSocial.World;
     env: { nk: nkruntime.Nakama; logger: nkruntime.Logger };
     emptyLoops: number;
@@ -132,6 +132,7 @@ namespace PbWorld {
           var acks = nk().storageWrite(writes);
           var versions: { [userId: string]: string } = {};
           for (var i = 0; i < acks.length; i++) versions[acks[i].userId] = acks[i].version;
+          state.social.saved(room(state), Object.keys(versions));
           return { ok: true, versions: versions };
         } catch (e) {
           if (!isVersionError(e)) return { ok: false, error: String(e) };
