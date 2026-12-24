@@ -180,7 +180,7 @@ test('20. nobody but the two travellers, at any time', () => {
   assert.deepEqual([state(other.m).phase, cancels(other.m)], ['joining', []]);
 
   // A page of another game, or the plaza, is not the way in, for a traveller either.
-  for (const vars of [{ scope: 'hub' }, { scope: 'game', game: 'sproto-fighter' }]) assert.deepEqual(plain(trip().m.joinAttempt(P(ANN), { userId: uid(ANN), vars })), refused('wrong_scope'));
+  for (const vars of [{ scope: 'hub' }, { scope: 'game', game: 'sproto-fighter' }] as Record<string, string>[]) assert.deepEqual(plain(trip().m.joinAttempt(P(ANN), { userId: uid(ANN), vars })), refused('wrong_scope'));
 });
 
 test('20. the next match of the two is for the two as well', () => {
