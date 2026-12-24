@@ -407,7 +407,11 @@ namespace PbWorld {
       return data; // Not JSON: the host refuses it.
     }
     if (!known) {
-      if (!mute) mute = state.mutes[sender.userId] = { until: 0, readAt: 0, toldAt: 0 };
+      if (!mute) {
+        // Nakama keeps the state in Go and stores a copy of what is assigned, so the entry is read back to be changed.
+        state.mutes[sender.userId] = { until: 0, readAt: 0, toldAt: 0 };
+        mute = state.mutes[sender.userId];
+      }
       mute.readAt = now;
       try {
         mute.until = HubChat.readMutedUntil(state.env.nk, sender.userId);

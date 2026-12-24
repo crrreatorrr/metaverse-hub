@@ -144,7 +144,8 @@ assert.ok(world1.dispatcher.sent<Body>(OP.KICK).some((b) => b.body.reason === 's
 
 // The hub's chat mute (game.chat_mute) counts here as in the plaza: typed lines stop, quick chat and the rest go on.
 {
-  const hub = loadModule({ clock: 1_800_000_000_000 });
+  // gojaState: what the world remembers must survive as Nakama's JS runtime keeps it, where an assignment stores a copy.
+  const hub = loadModule({ clock: 1_800_000_000_000, gojaState: true });
   const MUTED = "You're muted. Quick-chat still works.";
   /** When each account's mute ends (ms), as game.chat_mute has it now; the read throws while `down`. */
   const mutes = new Map<string, number>();
@@ -250,6 +251,23 @@ assert.ok(world1.dispatcher.sent<Body>(OP.KICK).some((b) => b.body.reason === 's
   assert.deepEqual(linesTo(A), ['public: twenty']);
   down = false;
 
+  // Muted before the first line: that line's read and answer count for the ones right after it, even though the
+  // database fails in between.
+  const C = '55555555-5555-4555-8555-555555555555';
+  const carol = presence(C, 'Carol');
+  mutes.set(C, minutes(60));
+  world.join([carol], vars('66666666-6666-4666-8666-666666666666'));
+  world.loop([{ sender: carol, opCode: OP.HELLO, data: { proto: 1, sim } }]);
+  const earlier = reads();
+  world.dispatcher.clear();
+  world.loop([{ sender: carol, opCode: OP.CHAT, data: typed('first') }]);
+  down = true;
+  world.loop(['second', 'third'].map((text) => ({ sender: carol, opCode: OP.CHAT, data: typed(text) })));
+  down = false;
+  assert.deepEqual(linesTo(B), []);
+  assert.deepEqual(linesTo(C), [`system: ${MUTED}`]);
+  assert.equal(reads(), earlier + 1);
+
   // Typing without end still ends in the host's flood kick, muted or not.
   mutes.set(A, minutes(60));
   wait(5);
@@ -258,7 +276,7 @@ assert.ok(world1.dispatcher.sent<Body>(OP.KICK).some((b) => b.body.reason === 's
   assert.deepEqual(world.dispatcher.sent<Body>(OP.KICK).map((b) => b.body.reason), ['flood']);
 
   // Whoever leaves is forgotten, also when a line of theirs is still on its way.
-  world.leave([alice, bob]);
+  world.leave([alice, bob, carol]);
   assert.deepEqual(say(typed('twenty-one')), { alice: [], bob: [] });
   assert.deepEqual(plain((world.state as { mutes: object }).mutes), {});
 }
