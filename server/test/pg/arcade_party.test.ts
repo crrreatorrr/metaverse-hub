@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { createSocial, HubSdkError, runPartyArrival } from '../../../packages/hub-sdk/src/index';
 import { plain, presence, type MatchDriver, type Presence } from '../unit/harness';
+import { redeem } from './identity_kit';
 import { freshPg, openGameSession, setFlag } from './rig';
 import { makeParty, newMinute, ok, page, person, plaza, socialOn, type PartyView } from './social_kit';
 
@@ -38,13 +39,20 @@ const say = (sender: Presence, opCode: number, data: object = {}) => ({ sender, 
 const hello = (one: Presence) => say(one, OP.hello, { v: 1, pilot: 'rivet', sim: SIM });
 const no = (rejectMessage: string) => ({ accept: false, rejectMessage });
 
+/** Out of the plaza and into the game: its page redeems the ticket before anything else. */
+function open(me: string, travelId: string): string {
+  const { sessionId, ticket } = ok<{ sessionId: string; ticket: string }>(enter(me, travelId));
+  const { userId, vars } = redeem(pg.mod, ticket, GAME);
+  assert.deepEqual([userId, vars.sid], [me, sessionId]);
+  return sessionId;
+}
 /** Two friends who have both left the plaza. */
 function trip(options: Record<string, number> = {}): { ann: string; ben: string; id: string; sids: Record<string, string> } {
   // Ann leads. Ben's id sorts first, as in the list of who travels.
   const [ben, ann] = people(2) as [string, string];
   makeParty(pg, [ann, ben]);
   const id = ok<{ party: PartyView }>(travel(ann, { options })).party.travel!.travelId;
-  const sids = Object.fromEntries([ann, ben].map((who) => [who, ok<{ sessionId: string }>(enter(who, id)).sessionId]));
+  const sids = Object.fromEntries([ann, ben].map((who) => [who, open(who, id)]));
   return { ann, ben, id, sids };
 }
 /** A page that joins by match id. */
@@ -275,7 +283,7 @@ for (const how of ['is kicked', 'is blocked', 'leaves the party'] as const) {
   ok(plaza(pg, ann, 'party.set', { kick: ben }));
   assert.equal(enter(ben, id, { confirm: true }).error, 'not_on_travel');
   const own = openGameSession(pg, ben, GAME);
-  assert.equal(arrive(ben, own).arrival, null);
+  assert.deepEqual(pg.run('SELECT state FROM game.party_seat WHERE sid = $1::uuid', [own]), [], 'their own visit has no seat');
   assert.deepEqual(joinAs(m, ben, own).answer, no('ended'));
 }
 
@@ -288,7 +296,7 @@ for (const how of ['is kicked', 'is blocked', 'leaves the party'] as const) {
   const again = arrive(room.ben, room.sids[room.ben]!).arrival!;
   assert.deepEqual([again.state, again.matchId], ['ready', room.matchId]);
   assert.deepEqual(room.come(room.ben, 'b').answer, { accept: true });
-  assert.deepEqual(room.m.dispatcher.sent<{ seat: number }>(OP.start).map(({ to }) => to!.map((p) => p.userId)), [[room.ben]]);
+  assert.deepEqual(room.m.dispatcher.sent<{ seat: number }>(OP.start).map(({ to }) => plain(to!.map((p) => p.userId))), [[room.ben]]);
   room.m.ticks(20 * SECOND);
   assert.equal(room.state().phase, 'play');
 }

@@ -527,6 +527,10 @@ try {
     const back = await load(ben, bens.token, bens.sid);
     assert.match(await codeOf(back.rt.joinMatch({ matchId: first.page.matchId! })), /^match_(rejected:ended|not_found)$/);
     assert.equal(await codeOf(enter(ben, first.id, true, ARCADE)), 'not_on_travel');
+    // He opens the game by himself. That visit is no trip, and it does not lead to the room either.
+    const visit = await load(ben, (await openGame(ben.token, ARCADE)).gameToken, '');
+    assert.equal(await visit.social.arrival({ v: '1' }), null);
+    assert.match(await codeOf(visit.rt.joinMatch({ matchId: first.page.matchId! })), /^match_(rejected:ended|not_found)$/);
     assert.ok(![first.page, bens].some((page) => page.mail.some((message) => message.opCode === CLEAR.start)));
 
     // "Stay here", while the leader waits in the room.
