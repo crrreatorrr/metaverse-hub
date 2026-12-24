@@ -767,8 +767,8 @@ Types: `packages/hub-sdk/src/inventory.ts` (sub-path `./inventory`) and `src/typ
 |---|---|
 | `supports('items.v1')` | the inventory and equipping. Check it before showing a panel |
 | `supports('rewards.v1')` | the new goals grant something. `reportGoal` does not need it |
-| `getInventory()` | Keeps the catalog between calls, so it is downloaded once per version. Rejects with `inventory_unavailable` or a network error; the panel then keeps its last copy. Without a session: an empty inventory. Once the login of this visit has ended: `session_closed`, on every call, as for a save. An empty answer would read as "you own nothing" |
-| `equipItem({target, slot, itemId})` | Picks `seq` itself, from the hub's clock: the first change of a page reads the inventory when nothing has read it yet. Resolves with `ok: false` and a `reason` for a refusal the player can meet. Without a session: `ok: false`, `no_session`. Once the login has ended it rejects with `session_closed` |
+| `getInventory()` | Keeps the catalog between calls, so it is downloaded once per version. Rejects with `inventory_unavailable` or a network error; the panel then keeps its last copy. Without a session: an empty inventory. Once the login of this visit has ended: `session_closed`, on every call, as for a save. An empty answer would read as "you own nothing". A new `init` is a new visit, like a reload: empty until it has a session |
+| `equipItem({target, slot, itemId})` | Picks `seq` itself, from the hub's clock: the first change of a page reads the inventory when nothing has read it yet. Resolves with `ok: false` and a `reason` for a refusal the player can meet. Without a session: `ok: false`, `no_session`. Once the login has ended it rejects with `session_closed`. A change that waits while another player signs in on the page is not sent and rejects with `no_session`, and so does a read |
 | `init().worn` | what to draw at the start, with no extra call |
 | `reportGoal(sdk, init, goal, facts?)` | Does nothing when `init.items` already has the item. Does nothing with `godMode: true` in `facts`: that run does not count. Otherwise sends the event once per page load and resolves with the ids granted. **Never throws.** Without a session: `[]`. `facts` is what else the game knows, and goes out with the event data (§5.2) |
 | `announceEarned(sdk, init, show, granted?)` | "You earned X", once per item (§10.1) |
@@ -898,7 +898,7 @@ The migration is additive: do not register it with `breaksOlder`.
 - `derived_item_owned` reads `item_from_relic` and the Relic rows of `item_def`, not a list.
 - `duplicate_item_grant` becomes: the sum of `delta` over `grant_item`, `purchase` and `admin_revoke` equals `qty` for each owned item. Counting `grant_item` rows would report a revoke that was undone.
 - `item_lost` is new: an item whose ledger rows add up to 1 or more, and that the account does not own. Accounts that are no longer in `users` are left out. An `admin_revoke` row written by hand before 0092 counts as +1, so look for those first (§3.1).
-- `item_over_max` is new: the ledger gave an account more of an item than its `max_qty`. It also looks at accounts that are deleted.
+- `item_over_max` is new: the ledger gave an account more of an item than its `max_qty`, or more than 1 of an id that is not in the catalog. It also looks at accounts that are deleted. An `admin_revoke` row from before 0092 counts as +1 here too.
 - `item_regranted` is new: a `grant_item` row with an `event_type` that came after an `admin_revoke` row of the same account and item. The operator who returns an item writes no `event_type`.
 - On a database from before 0092 the audit does the old checks, and says which new ones it leaves out.
 - `pg/item_audit.test.ts` breaks each of them once and expects the audit to fail.

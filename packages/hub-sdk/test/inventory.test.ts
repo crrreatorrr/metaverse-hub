@@ -519,6 +519,107 @@ async function callOfThePlayerBefore(): Promise<void> {
   assert.deepEqual([hub.calls('loadout.equip'), hub.calls('account.import_decide')], [[], []]);
 }
 
+/**
+ * A change waits inside the inventory client: for the hub's time, or behind another change. Whoever is signed in
+ * by then, it goes out for the player who made it or not at all.
+ */
+async function changeThatWaits(): Promise<void> {
+  const change = { target: 'sproto', slot: 'bolt', itemId: 'arc_the_remote' } as const;
+  const settle = async (): Promise<void> => { for (let i = 0; i < 30; i += 1) await new Promise((done) => setImmediate(done)); };
+  for (const how of ['the change, then init', 'the change, then redeemTicket', 'init is under way, then the change', 'behind another change', 'the login ends'] as const) {
+    const hub = newHub();
+    for (const player of [hub.player('ann'), hub.player('bob')]) {
+      player.guest = false;
+      player.give('arc_the_remote');
+    }
+    const { env } = hub.page('sproto', { hash: await hub.enter('sproto', { player: 'ann' }) });
+    /** The next answer of an RPC, or of a login, that is on its way until it is let go. */
+    const held = new Map<string, Promise<void>>();
+    const hold = (id: string): (() => void) => {
+      let go = (): void => undefined;
+      held.set(id, new Promise((done) => { go = done; }));
+      return go;
+    };
+    const late = async <T>(id: string, answer: Promise<T>): Promise<T> => {
+      const wait = held.get(id);
+      held.delete(id);
+      answer.catch(() => undefined);
+      await wait;
+      return answer;
+    };
+    const real = env.client!;
+    const client: typeof env.client = {
+      ...real,
+      authenticateCustom: (...call) => late('login', real.authenticateCustom!(...call)),
+      rpc: <T>(...call: Parameters<NakamaClient['rpc']>) => late(call[0], real.rpc<T>(...call)),
+    };
+    const sdk = createHubSdk({ ...env, client });
+    await sdk.init('sproto');
+    const end = (call: Promise<{ ok: boolean }>): Promise<string> => call.then((answer) => `ok ${answer.ok}`, (error: { code?: string }) => String(error.code));
+    const tap = (): Promise<string> => end(sdk.equipItem!(change));
+    const sentFor = (): string[] => hub.calls('loadout.equip').map((call) => call.userId);
+
+    if (how === 'behind another change') {
+      await sdk.getInventory!();
+      const letGo = hold('loadout.equip');
+      const taps = [tap(), tap()];
+      await settle();
+      env.writeHash!(await hub.enter('sproto', { player: 'bob' }));
+      await sdk.redeemTicket!({ game: 'sproto' });
+      letGo();
+      assert.deepEqual([await Promise.all(taps), sentFor()], [['ok true', 'no_session'], ['ann']], how);
+      continue;
+    }
+    const letGo = hold('inventory.get');
+    if (how === 'the login ends') {
+      const waiting = tap();
+      await settle();
+      await hub.plaza('ann').rpc('account.sign_out');
+      await assert.rejects(sdk.earnTickets(5, 'level_end', 'k'), isCode('session_closed'));
+      letGo();
+      assert.deepEqual([await waiting, sentFor()], ['session_closed', []], how);
+      continue;
+    }
+    let waiting: Promise<string>;
+    if (how === 'init is under way, then the change') {
+      env.writeHash!(await hub.enter('sproto', { player: 'bob' }));
+      const login = hold('login');
+      const init = sdk.init('sproto');
+      await settle();
+      assert.equal(sdk.getSession!()?.playerId, 'ann', "Ann's session is still the one in use");
+      waiting = tap();
+      await settle();
+      login();
+      await init;
+    } else {
+      waiting = tap();
+      await settle();
+      env.writeHash!(await hub.enter('sproto', { player: 'bob' }));
+      await (how === 'the change, then init' ? sdk.init('sproto') : sdk.redeemTicket!({ game: 'sproto' }));
+    }
+    assert.equal(sdk.getSession!()?.playerId, 'bob', how);
+    letGo();
+    assert.deepEqual([await waiting, sentFor()], ['no_session', []], how);
+    // Bob's own change goes through.
+    assert.deepEqual([await tap(), sentFor()], ['ok true', ['bob']], how);
+  }
+
+  // A read that has to ask twice is not finished with the next player's items.
+  let who = 'ann';
+  const asked: string[] = [];
+  const client = createInventoryClient({
+    async call<T>(): Promise<T> {
+      asked.push(who);
+      who = 'bob';
+      return { v: 1, catalogVersion: 'not the one this page has', items: [], worn: { hub: { target: 'hub', slots: {}, seq: 0 }, game: null } } as T;
+    },
+    now: () => 0,
+    session: () => who,
+  });
+  await assert.rejects(client.get(), isCode('no_session'));
+  assert.deepEqual(asked, ['ann']);
+}
+
 /** The player signed out elsewhere. An empty inventory would say "you own nothing", so every call rejects, not only the first. */
 async function loginThatEnded(): Promise<void> {
   type Visited = Visit & { hub: MockHub };
@@ -1009,6 +1110,7 @@ await wrongClock();
 await changesOfOneAccount();
 await loginThatEnded();
 await callOfThePlayerBefore();
+await changeThatWaits();
 await factsOfAGoal();
 await earnedNews();
 await plazaLookInGames();

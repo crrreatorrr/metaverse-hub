@@ -24,7 +24,7 @@ import { connectPlaza, plazaRetryDelay, type Plaza, type PlazaStatus } from '../
 import { animIndex } from '../net/protocol';
 import { createRemoteWorld } from '../net/remoteWorld';
 import { createRemotes } from '../remotes';
-import { NO_ITEMS, createItemsStore, readItemsAccess } from '../items-panel';
+import { NO_ITEMS, createItemsCall, createItemsStore, readItemsAccess } from '../items-panel';
 import { createSims } from '../sims/sims';
 import { loadSims, saveSims } from '../sims/store';
 import { createOverheads } from '../overheads';
@@ -341,14 +341,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   const hudRoot = document.querySelector('#hud');
   const remoteWorld = createRemoteWorld();
   // The shared inventory: the menu's Items page, and the titles under other players' names.
-  const items = createItemsStore(createInventoryClient({
-    async call<T>(id: string, body: object): Promise<T> {
-      if (!sessionPromise) throw new Error('no hub session');
-      const session = await sessionPromise;
-      return session.client.rpc<T>(id, body, { token: await plazaToken(session) });
-    },
-    now: Date.now,
-  }));
+  const items = createItemsStore(createInventoryClient({ call: createItemsCall(() => sessionPromise, plazaToken), now: Date.now }));
   const remotes = createRemotes(world.scene, remoteWorld, {
     titleName: (id) => items.titleName(id),
     realm: definition.id,

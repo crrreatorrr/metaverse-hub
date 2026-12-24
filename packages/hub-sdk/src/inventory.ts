@@ -286,8 +286,16 @@ export interface InventoryClient {
   forget(): void;
 }
 
+export interface InventoryClientOptions {
+  /** Sends one RPC for whoever is signed in at that moment. */
+  call<T>(id: string, body: object): Promise<T>;
+  now(): number;
+  /** The session `call` would use now, null for none. Left out: `forget` alone says when another player is here. */
+  session?(): string | null;
+}
+
 /** `inventory.get` and `loadout.equip`. Keeps the catalog, so it is sent once per version. */
-export function createInventoryClient(options: { call<T>(id: string, body: object): Promise<T>; now(): number }): InventoryClient {
+export function createInventoryClient(options: InventoryClientOptions): InventoryClient {
   let version = '';
   let defs: ReadonlyMap<string, ItemDef> = new Map();
   let targetNames: Readonly<Record<string, string>> = {};
@@ -300,6 +308,23 @@ export function createInventoryClient(options: { call<T>(id: string, body: objec
   let skew: number | null = null;
   /** Changes go out one after the other: sent together, the older one could arrive last and be refused. */
   let queue: Promise<unknown> = Promise.resolve();
+
+  const sessionNow = (): string | null => options.session?.() ?? null;
+
+  /**
+   * Holds the player who makes a call. What waits asks again before it sends, in the same step: the session can
+   * change without `forget`. Without a session the answer is yes, because the call itself then says what is wrong.
+   */
+  function caller(): () => boolean {
+    const mine = visit;
+    const asked = sessionNow();
+    return () => {
+      const now = sessionNow();
+      return mine === visit && (now === null || now === asked);
+    };
+  }
+
+  const overForThem = (): HubSdkError => new HubSdkError('no_session', 'The session of this call is over');
 
   function note(row: { target: string; seq: number } | null | undefined): void {
     if (row && Number.isSafeInteger(row.seq)) stored.set(row.target, Math.max(stored.get(row.target) ?? 0, row.seq));
@@ -317,11 +342,14 @@ export function createInventoryClient(options: { call<T>(id: string, body: objec
   }
 
   async function get(): Promise<Inventory> {
-    const mine = visit;
+    const same = caller();
     let answer = await ask(version);
     // The hub left the catalog out for a version this page does not hold: ask for all of it.
-    if (answer.catalogVersion !== version) answer = await ask('');
-    if (mine === visit) for (const row of [answer.worn.hub, answer.worn.game, ...(answer.worn.games ?? [])]) note(row);
+    if (answer.catalogVersion !== version) {
+      if (!same()) throw overForThem();
+      answer = await ask('');
+    }
+    if (same()) for (const row of [answer.worn.hub, answer.worn.game, ...(answer.worn.games ?? [])]) note(row);
     return { catalogVersion: version, defs, targetNames, matureOk: answer.matureOk === true, items: answer.items, worn: answer.worn, shown: readLook(answer.shown) };
   }
 
@@ -329,22 +357,22 @@ export function createInventoryClient(options: { call<T>(id: string, body: objec
     get,
 
     equip({ target, slot, itemId }) {
-      const mine = visit;
+      const same = caller();
       const sent = queue.then(async () => {
         // This page's clock can be days off, so the hub says the time first. Without an answer, this clock has to do.
-        if (mine === visit && skew === null) await get().catch(() => undefined);
-        if (mine !== visit) throw new HubSdkError('no_session', 'The session of this change is over');
+        if (same() && skew === null) await get().catch(() => undefined);
+        if (!same()) throw overForThem();
         const seq = Math.max(stored.get(target) ?? 0, sentLast.get(target) ?? 0, Math.floor(options.now() + (skew ?? 0)) - 1) + 1;
         // Before the answer: it can get lost, and the next change must still be newer. Not from this page's own
         // clock: one that is days ahead would spoil every later change.
         if (skew !== null) sentLast.set(target, seq);
         try {
           const answer = await options.call<EquipResponse>('loadout.equip', { v: 1, target, slot, itemId, seq });
-          if (mine === visit) note(answer);
+          if (same()) note(answer);
           return answer;
         } catch (error) {
           // The `seq` is too far ahead. Keep neither it nor the time it came from.
-          if (mine === visit && error instanceof HubSdkError && error.code === 'bad_json') {
+          if (same() && error instanceof HubSdkError && error.code === 'bad_json') {
             sentLast.delete(target);
             skew = null;
           }

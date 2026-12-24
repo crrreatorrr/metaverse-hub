@@ -87,7 +87,7 @@ export function createLiveFeatures(link: LiveLink): LiveFeatures {
   let told = false;
   let watching = false;
   const listeners = new Set<(state: HubSessionState) => void>();
-  const inventory = createInventoryClient({ call: (id, body) => link.call(id, body), now: () => link.resolved.now() });
+  const inventory = createInventoryClient({ call: (id, body) => link.call(id, body), now: () => link.resolved.now(), session: () => link.sid() });
 
   function setState(next: HubSessionState): void {
     if (JSON.stringify(next) === JSON.stringify(state)) return;

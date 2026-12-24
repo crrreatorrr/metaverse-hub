@@ -304,15 +304,16 @@ BEGIN
         HAVING o.qty <> COALESCE(sum(l.delta), 0)
 
         -- And it is never more than one account may have. The ledger tells, so an account that is deleted counts too.
+        -- An id that is not in the catalog was never given more than once.
         UNION ALL
         SELECT 'item_over_max',
                l.user_id::text,
-               l.item_id || ' ledger=' || sum(l.delta)::text || ' max=' || d.max_qty
+               l.item_id || ' ledger=' || sum(l.delta)::text || ' max=' || COALESCE(d.max_qty, 1)
         FROM game.item_ledger l
-        JOIN game.item_def d ON d.item_id = l.item_id
+        LEFT JOIN game.item_def d ON d.item_id = l.item_id
         WHERE l.op IN ('grant_item', 'purchase', 'admin_revoke')
         GROUP BY l.user_id, l.item_id, d.max_qty
-        HAVING sum(l.delta) > d.max_qty
+        HAVING sum(l.delta) > COALESCE(d.max_qty, 1)
 
         -- No rule gives an item again after an operator took it. The operator who returns it writes no event_type.
         UNION ALL

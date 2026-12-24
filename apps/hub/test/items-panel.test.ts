@@ -5,7 +5,7 @@ import type { EquipInput, EquipResponse, HubFeature, Inventory, ItemDef, ItemTar
 import { createInventoryClient } from '@metaverse/hub-sdk/inventory';
 import { createMockHub, type MockHub } from '@metaverse/hub-sdk/mock';
 import { GAME_LIST } from '../src/game-list';
-import { createItemsPanel, createItemsStore, paintNameTag, readItemsAccess } from '../src/items-panel';
+import { createItemsCall, createItemsPanel, createItemsStore, paintNameTag, readItemsAccess } from '../src/items-panel';
 import { WALLET_GAMES } from '../src/wallet';
 import { installFakeDom, type FakeElement } from './support/fake-dom';
 
@@ -847,6 +847,28 @@ async function main(): Promise<void> {
     paintNameTag(tag, 'Bob', null);
     assert.equal(label.textContent, 'Bob');
     assert.equal(label.children.length, 0);
+  }
+
+  // ---------- A recovery code moves the page to another guest while a change waits for the token
+  {
+    const sent: string[] = [];
+    const session = {
+      userId: 'guest-1',
+      client: { rpc: async <T>(id: string, _body: object, { token }: { token: string }): Promise<T> => { sent.push(`${id} ${token}`); return {} as T; } },
+    };
+    let hand: (token: string) => void = () => undefined;
+    const call = createItemsCall(() => Promise.resolve(session), () => new Promise<string>((done) => { hand = done; }));
+    const kept = call('loadout.equip', {});
+    await settle();
+    hand('token-1');
+    await kept;
+    const late = call('loadout.equip', {});
+    await settle();
+    session.userId = 'guest-2';
+    hand('token-2');
+    await assert.rejects(late, (error: { code?: string }) => error.code === 'no_session');
+    assert.deepEqual(sent, ['loadout.equip token-1']);
+    await assert.rejects(createItemsCall(() => null, async () => '')('inventory.get', {}), /no hub session/);
   }
 
   // ---------- Fingers

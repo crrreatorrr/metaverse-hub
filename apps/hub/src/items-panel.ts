@@ -5,13 +5,32 @@
  * `createItemsStore` keeps the account's copy and talks to the hub. `createItemsPanel` draws it.
  * Every item name and item text comes from the hub's catalog.
  */
-import type { EquipInput, EquipResponse, Inventory, ItemDef, ItemTarget, ItemType, OwnedItem, WornRow } from '@metaverse/hub-sdk';
+import { HubSdkError, type EquipInput, type EquipResponse, type Inventory, type ItemDef, type ItemTarget, type ItemType, type OwnedItem, type WornRow } from '@metaverse/hub-sdk';
 
 /** What `createInventoryClient` of the SDK returns. */
 export interface ItemsClient {
   get(): Promise<Inventory>;
   equip(input: EquipInput): Promise<EquipResponse>;
   forget(): void;
+}
+
+/** What a call needs of the plaza's session. A recovery code changes the player of the same object. */
+export interface ItemsSession {
+  readonly userId: string;
+  readonly client: { rpc<T>(id: string, body: object, options: { token: string }): Promise<T> };
+}
+
+/** The items client's way to the hub. A call that waited for the token does not go out for the next player. */
+export function createItemsCall<S extends ItemsSession>(session: () => Promise<S> | null, token: (session: S) => Promise<string>) {
+  return async <T>(id: string, body: object): Promise<T> => {
+    const opened = session();
+    if (!opened) throw new Error('no hub session');
+    const now = await opened;
+    const { userId } = now;
+    const pass = await token(now);
+    if (now.userId !== userId) throw new HubSdkError('no_session', 'Another player is signed in');
+    return now.client.rpc<T>(id, body, { token: pass });
+  };
 }
 
 export interface ItemsAccess {

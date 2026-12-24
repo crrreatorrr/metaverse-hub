@@ -48,6 +48,8 @@ const ITEM = 'hpos_speed_trail';
     // The ledger agrees with the amount, and still nobody may have two.
     ['two_grants', ITEM, 2, [['grant_item', 1, GOAL], ['grant_item', 1, GOAL]], 'item_over_max'],
     ['four_of_three', 'test_stack', 4, [['grant_item', 4, GOAL]], 'item_over_max'],
+    ['unknown_id', 'an_id_nobody_knows', 1, [['grant_item', 1, GOAL]], null],
+    ['two_of_an_unknown_id', 'an_id_nobody_knows', 2, [['grant_item', 1, GOAL], ['grant_item', 1, GOAL]], 'item_over_max'],
     // The amounts add up, and still a rule may not undo what an operator did.
     ['regranted', ITEM, 1, [['grant_item', 1, GOAL], ['admin_revoke', -1, null], ['grant_item', 1, GOAL]], 'item_regranted'],
     ['blocked_then_granted', ITEM, 1, [['admin_revoke', 0, null], ['grant_item', 1, GOAL]], 'item_regranted'],
