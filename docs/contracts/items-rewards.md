@@ -71,7 +71,7 @@ The generator also refuses:
 - a `reported` rule for an item that is not account-bound, or not a pet, wearable, trophy or effect;
 - a rule for a Relic, a starter, an item in `fromRelic`, or an item that is sold;
 - a rule with an empty `match`, or a stackable item without `day_limit`;
-- a `live` item that nothing gives: no Relic, no starter, not sold, not in `fromRelic`, and no rule except a held one. "Still to earn" would promise it to everyone.
+- a `live` item that nothing gives: no Relic, no starter, not on sale for a price, not in `fromRelic`, and no rule except a held one or one that `requires` an item that is not live itself. "Still to earn" would promise it to everyone.
 
 New art or a corrected name is an edit to this file, `npm run items`, and a hub release. It needs no migration, and no list of files has to be kept by hand.
 
@@ -668,7 +668,7 @@ Example: Speed Trail and Scrapjaw are worn in the plaza, and the title is Duelis
 5. If the inventory is missing or slow, the game starts without it.
 6. The hub does not know which modes are competitive. The game passes `competitive` to `usableHere`.
 7. A game may read at any time, also while the player changes something, and draw what it gets. `getInventory()` waits for the changes under way, asks the hub, waits for the changes that began meanwhile, and puts the rows from their answers into its own.
-   - `worn` and `shown` are never older than the last `equipItem` that the hub has confirmed. A change whose answer got lost may be missing until the next read.
+   - `worn` and `shown` are never older than the last `equipItem` that the hub has confirmed. A change whose answer got lost may be missing until the next read. So may two rare ones: an 18+ item put on without the 18+ yes, over a plaza item that the slot shows (`shown` keeps the plaza item), and a change of the last player while `init` signs in the next one.
    - `items` and `matureOk` are from the moment the hub was asked. An item won and put on after that is in `worn` and `shown`, and in `items` from the next read on.
    - It waits at most five seconds for all changes together. With a hub that does not answer, a read takes that much longer than its request.
    - It rejects with `no_session` when the player changes meanwhile, or when `init` is called again.
@@ -758,7 +758,7 @@ Checks, in this order:
 | Otherwise | written, `ok: true` |
 
 - `null` empties the slot on purpose, so nothing from the plaza shows there.
-- From `session_closed` on, the checks and the write are one plpgsql function, `game.equip_item(p_user_id, p_session_id, p_target, p_slot, p_item_id, p_seq)`, under the advisory lock `loadout:<user>`. `p_session_id` is null for a plaza session.
+- From `session_closed` on, the checks and the write are one plpgsql function, `game.equip_item(p_user_id, p_session_id, p_target, p_slot, p_item_id, p_seq)`, under the advisory lock `loadout:<user>`. `p_session_id` is null for a plaza session. It also locks the account's row in `users`, so a deletion waits for it, and answers `session_closed` when the account is gone.
 - Clients send the larger of the stored `seq` + 1 and the server's time, taken from `serverTime`. They do not use the device clock: one that runs a day ahead would be refused.
 - `loadout.set_hub` keeps its own `seq` rule.
 - After a write to the target `hub`, the plaza shards are told (§6.4). A refused or repeated call sends no signal. A signal that fails does not change the answer.
