@@ -8,6 +8,7 @@ import type { Old } from './link';
 import { OLD_TEXTS, placeText, seatText } from './texts';
 
 export interface PartyBar {
+  readonly root: HTMLElement;
   paint(party: PartyView | null): void;
   stop(): void;
 }
@@ -46,10 +47,13 @@ export function leaderMark(): HTMLElement {
 export function createPartyBar(options: PartyBarOptions): PartyBar {
   const root = el('section', 'party-bar');
   root.hidden = true;
+  // The focus stays here when the button that had it is not drawn again.
+  root.tabIndex = -1;
   root.setAttribute('aria-label', 'Your party');
   options.hud.append(root);
 
   return {
+    root,
     paint(party) {
       root.hidden = party === null;
       if (!party) return root.replaceChildren();

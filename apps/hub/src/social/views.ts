@@ -68,7 +68,7 @@ const byPlace = (a: SocialFriend, b: SocialFriend): number =>
   ORDER[a.place?.where ?? 'offline'] - ORDER[b.place?.where ?? 'offline'] || a.username.localeCompare(b.username);
 const idOf = (row: SocialFriend): string => row.userId;
 
-/** Sorted once for each time the panel opens. After that a friend who goes somewhere else keeps their row. */
+/** In order once for each time the panel opens. After that everybody keeps their row, and who is new comes last. */
 function inPlace(c: Screens, name: string, friends: SocialFriend[]): SocialFriend[] {
   const { rows, late } = c.order.arrange(name, friends, idOf, c.people!.fresh);
   return [...rows, ...late];
@@ -80,7 +80,7 @@ export function oldOf(c: Screens, tab: Tab, view: View): Old | null {
   const friends = c.people?.loaded ? c.old('friends') : null;
   const shown = view.at === 'person'
     ? (c.people?.of(view.who.userId)?.state === 0 ? friends : memberOf(c.party, view.who.userId) ? c.old('party') : null)
-    : view.at !== 'main' || tab === 'settings' ? null : tab === 'friends' ? friends : c.old('party') ?? friends;
+    : view.at !== 'main' || tab === 'settings' ? null : tab === 'friends' ? friends : c.old('party') ?? (invitesFriends(c) ? friends : null);
   return shown ?? (c.old('friends') === 'login' ? 'login' : null);
 }
 
@@ -94,7 +94,7 @@ export function friendsView(c: Screens, form: HTMLElement): Node[] {
   }
   const of = (state: SocialFriend['state']): SocialFriend[] => people.rows.filter((row) => row.state === state);
   const received = c.order.arrange('received', of(2), idOf, people.fresh);
-  const sent = of(1);
+  const sent = inPlace(c, 'sent', of(1));
   const friends = inPlace(c, 'friends', of(0).sort(byPlace));
   const asks = (rows: SocialFriend[]): Node[] => (rows.length ? [part('They want to be friends', list(rows.map((row) => {
     const who = someone(row);
@@ -209,13 +209,16 @@ function partyParts(c: Screens): Node[] {
     nodes.push(part('Who can join', choices([
       { words: 'Only with an invite', on: !open, run: () => setOpen(c, 'invite') },
       { words: 'My friends', on: open, run: () => setOpen(c, 'friends') },
-    ], 'open', c.pending('open'))), ...(party.members.length < party.max ? friendsToInvite(c) : []));
+    ], 'open', c.pending('open'))), ...(invitesFriends(c) ? friendsToInvite(c) : []));
   } else {
     nodes.push(text(party.open === 'friends' ? 'Friends of the leader can join. The leader picks the games.' : 'The leader invites friends and picks the games.', 'soft'));
   }
   nodes.push(button('Leave the party', () => leaveParty(c), { key: 'leave', look: 'danger', off: c.pending('leave') }));
   return nodes;
 }
+
+/** The party screen has the friends on it as well. */
+const invitesFriends = (c: Screens): boolean => !c.party || (leads(c) && c.party.members.length < c.party.max);
 
 function friendsToInvite(c: Screens): Node[] {
   if (!c.people) return [];
@@ -258,7 +261,7 @@ export function settingsView(c: Screens): Node[] {
     nodes.push(part('Who sees where you are', who('presence'), text('People in your party always see where you are.', 'soft')));
     if (c.invites) nodes.push(part('Who can invite you to a party', who('invites')));
   }
-  const blocked = people.rows.filter((row) => row.state === 3);
+  const blocked = inPlace(c, 'blocked', people.rows.filter((row) => row.state === 3));
   nodes.push(part('Blocked players', blocked.length
     ? list(blocked.map((row) => {
       const one = someone(row);

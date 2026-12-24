@@ -115,11 +115,6 @@ class El extends Target {
   }
   querySelector(selector: string): El | null { return this.querySelectorAll(selector)[0] ?? null; }
   focus(): void { if (this.isConnected) this.page.document.activeElement = this; }
-  /** As a browser does it for a button: only after a key. */
-  matches(selector: string): boolean {
-    assert.equal(selector, ':focus-visible');
-    return this.page.document.activeElement === this && !this.page.clicked;
-  }
   blur(): void { if (this.page.document.activeElement === this) this.page.document.activeElement = null; }
   get shown(): boolean { return this.isConnected && !this.hidden && (this === this.page.app || this.parentNode!.shown); }
 }
@@ -334,6 +329,7 @@ function world(options: MockHubOptions = {}) {
         }
       },
       busy: () => one.busy,
+      clicked: () => page.clicked,
       clearScreen() {},
       releasePointer() {},
       padFocus: { move() {}, activate() {}, clear() {} },
@@ -524,6 +520,7 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   await ann.click('Block: Cat');
   assert.deepEqual([...ann.blocked], ['cat'], 'the chat hears of the block at once');
   assert.ok(!ann.asked.at(-1)!.detail.includes('party'), 'no party is shared');
+  await w.pass(1000);
   await ann.click('Unblock: Cat');
   assert.equal(ann.blocked.size, 0);
 
@@ -782,6 +779,64 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
   assert.equal(waiting(), 0);
 }
 
+{
+  // The same on the screen of one player: "Take back request" comes where "Add friend" was.
+  const w = world();
+  const ann = await w.tab('ann');
+  ann.do(() => ann.press!('bob', 'Bob', null));
+  await w.pass(6000);
+  await ann.click('Add friend: Bob');
+  await ann.click('Take back request: Bob');
+  assert.deepEqual([w.hub.calls('friends.add').length, w.hub.calls('friends.remove').length], [1, 0]);
+  // The clock of the computer is set back: that is no reason to wait for it.
+  w.clock.jump(-3_600_000);
+  await ann.click('Take back request: Bob');
+  assert.equal(w.hub.calls('friends.remove').length, 1);
+}
+{
+  // The line under the list goes: a list that is scrolled to its end comes down, under the finger.
+  const w = world();
+  w.hub.player('ann').befriend('bob');
+  const ann = await w.tab('ann');
+  await ann.click('Friends and party');
+  await w.pass(6000);
+  const reads = (): number => w.hub.calls('friends.list').length;
+  w.hub.fail('friends.list', { error: 'rpc_failed', status: 500 }, 2);
+  while (!ann.text('social-foot')) await w.pass(1000);
+  const answer = ann.hold('friends.list');
+  for (const before = reads(); reads() === before;) await w.pass(1000);
+  await answer();
+  assert.equal(ann.text('social-foot'), '');
+  await ann.click('Invite: Bob');
+  assert.equal(w.hub.calls('party.invite').length, 0);
+  await w.pass(1000);
+  await ann.click('Invite: Bob');
+  assert.equal(w.hub.calls('party.invite').length, 1);
+}
+{
+  // The hub tells the newest request first. A row that is there stays where it is, and the new one comes below.
+  const w = world();
+  for (const id of ['bob', 'cat', 'dan']) await w.hub.plaza('ann').social.friends.add({ userId: id });
+  const ann = await w.tab('ann');
+  ann.edit = (rpc, answer) => (rpc === 'friends.list' ? { ...(answer as object), friends: [...(answer as { friends: unknown[] }).friends].reverse() } : answer);
+  await ann.click('Friends and party');
+  await w.pass(6000);
+  const names = (): string[] => ann.page.app.querySelectorAll('.social-row').filter((row) => row.shown).map((row) => /Bob|Cat|Dan|Eve/.exec(row.textContent)![0]);
+  assert.deepEqual(names(), ['Dan', 'Cat', 'Bob']);
+  w.hub.player('eve').name = 'Eve';
+  await w.hub.plaza('ann').social.friends.add({ userId: 'eve' });
+  await w.pass(31_000);
+  assert.deepEqual(names(), ['Dan', 'Cat', 'Bob', 'Eve']);
+  // Blocked players too.
+  for (const id of ['bob', 'cat']) await w.hub.plaza('ann').social.friends.block(id);
+  await w.pass(31_000);
+  await ann.click('Settings');
+  assert.deepEqual(names(), ['Cat', 'Bob']);
+  await w.hub.plaza('ann').social.friends.block('dan');
+  await w.pass(31_000);
+  assert.deepEqual(names(), ['Cat', 'Bob', 'Dan']);
+}
+
 // ---------- Places that nobody can check now
 
 {
@@ -858,13 +913,54 @@ for (const features of [[], ['identity.v1']] as MockHubOptions['features'][]) {
 {
   // Two calls of one moment that both fail are one lost answer.
   const clock = handClock();
-  const link = createLink({ rpc: () => Promise.reject(new Error('no answer')), timers: clock.timers, again() {}, changed() {} });
+  const link = createLink({ rpc: () => Promise.reject(new Error('no answer')), timers: clock.timers, again() {}, loginBack() {}, changed() {} });
   const lose = (...ids: string[]) => Promise.allSettled(ids.map((id) => link.rpc(id, {})));
   await lose('party.get', 'social.beat');
   assert.equal(link.old('party'), null);
   await clock.pass(5000);
   await lose('party.get');
   assert.deepEqual([link.old('party'), link.old('friends')], ['silent', null]);
+}
+{
+  // A new party says where its members are, whatever call brings it. An answer without one does not.
+  const clock = handClock();
+  let answer: object | null = null;
+  const link = createLink({ rpc: <T>() => (answer ? Promise.resolve(answer as T) : Promise.reject(new Error('no answer'))), timers: clock.timers, again() {}, loginBack() {}, changed() {} });
+  for (let i = 0; i < 2; i += 1) {
+    await Promise.allSettled([link.rpc('party.get', {})]);
+    await clock.pass(5000);
+  }
+  answer = { party: null };
+  await link.rpc('party.respond', {});
+  assert.equal(link.old('party'), 'silent');
+  answer = { party: { partyId: 'p' } };
+  await link.rpc('party.respond', {});
+  assert.equal(link.old('party'), null);
+}
+{
+  // The friends of a member who does not lead are not on the party screen, so nothing there is old with them.
+  const { hub, pages: [ann, bob], pass } = await party(['ann', 'bob']);
+  for (const one of [ann!, bob!]) await one.click('Your party: 2 of 6. Open the party screen');
+  await pass(6000);
+  hub.fail('friends.list', { error: 'rpc_failed', status: 500 }, 40);
+  await pass(60_000);
+  assert.deepEqual([ann!, bob!].map((one) => one.shown('social-old')), [true, false]);
+}
+{
+  // The heartbeat ends with the login. When the hub takes it again, it goes on.
+  const w = world();
+  w.hub.player('ann').befriend('bob');
+  const ann = await w.tab('ann', { shard: 'where-ann-is' });
+  await ann.click('Friends and party');
+  await w.pass(6000);
+  w.hub.fail('social.beat', { error: 'unauthorized', status: 401 });
+  while (!ann.text('social-foot')) await w.pass(1000);
+  while (ann.text('social-foot')) await w.pass(1000);
+  const before = w.hub.calls('social.beat').length;
+  await w.pass(100_000);
+  const beats = w.hub.calls('social.beat').slice(before);
+  assert.ok(beats.length >= 2, `${beats.length} beats`);
+  assert.deepEqual(beats.at(-1)!.body, { shard: 'where-ann-is' });
 }
 {
   // A beat that fails after the player has signed out: nothing is asked with the old login any more.
@@ -1049,7 +1145,7 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   bob!.page.document.activeElement?.blur();
   await pass(5000);
   assert.deepEqual([bob!.launches.length, bob!.shown('social-story')], [0, true]);
-  story.value = '';
+  story.value = ' ';
   await pass(3200);
   assert.equal(bob!.launches.length, 1);
 }
@@ -1070,10 +1166,25 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   assert.ok(!bob!.shown('social-story'));
 }
 {
+  // A window lies over the card. The Esc that closes it, held down, does not answer the card nobody has seen.
+  const { pages: [, bob], start, seat, pass } = await party(['ann', 'bob']);
+  bob!.busy = true;
+  await start(COOP);
+  assert.equal(bob!.key('Escape'), false, 'it is for the window');
+  bob!.busy = false;
+  for (let i = 0; i < 5; i += 1) assert.equal(bob!.key('Escape', null, true), true);
+  await pass(500);
+  assert.deepEqual([await seat('bob'), bob!.shown('trip-card')], ['held', true]);
+  assert.equal(bob!.key('Escape'), true);
+  await settle();
+  assert.equal(await seat('bob'), 'declined');
+}
+{
   const { hub, pages: [, bob], start, pass } = await party(['ann', 'bob']);
   const { document } = bob!.page;
   const toggle = bob!.page.app.querySelector('.social-btn')!;
   const card = bob!.page.app.querySelector('.trip-card')!;
+  const focused = (): El | null => document.activeElement;
   toggle.focus();
   await start(COOP);
   assert.equal(document.activeElement, card);
@@ -1081,12 +1192,12 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   await settle();
   assert.equal(document.activeElement, toggle);
 
-  // A button that was clicked shows no focus. After a way back it would, and Space would press it instead of jumping.
+  // Space jumps when a button was clicked. After a way back by script it would press the button instead.
   bob!.page.clicked = true;
   await start(COOP);
   bob!.key('Escape');
   await settle();
-  assert.equal(document.activeElement, null);
+  assert.equal(focused(), null);
   bob!.page.clicked = false;
 
   // In the panel the button is drawn again meanwhile. The one in its place counts.
@@ -1098,8 +1209,8 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   assert.equal(document.activeElement, card);
   bob!.key('Escape');
   await settle();
-  assert.equal(document.activeElement?.dataset.key, 'leave');
-  assert.ok(document.activeElement?.shown);
+  assert.equal(focused()?.dataset.key, 'leave');
+  assert.ok(focused()?.shown);
 
   // An element that has gone, and nothing in its place: the plaza has the keys, as before.
   await bob!.click('Close');
@@ -1123,6 +1234,22 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   await start(COOP);
   await pass(3000);
   assert.deepEqual([bob!.left, document.activeElement], [COOP, null]);
+}
+for (const panel of [false, true]) {
+  // The bar is drawn again with the trip. The focus goes back to the bar, not to a button of the panel with the same work.
+  const { pages: [ann], start } = await party(['ann', 'bob']);
+  const { document, app } = ann!.page;
+  const bar = app.querySelector('.party-bar')!;
+  if (panel) await ann!.click('Your party: 2 of 6. Open the party screen');
+  for (const [key, back] of [['travel', undefined], ['head', 'head']] as const) {
+    bar.all((node) => node.dataset.key === key)[0]!.focus();
+    await start(COOP);
+    assert.equal(document.activeElement, app.querySelector('.trip-card'));
+    ann!.key('Escape');
+    await settle();
+    assert.deepEqual([bar.contains(document.activeElement), document.activeElement?.dataset.key], [true, back]);
+  }
+  assert.equal(bar.tabIndex, -1, 'or a browser would not focus it');
 }
 
 // ---------- Kick, leave, block

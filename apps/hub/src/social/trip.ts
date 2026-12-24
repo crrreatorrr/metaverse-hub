@@ -8,7 +8,7 @@
  */
 import type { GameId, HubParty, HubSdkError, PartyView, SocialTimers, TravelView } from '@metaverse/hub-sdk';
 import { audio } from '../audio';
-import { button, el, redraw } from './dom';
+import { button, byKey, el, redraw } from './dom';
 import { WAIT_TEXTS, codeOf, errorText, refusalOf, type RefusalAct } from './texts';
 import type { PartyLaunch } from './types';
 
@@ -52,8 +52,10 @@ export interface TripOptions {
   busy(): boolean;
   /** Where the player is writing something: the trip waits until they are done, says so, and takes no focus. */
   typing(): keyof typeof WAIT_TEXTS | null;
-  /** The element that stands where `gone` stood, after its part of the page was drawn again. */
-  standIn(gone: HTMLElement): HTMLElement | null;
+  /** What has the focus got it from a click or a tap. */
+  clicked(): boolean;
+  /** The part around this button that is drawn again as a whole, with a new button for the old one. */
+  homeOf(node: HTMLElement): HTMLElement | null;
   signIn(): void;
   showParty(): void;
   releasePointer(): void;
@@ -102,8 +104,9 @@ export function createTripCard(options: TripOptions): TripCard {
   let checking = false;
   /** At the last look, something lay over the card, or the player was typing. */
   let paused = false;
-  /** What had the focus before the card took it. */
+  /** What had the focus before the card took it, and the part of the page around it. */
   let from: HTMLElement | null = null;
+  let home: HTMLElement | null = null;
   let stopped = false;
   let secondsNode: HTMLElement | null = null;
   let lineNode: HTMLElement | null = null;
@@ -120,7 +123,7 @@ export function createTripCard(options: TripOptions): TripCard {
     if (!drawn) {
       if (root.contains(document.activeElement)) {
         // With a launch the page goes, or a refusal comes back to this card.
-        if (!next && from) (from.isConnected ? from : options.standIn(from))?.focus({ preventScroll: true });
+        if (!next && from) (from.isConnected ? from : home && byKey(home, from.dataset.key))?.focus({ preventScroll: true });
         // Nothing took it.
         if (root.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
       }
@@ -147,8 +150,11 @@ export function createTripCard(options: TripOptions): TripCard {
     options.releasePointer();
     const active = document.activeElement as HTMLElement | null;
     if (isTyping(active)) return;
-    // A button that was clicked shows no focus, and Space is Jump there. It would press it after a way back by script.
-    if (active && active !== document.body && !root.contains(active) && active.matches(':focus-visible')) from = active;
+    // Space is Jump on a button that was clicked. After a way back by script it would press it.
+    if (active && active !== document.body && !root.contains(active) && !options.clicked()) {
+      from = active;
+      home = options.homeOf(active);
+    }
     root.focus({ preventScroll: true });
   }
 

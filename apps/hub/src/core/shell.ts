@@ -553,6 +553,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     },
     saidMature() { matureOk = true; },
     busy: () => covered({ gate, guide, content, feedback, traveling }),
+    clicked: () => focusFromPointer,
     clearScreen() {
       menu.hide();
       setAccountOpen(false);

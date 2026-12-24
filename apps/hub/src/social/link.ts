@@ -25,8 +25,8 @@ export interface Link {
   stop(): void;
 }
 
-/** `again`: reads the party once more. */
-export function createLink(options: { rpc: HubRpc; timers: SocialTimers; again(): void; changed(): void }): Link {
+/** `again`: reads the party once more. `loginBack`: the hub has taken a login again, after it said that it was over. */
+export function createLink(options: { rpc: HubRpc; timers: SocialTimers; again(): void; loginBack(): void; changed(): void }): Link {
   const { timers } = options;
   /** When a read was lost, and none has come through since. */
   const lostAt: Record<Places, number | null> = { friends: null, party: null };
@@ -41,12 +41,14 @@ export function createLink(options: { rpc: HubRpc; timers: SocialTimers; again()
   }
 
   function heard(places: Places): void {
-    const news = loginOver || silent[places];
+    const back = loginOver;
+    const news = back || silent[places];
     loginOver = false;
     silent[places] = false;
     lostAt[places] = null;
     if (places === 'party') halt();
     if (news) options.changed();
+    if (back) options.loginBack();
   }
 
   function lost(places: Places, error: unknown): void {
@@ -77,13 +79,14 @@ export function createLink(options: { rpc: HubRpc; timers: SocialTimers; again()
     old: (places) => (loginOver ? 'login' : silent[places] ? 'silent' : null),
     async rpc<T>(id: string, body: object): Promise<T> {
       const places = READS[id];
-      if (!places) return options.rpc<T>(id, body);
       try {
         const answer = await options.rpc<T>(id, body);
-        if (!stopped) heard(places);
+        // An invite that is taken, a trip that starts: they bring the whole party too.
+        const told = places ?? ((answer as { party?: unknown } | null)?.party ? 'party' : null);
+        if (told && !stopped) heard(told);
         return answer;
       } catch (error) {
-        if (!stopped) lost(places, error);
+        if (places && !stopped) lost(places, error);
         throw error;
       }
     },

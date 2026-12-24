@@ -42,6 +42,8 @@ export interface SocialHost {
   saidMature?(): void;
   /** Something lies over the trip card (cover.ts): its countdown waits, and the keys are not for it. */
   busy(): boolean;
+  /** What has the focus got it from a click or a tap. The plaza's keys pass such a button by. */
+  clicked(): boolean;
   /** Before the panel opens: let go of the keys and the mouse, and close what is in its place. */
   clearScreen(): void;
   releasePointer(): void;

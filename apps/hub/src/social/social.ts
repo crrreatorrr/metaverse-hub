@@ -9,7 +9,7 @@ import { PAD, type PadFrame } from '../core/gamepad';
 import { isShortcut } from '../core/plaza-keys';
 import { gameInfo } from '../game-list';
 import { answerInvite } from './actions';
-import { button, byKey, el } from './dom';
+import { button, el } from './dom';
 import { createInvites, type Invites } from './invites';
 import { createLink } from './link';
 import { sayMatureOk } from './mature';
@@ -108,9 +108,15 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
     timers,
     // The bar shows the party with the panel closed. The panel reads its own list again (people.ts).
     again: () => { if (social.party.current) void social.party.get().catch(() => undefined); },
+    // The heartbeat ended with the login.
+    loginBack: () => { if (!stopped && !guest) beat(); },
     changed: () => paint(),
   });
   const social: HubSocial = createSocial({ rpc: link.rpc, realtime: relay, supports: has, timers });
+
+  /** Where the player stands, once the plaza has a place for them. */
+  let shard: string | undefined;
+  const beat = (): void => social.start(shard === undefined ? undefined : { shard });
 
   const visible = (): boolean => document.visibilityState !== 'hidden';
   const gameName = (id: GameId): string => gameInfo(id)?.label ?? 'a game';
@@ -261,7 +267,8 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       visible,
       busy: host.busy,
       typing: () => (host.chat.open ? 'chat' : writing() ? 'panel' : null),
-      standIn: (gone) => (panel.open ? byKey(panel.root, gone.dataset.key) : null),
+      clicked: host.clicked,
+      homeOf: (node) => [panel.root, bar?.root].find((part) => part?.contains(node)) ?? null,
       signIn,
       showParty: () => panel.show('party'),
       releasePointer: host.releasePointer,
@@ -331,7 +338,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
 
   /** A name or a report in the panel that is not sent yet. The focus may be on another button of the panel, and on a phone nowhere. */
   function writing(): boolean {
-    return panel.open && Array.from(panel.root.querySelectorAll<HTMLInputElement>('.social-field')).some((field) => field.value !== '');
+    return panel.open && Array.from(panel.root.querySelectorAll<HTMLInputElement>('.social-field')).some((field) => field.value.trim() !== '');
   }
 
   function peopleChanged(): void {
@@ -412,7 +419,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
 
   // Before the plaza has a place for the player, and also when it never finds one: without a beat a
   // member turns "Away" with the page open. A guest is in no party.
-  if (!guest) social.start();
+  if (!guest) beat();
 
   paint();
 
@@ -422,9 +429,10 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
   return {
     known,
     panel,
-    placed(shard: string) {
+    placed(name: string) {
+      shard = name;
       // Without friends on the hub there is nothing to beat to, and the client makes no call.
-      social.start({ shard });
+      beat();
     },
     connected(socket: PlazaSocket) {
       offSocket?.();
@@ -446,7 +454,8 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       // Esc that ends a Japanese or Chinese composition belongs to the input method.
       if (escape && !event.isComposing) {
         if (!event.repeat) escTaken = this.back();
-        if (escTaken) {
+        // Held down after it closed what lay over the trip card, it would answer a card that nobody has seen.
+        if (escTaken || (event.repeat && tripCard?.up)) {
           event.preventDefault();
           return true;
         }
