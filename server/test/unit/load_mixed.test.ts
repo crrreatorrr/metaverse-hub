@@ -159,13 +159,15 @@ const cases: Record<string, () => Promise<void>> = {
     assert.match(out, /2 players: NOT PASSED\n {4}target: 95% of the answers to account\.claim and log-in took up to 2\d{3} ms, their limit is 2000 ms\n {2}With/, out);
     assert.equal(code, 1);
   },
-  // Over the whole run one late moment is nothing. The report still names the part of the test in which it was.
-  'this computer is busy for a moment': async () => {
-    const { out } = await run({}, '--plaza 2 --pb 0 --coop 0 --ramp 3 --hold 14', async ({ shows, pause }) => {
+  // The report names the part of the test in which this computer was busy, and that does not excuse the server.
+  'the server is slow, and this computer is busy for a moment too': async () => {
+    const { code, out } = await run({ slowMs: 600 }, '--plaza 2 --pb 0 --coop 0 --ramp 3 --hold 14', async ({ shows, pause }) => {
       await shows('target, joining: going to');
       await pause(400);
     });
-    assert.match(out, /WARNING: this computer was too busy \(its own timers ran late: \d{3,} ms in "target, joining"/, out);
+    assert.match(out, /2 players: NOT PASSED\n {4}target, joining: 95% of answers took up to \d{3,} ms/, out);
+    assert.match(out, /WARNING: this computer was too busy\..*\n {4}target, joining: it stood still for up to \d{3,} ms at once\. Also without that time 95% of answers took up to \d{3,} ms, the limit is 250 ms: this computer is not the reason\.$/m, out);
+    assert.equal(code, 1);
   },
   'an item is missing after a win': async () => {
     const { code, out } = await run({ on: ALL_ON, items: 'lost' }, '--plaza 0 --pb 0 --coop 0 --solo 1 --ramp 1 --hold 58');

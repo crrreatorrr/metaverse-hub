@@ -25,6 +25,8 @@ export interface Faults {
   unfriendly?: boolean;
   /** So long takes each log-in. */
   slowLogInMs?: number;
+  /** So late comes every answer. */
+  slowMs?: number;
   /** An item that was won is not in the inventory, or is there twice. */
   items?: 'lost' | 'double';
   /** No push arrives, as on a bad connection. Then only the beats tell. */
@@ -319,7 +321,8 @@ export async function fakeHub(faults: Faults = {}): Promise<FakeHub> {
       if (hung) return;
       const url = new URL(req.url!, 'http://x');
       const body = JSON.parse(text || '{}') as Body & { id?: string; token?: string };
-      const answer = (value: unknown): void => void res.setHeader('content-type', 'application/json').end(JSON.stringify(value));
+      const send = (value: unknown): void => void res.setHeader('content-type', 'application/json').end(JSON.stringify(value));
+      const answer = (value: unknown): void => void (faults.slowMs ? setTimeout(send, faults.slowMs, value) : send(value));
       if (url.pathname.endsWith('/authenticate/device')) {
         if (!devices.has(body.id!)) devices.set(body.id!, randomUUID());
         answer(tokenOf(devices.get(body.id!)!));
