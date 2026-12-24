@@ -108,7 +108,7 @@ Most need a feature of the hub. After `init`, ask `sdk.supports?.('<feature>')`,
 - An empty answer of `reportGoal` proves nothing. To find out whether the goal has just given the item, call `announceEarned(sdk, init, show, ['pet_scrapjaw'])` with the item's own id, but only when `init().items` is not empty. An item from before is in `init().items`.
 - No reward or goal goes out again by itself during a visit, except what `init` sent too soon. Make the same call again, with the same key, at the next save and at the browser's `online` event.
 - `equipItem` can reject with `session_closed` a moment before `onSessionState` says so: go by the error code. `equipText(result)` has the line for each refusal.
-- `getInventory()` never answers with something older than the last `equipItem` that the hub has confirmed. So a panel may read at any time and draw what it gets. While the hub does not answer a change, the read waits up to five seconds longer.
+- What `getInventory()` says is worn (`worn`, `shown`) is never older than the last `equipItem` that the hub has confirmed. So a panel may read at any time and draw what it gets. While the hub does not answer a change, the read waits up to five seconds longer.
 - An empty catalog is a failed read: keep the last good copy.
 - The game's Items page lists the items this game gives, also those without a use there. A title is shown as text.
 - Looks and pets are drawn behind the player, enemies, shots and dangers.

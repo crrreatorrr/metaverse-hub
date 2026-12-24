@@ -318,7 +318,7 @@ interface InventoryAnswer {
 }
 
 export interface InventoryClient {
-  /** Never older than the player's last change: it waits for the changes that are under way. */
+  /** What is worn is never older than the last change that the hub has confirmed. Waits up to five seconds for the changes under way. */
   get(): Promise<Inventory>;
   equip(input: EquipInput): Promise<EquipResponse>;
   /** Another account may sign in: drop what is known about this one. The catalog is the same for all. */
@@ -376,40 +376,38 @@ export function createInventoryClient(options: InventoryClientOptions): Inventor
 
   const overForThem = (): HubSdkError => new HubSdkError('no_session', 'The session of this call is over');
 
+  const copy = ({ target, slots, seq, updatedAt }: WornRow): WornRow => ({ target, slots: { ...slots }, seq, updatedAt });
+
   function note(row: WornRow | null | undefined): void {
     if (!row || !Number.isSafeInteger(row.seq) || row.seq < (stored.get(row.target)?.seq ?? 0)) return;
-    stored.set(row.target, { target: row.target, slots: { ...row.slots }, seq: row.seq, updatedAt: row.updatedAt });
+    stored.set(row.target, copy(row));
   }
 
   /**
    * Puts the rows that are known to be newer into an answer, and what they change about the look. In a game this
    * can only be the game's own row: the look there also depends on the plaza's, which only the hub works out.
+   * A newer row leaves out an 18+ item that the hub hides (§2.5). It is from after the answer, so that counts.
    */
   function upToDate(answer: Inventory): Inventory {
     const { hub, game, games } = answer.worn;
     const own = game ?? hub;
-    /** An 18+ item that the hub leaves out of this answer (§2.5). In a session of an 18+ game it leaves none out. */
-    const hidden = (itemId: string | null): boolean => !answer.matureOk && answer.defs.get(itemId ?? '')?.mature === true && !answer.items.some(({ id }) => id === itemId);
-    const newer = (row: WornRow): WornRow | undefined => {
-      const known = stored.get(row.target);
-      return known && known.seq > row.seq ? known : undefined;
-    };
-    const visible = (row: WornRow): WornRow => ({ ...row, slots: Object.fromEntries(Object.entries(row.slots).filter(([, itemId]) => !hidden(itemId))) });
     const renewed = (row: WornRow): WornRow => {
-      const known = newer(row);
-      return known ? visible(known) : row;
+      const known = stored.get(row.target);
+      return known && known.seq > row.seq ? copy(known) : row;
     };
 
+    const { slots } = renewed(own);
     const shown = { ...answer.shown };
-    for (const [slot, itemId] of Object.entries(newer(own)?.slots ?? {})) {
+    for (const slot of Object.keys({ ...own.slots, ...slots })) {
+      const itemId = slots[slot];
       if (itemId === own.slots[slot]) continue;
-      if (itemId === null || hidden(itemId)) delete shown[slot];
-      else shown[slot] = itemId;
+      if (itemId) shown[slot] = itemId;
+      else delete shown[slot];
     }
     const worn: Worn = game ? { hub, game: renewed(game) } : { hub: renewed(hub), game };
     if (games) {
-      const added = [...stored.values()].filter((row) => row.target !== 'hub' && row.seq > 0 && !games.some(({ target }) => target === row.target));
-      worn.games = [...games.map(renewed), ...added.map(visible)];
+      const added = [...stored.values()].filter(({ target, seq }) => target !== 'hub' && seq > 0 && !games.some((row) => row.target === target));
+      worn.games = [...games.map(renewed), ...added.map(copy)];
     }
     return { ...answer, worn, shown };
   }
