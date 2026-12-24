@@ -1126,6 +1126,7 @@ Small things that were left for after the merge. None of them loses a purchase, 
 | A plaza page that the browser restores | When `event.persisted` is true and the remembered account is another one, the page should load again |
 | Controller | "Back to <game>" does not react while a log-in is running. After a wrong password the focus should go back into the form |
 | A sign-up whose answer is lost | The browser stores nothing. The player logs in with the new name and password |
+| A sign-up that works while the log-in after it fails | The form, and a card before going back to a game, say that the account is there. The browser stores nothing of it, so after a reload no page says it again. The player logs in with the new name and password |
 | A purchase pressed again while the browser's storage does not answer | When the row is from an earlier visit and the storage was silent from the start of this one, the page does not know of it, so a refusal carries no `details.queued`. When a deletion takes longer than 2 s, `details.queued: true` is said although the row is gone in the end |
 | Two tabs of one game | A save that ends in one tab clears the "unsynced" mark for what the other tab has just played, so the other tab sends nothing when it closes. The next visit on this device sends it |
 | Back twice during a sign-up from a game | The second press leaves the page at once, and the log-in after the sign-up may not be stored. The player logs in with the new name and password |

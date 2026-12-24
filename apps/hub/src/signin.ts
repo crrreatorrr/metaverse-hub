@@ -1,5 +1,5 @@
 import { type GameId, type PortalEnterResult, type ProfileResult } from '@metaverse/hub-sdk';
-import { AUTH_TIMEOUT_MS, AuthError, RETRY_LATER, SESSION_ENDED, claimUnderWay, continueAs, forgetAccount, hubClient, loginRefused, rememberedUsername, resume, saidMature, storeMatureYes, type SignedIn } from './auth';
+import { AUTH_TIMEOUT_MS, AuthError, RETRY_LATER, SESSION_ENDED, claimUnderWay, continueAs, forgetAccount, hubClient, loginRefused, rememberedUsername, resume, saidMature, storeMatureYes, unopenedAccount, type SignedIn } from './auth';
 import { graphicsTier } from './core/graphics';
 import { SERVER_SILENT_TEXT, launchErrorText, withTimeout } from './core/launch-errors';
 import { MATURE_QUESTION } from './game-list';
@@ -85,18 +85,40 @@ export function startSignIn(gate: Gate, { game, state }: SignInRequest, page: st
   let left = false;
   /** This browser keeps no log-in (private mode), so there is nothing to look up at a tap. */
   let unkept = false;
-  const goTo = watchBack(() => returnToGame(null));
+  /** The way out of the card about the new account, while it is open. */
+  let leave: (() => void) | null = null;
+  const goTo = watchBack(() => (leave ? leave() : returnToGame(null)));
 
   function returnToGame(ticket: string | null): void {
     if (left) return;
     left = true;
+    const title = ticket === null ? `Back to ${label}…` : `Opening ${label}…`;
+    const go = (): void => {
+      leave = null;
+      gate.card({ ribbon: 'Sign in', title, buttons: [] });
+      goTo(signInReturnUrl(page, state, ticket, graphicsTier().id));
+    };
+    /** Said once, when the log-in after a sign-up has failed: the next visit starts with a new, empty guest. */
+    const tellThenGo = (): void => {
+      const username = unopenedAccount();
+      if (!username) return go();
+      leave = go;
+      gate.card({
+        ribbon: 'Sign in',
+        title: 'Your account was created',
+        text: `You are not logged in yet. Next time, log in as ${username} with the password you signed up with.`,
+        buttons: [{ label: back.label, main: true, run: go }],
+      });
+      // The log-in may still come. Once this browser has it, there is nothing to tell.
+      void claim?.then(() => {
+        if (leave && rememberedUsername() === username) go();
+      });
+    };
     // A sign-up that the hub may have in hand is finished first. Without its login this browser would come back as a new, empty guest.
     const claim = claimUnderWay();
-    const text = claim ? 'Saving your account first.' : '';
-    gate.card({ ribbon: 'Sign in', title: ticket === null ? `Back to ${label}…` : `Opening ${label}…`, text, buttons: [] });
-    const go = (): void => goTo(signInReturnUrl(page, state, ticket, graphicsTier().id));
-    if (claim) void withTimeout(claim, AUTH_TIMEOUT_MS).then(go, go);
-    else go();
+    if (!claim) return tellThenGo();
+    gate.card({ ribbon: 'Sign in', title, text: 'Saving your account first.', buttons: [] });
+    void withTimeout(claim, AUTH_TIMEOUT_MS).then(tellThenGo, tellThenGo);
   }
 
   const back: GateButton = { label: `Back to ${label}`, run: () => returnToGame(null) };
