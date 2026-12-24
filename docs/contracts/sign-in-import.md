@@ -154,6 +154,8 @@ Types: `packages/hub-sdk/src/sessionState.ts`; `sessionState` and `onSessionStat
 
 Rewards wait on the device in every case (§3.4). A network failure is never an ending.
 
+**The game hears of an ending after the SDK has dealt with it.** What it does in its `onSessionState` listener already counts as after the end: a reward waits for the player, or finds no session when the state has `atLoad`. `exit()` goes to the hub.
+
 **One exception, with a hub that cannot say why** (no `identity.v1`). If `init` sends a waiting row on its own session and the hub answers that the session is over, the SDK drops the session, as 0.16.1 does: the reason is `closed`, saves stop, and the game runs standalone until the player enters again. When a call later in the visit finds the ending, or the timer that sends a waiting row once more (§3.4), the session is kept, as in the table.
 
 `getSession()` keeps answering while saves continue, so today's progress stores keep working.
@@ -209,7 +211,7 @@ A page that **loads** after the login is gone (`signed_out`, `atLoad`) plays sta
 
 **When a later `init` on the same page finds the sign-out** (`ended` without `atLoad`), the game calls `attach(sdk, <the player before>)` again if it had called `hold()` for that `init`. The store then keeps new progress for that player. Without it, `pending` holds it in memory only.
 
-**A game asks `rewardWaits(error)`** in the `catch` of `reportEvent` and `earnTickets`. It is true exactly when the SDK keeps the reward and sends it later, by the rule the outbox itself uses. Codes are not enough: a lost connection rejects with a plain `TypeError`, without `code` or `details`, and the reward still waits. `waitingText(name, error)` has the line for the player: sign in to receive it, or it will be sent again. Where the browser refuses IndexedDB, the SDK can keep the reward only until the page closes, as in 0.16.1.
+**A game asks `rewardWaits(error)`** in the `catch` of `reportEvent` and `earnTickets`. It is true exactly when the SDK keeps the reward and sends it later, by the rule the outbox itself uses. Codes are not enough: a lost connection rejects with a plain `TypeError`, without `code` or `details`, and the reward still waits. `waitingText(name, error)` has the line for the player: sign in to receive it, or it will be sent again. It says "The hub did not answer" only when that is so, and not after `too_soon`, `rate_limited` or `maintenance`. Where the browser refuses IndexedDB, the SDK can keep the reward only until the page closes, as in 0.16.1.
 
 **A purchase must not happen by itself days later without the player knowing.** So the row of one that finds the session over is deleted. One that got no answer stays, as in 0.16.1: it may have worked, and the next `init` sends it with the same key. `rewardWaits(error)` tells the two apart. False: nothing was taken, and nothing will be. True: not decided. The game says "not confirmed", and tries again only with the same key and amount: while the first try waits, the SDK sends that one again under its key, whatever amount is asked for. When the browser cannot delete a refused row, the error says `details.queued: true`, so the answer is true then too. One limit of "false": after a try that was not confirmed it proves nothing, because another tab may have sent the row meanwhile. So the game shows the balance. Duel's `stillQueued` does not do this yet: it takes every `session_closed` for undecided.
 
@@ -239,15 +241,7 @@ If such an `earnTickets` meets a full cap, it is a direct call: the SDK drops it
 
 A refusal is no proof that the SDK has dropped its row. It keeps the row on `too_soon`, `rate_limited` and `maintenance`, and its delete can fail while the browser's storage is slow or blocked.
 
-NOBU breaks this in `bankCarry()` (`src/hub/hubBridge.js`): when the cap is full it moves a carry to a new key without asking about the old one. Played through with its real bridge on the mock, 20 Tickets were paid twice:
-
-| Case | with 0.16.1 | with 0.17.0 |
-|---|---|---|
-| The carry was paid but the answer got lost, then the cap filled up and the page was reloaded | twice, **today** | twice |
-| The carry never arrived, and NOBU's delete of the SDK's row fails or the page closes first | once | twice |
-| Both cases, when `bankCarry()` returns on `session_ticket_cap` and leaves the carry under its key | once | once |
-
-So NOBU changes `bankCarry()` before it takes 0.17.0, better sooner. Its other way to a new key, a refused level clear that becomes a carry (`flush`, `_addCarry`), pays twice only when the SDK's delete fails, with both versions. By the rule above it keeps the key too.
+NOBU follows this rule before it takes 0.17.0, better sooner: on `session_ticket_cap`, `bankCarry()` (`src/hub/hubBridge.js`) returns and leaves the carry under its key. A refused level clear that becomes a carry (`flush`, `_addCarry`) keeps its key too.
 
 ### 3.5 Words
 
@@ -271,7 +265,7 @@ Sign in must work without a pointer. A game that can be played with a controller
 
 **Two `init` calls at once,** or an `init` and a `redeemTicket`: when a new ticket has opened a session, or one `init` has found the session gone, a late answer to the other changes nothing. Of two tickets, the newer one that opened a session counts. A new session starts with nothing known about the player before.
 
-**When a new ticket is refused or gets no answer,** `init` rejects and the page keeps the session it had, as in 0.16.1. If the sign-out from that session had been noticed before, nothing is kept and the state is `none`: somebody else may be playing by then.
+**When a new ticket is refused or gets no answer,** `init` rejects and the page keeps the session it had, as in 0.16.1. `sessionState()` and `supports()` then say what they said before. If the sign-out from that session had been noticed before, nothing is kept and the state is `none`: somebody else may be playing by then.
 
 **The browser's Back** can show a page again as it was, with the account of that moment: after `signIn()`, or after another player has opened a game in the same tab. The game then loads the page again:
 

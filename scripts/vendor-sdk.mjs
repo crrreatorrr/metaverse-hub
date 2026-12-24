@@ -6,7 +6,8 @@
 //   0. refuses, and changes nothing, unless this checkout holds the released SDK (packages/hub-sdk/RELEASED.json),
 //      without uncommitted changes and on origin/main, and the game is on a branch with nothing uncommitted in the copy
 //   1. builds packages/hub-sdk into an empty dist, and checks the classic script against SOURCE.pin.json.
-//      Steps 2 to 5 are done beside the old copy and swapped in at the end, so a failure leaves the old one as it was
+//      Steps 2 to 5 are done beside the old copy and swapped in at the end, so a failure leaves the old one as it was.
+//      A run that is stopped from outside leaves its folder, vendor/.hub-sdk-XXXXXX. The next run removes it
 //   2. replaces <repo>/vendor/hub-sdk/dist with dist/**/*.js and *.d.ts (no maps, sourceMappingURL stripped)
 //      and the classic scripts hub-sdk.iife.js and hub-touch.iife.js
 //   3. copies package.json, README.md and SOURCE.pin.json
@@ -53,20 +54,45 @@ export function hubProblem(hub = root, { allowUnmerged = false } = {}) {
   return 'This hub commit is not on origin/main. Merge it first, or use --allow-unmerged for a trial.';
 }
 
+/** The folders of runs that were stopped from outside. `half`: it had begun to replace the old copy, and has parts of it. */
+function leftovers(repo) {
+  const vendor = join(repo, 'vendor');
+  if (!existsSync(vendor)) return [];
+  return readdirSync(vendor).filter((name) => /^\.hub-sdk-\w{6}$/.test(name)).map((name) => ({ path: `vendor/${name}`, half: existsSync(join(vendor, name, '.old')) }));
+}
+
+/** Removes them, and returns their names. Call it when `gameProblem` has found nothing: git has the old copy then. */
+export function clearLeftovers(repo) {
+  const inGit = isRepository(repo);
+  const gone = leftovers(repo).filter(({ half }) => inGit || !half).map(({ path }) => path);
+  for (const path of gone) rmSync(join(repo, path), { recursive: true, force: true });
+  return gone;
+}
+
+function isRepository(dir) {
+  try {
+    gitIn(dir)('rev-parse', '--git-dir');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Why the copy in `repo` may not be replaced now, or null. */
 export function gameProblem(repo) {
   const git = gitIn(repo);
-  let inside;
-  try {
-    inside = git('rev-parse', '--show-prefix');
-  } catch {
-    return null; // Not a repository: nothing in it can be lost from a commit.
+  const halfway = leftovers(repo).find(({ half }) => half);
+  if (!isRepository(repo)) {
+    // Nothing in it can be lost from a commit.
+    return halfway ? `A run of this command was stopped halfway: ${halfway.path} has parts of the old copy, in .old. Move them back or delete that folder.` : null;
   }
+  const inside = git('rev-parse', '--show-prefix');
   if (inside) return `${repo} is a folder inside the game's repository. Name the repository's own folder.`;
   const branch = git('rev-parse', '--abbrev-ref', 'HEAD');
   if (branch === 'main' || branch === 'master' || branch === 'HEAD') return `The game is on ${branch === 'HEAD' ? 'no branch' : branch}. Make a branch there first.`;
-  if (git('status', '--porcelain', '--', 'vendor/hub-sdk')) return 'The game has uncommitted changes in vendor/hub-sdk.';
-  return null;
+  if (!git('status', '--porcelain', '--', 'vendor/hub-sdk')) return null;
+  const back = [`git -C "${repo}" checkout HEAD -- vendor/hub-sdk`, `git -C "${repo}" clean -fdq -- vendor/hub-sdk`];
+  return `The game has uncommitted changes in vendor/hub-sdk.${halfway ? ` A run of this command was stopped halfway. These lines bring the last commit's copy back:\n  ${back.join('\n  ')}` : ''}`;
 }
 
 /** Files of the copy that `git add` skips, because the game ignores a folder of that name and nobody has added them yet. */
@@ -196,6 +222,7 @@ function main(args) {
   if (problem) stop(`${problem}\nNothing was copied. To copy a release again, use a checkout of its commit.`);
   const refused = hubProblem(root, { allowUnmerged }) ?? gameProblem(repo);
   if (refused) stop(`${refused}\nNothing was copied.`);
+  for (const path of clearLeftovers(repo)) console.log(`Removed ${path}: a run that was stopped had left it.`);
 
   execFileSync('npm', ['run', 'prepack', '-w', '@metaverse/hub-sdk'], { cwd: root, stdio: 'inherit' });
   const trial = mkdtempSync(join(tmpdir(), 'vendor-sdk-'));

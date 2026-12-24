@@ -494,7 +494,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
         const device = readSlot({ kind: 'device' });
         const added = rules.from(device, account);
         // The device's copy is gone, or the browser does not hand it out: the one import is not used up for that.
-        if (!added && takenBefore !== o.playerId && stable(device) === stable(model.empty())) return refused(true);
+        if (!added && takenBefore !== o.playerId && [model.empty(), model.normalize(null)].some((none) => stable(device) === stable(none))) return refused(true);
         const next = added ? mergeToFit(account, added) : account;
         if (!next) return refused();
         const body = toCloud(next);

@@ -2,7 +2,7 @@
 
 For the session that upgrades one game. Each game changes over on its own, in its own pull request. Until then 0.16.1 keeps working on the new hub, and games on both versions share their waiting rewards without paying one twice.
 
-**In short:** copy the SDK in, update what the game pins, look at one kind of call. Of the game code, only NOBU's `bankCarry()` has to change (§2), and one test in The People's Bitcoin. Everything new is optional and can come in later pull requests.
+**In short:** copy the SDK in, update what the game pins, look at one kind of call. Two places in game code change **before** the upgrade: NOBU's `bankCarry()` and the exchange in The People's Bitcoin (§2). One test of The People's Bitcoin changes with the upgrade. Everything new is optional and can come in later pull requests.
 
 The upgrade was tried on a copy of each game's `main` on 2026-12-23, with the checks that need no browser, server or Docker. With the edits in §2 all of them passed, except HPOS10I's word scan (two lines for the owner) and that one test.
 
@@ -28,10 +28,10 @@ npm run vendor:sdk -- /absolute/path/to/the-game
 | Game | Update |
 |---|---|
 | HPOS10I | `tools/qa/originality_allow.txt`: of the 14 allowed lines with the id of The People's Bitcoin, six have moved and eight are gone. The allowed line of the SDK's `README.md` about version 0.7.2 has moved too. Two are new: the constant `SERVER_ONLY_GAME` in `dist/earnRules.js` and in `dist/hub-sdk.iife.js`. **Allow them only with the owner's yes** ([registry-sdk-touch.md §7.3](contracts/registry-sdk-touch.md#73-hpos10is-word-scan)) |
-| NOBU | `tests/sdk-vendor.test.js`: version, source line of `VENDOR.md`, list of files, hash of the classic script |
+| NOBU | `tests/sdk-vendor.test.js`: version and source line of `VENDOR.md`, and the two hashes `IIFE_SHA256` (the classic script) and `CONTENT_MANIFEST_SHA256` (the whole copy) |
 | The People's Bitcoin | `tests/sdk-hash.test.ts`: version and three hashes. `tests/shop-prices.test.ts`, "returns unknown_item when spending an item with no price row": rewrite it. The built-in mock refuses this game's Tickets and shop now, as the hub does |
 | Sproto Fighter | the version in `README.md` |
-| Sproto Arcade | copy the SDK in with its own `node tools/vendor-hub-sdk.mjs <hub checkout>`: it runs the command of §1 and refreshes the `?v=` keys in `index.html` and `legacy.html` |
+| Sproto Arcade | copy the SDK in with its own `node tools/vendor-hub-sdk.mjs <hub checkout>`: it runs the command of §1 and refreshes the `?v=` keys in `index.html` and `legacy.html`. The tool does not pass `--with-mock` on, and says nothing about it: for the mock, run the command of §1 and then `node tools/refresh-script-keys.mjs` |
 | Sproto Coop Battle | version and hash in `scripts/build.mjs` and `tests/hub.test.js`; `docs/coop-hub.md`, `docs/coop-online.md` |
 | Sproto Racer | the version in `README.md` and in comments in `src/hub/config.js` and `src/hub/link.js` |
 | Sproto Duel, Sproto Open World | nothing |
@@ -59,21 +59,23 @@ This is the one change in behaviour that a game's code can notice. A session can
 - **Ask it before you read the error's code.** Any refusal of these three can carry `details.queued: true`, `insufficient_tickets` too: the browser could not delete the waiting call, and the SDK may send it once more.
 - **Without a session `exchange` resolves,** with zeros and `receiptId: 'noop'`: nothing was exchanged. 0.16.1 does the same.
 - `SESSION_ENDED_TEXT` has the sentence for the end of the session; §3 says which key.
+- **A call that is sent again under its key gets the hub's first answer,** with the balance of that moment. The SDK does not correct it, so a game that shows that balance can show an old number. After sending waiting rewards again, read `getTicketBalance()`. What `init` sends by itself gives the game no answer.
+- **Event data that is not JSON** (a loop, a `BigInt`) is refused with the code `bad_event`, and nothing is kept. In 0.16.1 that was a plain `TypeError`, the same as a lost connection.
 - `getTicketBalance` rejects with `session_closed` after a sign-out. 0.16.1 answered 0 Tickets once the login was refused. While saves go on, it still gives the real balance.
 - A page that **loads** after the login is gone plays without a hub, as before: `earnTickets` resolves with `no_session`, `reportEvent` with `{}`. An exchange or a purchase resolves too, with nothing taken and nothing bought, although `spendTickets` gives back the `units` that were asked for. Such an answer does not say why, so ask `sessionState()`, not `getSession()`, whether the player can earn or buy ([sign-in-import.md §3.4](contracts/sign-in-import.md#34-rewards-and-spending-after-the-end)).
 - **Do not call the progress store's `release()` when `signed_out` comes while the page is open.** The progress stays with the account and goes up after the next sign-in. After `release()` it goes to the device, and an account that has already imported once never gets it. A page that loads after the sign-out (`atLoad`, §3) does call `release()`, as for every visit without a session: held progress is lost without it.
 - A direct `earnTickets` over the session's cap is still refused and not kept, also when the SDK had a waiting row with that key. A game with its own record keeps the key and the amount until a call has succeeded, and sends them again in the next session. That never pays twice.
 
-No game had an unhandled rejection in the trial. NOBU must change one thing first. The others are worth a small change, in the upgrade or later:
+No game had an unhandled rejection in the trial. NOBU and The People's Bitcoin change one thing first. The others are worth a small change, in the upgrade or later:
 
 | Game | Now |
 |---|---|
 | Sproto Duel | `stillQueued` (`src/hub/link.ts`) takes every `session_closed` for a call that is still waiting. For an exchange it must ask `rewardWaits(error)`, or the player is told "nothing was sent" and "it may still go through" in one message |
-| The People's Bitcoin | `src/game/onlineExchange.ts` keeps the key of a lost exchange only after `offline`, `rpc_failed` and `timeout`. It must keep it while `rewardWaits(error)` is true. Otherwise one exchange can be made twice: a lost connection, then `session_closed`, then a new key while the SDK still sends the old one. This can happen on 0.16.1 too. The player also reads "The exchange failed (session_closed)." |
+| The People's Bitcoin | **Before the upgrade:** `src/game/onlineExchange.ts` keeps the key and the amount of an exchange after every refusal that does not decide it: `session_closed`, `too_soon`, `rate_limited` and `maintenance`, as it does for `offline`, `rpc_failed` and `timeout`. With 0.17.0 the rule is shorter: while `rewardWaits(error)` is true. The player also reads "The exchange failed (session_closed)." |
 | HPOS10I | `canPay()` (`src/hub/hub_client.ts`) stops before it asks the SDK, so Tickets of later clears are lost after a sign-out, as before. The SDK would keep them |
 | Sproto Coop Battle | `reportStageClear` (`public/js/hub-link.js`) stops in the same way |
-| Sproto Arcade | Its own queue takes `session_ticket_cap` for final (`hub-link.js`), so what is over the cap is lost, as before |
-| NOBU | **Before the upgrade:** `bankCarry()` (`src/hub/hubBridge.js`) moves a carry to a new key when the cap is full, and then both keys can be paid. This happens on 0.16.1 too, and more often on 0.17.0. On `session_ticket_cap` it must return and leave the carry under its key ([sign-in-import.md §3.4](contracts/sign-in-import.md#34-rewards-and-spending-after-the-end)) |
+| Sproto Arcade | Until its account work is merged, its own queue (`hub-link.js`) takes `session_ticket_cap` for final, and what is over the cap is lost, as before. With that work, a clear over the cap waits for the next visit under the same key |
+| NOBU | **Before the upgrade:** on `session_ticket_cap`, `bankCarry()` (`src/hub/hubBridge.js`) returns and leaves the carry under its key, with its amount ([sign-in-import.md §3.4](contracts/sign-in-import.md#34-rewards-and-spending-after-the-end)) |
 | Fighter, Open World, Racer | Nothing to do |
 
 ## 3. What a game can use
@@ -119,11 +121,11 @@ Most need a feature of the hub. After `init`, ask `sdk.supports?.('<feature>')`,
 
 **Goals and items:**
 
-- **Right after `init`, call `announceEarned(sdk, init, show, init.newItems ?? [])`.** When the answer to a goal got lost, `init` sends the goal again, and the item is in `init().items` before the game can ask. `newItems` names it, for this one page load. A game that passes its item's own id is right without this.
+- **Right after `init`, call `announceEarned(sdk, init, show, init.newItems ?? [])`.** When the answer to a goal got lost, `init` sends the goal again, and the item is in `init().items` before the game can ask. `newItems` names it, for this one page load. A game that passes its item's own id gets the line without this. A Relic that waited is only in `init().relics`, without a line.
 - An item that the hub gives after the page was closed is not in `newItems`, and is never announced by itself. [items-rewards.md §10.1](contracts/items-rewards.md#101-you-earned-x) has the way around it.
 - `announceEarned` looks twice, the second time up to 6 seconds after the call. A test that nothing is announced must wait for that.
 - `init().worn` has ids only. Draw the looks at once, and leave a perk off in competitive play until `getInventory()` has answered.
-- An empty answer of `reportGoal` proves nothing. To find out whether the goal has just given the item, call `announceEarned(sdk, init, show, ['pet_scrapjaw'])` with the item's own id, but only when `init().items` is not empty. An item from before is in `init().items`, and not in `newItems`.
+- An empty answer of `reportGoal` proves nothing. To find out whether the goal has just given the item, call `reportGoal` again, or the line can come a second time after a reload. Then call `announceEarned(sdk, init, show, ['pet_scrapjaw'])` with the item's own id, but only when `init().items` is not empty. An item from before is in `init().items`, and not in `newItems`.
 - No reward or goal goes out again by itself during a visit, with one exception: when `init` sent one too soon, everything that waits goes out once more. Make the same call again, with the same key, at the next save and at the browser's `online` event.
 - `equipItem` can reject with `session_closed` a moment before `onSessionState` says so: go by the error code. `equipText(result)` has the line for each refusal.
 - What `getInventory()` says is worn (`worn`, `shown`) is never older than the last `equipItem` that the hub has confirmed. So a panel may read at any time and draw what it gets. While the hub does not answer a change, the read waits up to five seconds longer.
@@ -149,7 +151,7 @@ Small differences that need no work are in the [changelog](../packages/hub-sdk/R
 
 ## 5. Size
 
-The classic script grows from 267,527 to about 312,000 bytes, and from 62 to 75 KB gzipped. `createHubSdk` from `/core` grows from 14 to 18 KB gzipped. The game's `vendor/hub-sdk` folder grows from about 710 to 940 KB, with the mock to 1.3 MB. The limits are in [registry-sdk-touch.md §7.4](contracts/registry-sdk-touch.md#74-size-limits).
+The classic script grows from 267,527 to about 313,000 bytes, and from 62 to 75 KB gzipped. `createHubSdk` from `/core` grows from 14 to 19 KB gzipped. The game's `vendor/hub-sdk` folder grows from about 710 to 940 KB, with the mock to 1.3 MB. The limits are in [registry-sdk-touch.md §7.4](contracts/registry-sdk-touch.md#74-size-limits).
 
 ## 6. Before the pull request
 

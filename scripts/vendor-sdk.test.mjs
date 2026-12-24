@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { buildSync } from 'esbuild';
 import { checkNoMockHub } from './check-prod-bundle.mjs';
-import { copySdk, gameProblem, hubProblem, ignoredFiles, isMerged } from './vendor-sdk.mjs';
+import { clearLeftovers, copySdk, gameProblem, hubProblem, ignoredFiles, isMerged } from './vendor-sdk.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const tmp = mkdtempSync(join(tmpdir(), 'vendor-sdk-test-'));
@@ -214,6 +214,34 @@ try {
     assert.deepEqual(read(join(withSource, 'vendor')), before);
     assert.deepEqual(readdirSync(join(withSource, 'vendor')), ['hub-sdk']);
   }
+
+  // --- A run that was stopped from outside leaves its folder. The next one removes it. ---
+  const leave = (repo, path) => {
+    mkdirSync(join(repo, path, '..'), { recursive: true });
+    writeFileSync(join(repo, path), 'left');
+  };
+  assert.deepEqual(clearLeftovers(game('fresh')), []);
+  assert.deepEqual(clearLeftovers(join(tmp, 'no-vendor-folder')), []);
+  leave(hub, 'vendor/.hub-sdk-Ab12Cd/dist/index.js');
+  leave(hub, 'vendor/.hub-sdk-notes/README.md');
+  assert.deepEqual(clearLeftovers(hub), ['vendor/.hub-sdk-Ab12Cd']);
+  assert.deepEqual(readdirSync(join(hub, 'vendor')).sort(), ['.hub-sdk-notes', 'hub-sdk'], 'nothing else');
+  // Stopped while it put the new files in place: the folder has parts of the old copy. git has them too.
+  git(hub, 'commit', '-qam', 'the new copy');
+  leave(hub, 'vendor/.hub-sdk-Ef34Gh/.old/README.md');
+  assert.deepEqual([gameProblem(hub), clearLeftovers(hub)], [null, ['vendor/.hub-sdk-Ef34Gh']]);
+  leave(hub, 'vendor/.hub-sdk-Ef34Gh/.old/README.md');
+  rmSync(join(hub, 'vendor/hub-sdk/README.md'));
+  leave(hub, 'vendor/hub-sdk/new.md');
+  const halfway = gameProblem(hub);
+  assert.match(halfway, /uncommitted changes in vendor\/hub-sdk.*stopped halfway/s);
+  for (const [line] of halfway.matchAll(/^ {2}git .*$/gm)) execFileSync('sh', ['-c', line], { stdio: 'pipe' });
+  assert.equal(gameProblem(hub), null, 'the lines it prints bring the old copy back');
+  assert.equal(readFileSync(join(hub, 'vendor/hub-sdk/README.md'), 'utf8'), git(hub, 'show', 'HEAD:vendor/hub-sdk/README.md'));
+  // Without git, those parts are all there is.
+  leave(plain, 'vendor/.hub-sdk-Ij56Kl/.old/README.md');
+  assert.deepEqual(clearLeftovers(plain), []);
+  assert.match(gameProblem(plain), /vendor\/\.hub-sdk-Ij56Kl has parts of the old copy/);
 
   // The same classic script from any folder: esbuild writes paths into it.
   const elsewhere = spawnSync(process.execPath, [join(root, 'scripts/build-sdk-iife.mjs'), '--check'], { cwd: tmp, encoding: 'utf8' });

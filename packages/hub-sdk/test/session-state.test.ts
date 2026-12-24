@@ -1006,6 +1006,52 @@ for (const theirs of [GAME, 'hpos10i'] as const) {
   }
 }
 
+// The tab has an older id for Ann. Her page corrects it, and stores that.
+{
+  const { page } = await enter(newHub());
+  const key = `hub:${GAME}:session`;
+  const session = page.env.session!;
+  session.setItem(key, JSON.stringify({ ...(JSON.parse(session.getItem(key)!) as object), playerId: 'an-older-id' }));
+  assert.equal((await createHubSdk(envOf(page.reload())).init(GAME)).playerId, 'player-1');
+  assert.equal((JSON.parse(session.getItem(key)!) as { playerId: string }).playerId, 'player-1');
+}
+
+// The same while Ann's page still loads: it has renewed its login and asks for the profile again. Then Bob opens a game.
+for (const theirs of [GAME, 'hpos10i'] as const) {
+  for (const answer of ['ok', 'signed out', 'login refused', 'corrected'] as const) {
+    const what = `${theirs}: ${answer}`;
+    const hub = newHub();
+    const tab = await enter(hub);
+    if (answer === 'corrected') {
+      const kept = JSON.parse(tab.page.env.session!.getItem(`hub:${GAME}:session`)!) as object;
+      tab.page.env.session!.setItem(`hub:${GAME}:session`, JSON.stringify({ ...kept, playerId: 'an-older-id' }));
+    }
+    const env = envOf(tab.page.reload());
+    hub.fail('profile.get', { error: 'unauthorized', status: 401 });
+    if (answer === 'login refused') hub.fail('profile.get', { error: 'unauthorized', status: 401 });
+    const second = holdBack(env, 'profile.get', 2);
+    if (answer === 'signed out') {
+      const { sessionRefresh } = env.client!;
+      env.client!.sessionRefresh = async (token) => {
+        const fresh = await sessionRefresh!(token);
+        await hub.plaza().rpc('account.sign_out');
+        return fresh;
+      };
+    }
+    const first = createHubSdk(env);
+    const loading = first.init(GAME);
+    await second.there;
+    const bob = hub.page(theirs, { hash: await hub.enter(theirs, { player: 'player-2' }) });
+    bob.env.session = env.session!;
+    await createHubSdk(envOf(bob)).init(theirs);
+    second.go();
+    await loading;
+    const reloaded = hub.page(theirs);
+    reloaded.env.session = env.session!;
+    assert.equal((await createHubSdk(envOf(reloaded)).init(theirs)).playerId, 'player-2', what);
+  }
+}
+
 // An `init` on an open page finds the sign-out. The game had called `hold()` for it, and gives the store back to its player.
 {
   const hub = newHub();

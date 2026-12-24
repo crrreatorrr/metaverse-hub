@@ -312,6 +312,31 @@ for (const how of ['offline', 'lost_answer'] as const) {
   const next = await visit(hub, 'nobu');
   assert.deepEqual(['newItems' in next.init, next.init.items!.includes('pet_kennel_pup')], [false, true]);
 }
+// Another player signs in while the rows are still going out. The pet is news for the one before, and theirs is an old one.
+{
+  const hub = fresh();
+  const { sdk, init } = await visit(hub, 'nobu');
+  hub.fail('session.event', 'offline');
+  await reportGoal(sdk, init, 'nobu.kennel_complete');
+  hub.fail('tickets.earn', 'offline');
+  await caught(sdk.earnTickets(5, 'level_end', 'second'));
+  hub.player('player-2').give('pet_kennel_pup');
+  const page = hub.page('nobu', { hash: await hub.enter('nobu') });
+  const next = createHubSdk(page.env);
+  const { rpc } = page.env.client!;
+  let switched = false;
+  page.env.client!.rpc = async (id, body, opts) => {
+    if (id === 'tickets.earn' && !switched) {
+      switched = true;
+      page.env.writeHash!(await hub.enter('nobu', { player: 'player-2' }));
+      await next.redeemTicket!({ game: 'nobu' });
+    }
+    return rpc(id, body, opts);
+  };
+  const theirs = await next.init('nobu');
+  assert.deepEqual([switched, hub.player('player-1').items.includes('pet_kennel_pup')], [true, true]);
+  assert.deepEqual([theirs.playerId, theirs.items!.includes('pet_kennel_pup'), 'newItems' in theirs], [hub.player('player-2').id, true, false]);
+}
 // A Relic that waited: its items are new. The Relic itself is in `relics`, as always.
 assert.deepEqual((await delivered(async (_hub, read) => read())).init.newItems?.sort(), ['duel_staff_nobu', 'hpos_skin_nobu', 'pb_summon_nobu', 'pet_nobu']);
 // The first look had no items, or the second one has none: nobody can tell what is new.

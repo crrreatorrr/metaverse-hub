@@ -585,7 +585,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
     if (tabIsOf(session)) resolved.session.removeItem(sessionKey(session.game));
   }
 
-  /** `opened`: this page has just opened the session, or read it from the tab. Otherwise it only changed. */
+  /** `opened`: the tab is this session's, whoever it had before. Otherwise only when it is this player's already. */
   function writeCached(session: LiveSession, opened = false): void {
     active = session;
     if (opened || tabIsOf(session)) {
@@ -996,12 +996,17 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
   async function drain(game: GameId, midVisit = false): Promise<{ retryAt: number; gave: string[] | null }> {
     let retryAt = 0;
     let gave: string[] | null = null;
+    let gaveTo: string | null = null;
     /** The answer to a row, or the refusal of its Tickets, gave this account a Relic or an item. */
     const note = (row: OutboxRecord, answer: unknown): void => {
       const { granted, granted_items: items, relic_granted: relic } = (answer ?? {}) as Record<string, unknown>;
       const named = Array.isArray(items) ? items : [];
       const given = typeof granted === 'string' || relic === true || named.length > 0;
-      if (given && active && tokenUser(row.token) === tokenUser(active.token)) gave = [...(gave ?? []), ...named];
+      const user = tokenUser(row.token);
+      if (!given || !active || user !== tokenUser(active.token)) return;
+      // Another player may have signed in between two rows.
+      gave = [...(gaveTo === user ? (gave ?? []) : []), ...named];
+      gaveTo = user;
     };
     await adoptLegacyWrites(box);
     let rows: OutboxRecord[];
@@ -1051,7 +1056,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
       }
     }
     // A hub that has stopped answering is not asked again now.
-    return { retryAt, gave: timedOut ? null : gave };
+    return { retryAt, gave: timedOut || !active || gaveTo !== tokenUser(active.token) ? null : gave };
   }
 
   /**
@@ -1250,7 +1255,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
               if (!replaced()) {
                 current.token = fresh.token;
                 current.refreshToken = fresh.refreshToken || current.refreshToken;
-                writeCached(current, true);
+                writeCached(current);
                 await retryProfile();
               }
             } catch (refreshError) {
@@ -1271,7 +1276,7 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
           // Nothing to do.
         } else if (dead) {
           // Run standalone until the hub sends a fresh ticket. Do not keep showing it as live.
-          resolved.session.removeItem(sessionKey(game));
+          forgetCached(current);
           loseSession(current);
           live.end('signed_out', false);
         } else if (profile) {
@@ -1279,10 +1284,12 @@ export function createLiveHubSdk(env: HubSdkEnv, client: NakamaClient): HubSdk {
           current.relics = asRelics(loaded.relics);
           current.otherRelics = otherRelicIds(loaded.relics);
           readInventory(loaded);
+          // Asked before the id is corrected: the tab still has the old one.
+          const ours = tabIsOf(current);
           if (loaded.playerId) current.playerId = loaded.playerId;
           if (typeof loaded.ticketsCapLeft === 'number') current.ticketsCapLeft = loaded.ticketsCapLeft;
           serverTime = clockMs(loaded.serverTime);
-          writeCached(current, true);
+          writeCached(current, ours);
           live.read(loaded);
         } else {
           // Offline or a server hiccup: the token may still be good. The next init retries.

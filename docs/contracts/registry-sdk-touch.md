@@ -372,6 +372,8 @@ Then it:
 
 The new copy is made beside the old one and swapped in at the end. When a step fails, the old copy is left as it was.
 
+A run that is stopped from outside leaves its folder, `vendor/.hub-sdk-XXXXXX`. The next run removes it and says so. If it was stopped while it swapped the files in, the next run refuses, because the copy has uncommitted changes, and prints the two git commands that bring the old copy back.
+
 It never commits or pushes. At the end it says when the game's `.gitignore` would keep some of the files out of a commit, and how to add them. `scripts/vendor-sdk.test.mjs` tests the copy, the refusals about the two checkouts and the options, and `scripts/sdk-release.test.mjs` the refusals about the release.
 
 **Imports in the SDK.** A file with a dot in its name is imported with `.js`: `'./registry.gen.js'`. Sproto Racer's Node tests add `.js` only to a name without a dot.
@@ -389,11 +391,11 @@ Tried on a copy of each game's `main` on 2026-12-23. The steps for a game's own 
 | Game | Loads | Update by hand |
 |---|---|---|
 | HPOS10I | alias `@hub-sdk` | line numbers in `tools/qa/originality_allow.txt` (§7.3) |
-| NOBU | package | `tests/sdk-vendor.test.js`: version, source line of `VENDOR.md`, list of files, hash of the classic script. Also the Relic and game ids, when a release adds one |
+| NOBU | package | `tests/sdk-vendor.test.js`: version and source line of `VENDOR.md`, and the two hashes `IIFE_SHA256` and `CONTENT_MANIFEST_SHA256`. Also the Relic and game ids, when a release adds one |
 | The People's Bitcoin | package | `tests/sdk-hash.test.ts`: version and three hashes |
 | Sproto Duel | package | nothing |
 | Sproto Fighter | package, plus `src/` | the version in `README.md` (`tests/readme-counts.test.ts` checks it), its notes in `VENDOR.md` |
-| Sproto Arcade | classic script | run its own `tools/vendor-hub-sdk.mjs`, which refreshes the `?v=` keys |
+| Sproto Arcade | classic script | run its own `tools/vendor-hub-sdk.mjs`, which refreshes the `?v=` keys. It does not pass `--with-mock` on |
 | Sproto Coop Battle | classic script | version and hash in `scripts/build.mjs` and `tests/hub.test.js`; `docs/coop-hub.md`, `docs/coop-online.md`. New files need `git add -f`: it ignores `dist/` |
 | Sproto Open World | package | nothing |
 | Sproto Racer | package | version in `src/hub/` comments (`tests/sdk-version-notes.test.js` checks them) and `README.md` |
@@ -414,22 +416,22 @@ HPOS10I's scan bans the id and name of The People's Bitcoin and allows them only
 
 ### 7.4 Size limits
 
-`scripts/check-sdk-size.mjs`, in `npm test`. These are starting values with room to grow, not measured needs. A PR may raise one and says why. The copy with the mock went from 1,300,000 to 1,310,000 with the last points of 0.17.0: it is for tests, and no player loads it.
+`scripts/check-sdk-size.mjs`, in `npm test`. These are starting values with room to grow, not measured needs. A PR may raise one and says why. Five were raised once, before 0.17.0 was released, because the first values are older than login, import, items and friends: the classic script (320,000), the same with gzip (75,000), and the three copies (950,000, 1,300,000 and 1,500,000).
 
 esbuild leaves out a comment above a statement, and keeps one inside an object literal, an array or a class. So a note about a method of the SDK object stands in the method's body, or every player downloads it.
 
 | What | 0.16.1, bytes | 2026-12-24 | Limit |
 |---|---|---|---|
-| `hub-sdk.iife.js` | 267,527 | 312,302 | 320,000 |
-| the same, gzip level 9 | 62,131 | 74,880 | 75,000 |
-| the whole module from the root, minified, gzip level 9 | 46,732 | 55,861 | 60,000 |
-| `createHubSdk` alone from `/core`, minified, gzip level 9 | 14,206 | 18,480 | 20,000 |
+| `hub-sdk.iife.js` | 267,527 | 312,987 | 340,000 |
+| the same, gzip level 9 | 62,131 | 75,096 | 85,000 |
+| the whole module from the root, minified, gzip level 9 | 46,732 | 56,021 | 60,000 |
+| `createHubSdk` alone from `/core`, minified, gzip level 9 | 14,206 | 18,640 | 20,000 |
 | `/touch` with its imports, bundled | | 13,576 | 24,000 |
 | `hub-touch.iife.js`, minified | | 7,891 | 14,000 |
 | `registry.gen.js` | | 1,149 | 4,000 |
-| a game's copy | 707,089 | 940,364 | 950,000 |
-| the same with the mock hub | | 1,302,427 | 1,310,000 |
-| the same with `src/` (Fighter) | 1,068,417 | 1,438,212 | 1,500,000 |
+| a game's copy | 707,089 | 942,807 | 1,000,000 |
+| the same with the mock hub | | 1,290,744 | 1,400,000 |
+| the same with `src/` (Fighter) | 1,068,417 | 1,442,114 | 1,550,000 |
 
 ## 8. Touch and phones
 

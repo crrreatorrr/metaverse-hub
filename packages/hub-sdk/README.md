@@ -11,6 +11,7 @@ What changes without a change in the game:
 - **The rest of the address** stays as it was written when the ticket is taken out: `#t=…&level-3` leaves `#level-3`, not `#level-3=`.
 - **`getTicketBalance`** rejects with `session_closed` after a sign-out. 0.16.1 answered 0 Tickets once the login was refused. While saves go on, it gives the real balance.
 - **Two players in one tab.** When the browser's Back shows a page again and another player has opened a game in that tab since, `refreshSession()` no longer answers with that player's session, and the older page no longer replaces or removes it.
+- **A full `sessionStorage`** no longer makes `init` reject. The visit goes on in memory, and a reload does not find the session.
 - **Friends on the realtime client** call the hub. On a hub without `friends.v1` they reject with `unsupported`, not `not_implemented`.
 - **The built-in mock** (`createHubSdk()` with no server) refuses Tickets, events and the shop for the one game whose own server grants them, as the hub does.
 
@@ -24,7 +25,7 @@ What a game can use:
 - **Friends, parties and travel,** once the hub has `friends.v1` and `party.v1`: `socialFromSdk(sdk)`, `createSocial`, `runPartyArrival` (also in `/social`).
 - **`rpc(id, body)`** calls the hub on this session. Never use it for rewards: it does not queue.
 - **`init().waiting`:** how many rewards of this player and game wait on this device.
-- **`init().newItems`:** the items that a waiting reward has just brought. Show them with `announceEarned(sdk, init, show, init.newItems ?? [])`.
+- **`init().newItems`:** the items that a waiting reward has just brought. Show them with `announceEarned(sdk, init, show, init.newItems ?? [])`. A Relic is in `relics` only.
 - **Touch helpers** in `/touch`, and as the classic script `dist/hub-touch.iife.js`. See [Touch](#touch-optional).
 - **A whole hub for tests:** `createMockHub()` in `/mock`. A game's copy has it only when the vendor command was run with `--with-mock` or `--with-mock-module`. See [Testing with a mock hub](#testing-with-a-mock-hub).
 

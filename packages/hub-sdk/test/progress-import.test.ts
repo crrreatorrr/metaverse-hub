@@ -606,6 +606,20 @@ for (const how of ['gone', 'not JSON', 'empty', 'blocked', 'gone at the second t
   assert.deepEqual([next.store.get().levels, decided(hub)], [atTheSecondTry ? ['1', '2', 'tablet'] : ['1', '2'], 1], how);
 }
 
+// A game whose `normalize(null)` is not its `empty()`: a missing copy is a missing copy all the same.
+{
+  const hub = newHub();
+  await playAlone(hub, ['1', '2']);
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  const { normalize } = model;
+  model.normalize = (raw) => (raw === null ? { ...normalize(raw), run: 0 } : normalize(raw));
+  visit.page.env.local!.removeItem(KEY);
+  assert.equal(await offer.accept(), 'failed');
+  model.normalize = normalize;
+  assert.deepEqual([stored(visit, `${KEY}:imported-by`), decided(hub)], [null, 0]);
+}
+
 // Another device has put the same levels into the account meanwhile. There is nothing to add, and nothing is missing.
 {
   const hub = newHub();

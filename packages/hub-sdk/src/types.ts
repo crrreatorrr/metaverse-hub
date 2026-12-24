@@ -85,8 +85,9 @@ export interface InitResult {
    */
   items?: string[];
   /**
-   * The ids in `items` that a waiting reward has just brought (0.17.0): this `init` sent it, and no page has told the
-   * player yet. `announceEarned(sdk, init, show, init.newItems ?? [])` does. Absent when there are none, or nobody can tell.
+   * The ids in `items` that a waiting reward has just brought (0.17.0): this `init` sent it.
+   * `announceEarned(sdk, init, show, init.newItems ?? [])` tells the player. Absent when there are none, or nobody can
+   * tell. A Relic is in `relics` only.
    */
   newItems?: string[];
   /**
