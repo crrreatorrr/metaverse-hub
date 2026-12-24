@@ -1298,9 +1298,9 @@ test('a flag, a session or a name that cannot be read ends nothing', () => {
     w.broken.add(query);
     const asked = () => w.mod.nk.sqlCalls.filter((call) => call.sql.includes('LEFT JOIN game.social_prefs')).length;
     const before = asked();
-    w.tick(400);
-    // Every 5 seconds instead of every 30, which would be at most 4 times for each of the two.
-    assert.ok(asked() - before >= 12, `asked ${asked() - before} times in 80 seconds`);
+    w.tick(500);
+    // Every 5 seconds from the first failed check on, which comes within 30. Every 30 would be 10 times at most.
+    assert.ok(asked() - before >= 12, `asked ${asked() - before} times in 100 seconds`);
     assert.deepEqual([w.names(a), w.names(b), w.room.dispatcher.kicks], [[b.name], [a.name], []], query);
     assert.ok(w.mod.logger.lines.filter((line) => line.message.startsWith('open world')).length <= 3, 'the log is not flooded');
     // Read again soon after it works.
