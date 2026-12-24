@@ -1,0 +1,7 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true
+  },
+  "include": ["mixed.ts", "plaza-bots.ts", "coop-bots.ts"]
+}

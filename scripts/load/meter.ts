@@ -1,0 +1,164 @@
+// Answer times, errors and lost connections, seen from the players' side, and the two rules the
+// launch checklist gives for them. Pure apart from Date.now(), which a test can replace.
+import { pct } from './bots';
+import type { Part } from './plan';
+
+/** Checklist section 5. */
+export const PASS = { p95Ms: 250, errorShare: 0.001 } as const;
+export const STOP = {
+  errorShare: 0.01,
+  /** The share is taken over the last minute, so an hour without errors does not hide a bad one. */
+  windowMs: 60_000,
+  /** Fewer errors than this never stop the test: one error in a quiet minute is not 1%. */
+  minErrors: 5,
+} as const;
+
+export interface Row { kind: string; answers: number; errors: number; p50: number; p95: number; p99: number }
+export interface PhaseRow extends Row { lost: number }
+
+interface Bucket { ms: Map<string, number[]>; errors: Map<string, number>; lost: number }
+
+export class Meter {
+  /** The phase new results count for. Null: nothing is counted (before the start and after the end). */
+  phase: string | null = null;
+  readonly reasons = new Map<string, number>();
+  readonly lostBy = new Map<string, number>();
+  reconnected = 0;
+  private readonly phases = new Map<string, Bucket>();
+  private readonly worldMs = new Map<string, number[]>();
+  private readonly notes = new Map<string, number>();
+  private recent: { at: number; error: boolean }[] = [];
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  private bucket(): Bucket | null {
+    if (this.phase === null) return null;
+    let bucket = this.phases.get(this.phase);
+    if (!bucket) this.phases.set(this.phase, (bucket = { ms: new Map(), errors: new Map(), lost: 0 }));
+    return bucket;
+  }
+
+  private seen(error: boolean): void {
+    this.recent.push({ at: this.now(), error });
+  }
+
+  answer(kind: string, ms: number): void {
+    const bucket = this.bucket();
+    if (!bucket) return;
+    const list = bucket.ms.get(kind);
+    if (list) list.push(ms);
+    else bucket.ms.set(kind, [ms]);
+    this.seen(false);
+  }
+
+  error(kind: string, reason: string): void {
+    const bucket = this.bucket();
+    if (!bucket) return;
+    bucket.errors.set(kind, (bucket.errors.get(kind) ?? 0) + 1);
+    const key = `${kind}: ${reason}`;
+    this.reasons.set(key, (this.reasons.get(key) ?? 0) + 1);
+    this.seen(true);
+  }
+
+  /** A connection or a place in a match that ended while the bot wanted to stay. Counts as an error. */
+  lost(part: Part, reason: string): void {
+    const bucket = this.bucket();
+    if (!bucket) return;
+    bucket.lost += 1;
+    const key = `${part}: ${reason}`;
+    this.lostBy.set(key, (this.lostBy.get(key) ?? 0) + 1);
+    this.seen(true);
+  }
+
+  /** The round trip through a running match. It waits for the match's next turn, so it has no limit here. */
+  world(kind: string, ms: number): void {
+    if (!this.bucket()) return;
+    const list = this.worldMs.get(kind);
+    if (list) list.push(ms);
+    else this.worldMs.set(kind, [ms]);
+  }
+
+  /** Something to report that is not an error. */
+  note(what: string): void {
+    if (this.bucket()) this.notes.set(what, (this.notes.get(what) ?? 0) + 1);
+  }
+
+  /** Requests, errors and lost connections of the last minute. */
+  lastMinute(): { count: number; errors: number; share: number } {
+    const from = this.now() - STOP.windowMs;
+    let drop = 0;
+    while (drop < this.recent.length && this.recent[drop]!.at < from) drop += 1;
+    if (drop) this.recent = this.recent.slice(drop);
+    const errors = this.recent.reduce((n, row) => n + (row.error ? 1 : 0), 0);
+    return { count: this.recent.length, errors, share: this.recent.length ? errors / this.recent.length : 0 };
+  }
+
+  /** Why the test must stop now, or null. */
+  stopReason(): string | null {
+    const last = this.lastMinute();
+    if (last.errors < STOP.minErrors || last.share <= STOP.errorShare) return null;
+    return `errors over ${STOP.errorShare * 100}%: ${last.errors} of ${last.count} in the last minute (${(last.share * 100).toFixed(1)}%)`;
+  }
+
+  /** One line per kind of request over the whole test, busiest first. */
+  kinds(): Row[] {
+    const names = new Set<string>();
+    for (const bucket of this.phases.values()) for (const name of [...bucket.ms.keys(), ...bucket.errors.keys()]) names.add(name);
+    const rows = [...names].map((kind) => {
+      const buckets = [...this.phases.values()];
+      const ms = buckets.flatMap((bucket) => bucket.ms.get(kind) ?? []);
+      const errors = buckets.reduce((n, bucket) => n + (bucket.errors.get(kind) ?? 0), 0);
+      return row(kind, ms, errors);
+    });
+    return rows.sort((a, b) => b.answers + b.errors - (a.answers + a.errors));
+  }
+
+  /** All requests of one phase together. */
+  phaseRow(name: string): PhaseRow {
+    const bucket = this.phases.get(name);
+    if (!bucket) return { ...row(name, [], 0), lost: 0 };
+    const errors = [...bucket.errors.values()].reduce((a, b) => a + b, 0);
+    return { ...row(name, [...bucket.ms.values()].flat(), errors), lost: bucket.lost };
+  }
+
+  worlds(): Row[] {
+    return [...this.worldMs].map(([kind, ms]) => row(kind, ms, 0));
+  }
+
+  noted(): [string, number][] {
+    return [...this.notes].sort((a, b) => b[1] - a[1]);
+  }
+}
+
+function row(kind: string, ms: number[], errors: number): Row {
+  return { kind, answers: ms.length, errors, p50: pct(ms, 50), p95: pct(ms, 95), p99: pct(ms, 99) };
+}
+
+/** Errors and lost connections as a part of everything that was asked. */
+export function errorShare(r: PhaseRow): number {
+  const all = r.answers + r.errors + r.lost;
+  return all ? (r.errors + r.lost) / all : 0;
+}
+
+/** Why these numbers do not pass, or an empty list. */
+export function misses(r: PhaseRow): string[] {
+  const out: string[] = [];
+  if (r.p95 >= PASS.p95Ms) out.push(`95% of answers took up to ${Math.round(r.p95)} ms, the limit is ${PASS.p95Ms} ms`);
+  const share = errorShare(r);
+  if (share >= PASS.errorShare) out.push(`${(share * 100).toFixed(2)}% errors, the limit is ${PASS.errorShare * 100}%`);
+  return out;
+}
+
+/** One phase of the test as the verdict needs it: its numbers, and whether it ran to its end. */
+export interface Ran { name: string; joining: boolean; whole: boolean; row: PhaseRow }
+
+/**
+ * Why a number of players does not pass, or an empty list. Joining and holding count together: the
+ * sign-ins come while they join, and plaza players alone send no requests after that.
+ */
+export function verdict(ran: readonly Ran[]): string[] {
+  const out = ran.flatMap(({ name, whole, row }) => [...(whole ? [] : ['it was cut short']), ...misses(row)].map((why) => `${name}: ${why}`));
+  if (ran.every(({ joining }) => joining)) out.push('this number of players was not held');
+  if (ran.every(({ row }) => !row.answers)) out.push('no answers were measured');
+  return out;
+}
