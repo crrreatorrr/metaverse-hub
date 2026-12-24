@@ -27,7 +27,7 @@ const GARAGE = (() => {
   vm.runInContext(readFileSync(new URL('../../modules/vendor/racer-sim.js', import.meta.url), 'utf8'), context);
   return vm.runInContext('RacerSim.contentManifest()', context) as { cars: { id: string }[]; drivers: string[] };
 })();
-const RACE = { hello: 1, welcome: 2, ready: 3, start: 4, seat: 18, error: 19 };
+const RACE = { hello: 1, welcome: 2, ready: 3, start: 4, inputs: 14, seat: 18, error: 19 };
 const FLAGS = ['social_friends', 'social_party', 'party_coop_battle'];
 /** These have no row until an owner adds it, and that is off. Racer's room also needs the switch of online races. */
 const OWNERS_FLAGS = ['party_fighter', 'party_racer', 'racer_online'];
@@ -495,9 +495,8 @@ try {
 
     // Ben leaves the party in the race. The hub tells the room, and he races on.
     await ben.social.party.leave();
-    const before = back.mail.length;
-    await sleep(1_500);
-    assert.ok(back.mail.length > before, 'he still gets the race');
+    const sent = got(back, RACE.inputs);
+    await until('the race, for him too', () => got(back, RACE.inputs) > sent + 5);
     assert.deepEqual([pages[0], back].map((page) => got(page, RACE.error)), [0, 0]);
     // His kart is his until the race ends, also when his page loads once more. From the plaza no way leads there.
     back.rt.disconnect();
