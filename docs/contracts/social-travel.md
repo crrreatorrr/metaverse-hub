@@ -1130,7 +1130,7 @@ One `MockArea` in `packages/hub-sdk/src/mock/social.ts`, part of `createMockHub(
 - `advance(ms)` applies §5.4 and §5.5: away, new leader, dropped, invites and trips that end.
 - `await mockArrival({ game, size, state? })` seeds a party that has just travelled to `game` and answers `{ hub, page, others, travelId }`. The game's test runs the real SDK on `page.env`, then `runPartyArrival`. `others` are the pages of the other members. `state` is what the first page is told: `ready` (default), `wait` for the first 10 s, `solo`, or `ended`.
 
-It does not copy: calls per minute, a game's gates, `maintenance`, `drop` messages (the mock's matches take no signal), Nakama's own notifications, a place known only from a socket (row 3 of §5.3), and that a login is refused here after its `account.sign_out`. `hub.fail` gives a test any of those refusals.
+It does not copy: calls per minute, a game's gates, `maintenance`, `drop` messages (the mock's matches take no signal), Nakama's own notifications, a place known only from a socket (row 3 of §5.3), that a trip follows a public world into its next match (§7.6), and that a login is refused here after its `account.sign_out`. `hub.fail` gives a test any of those refusals.
 
 **Samples:** `packages/hub-sdk/contract/social.json`, run against the mock and the server. This area adds these keys to `given`:
 
