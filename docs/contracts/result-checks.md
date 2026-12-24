@@ -6,8 +6,8 @@ After an online match the hub can play it again from the inputs it recorded, and
 |---|---|
 | The queue: `server/modules/src/checks.ts`, migration 0094 | Built. Its three flags are off |
 | The check worker, a program next to Nakama: `scripts/check-worker.mjs` | Built. Not started anywhere: that is the owner's decision ([deploy/README.md, "Checking results"](../../deploy/README.md#checking-results)) |
+| Sproto Duel's records and its title: `server/modules/src/games/sproto_arena.ts` ([The record](../games/sproto-arena.md#the-record)) | Built. Off with `check_duel` |
 | Sproto Arcade: the records of its co-op rooms (§2.1) and its title, Player Two | Built. Off with `check_arcade` |
-| Sproto Duel: the same | Not built |
 
 Checking stands in nobody's way. What a match pays at its end it pays at once, as before. With the flags off, or with the worker stopped, every game is as it was.
 
@@ -113,7 +113,10 @@ HubChecks.setTitle("sproto-arcade", {
 });
 ```
 
-**A game without a title gives nothing.** Today that is Sproto Duel. Sproto Arcade's is `arcade_player_two_title`, "Player Two", for both. It is `unreleased` in the catalog: it can be given, and the Items page does not promise it ([items-rewards.md, Appendix A](items-rewards.md#appendix-a-the-rest-of-the-catalog)).
+**A game without a title gives nothing.** Both of today's are `unreleased` in the catalog: they can be given, and the Items page does not promise them ([items-rewards.md, Appendix A](items-rewards.md#appendix-a-the-rest-of-the-catalog)).
+
+- Sproto Arcade's is `arcade_player_two_title`, "Player Two", for both.
+- Sproto Duel's is `duel_spellbreaker_title`, "Spellbreaker", for the winner. Its `inventory` is its own: before the title it does what a disputed match is still owed ([The record](../games/sproto-arena.md#the-record)).
 
 - Flag `check_pays` is read for the account that would get the title. Off: the match is only counted, and turning the flag on later gives nothing for it.
 - A guest (`mayWin` false) wins no item.
@@ -137,4 +140,4 @@ SELECT count(*), min(created_at) FROM game.result_check WHERE state IN ('waiting
 
 A deleted account: `HubChecks.erase` clears its column in every row, and the row stays for the other player ([sign-in-import.md §4.10](sign-in-import.md#410-deleting-an-account)).
 
-Tests: `server/test/pg/result_checks.test.ts`, `server/test/pg/result_checks_items.test.ts` (with the real inventory), `server/test/pg/identity_erase.test.ts`, `server/test/games/arcade_coop_records.test.ts`, `server/test/rt/arcade_checks.test.ts` (sockets on a real Nakama; with a checkout of the game also its real pages and its check file), `scripts/check-worker.test.mjs` and `scripts/caddy-headers.test.mjs`.
+Tests: `server/test/pg/result_checks.test.ts`, `server/test/pg/result_checks_items.test.ts` (with the real inventory), `server/test/pg/duel_records.test.ts` (Sproto Duel), `server/test/pg/identity_erase.test.ts`, `server/test/games/arcade_coop_records.test.ts`, `server/test/rt/arcade_checks.test.ts` (sockets on a real Nakama; with a checkout of the game also its real pages and its check file), `scripts/check-worker.test.mjs` and `scripts/caddy-headers.test.mjs`.
