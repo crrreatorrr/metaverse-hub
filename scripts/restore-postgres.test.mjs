@@ -251,6 +251,20 @@ for (const [what, databases, wanted, says = /^/] of [
   assert.deepEqual(ids, wanted, `${what}: ${stdout}${stderr}`);
   assert.match(stdout, says, what);
 }
+// Nobody played between the join and the dump, but somebody else joined. That is enough to know.
+{
+  const live = start().join('id-061', 'id-062');
+  const dump = live.copy();
+  assert.deepEqual(deletedSince([dump, live.play().delete('id-061')], { expected: 1 }).ids, ['id-061']);
+}
+// The old database was opened again, for example to look something up. Its first session after the dump counts, not the last.
+{
+  const live = start();
+  const dump = live.copy();
+  live.play();
+  dump.join('id-061');
+  assert.deepEqual(deletedSince([dump, live.play()]).ids, []);
+}
 // Two joined between the dumps and never opened a game. They were never deleted, whatever number is given.
 for (const expected of [0, 2]) {
   const { live, older, newer } = twice({ between: (db) => db.join('id-061', 'id-062'), after: (db) => db.join('id-900').play() });
