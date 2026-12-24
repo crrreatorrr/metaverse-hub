@@ -48,7 +48,8 @@ if [ "${1:-}" = "--many" ]; then
 fi
 old="${1:-}"
 expected="${2:-}"
-if [ "$#" -ne 2 ] || ! [[ "$old" =~ ^nakama_before_[a-z0-9]+$ && "$expected" =~ ^[0-9]{1,6}$ ]]; then
+made_by_restore='^nakama_before_[0-9]{8}t[0-9]{6}z$'
+if [ "$#" -ne 2 ] || ! [[ "$old" =~ $made_by_restore && "$expected" =~ ^[0-9]{1,6}$ ]]; then
   echo "usage: list-deleted-accounts.sh [--many] <nakama_before_...> <how many accounts of the dump were deleted after it>" >&2
   exit 2
 fi
@@ -84,6 +85,13 @@ if [ "$old" != "$last" ]; then
   echo "The last restore replaced ${last:-no database}, not ${old}. Use the command that it printed" >&2
   exit 1
 fi
+
+for name in $replaced; do
+  if ! [[ "$name" =~ $made_by_restore ]]; then
+    echo "${name} was renamed by hand, so its name does not say when it was replaced. Give it back the old name" >&2
+    exit 1
+  fi
+done
 
 umask 077
 # Beside the list, so that the last step is a rename: the whole list, or none.
@@ -163,7 +171,7 @@ fi
 mv "$tmp/deleted" "$list"
 listed=1
 if [ "$found" = 0 ]; then
-  echo "No account of the dump was deleted after it. You can start Nakama."
+  echo "As far as the databases know, no account of the dump was deleted after it. You can start Nakama."
 else
   echo "The list is ${list}. Start Nakama, then delete these accounts again: deploy/README.md, \"After a restore\"."
   echo "Not one that you made this restore for: an account that was deleted by mistake is on the list too."
