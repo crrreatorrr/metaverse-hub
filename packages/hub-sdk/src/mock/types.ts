@@ -214,7 +214,10 @@ export interface MockHub {
    */
   signIn(url: string, opts?: { player?: string; cancel?: boolean }): Promise<string>;
   plaza(playerId?: string): MockPlaza;
-  /** The next `times` calls to `rpc` (default 1; `*` is any) fail this way. */
+  /**
+   * The next `times` calls to `rpc` (default 1; `*` is any) fail this way. With 0, what was planned for `rpc` so
+   * far is cancelled, whatever way it was to fail; `*` cancels everything.
+   */
   fail(rpc: string, how: MockFailure, times?: number): void;
   calls(rpc?: string): readonly { rpc: string; userId: string; body: Record<string, unknown> }[];
   now(): number;

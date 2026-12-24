@@ -98,6 +98,12 @@ The port is part of the host. A referrer that is not an http(s) address counts a
 | `t` alone | The table in §2.3 |
 | nothing | `resume` if this tab holds a session for this game, else `none` |
 
+- **A page that takes the ticket out of its address before the SDK has loaded** (Sproto Coop Battle) passes three things to `createHubSdk`, and the first to `beginHubVisit` too. This is a supported use.
+  - `visit`: `location` with the fragment as it arrived, and `replaceUrl(url)`. After a sign-in, `url` is the address the player left **with `#t=<ticket>` in it again**. Such a page keeps the ticket and shows the rest.
+  - `readHash`: the kept fragment, with the ticket, until `writeHash` is called.
+  - `writeHash(hash)`: forgets the ticket.
+- **A game with its own `readHash` and `writeHash` only** handles the fragment. The SDK puts the query back itself, in `init`. A game that reads its query earlier calls `beginHubVisit` first.
+- **A game with its own `assign`** goes to the address it is given. `exit` and `signIn` give different ones.
 - A record older than 15 minutes still counts as a match. The only difference is that the old address is not put back.
 - The record is deleted the first time a `state` arrives, whether it matches or not.
 - **A `g` key in the arriving address is kept** when the player's address is put back. Otherwise a phone would lose the Low hint after every sign-in.

@@ -237,7 +237,7 @@ await sdk.init('nobu');
 | Two mocks, or one after `reset()` | They share nothing: no player, no login, no waiting reward. A login from before is refused with 401 |
 | A Ticket cap that is hit | The refusal names that cap only, as on the server: `sessionCapLeft` or `dailyCapLeft` |
 
-`fail(rpc, how, times = 1)` makes the next calls fail. `*` means any RPC.
+`fail(rpc, how, times = 1)` makes the next calls fail. `*` means any RPC. `times` 0 cancels what was planned for that RPC, and with `*` everything.
 
 | `how` | What happens |
 |---|---|

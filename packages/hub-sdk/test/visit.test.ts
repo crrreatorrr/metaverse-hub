@@ -362,6 +362,80 @@ for (const how of ['init', 'redeemTicket'] as const) {
   assert.deepEqual([(await sdk.init(GAME)).playerId, same.address()], ['player-1', '/nobu/']);
 }
 
+/** A browser page for the parts of the SDK that use `window` by themselves. */
+async function onPage<T>(address: string, referrer: string, test: (page: { address(): string }) => Promise<T>): Promise<T> {
+  const scope = globalThis as unknown as { window?: unknown; document?: unknown };
+  const at = { ...new URL(address, 'https://play.hub.test'), state: { game: 'own' } as unknown };
+  const go = (url: string): void => {
+    const next = new URL(url, `https://play.hub.test${at.pathname}${at.search}${at.hash}`);
+    Object.assign(at, { host: next.host, pathname: next.pathname, search: next.search, hash: next.hash });
+  };
+  go(address);
+  const store = memoryKeyValue();
+  scope.window = {
+    location: at, localStorage: store, sessionStorage: store,
+    history: {
+      get state() { return at.state; },
+      replaceState: (state: unknown, _title: string, url: string) => { at.state = state; go(url); },
+    },
+  };
+  scope.document = { referrer };
+  try {
+    const result = await test({ address: () => `${at.pathname}${at.search}${at.hash}` });
+    assert.deepEqual(at.state, { game: 'own' }, "the game's own history state stays");
+    return result;
+  } finally {
+    delete scope.window;
+    delete scope.document;
+  }
+}
+
+// A game that reads and writes only the fragment itself. After a sign-in, `init` puts its query back too.
+{
+  const hub = createMockHub();
+  const device = hub.page(GAME, { search: '?room=ABCD', hash: '#level=3' });
+  createHubSdk(device.env).signIn!(GAME);
+  const back = await hub.signIn(device.left()!, { player: 'mika' });
+  await onPage(`/nobu/${back}`, 'https://hub.test/', async (page) => {
+    const { visit: _visit, ...env } = device.env;
+    const sdk = createHubSdk({
+      ...env,
+      readHash: () => window.location.hash,
+      writeHash: (hash) => window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${hash}`),
+    });
+    await sdk.init(GAME);
+    assert.equal(sdk.getSession!()?.playerId, 'mika');
+    assert.equal(page.address(), '/nobu/?room=ABCD#level=3');
+  });
+}
+
+// A page that takes the ticket out of its address before the SDK has loaded, as Sproto Coop Battle does. It gives the
+// SDK the address as it arrived in `visit`, and the ticket through `readHash`. The ticket is never in the address again.
+for (const way of ['portal', 'signed_in'] as const) {
+  const hub = createMockHub();
+  const device = hub.page(GAME, { search: '?room=ABCD', hash: '#level=3' });
+  if (way === 'signed_in') createHubSdk(device.env).signIn!(GAME);
+  const arrived: string = way === 'signed_in' ? await hub.signIn(device.left()!) : await hub.enter(GAME);
+  let kept = arrived;
+  const shown: string[] = [];
+  const visit = {
+    ...device.visit,
+    referrer: 'https://hub.test/',
+    location: { host: 'play.hub.test', pathname: '/nobu/', search: '', hash: arrived },
+    replaceUrl(url: string) {
+      const at = new URL(url, 'https://play.hub.test');
+      kept = at.hash;
+      shown.push(`${at.pathname}${at.search}${at.hash.replace(/([#&])t=[^&]*&?/, '$1').replace(/^#$/, '')}`);
+    },
+  };
+  assert.equal(beginHubVisit(GAME, visit).kind, way);
+  const sdk = createHubSdk({ ...device.env, visit, readHash: () => kept, writeHash: (hash) => { kept = hash; } });
+  assert.ok((await sdk.init(GAME)).playerId);
+  assert.ok(sdk.getSession!(), way);
+  assert.equal(readTicketParam(kept), null, way);
+  assert.deepEqual(shown, way === 'signed_in' ? ['/nobu/?room=ABCD#level=3'] : [], way);
+}
+
 // sessionStorage is blocked: the state could not be checked, so the player enters through the plaza.
 {
   const hub = createMockHub();

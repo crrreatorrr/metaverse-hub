@@ -479,7 +479,8 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     },
 
     fail(rpc, how, times = 1) {
-      failures.push({ rpc, how, left: times });
+      if (times > 0) failures.push({ rpc, how, left: times });
+      else failures = failures.filter((planned) => rpc !== '*' && planned.rpc !== rpc);
     },
     calls: (rpc) => log.filter((call) => rpc === undefined || call.rpc === rpc),
     now,

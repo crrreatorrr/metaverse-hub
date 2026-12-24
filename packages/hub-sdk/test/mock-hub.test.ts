@@ -169,6 +169,22 @@ for (const storage of ['IndexedDB', 'no IndexedDB']) {
   await assert.rejects(call('not-a-login', 'k'), { status: 503 });
 }
 
+// A planned failure can be cancelled, one RPC at a time or all of them.
+{
+  const hub = createMockHub();
+  const { token } = await hub.client.authenticateCustom!(`t:${(await hub.enter('nobu')).slice(3)}`, false, { game: 'nobu' });
+  const fails = (rpc: string): Promise<boolean> => hub.client.rpc(rpc, { game: 'nobu' }, { token }).then(() => false, () => true);
+  const plan = (): void => { for (const rpc of ['profile.get', 'tickets.balance', '*']) hub.fail(rpc, 'offline', 3); };
+  plan();
+  assert.equal(await fails('profile.get'), true);
+  hub.fail('profile.get', 'timeout', 0);
+  hub.fail('*', 'offline', 0);
+  assert.deepEqual([await fails('profile.get'), await fails('tickets.balance')], [false, false], '* cancels everything');
+  plan();
+  hub.fail('profile.get', 'offline', 0);
+  assert.deepEqual([await fails('tickets.balance'), await fails('profile.get')], [true, true], 'what was planned for * is still there');
+}
+
 // A hub from before 0.17.0: no new fields, and the new functions are missing as they are on that hub.
 {
   freshBrowser();

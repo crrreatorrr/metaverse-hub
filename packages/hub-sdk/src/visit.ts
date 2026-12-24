@@ -18,7 +18,7 @@ export type HubVisitStart =
   /** Another site sent this ticket. It was removed, and nothing redeems it. */
   | { kind: 'refused'; reason: 'origin' };
 
-/** Everything has a browser default. Tests and unusual hosts pass their own. */
+/** Everything has a browser default. Tests pass their own, and so does a page that changes its address before the SDK has loaded. */
 export interface HubVisitEnv {
   /** The same value the game passes to `createHubSdk`. An absolute one names the hub's host. */
   hubUrl?: string;
@@ -236,8 +236,13 @@ export function visitEnvOf(env: HubSdkEnv, resolved: ResolvedEnv): HubVisitEnv {
   return {
     ...base,
     location: { host: page?.host ?? '', pathname: page?.pathname ?? '/', search: page?.search ?? '', hash: resolved.readHash() },
-    // This caller handles only the fragment.
-    replaceUrl: (url) => resolved.writeHash(url.includes('#') ? url.slice(url.indexOf('#')) : ''),
+    // This caller handles only the fragment. The query that a player left before a sign-in is put back here.
+    replaceUrl: (url) => {
+      const end = url.includes('#') ? url.indexOf('#') : url.length;
+      const address = url.slice(0, end);
+      if (page && address !== `${page.pathname}${page.search}`) window.history.replaceState(window.history.state, '', address + page.hash);
+      resolved.writeHash(url.slice(end));
+    },
   };
 }
 
