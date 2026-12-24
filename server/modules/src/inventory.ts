@@ -419,6 +419,11 @@ BEGIN
     END IF;
     RETURN v_response;
   END IF;
+  -- A match can end after its player deleted the account. The ledger keeps the first grant of an item, so a second
+  -- one would count as one too many for good.
+  IF NOT EXISTS (SELECT 1 FROM users WHERE id = p_user_id) THEN
+    RETURN jsonb_build_object('granted_items', '[]'::jsonb);
+  END IF;
   v_response := jsonb_build_object('granted_items', game.grant_rule_items(p_user_id, p_game_id, p_event_id, p_data));
   INSERT INTO game.idempotency (user_id, key, rpc, req_hash, response)
   VALUES (p_user_id, p_idem_key, 'inventory.award', v_hash, v_response);
@@ -596,6 +601,56 @@ BEGIN
   RETURN jsonb_build_object('ok', v_reason IS NULL, 'reason', v_reason, 'written', v_written, 'slots', v_slots, 'seq', v_seq,
     'updatedAt', COALESCE(floor(extract(epoch FROM v_at) * 1000)::bigint, 0));
 END
+$fn$`,
+    // 0091's function (hub-identity) with one line more, for the loadout. A server that is rolled back to 0091 deletes
+    // an account with this function only. A test compares the two: a change there has to come here too.
+    `CREATE OR REPLACE FUNCTION game.account_erase_run(p_user uuid)
+RETURNS boolean LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF EXISTS (SELECT 1 FROM users WHERE id = p_user) THEN RETURN false; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('portal:' || p_user::text, 0));
+  PERFORM pg_advisory_xact_lock(hashtextextended('event:' || p_user::text, 0));
+  PERFORM pg_advisory_xact_lock(hashtextextended('economy:' || p_user::text, 0));
+  UPDATE game.game_session SET state = 'closed' WHERE user_id = p_user AND state = 'open';
+  DELETE FROM game.account_identity WHERE user_id = p_user;
+  DELETE FROM game.progress_import WHERE user_id = p_user;
+  DELETE FROM game.account_mail WHERE user_id = p_user;
+  DELETE FROM game.recovery_code WHERE user_id = p_user;
+  DELETE FROM game.auth_ticket WHERE user_id = p_user;
+  DELETE FROM game.portal_attempt WHERE user_id = p_user;
+  DELETE FROM game.play_lease WHERE user_id = p_user;
+  DELETE FROM game.godmode_user WHERE user_id = p_user;
+  DELETE FROM game.fault_arm WHERE user_id = p_user;
+  DELETE FROM game.chat_mute WHERE user_id = p_user;
+  DELETE FROM game.loadout WHERE user_id = p_user;
+  DELETE FROM game.item_owned WHERE user_id = p_user;
+  DELETE FROM game.item_owned_pending WHERE user_id = p_user;
+  DELETE FROM game.relic_claim_pending WHERE user_id = p_user;
+  DELETE FROM game.score_best WHERE user_id = p_user;
+  DELETE FROM game.ranked_score WHERE user_id = p_user;
+  DELETE FROM game.chat_report WHERE target = p_user;
+  -- The channel of a direct chat is made of both players' ids, also in a report about the other one.
+  UPDATE game.chat_report SET reporter = NULLIF(reporter, p_user),
+    channel_id = CASE WHEN strpos(channel_id, p_user::text) > 0 THEN '' ELSE channel_id END
+  WHERE reporter = p_user OR strpos(channel_id, p_user::text) > 0;
+  DELETE FROM game.feedback_image WHERE feedback_id IN (SELECT id FROM game.feedback WHERE user_id = p_user);
+  -- The history of a report has no id, only the name it was sent under. So before that name goes.
+  UPDATE game.feedback_event e SET by_name = 'Deleted player' FROM game.feedback f
+  WHERE f.id = e.feedback_id AND f.user_id = p_user AND e.by_name = f.username;
+  UPDATE game.feedback SET username = 'Deleted player', meta = '{}'::jsonb, has_image = false WHERE user_id = p_user;
+  -- Rows of the server, not of the player: Nakama leaves them.
+  DELETE FROM storage WHERE user_id = '00000000-0000-0000-0000-000000000000'
+    AND ((collection = 'coop_verified_progress' AND key = p_user::text)
+      OR (collection = 'sproto_sa_rl' AND key = 'sproto:sa:u:' || p_user::text)
+      OR (collection = 'sproto_coop' AND key LIKE 'ckpt:%' AND jsonb_exists(value->'names', p_user::text)));
+  -- Once more in a day: a Coop battle that is still running saves the names of its players again.
+  DELETE FROM game.account_erase WHERE user_id = p_user AND erased_at < now() - interval '1 day';
+  IF NOT FOUND THEN
+    INSERT INTO game.account_erase AS e (user_id, erased_at) VALUES (p_user, now())
+    ON CONFLICT (user_id) DO UPDATE SET erased_at = COALESCE(e.erased_at, now());
+  END IF;
+  RETURN true;
+END;
 $fn$`,
     "SET LOCAL lock_timeout = DEFAULT",
   ],
@@ -998,24 +1053,25 @@ namespace HubInventory {
    */
   export function award(nk: nkruntime.Nakama, logger: nkruntime.Logger, who: AwardWho, eventId: string, data: Json, key: string): { granted_items?: string[]; error?: string } {
     try {
-      if (!who || !UUID.test(who.userId || "") || !GameRegistry.isLive(who.game)) return refused(logger, "bad_game", eventId, key);
-      if (!eventId || eventId.length > 80 || !key || key.length > 80 || !isObject(data)) return refused(logger, "bad_event", eventId, key);
+      if (!who || !UUID.test(who.userId || "") || !GameRegistry.isLive(who.game)) return refused(logger, "bad_game", who, eventId, key);
+      if (!eventId || eventId.length > 80 || !key || key.length > 80 || !isObject(data)) return refused(logger, "bad_event", who, eventId, key);
       var hash = nk.sha256Hash("inventory.award\n" + stable({ eventId: eventId, data: data }));
       var result = queryJson(
         nk,
         "SELECT game.award_event($1::uuid, $2::text, $3::text, $4::jsonb, $5::text, $6::text)::text AS result",
         [who.userId, who.game, eventId, JSON.stringify(data), key, hash],
       ) as { granted_items?: string[]; error?: string };
-      if (result.error) return refused(logger, result.error, eventId, key);
+      if (result.error) return refused(logger, result.error, who, eventId, key);
       if (result.granted_items && result.granted_items.length) logger.info("item award " + result.granted_items.join(",") + " user " + who.userId);
       return result;
     } catch (e) {
-      return refused(logger, "award_failed", eventId, key, e);
+      return refused(logger, "award_failed", who, eventId, key, e);
     }
   }
 
-  function refused(logger: nkruntime.Logger, code: string, eventId: string, key: string, cause?: unknown): { error: string } {
-    logger.error("item award " + code + " event " + eventId + " key " + key + (cause ? ": " + String(cause) : ""));
+  /** The callers go on without the item, so this line has to say who missed it: the key is only a hash. */
+  function refused(logger: nkruntime.Logger, code: string, who: AwardWho, eventId: string, key: string, cause?: unknown): { error: string } {
+    logger.error("item award " + code + " user " + (who ? who.userId : "") + " event " + eventId + " key " + key + (cause ? ": " + String(cause) : ""));
     return { error: code };
   }
 

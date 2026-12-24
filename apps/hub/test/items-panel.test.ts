@@ -287,7 +287,7 @@ async function main(): Promise<void> {
     for (const name of ['Life Medal', 'Quantum Cell', 'Time Spirit Potion', 'Dragon Scale']) assert.equal(text.includes(`\n${name}`), false, `${name} is not announced`);
     // Nobody can get these today. The text of the first two names a Relic that no game gives any more.
     showAll(plain);
-    for (const name of ['Soldier Pet', 'Shooter Staff', 'Hopium Sproto', 'Coom Sproto']) assert.equal(names(plain, 'items-earn').includes(name), false, name);
+    for (const name of ['Soldier Pet', 'Shooter Staff', 'Hopium Sproto', 'Coom Sproto', 'Baby Sproto', 'Four Lights Sproto']) assert.equal(names(plain, 'items-earn').includes(name), false, name);
     assert.ok(owned.includes('Soldier Pet') && owned.includes('Shooter Staff'), 'who has the Relic still has them');
     // Guests are not sent after what only a signed-in player can win. What they can win stays.
     for (const [guest, offered] of [[true, false], [false, true]] as const) {

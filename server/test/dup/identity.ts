@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { account, claims, devices, exists, hasEmail, names, post, type Session } from './accounts.ts';
+import { OUTSIDE, account, claims, devices, exists, hasEmail, names, post, type Session } from './accounts.ts';
 import {
   BASE,
   authenticate,
@@ -380,6 +380,7 @@ async function assertHubDead(stale: Stale, token: string, by: By): Promise<void>
     ['POST', '/v2/account/unlink/device', { id: crypto.randomUUID() }],
     ['POST', '/v2/account/link/email', { email, password: OLD_PASSWORD }],
     ['POST', '/v2/account/unlink/email', { email: owner.email, password: OLD_PASSWORD }],
+    ...OUTSIDE.map((provider): ['POST', string, object] => ['POST', `/v2/account/link/${provider}`, {}]),
     ['DELETE', '/v2/account'],
   ];
   for (const [method, path, body] of changes) {

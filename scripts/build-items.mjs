@@ -158,6 +158,12 @@ export function problems(data, { games, sold, hasArt }) {
     if (derived.has(item.id)) say('this item comes with a Relic');
     if (sold.has(item.id)) say('this item is sold');
   }
+
+  // "Still to earn" shows every live item with its howTo, so something has to give it. A held rule does not.
+  const given = new Set(data.rules.filter((rule) => !rule.held).map((rule) => rule.item));
+  for (const { id, type, starter, status } of items) {
+    if (status === 'live' && type !== 'relic' && !starter && !sold.has(id) && !derived.has(id) && !given.has(id)) out.push(`item ${id}: nothing gives this item, so it must be unreleased`);
+  }
   return out;
 }
 

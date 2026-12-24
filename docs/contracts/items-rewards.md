@@ -70,7 +70,8 @@ The generator also refuses:
 - a rule more trusted than the game's `trust` in the registry;
 - a `reported` rule for an item that is not account-bound, or not a pet, wearable, trophy or effect;
 - a rule for a Relic, a starter, an item in `fromRelic`, or an item that is sold;
-- a rule with an empty `match`, or a stackable item without `day_limit`.
+- a rule with an empty `match`, or a stackable item without `day_limit`;
+- a `live` item that nothing gives: no Relic, no starter, not sold, not in `fromRelic`, and no rule except a held one. "Still to earn" would promise it to everyone.
 
 New art or a corrected name is an edit to this file, `npm run items`, and a hub release. It needs no migration, and no list of files has to be kept by hand.
 
@@ -374,7 +375,8 @@ All three are plpgsql and start with `PERFORM set_config('hub.event_trust','veri
 
 1. Set the trust. Take the `event:<user>` lock.
 2. Look up `(p_user_id, p_idem_key)` in `game.idempotency`. Found with another hash: `{"error":"idempotency_mismatch"}`. Found with the same hash: the stored answer.
-3. Build `{"granted_items": grant_rule_items(…)}`, store it with rpc `inventory.award`, and return it.
+3. No row in `users`: the account was deleted while the match ran. Return `{"granted_items":[]}` and store nothing. The ledger keeps a deleted account's first grant, so a second one would show as `item_over_max` for good.
+4. Build `{"granted_items": grant_rule_items(…)}`, store it with rpc `inventory.award`, and return it.
 
 A held item cannot be granted this way. It is skipped, because holding needs a game session.
 
@@ -391,7 +393,7 @@ namespace HubInventory {
 }
 ```
 
-`award` refuses a game that is not `GameRegistry.isLive`, and event ids or keys over 80 characters. Its request hash is `sha256("inventory.award\n" + stable({eventId, data}))`.
+`award` refuses a game that is not `GameRegistry.isLive`, and event ids or keys over 80 characters. Its request hash is `sha256("inventory.award\n" + stable({eventId, data}))`. The callers go on when it fails, so the log line names the player: `item award <error> user <id> event <event> …`.
 
 ### 4.6 Who calls what
 
@@ -916,6 +918,8 @@ The migration is additive: do not register it with `breaksOlder`.
 | A reported rule for a title, or for an item that is not account-bound | Nothing |
 | `hub_v_coin` without the goggles; `hub_life_medal` | Nothing; pending |
 | `award_event` with an event that has a held rule | Skipped, no error |
+| `award_event` after the account was deleted | Nothing granted, no ledger row |
+| An account deleted while the server is rolled back to 0091 | Its `loadout` rows go too |
 | The Hatchery for an account with `arc_the_remote`, `hpos_speed_trail`, `pet_kennel_pup`, `duel_warlock_robe` and `pet_scrapjaw` | **Locked.** Also for a guest |
 | Items that a reported rule can grant, without held ones and those whose `requires` nobody can meet | At most 12 |
 | The old module (`reload` with a transform) on the new database | Moon Sproto and Sproto Pup are still granted |
@@ -984,7 +988,7 @@ Kennel Pup and Scrapjaw stand on shared bodies until then and have no box in `ap
 | Area | Agreement |
 |---|---|
 | Sign-in and import | A guest who signs up keeps the same account id, so no item moves. Import never grants an item; the game may send its goal afterwards (§5.2) |
-| | Deleting an account: `hub-identity` does it, and [sign-in-import.md §4.10](sign-in-import.md#410-deleting-an-account) lists every table. Its function deletes `item_owned` and `item_owned_pending`. This area adds `HubInventory.erase(nk, userId)`, which deletes the `loadout` rows, and its one call there. `item_ledger` and `relic_claim` stay |
+| | Deleting an account: `hub-identity` does it, and [sign-in-import.md §4.10](sign-in-import.md#410-deleting-an-account) lists every table. Its function deletes `item_owned` and `item_owned_pending`. This area adds `HubInventory.erase(nk, userId)`, which deletes the `loadout` rows, and its one call there. A server that is rolled back to 0091 has no such call, so 0092 also replaces `game.account_erase_run` with the same body and one line more: `DELETE FROM game.loadout WHERE user_id = p_user;`. `inventory_migration.test.ts` compares the two bodies, so a change in 0091 has to come into 0092 too. `item_ledger` and `relic_claim` stay |
 | Friends, parties, travel | They show no worn items in this release. A screen that does so later reads `HubInventory.lookOf`. Travel carries no items: the next game reads them at `init()` |
 | | Party rooms count for Duelist and Racing Stripes like any other room |
 | Registry | `game.game_ref` exists before 0092. Its `trust` is a ceiling, §4.1 |
@@ -1055,8 +1059,8 @@ All rows: `max_qty` 1, account-bound. **S** = seeded by the migration (§2.3). W
 | `pet_presidential_sproto` | Presidential Sproto | `sproto` | Win the second fight of the Boss Gauntlet. | S |
 | `pet_moon_sproto` (mature) | Moon Sproto | `peoples-bitcoin` | Finish the Moonward quest. | S |
 | `pet_sproto_pup` (mature) | Sproto Pup | `peoples-bitcoin` | Finish the Hatchery quest. | S |
-| `pet_four_lights_sproto` | Four Lights Sproto | hub | Own all four Relics of the Four Lights. | |
-| `pet_baby_sproto` | Baby Sproto | hub | Make your first Ticket exchange. | |
+| `pet_four_lights_sproto` (unreleased) | Four Lights Sproto | hub | Empty: nothing gives it yet. Planned for all four Relics of the Four Lights | |
+| `pet_baby_sproto` (unreleased) | Baby Sproto | hub | Empty: nothing gives it yet. Planned for the first Ticket exchange | |
 | `pet_hopium_sproto` (unreleased) | Hopium Sproto | hub | Empty: not on sale yet | |
 | `pet_coom_sproto` (unreleased) | Coom Sproto | hub | Empty: not on sale yet | |
 | `pet_speed_sproto` | Speed Sproto | `hpos10i` | Comes with the HPOS10I Core. | S |

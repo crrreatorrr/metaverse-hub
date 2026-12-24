@@ -40,7 +40,10 @@ assert.deepEqual(PEDESTAL_COLORS, RELICS.map(relic => relic.color), 'pedestal_co
 assert.ok(ownsFourLights(new Set(FOUR_LIGHTS_RELIC_IDS)), 'four_relic_check_uses_four_lights');
 assert.ok(!ownsFourLights(new Set(FOUR_LIGHTS_RELIC_IDS.slice(0, 3))), 'three lights cannot own reward');
 const menu = readFileSync(new URL('../src/menu.ts', import.meta.url), 'utf8');
-assert.ok(menu.includes('ownsFourLights(relics)'), 'menu fallback uses the four-light rule');
+// Nothing gives these two today, so the Pets page shows them to their owners only and promises them to nobody.
+for (const id of ['pet_four_lights_sproto', 'pet_baby_sproto']) assert.match(menu, new RegExp(`\\{ id: '${id}', name: '[^']+', from: 'A gift from the hub', ownersOnly: true \\}`), id);
+assert.match(menu, /PETS\.filter\(\(pet\) => owned\(pet\) \|\| !pet\.ownersOnly\)/);
+assert.doesNotMatch(menu, /Own all four Relics|first Ticket exchange|ownsFourLights/);
 
 // A3 and B3: a grant the server holds shows the pending badge, never "Locked". The client's held
 // lists must match the rules that still have grant_hold after every migration.

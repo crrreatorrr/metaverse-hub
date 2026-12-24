@@ -34,6 +34,8 @@ interface CoreState {
   /** `user` to the Verse each game has given them, ever. */
   verseEarned: Map<string, Map<GameId, number>>;
   scores: Map<string, number>;
+  /** `user`, list and variant to the time of the last post. */
+  posts: Map<string, number>;
   notes: number;
 }
 
@@ -46,9 +48,11 @@ const SHORTEST_BOSS_FIGHT = 15;
 const EVENT_MAX = 65_536;
 const FEEDBACK_MAX = 240_000;
 const SCORE_META_MAX = 512;
+/** One score per list and variant in this many milliseconds, also when it did not count. */
+const SCORE_EVERY_MS = 5000;
 
 function state(ctx: MockCtx): CoreState {
-  return ctx.hub.state('core', () => ({ keys: new Map(), earnedToday: new Map(), verseToday: new Map(), verseEarned: new Map(), scores: new Map(), notes: 0 }));
+  return ctx.hub.state('core', () => ({ keys: new Map(), earnedToday: new Map(), verseToday: new Map(), verseEarned: new Map(), scores: new Map(), posts: new Map(), notes: 0 }));
 }
 
 export function requireHub(ctx: MockCtx): void {
@@ -330,12 +334,16 @@ export function coreRpcs(host: CoreHost): Record<string, MockRpc> {
         if (!session.ranked && ctx.player.guest) return { accepted: false, reason: 'guest' };
         if (!session.ranked) variant = 'open';
       }
+      const { scores, posts } = state(ctx);
+      const key = `${boardId}:${variant}:${ctx.player.id}`;
+      // The hub counts the open list and the ranked one together.
+      const list = `${boardId}:${variant === 'open' ? '' : variant}:${ctx.player.id}`;
+      if (ctx.now - (posts.get(list) ?? -Infinity) < SCORE_EVERY_MS) throw refuse('rate_limited');
+      posts.set(list, ctx.now);
       if (!sessionIsOpen(session, ctx.now)) throw refuse('session_closed');
       if (!session.ranked && game === 'sproto') return { accepted: false, reason: 'unranked' };
       if ([body.godMode, body.god_mode, meta.godMode, meta.god, meta.god_mode].includes(true)) return { accepted: false, reason: 'god_mode' };
       if (BOARD_GAME[boardId] !== game) throw refuse('bad_board', "This is another game's board");
-      const { scores } = state(ctx);
-      const key = `${boardId}:${variant}:${ctx.player.id}`;
       const before = scores.get(key);
       const ascending = ASCENDING.has(boardId);
       const whole = Math.round(value);

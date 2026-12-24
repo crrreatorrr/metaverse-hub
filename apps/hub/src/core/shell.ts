@@ -15,7 +15,7 @@ import {
 } from '@metaverse/hub-sdk';
 import { createInventoryClient } from '@metaverse/hub-sdk/inventory';
 import { DefaultLoadingManager, DoubleSide, MathUtils, Matrix4, Ray, Timer, Vector3, type PerspectiveCamera } from 'three';
-import { afterRefusal, handOver, leaveAccount, resume, saidMature, signOut, storeMatureYes } from '../auth';
+import { afterRefusal, handOver, leaveAccount, leaveGuest, loginRefused, rememberGuest, resume, saidMature, storeMatureYes } from '../auth';
 import '@fontsource-variable/inter/wght.css';
 import '@fontsource/press-start-2p/latin-400.css';
 import '@fontsource/vt323/latin-400.css';
@@ -109,6 +109,7 @@ function prefetchSession(): Promise<EarlySession> {
     const auth = entry.kind === 'account'
       ? { token: entry.token, userId: entry.userId }
       : await client.authenticateDevice(deviceId);
+    if (entry.kind === 'guest') rememberGuest(auth.userId);
     const username = entry.kind === 'account' ? entry.username : null;
     const profile = await client.rpc<ProfileResult>('profile.get', {}, { token: auth.token });
     return { client, deviceId, auth, username, profile };
@@ -531,22 +532,25 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     },
     activePet: () => activePet,
     setActivePet: deployPet,
-    loadWallet,
+    loadWallet: () => loadWallet(),
     exchangeTickets,
   });
 
   // Wallet tab (plan B1). Both calls use the hub session; the server decides every amount.
   const exchangeKeys = createExchangeKeys(() => crypto.randomUUID());
 
-  async function loadWallet(): Promise<WalletState | null> {
+  async function loadWallet(again = true): Promise<WalletState | null> {
     if (!sessionPromise) return null;
+    let used: HubSession | undefined;
     try {
       const session = await sessionPromise;
+      used = session;
       const answer = await session.client.rpc<BalancesAnswer>('tickets.balances', {}, { token: await plazaToken(session) });
       const state = walletFromAnswer(answer);
       showVerse(state.verse);
       return state;
     } catch (error) {
+      if (again && (await afterRefusal(error, gate.entry, used, loadAgain))) return loadWallet(false);
       console.warn('[wallet] could not load balances', error);
       return null;
     }
@@ -556,8 +560,10 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     if (!sessionPromise) return { ok: false, text: SERVER_SILENT_TEXT };
     // The key is kept until the server answers, so a retry after a dropped connection replays this request.
     const key = exchangeKeys.keyFor(game, tickets);
+    let used: HubSession | undefined;
     try {
       const session = await sessionPromise;
+      used = session;
       // The key settles when the request finishes, even after this wait has timed out.
       const request = settleWhenAnswered(
         exchangeKeys,
@@ -569,6 +575,11 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       showVerse(answer.verse);
       return { ok: true, answer };
     } catch (error) {
+      // The hub turned down the login, not the exchange, as at a portal.
+      if (loginRefused(error)) {
+        const renewed = await afterRefusal(error, gate.entry, used, loadAgain);
+        return { ok: false, text: `${exchangeErrorText('unauthorized')}${renewed ? ' Try again.' : ''}` };
+      }
       // An error body from the RPC is the server's answer: the request is finished. A request
       // timeout (SDK 0.12.0) has no HTTP status either but is not an answer.
       if (error instanceof HubSdkError && serverAnswered(error)) {
@@ -589,10 +600,12 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   // Sprotel's shelf (pets.store, pets.buy). Both calls use the hub session; the server decides the price.
   const petBuyKeys = new Map<string, string>();
 
-  async function loadPetStore(): Promise<StoreState | null> {
+  async function loadPetStore(again = true): Promise<StoreState | null> {
     if (!sessionPromise) return null;
+    let used: HubSession | undefined;
     try {
       const session = await sessionPromise;
+      used = session;
       const answer = await withTimeout(
         session.client.rpc<StoreAnswer>('pets.store', {}, { token: await plazaToken(session) }),
         LAUNCH_TIMEOUT_MS,
@@ -603,6 +616,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       if (missed.length && ownedPets) showOwnedPets([...ownedPets, ...missed]);
       return shelf;
     } catch (error) {
+      if (again && (await afterRefusal(error, gate.entry, used, loadAgain))) return loadPetStore(false);
       console.warn('[store] could not load the shelf', error);
       return null;
     }
@@ -615,8 +629,10 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     const key = petBuyKeys.get(slot) ?? crypto.randomUUID();
     petBuyKeys.set(slot, key);
     let bought: Promise<Bought> | undefined;
+    let used: HubSession | undefined;
     try {
       const session = await sessionPromise;
+      used = session;
       const request = session.client.rpc<BuyAnswer>('pets.buy', { pet: id, price, key }, { token: await plazaToken(session) });
       // The key settles when the request finishes, even after this wait has timed out.
       request.then(
@@ -630,6 +646,10 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       }));
       return await withTimeout(bought, LAUNCH_TIMEOUT_MS);
     } catch (error) {
+      if (loginRefused(error)) {
+        const renewed = await afterRefusal(error, gate.entry, used, loadAgain);
+        return { ok: false, text: renewed ? `${buyErrorText('')} Try again.` : buyErrorText('unauthorized') };
+      }
       if (error instanceof HubSdkError && serverAnswered(error)) return { ok: false, text: buyErrorText(error.code) };
       console.warn('[store] purchase did not finish', error);
       // The wait ran out with the request still with the server: the shelf is told if it lands after all.
@@ -1455,12 +1475,16 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
         // The plaza can outlive its 2 h access token (or start with minutes left after a game),
         // and nothing else refreshes it while the socket stays up.
         const token = await plazaToken(session);
-        if (matureConfirmed) await storeMatureYes(session.client, token);
+        if (matureConfirmed) {
+          const { userId } = session;
+          await storeMatureYes(session.client, token);
+          // Also when the ticket fails. Not for the guest that a recovery code has brought here meanwhile.
+          if (session.userId === userId) matureOk = true;
+        }
         return session.client.rpc<PortalEnterResult>('portal.enter', { game: portal.id, ranked: false }, { token });
       })(), LAUNCH_TIMEOUT_MS);
       // The timer may have fired and cleared the wipe while this was still resolving.
       if (!traveling) return;
-      if (matureConfirmed) matureOk = true;
       writeStored('local', LAST_GAME_KEY, portal.id);
       // What the account had when it left, for the return card (D4).
       writeStored('session', TRIP_KEY, encodeTrip({ game: portal.id, relics: [...shownRelics], verse: shownVerse, at: Date.now() }));
@@ -1723,8 +1747,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       signOutButton.textContent = session.username ? 'Sign out' : 'Sign up or log in';
       signOutButton.addEventListener('click', () => {
         if (!session.username) {
-          // A guest goes on to sign up, which turns this guest into the account: same player, same look.
-          signOut(true, session.userId);
+          leaveGuest(session.userId);
           window.location.reload();
           return;
         }
@@ -1762,6 +1785,9 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
           session.token = restored.token;
           session.userId = restored.userId;
           items.reset(NO_ITEMS);
+          // The last guest's yes ends with them, also when the profile below cannot be read.
+          matureOk = false;
+          rememberGuest(session.userId);
           idLine.textContent = `Guest ${session.userId.slice(0, 8)}`;
           setGuest(session.userId);
           const profile = await session.client.rpc<ProfileResult>('profile.get', {}, { token: session.token });

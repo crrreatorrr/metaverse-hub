@@ -39,6 +39,7 @@ function swap(source: string, from: string, to: string, least = 1): string {
 export const before0092: Transform = (source) => {
   let out = swap(source, 'function register(m) {', 'function register(m) { if (String(m && m.id) >= "0092") return;');
   out = swap(out, 'HubInventory.sync(nk, logger);', '');
+  out = swap(out, 'HubInventory.erase(nk, userId);', '');
   out = swap(out, 'game.apply_server_event(', 'game.apply_event(');
   return swap(out, 'game.claim_server_relic(', 'game.claim_event_relic(', 0);
 };

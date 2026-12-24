@@ -126,6 +126,17 @@ check('a login from before a password reset gets no token', () => {
   }
 });
 
+// A failed read is a refusal without the database's own words (SRV-017).
+check('a database error is answered without its text', () => {
+  const { mod, minted } = open();
+  mod.nk.onSql('game.login_ok', () => { throw new Error('pq: connection refused at 10.0.0.5:5432'); });
+  const res = call(mod, ctx(uid(6), { scope: 'hub' }), { app: APP });
+  assert.equal(res.error, 'rpc_failed', JSON.stringify(res));
+  assert.doesNotMatch(JSON.stringify(res), /pq:|10\.0\.0\.5/);
+  assert.equal(minted.length, 0);
+  assert.ok(mod.logger.lines.some((line) => line.message.includes('connection refused')), 'the detail stays in the server log');
+});
+
 check('hub scope is required; game scope is rejected and not counted', () => {
   const { mod, minted } = open();
   const user = uid(3);

@@ -117,6 +117,21 @@ for (const item of FIRST) {
   assert.equal(award(user, one, 'k'.repeat(81)).error, 'bad_event');
   assert.equal(award('not-a-user', one, 'srv:z').error, 'bad_game');
 }
+{
+  // A match ends right after a player deleted the account. The ledger keeps the first grant, so a second one
+  // would be reported as one too many for good.
+  const one = rule('racer_racing_stripes');
+  const [gone, fresh] = [addUser(pg, 'award_gone'), addUser(pg, 'award_gone_fresh')];
+  assert.deepEqual(award(gone, one, 'srv:1').granted_items, ['racer_racing_stripes']);
+  for (const user of [gone, fresh]) {
+    pg.run('DELETE FROM users WHERE id = $1::uuid', [user]);
+    assert.equal(pg.run('SELECT game.account_erase_run($1::uuid) AS v', [user])[0]!.v, 't');
+    assert.deepEqual(award(user, one, 'srv:2'), { granted_items: [] });
+  }
+  assert.deepEqual(rows(gone, one.item), { owned: '0', pending: '0', ledger: `grant_item 1 verified ${one.event}` });
+  assert.deepEqual(rows(fresh, one.item), NOTHING);
+  pg.audit();
+}
 
 // ---------------------------------------------------------------- a Ticket cap
 {

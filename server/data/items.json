@@ -108,11 +108,11 @@
       "uses": {
         "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
       } },
-    { "id": "pet_four_lights_sproto", "name": "Four Lights Sproto", "type": "pet", "sourceGame": null, "sort": 410, "howTo": "Own all four Relics of the Four Lights.", "art": { "model": "/world/v2/pets/pet_four_lights_sproto.glb" },
+    { "id": "pet_four_lights_sproto", "name": "Four Lights Sproto", "type": "pet", "sourceGame": null, "sort": 410, "status": "unreleased", "art": { "model": "/world/v2/pets/pet_four_lights_sproto.glb" },
       "uses": {
         "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
       } },
-    { "id": "pet_baby_sproto", "name": "Baby Sproto", "type": "pet", "sourceGame": null, "sort": 420, "howTo": "Make your first Ticket exchange.", "art": { "model": "/world/v2/pets/pet_baby_sproto.glb" },
+    { "id": "pet_baby_sproto", "name": "Baby Sproto", "type": "pet", "sourceGame": null, "sort": 420, "status": "unreleased", "art": { "model": "/world/v2/pets/pet_baby_sproto.glb" },
       "uses": {
         "hub": { "slot": "pet", "kind": "look", "text": "Follows you." }
       } },
