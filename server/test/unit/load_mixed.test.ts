@@ -3,12 +3,18 @@
 // gets in, when matches are dead, when a boss is not paid for, when an item, a friend or a party goes wrong,
 // or when the server stops answering.
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inspect } from 'node:util';
 import { ALL_ON, fakeHub, type FakeHub, type Faults } from './load_fake_hub';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+
+/** What mixed.ts has printed so far, for each case. A case that fails shows it. */
+const printed = new AsyncLocalStorage<{ out: string }>();
 
 interface Run { code: number | null; out: string; calls: FakeHub['calls'] }
 /** Runs mixed.ts against its own hub, without solo games unless `args` has some. `during` may act on the hub and the script while it runs. */
@@ -19,18 +25,21 @@ async function run(
   const child = spawn(process.execPath, ['--import', 'tsx', 'scripts/load/mixed.ts', '--url', hub.url, ...args.split(' '), ...(args.includes('--solo') ? [] : ['--solo', '0']), '--steps', '0'], {
     cwd: root, env: { PATH: process.env.PATH, HOME: process.env.HOME }, stdio: ['ignore', 'pipe', 'pipe'],
   });
-  let out = '';
-  child.stdout.on('data', (chunk) => (out += chunk));
-  child.stderr.on('data', (chunk) => (out += chunk));
+  const own = printed.getStore()!;
+  child.stdout.on('data', (chunk) => (own.out += chunk));
+  child.stderr.on('data', (chunk) => (own.out += chunk));
   const ended = new Promise<number | null>((done) => child.on('exit', done));
-  const tooLong = setTimeout(() => child.kill('SIGKILL'), 90_000);
+  const tooLong = setTimeout(() => {
+    own.out += '\n[mixed.ts did not end within 90 s, so this test ended it]\n';
+    child.kill('SIGKILL');
+  }, 90_000);
   const shows = async (text: string): Promise<void> => {
-    while (!out.includes(text) && child.exitCode === null && child.signalCode === null) await new Promise((next) => setTimeout(next, 50));
-    assert.ok(out.includes(text), `no "${text}" in:\n${out}`);
+    while (!own.out.includes(text) && child.exitCode === null && child.signalCode === null) await new Promise((next) => setTimeout(next, 50));
+    assert.ok(own.out.includes(text), `it ended without "${text}"`);
   };
   try {
     await during(hub, shows, () => child.kill('SIGINT'));
-    return { code: await ended, out, calls: hub.calls };
+    return { code: await ended, out: own.out, calls: hub.calls };
   } finally {
     child.kill('SIGKILL');
     clearTimeout(tooLong);
@@ -196,15 +205,38 @@ const cases: Record<string, () => Promise<void>> = {
   },
 };
 
+const self = fileURLToPath(import.meta.url);
+/** The result of a run is at the end of its report, and what led to it at the start. */
+const SHOWN = { start: 6000, end: 14_000 } as const;
+
+/** What the log needs to tell why a case failed: the line that said no, what it wanted, and what mixed.ts printed. */
+function failure(name: string, error: unknown, out: string): string {
+  const { message, stack = '', generatedMessage, expected, actual } = error as Partial<assert.AssertionError> & Error;
+  const source = readFileSync(self, 'utf8').split('\n');
+  const after = source.findIndex((line) => line.startsWith('const only = '));
+  // Only the calls inside the cases: the message before them can hold the whole report.
+  const calls = stack.split('\n').filter((line) => /^ {4}at /.test(line)).map((line) => Number(/load_mixed\.test\.ts:(\d+)/.exec(line)?.[1])).filter((line) => line <= after);
+  const said = generatedMessage ? '' : message.replace(out, '').trim();
+  const cut = out.length - SHOWN.start - SHOWN.end;
+  return [
+    `FAILED ${name}`,
+    ...calls.map((line) => `  server/test/unit/load_mixed.test.ts:${line}  ${source[line - 1]!.trim()}`),
+    ...(said ? [`  ${said}`] : []),
+    ...(error instanceof assert.AssertionError ? [`  expected: ${inspect(expected)}`, `  actual: ${actual === out ? 'the output of mixed.ts' : inspect(actual)}`] : []),
+    '--- the output of mixed.ts',
+    cut > 0 ? `${out.slice(0, SHOWN.start)}\n[... ${cut} characters left out ...]\n${out.slice(-SHOWN.end)}` : out,
+    `--- the end of the output for: ${name}`,
+  ].join('\n');
+}
+
 const only = process.argv[2];
 const names = Object.keys(cases).filter((name) => !only || name.includes(only));
 // Side by side, each with its own hub. The first one has to be quick to pass, so the others leave it three seconds to start.
-const results = await Promise.allSettled(names.map(async (name, i) => {
+const failures = (await Promise.all(names.map(async (name, i) => {
   if (i) await new Promise((next) => setTimeout(next, 3000));
-  await cases[name]!();
-}));
-results.forEach((result, i) => {
-  if (result.status === 'rejected') console.error(`FAILED ${names[i]}\n${String((result.reason as Error).message).slice(0, 4000)}\n`);
-});
-assert.ok(results.every((result) => result.status === 'fulfilled'), 'mixed.ts did not say what happened');
+  const own = { out: '' };
+  return printed.run(own, cases[name]!).then(() => '', (error: unknown) => failure(name, error, own.out));
+}))).filter(Boolean);
+for (const text of failures) console.error(`${text}\n`);
+assert.equal(failures.length, 0, `${failures.length} of ${names.length} cases failed, see above`);
 console.log('load mixed ok');
