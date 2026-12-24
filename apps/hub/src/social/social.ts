@@ -179,6 +179,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
 
   /** A question, the panel or a window has just closed. What lay under it is under the finger now. */
   const closed = createFresh(() => timers.now());
+  const uncovered = (): boolean => closed.on || (tripCard?.gone ?? false);
 
   async function ask(question: string, detail: string, yes: string, no: string): Promise<boolean> {
     const from = document.activeElement as HTMLElement | null;
@@ -207,7 +208,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
     get invites() { return invites; },
     get party() { return social.party.current; },
     old: link.old,
-    get moved() { return panel.moved || closed.on || (tripCard?.gone ?? false); },
+    get moved() { return panel.moved || uncovered(); },
     order,
     get prefs() { return prefs; },
     get prefsError() { return prefsError; },
@@ -296,6 +297,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       me,
       gameName: (id) => gameInfo(id as GameId)?.label,
       step,
+      uncovered,
       open: () => panel.show('party'),
       chooseGame: () => panel.show('party', { at: 'travel' }),
       go: screens.go,
@@ -456,7 +458,8 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       const party = social.party.current;
       return party && party.leaderId !== me ? party.leaderShard : undefined;
     },
-    answerTrip: () => tripCard?.back() ?? false,
+    // The second of two presses was for the card as well. It must not go on to throw away what is being written.
+    answerTrip: () => tripCard !== null && (tripCard.back() || tripCard.gone),
     back(): boolean {
       if (this.answerTrip()) return true;
       if (!panel.open) return false;

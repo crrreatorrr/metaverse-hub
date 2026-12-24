@@ -21,6 +21,8 @@ export interface PartyBarOptions {
   step(party: PartyView): 'go' | 'rejoin' | null;
   open(): void;
   chooseGame(): void;
+  /** Something that lay over the bar has just gone: a press now was for that. */
+  uncovered(): boolean;
   go(): void;
   rejoin(): void;
   /** Why the places may be old, or null when they are current. */
@@ -51,13 +53,14 @@ export function createPartyBar(options: PartyBarOptions): PartyBar {
   root.tabIndex = -1;
   root.setAttribute('aria-label', 'Your party');
   options.hud.append(root);
+  const meant = (run: () => void) => (): void => { if (!options.uncovered()) run(); };
 
   return {
     root,
     paint(party) {
       root.hidden = party === null;
       if (!party) return root.replaceChildren();
-      const head = button(`Party ${party.members.length}/${party.max}`, options.open, { key: 'head', label: `Your party: ${party.members.length} of ${party.max}. Open the party screen` });
+      const head = button(`Party ${party.members.length}/${party.max}`, meant(options.open), { key: 'head', label: `Your party: ${party.members.length} of ${party.max}. Open the party screen` });
       head.className = 'party-head';
       const list = el('ul', 'party-members');
       const { travel } = party;
@@ -71,10 +74,10 @@ export function createPartyBar(options: PartyBarOptions): PartyBar {
       }
       const nodes: HTMLElement[] = [head, list];
       const step = options.step(party);
-      if (step === 'go') nodes.push(button('Join trip', options.go, { key: 'step' }));
-      else if (step === 'rejoin') nodes.push(button('Rejoin', options.rejoin, { key: 'step' }));
-      else if (party.leaderId === options.me && !travel) nodes.push(button('Travel', options.chooseGame, { key: 'travel', label: 'Travel: pick a game for your party' }));
-      nodes.push(...oldLine(options.old(), options.signIn));
+      if (step === 'go') nodes.push(button('Join trip', meant(options.go), { key: 'step' }));
+      else if (step === 'rejoin') nodes.push(button('Rejoin', meant(options.rejoin), { key: 'step' }));
+      else if (party.leaderId === options.me && !travel) nodes.push(button('Travel', meant(options.chooseGame), { key: 'travel', label: 'Travel: pick a game for your party' }));
+      nodes.push(...oldLine(options.old(), meant(options.signIn)));
       redraw(root, nodes);
     },
     stop() {
