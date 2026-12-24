@@ -21,6 +21,11 @@
 // - A snapshot may go up in parts, {tick, part, parts, data}, each body at most
 //   SNAPSHOT_PART_BYTES encoded, so it fits the socket limit; the other seat gets {tick, state}
 //   with the `data` strings joined in part order.
+//
+// The check (docs/contracts/result-checks.md): with the flag `check_arcade` on, a match of two pages of the same
+// game version, which they name as `sim` in HELLO, is written down while it runs. A clear that counts is stored
+// when the match closes, long after its OUTCOME, and the check worker plays it again. The format is the game's:
+// docs/COOP-CHECK.md in its repository. No message depends on it.
 namespace ArcadeCoop {
   export var MATCH_NAME = "sproto_arcade_coop";
   export var GAME_ID = "sproto-arcade";
@@ -73,6 +78,8 @@ namespace ArcadeCoop {
 
   var PILOT = /^[A-Za-z0-9_-]{1,32}$/;
   var CODE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{5}$/;
+  /** The version of the game's simulation, as its pages name it. */
+  var SIM = /^[0-9a-f]{16}$/;
 
   export interface Seat {
     seat: number;
@@ -81,6 +88,8 @@ namespace ArcadeCoop {
     sid: string;
     name: string;
     pilot: string;
+    /** From HELLO; "" when the page did not say. */
+    sim: string;
     presence: nkruntime.Presence | null;
     present: boolean;
     hello: boolean;
@@ -109,6 +118,8 @@ namespace ArcadeCoop {
   export interface State {
     code: string;
     quick: boolean;
+    /** A quick room's game version, "" when the page that opened it did not say. */
+    sim: string;
     level: number;
     seed: number;
     phase: string;
@@ -189,6 +200,7 @@ namespace ArcadeCoop {
       level: state.level,
       open: state.phase === "lobby" && n < SEATS ? 1 : 0,
       players: n,
+      sim: state.sim || undefined,
     });
   }
 
@@ -272,6 +284,206 @@ namespace ArcadeCoop {
     return "";
   }
 
+  // ----- the record for the check -----
+
+  /** 30 minutes, the longest run the check file takes. */
+  var MAX_RUN_TICKS = 60 * 60 * 30;
+  /** Pages send no frame for the first ticks, and both play empty ones there. */
+  var INPUT_DELAY = 4;
+  /** A record of more characters than this is not stored (checks.ts), so it is not kept either: see grow. */
+  var MAX_RECORD = 64 * 1024;
+
+  interface Recording {
+    sim: string;
+    level: number;
+    seed: number;
+    players: string[];
+    pilots: string[];
+    /** By seat: the mask of each tick, plus 1. 0: no frame came. */
+    masks: Uint16Array[];
+    hashes: { [tick: string]: (string | null)[] };
+    drops: { seat: number; tick: number }[];
+    results: ({ status: string; level: number; tick: number; god: boolean } | null)[];
+    /** By seat: its connection was gone, or it joined again, since START. */
+    broken: boolean[];
+    rejoined: boolean;
+    /** The characters it takes at least. */
+    size: number;
+    /** More of them than the queue takes, so nothing is kept any more. */
+    tooLong: boolean;
+    /**
+     * By seat, once the match has ended with a clear that counts: it stayed and was not idle, so it can earn the
+     * title. That a cap or a closed session refused its Tickets does not matter. null: nothing to store.
+     */
+    title: boolean[] | null;
+  }
+
+  // Here and not in the match state, which Nakama copies. Each match has its own engine, so this holds one entry.
+  let recordings: { [matchId: string]: Recording } | null = null;
+
+  function recordingOf(matchId: string): Recording | null {
+    return (recordings && recordings[matchId]) || null;
+  }
+
+  /** At START. Never throws. */
+  function startRecording(nk: nkruntime.Nakama, logger: nkruntime.Logger, state: State, matchId: string): void {
+    try {
+      var a = state.seats[0] as Seat, b = state.seats[1] as Seat;
+      if (!matchId || !a.sim || a.sim !== b.sim) return;
+      if (!HubChecks.wanted(nk, logger, GAME_ID, [a.userId, b.userId])) return;
+      if (!recordings) recordings = {};
+      recordings[matchId] = {
+        sim: a.sim,
+        level: state.level,
+        seed: state.seed,
+        players: [a.userId, b.userId],
+        pilots: [a.pilot, b.pilot],
+        masks: [new Uint16Array(0), new Uint16Array(0)],
+        hashes: {},
+        drops: [],
+        results: [null, null],
+        broken: [false, false],
+        rejoined: false,
+        size: 0,
+        tooLong: false,
+        title: null,
+      };
+    } catch (e) {
+      logger.warn("arcade coop " + matchId + " is not recorded: " + String(e));
+    }
+  }
+
+  /** Counts characters. Past the limit it lets go of what it holds; closeRecording says so in the log. */
+  function grow(rec: Recording, characters: number): void {
+    rec.size += characters;
+    if (rec.size <= MAX_RECORD) return;
+    rec.tooLong = true;
+    rec.masks = [new Uint16Array(0), new Uint16Array(0)];
+    rec.hashes = {};
+  }
+
+  /**
+   * Frames that went on to the other seat. The first copy of a tick counts; a page sends some again after a short
+   * break. This runs for every input message of every match, so it does as little as it can.
+   */
+  function recordFrames(matchId: string, seat: number, from: number, frames: number[]): void {
+    var rec = recordingOf(matchId);
+    if (!rec || rec.tooLong) return;
+    var masks = rec.masks[seat];
+    var end = Math.min(from + frames.length, MAX_RUN_TICKS + 1);
+    if (end > masks.length) {
+      // Twice as long each time, from two minutes on.
+      masks = new Uint16Array(Math.min(Math.max(7200, end, masks.length * 2), MAX_RUN_TICKS + 1));
+      masks.set(rec.masks[seat]);
+      rec.masks[seat] = masks;
+    }
+    var runs = 0;
+    for (var tick = Math.max(1, from); tick < end; tick++) {
+      if (masks[tick]) continue;
+      var mask = frames[tick - from] + 1;
+      masks[tick] = mask;
+      if (masks[tick - 1] !== mask) runs++;
+    }
+    // Each is "0,1," at least.
+    grow(rec, runs * 4);
+  }
+
+  /** Copied when it arrives: the match forgets a pair once it has compared it. The first one of a seat counts. */
+  function recordHash(matchId: string, seat: number, tick: number, hash: string): void {
+    var rec = recordingOf(matchId);
+    if (!rec || rec.tooLong || tick < 1 || tick > MAX_RUN_TICKS) return;
+    var row = rec.hashes[tick] || (rec.hashes[tick] = [null, null]);
+    if (row[seat] !== null) return;
+    row[seat] = hash;
+    if (row[1 - seat] !== hash) grow(rec, hash.length + 4);
+  }
+
+  /** The seat's connection is gone, or it joined again. */
+  function recordBreak(matchId: string, seat: number): void {
+    var rec = recordingOf(matchId);
+    if (rec) rec.broken[seat] = true;
+  }
+
+  /** The partner of a dropped seat plays on without the frames it did not get. After a break of its own nobody knows which those are. */
+  function recordDrop(matchId: string, seat: number, tick: number): void {
+    var rec = recordingOf(matchId);
+    if (!rec) return;
+    rec.drops.push({ seat: seat, tick: tick });
+    if (rec.broken[1 - seat]) rec.rejoined = true;
+  }
+
+  /** Is a frame of this seat missing, up to the tick its page cleared the level on? */
+  function frameMissing(rec: Recording, seat: number): boolean {
+    var result = rec.results[seat];
+    var masks = rec.masks[seat];
+    var end = Math.min(result ? result.tick : 0, MAX_RUN_TICKS);
+    for (var tick = INPUT_DELAY + 1; tick <= end; tick++) if (!masks[tick]) return true;
+    return false;
+  }
+
+  /** [mask, ticks, mask, ticks, …] from tick 1 on, -1 for ticks without a frame. */
+  function runsOf(masks: Uint16Array): number[] {
+    var last = masks.length - 1;
+    while (last > 0 && !masks[last]) last--;
+    var runs: number[] = [];
+    var from = 1;
+    for (var tick = 2; tick <= last + 1; tick++) {
+      if (tick <= last && masks[tick] === masks[from]) continue;
+      runs.push(masks[from] - 1, tick - from);
+      from = tick;
+    }
+    return runs;
+  }
+
+  /**
+   * When the match closes, however it ended: hands a clear that counts to the check, and forgets the recording. Its
+   * players have their OUTCOME by then. Never throws.
+   */
+  function closeRecording(nk: nkruntime.Nakama, logger: nkruntime.Logger, matchId: string): void {
+    var rec = recordingOf(matchId);
+    if (recordings) delete recordings[matchId];
+    if (!rec || !rec.title) return;
+    if (rec.tooLong) {
+      // As HubChecks.add says it of a record that it measures itself.
+      var cleared = Math.max(rec.results[0] ? rec.results[0].tick : 0, rec.results[1] ? rec.results[1].tick : 0);
+      logger.warn("result check: " + GAME_ID + " " + matchId + " not recorded: record of more than " + String(MAX_RECORD) + " characters, cleared on tick " + String(cleared));
+      return;
+    }
+    try {
+      var dropped = [false, false];
+      for (var i = 0; i < rec.drops.length; i++) dropped[rec.drops[i].seat] = true;
+      var gap = (!dropped[0] && frameMissing(rec, 0)) || (!dropped[1] && frameMissing(rec, 1));
+      var ticks = Object.keys(rec.hashes).map(Number).sort(function (x, y) { return x - y; });
+      var hashes: (number | string | null)[][] = [];
+      for (var k = 0; k < ticks.length; k++) {
+        var row = rec.hashes[ticks[k]];
+        hashes.push(row[0] === row[1] ? [ticks[k], row[0]] : [ticks[k], row[0], row[1]]);
+      }
+      HubChecks.add(nk, logger, {
+        game: GAME_ID,
+        matchId: matchId,
+        sim: rec.sim,
+        players: rec.players,
+        title: rec.title,
+        said: { results: rec.results },
+        record: {
+          format: 1,
+          sim: rec.sim,
+          level: rec.level,
+          seed: rec.seed,
+          pilots: rec.pilots,
+          inputs: [runsOf(rec.masks[0]), runsOf(rec.masks[1])],
+          drops: rec.drops,
+          hashes: hashes,
+          results: rec.results,
+          rejoined: rec.rejoined || gap,
+        },
+      });
+    } catch (e) {
+      logger.warn("arcade coop " + matchId + " is not stored for the check: " + String(e));
+    }
+  }
+
   // ----- reward settlement -----
 
   function afkOk(seat: Seat): boolean {
@@ -342,16 +554,22 @@ namespace ArcadeCoop {
       else if (god) reason = "god";
     }
     var payable = agree && first.status === "clear" && !reason && state.level >= 1 && state.level <= LEVELS;
+    var title = [false, false];
     for (var p = 0; p < present.length; p++) {
       var seat = present[p];
       var rewards: { tickets: number; relics: string[]; refused?: string } = { tickets: 0, relics: [] as string[] };
       var seatReason = reason;
       if (payable && !afkOk(seat)) seatReason = "afk";
-      else if (payable) rewards = paySeat(nk, logger, state, matchId, seat);
+      else if (payable) {
+        rewards = paySeat(nk, logger, state, matchId, seat);
+        title[seat.seat] = true;
+      }
       var body: { [key: string]: unknown } = { status: status, rewards: rewards };
       if (seatReason) body.reason = seatReason;
       if (seat.present && seat.presence) send(dispatcher, OP.OUTCOME, body, [seat.presence]);
     }
+    var rec = recordingOf(matchId);
+    if (rec && (title[0] || title[1])) rec.title = title;
     logger.info("arcade coop settled " + matchId + " level " + String(state.level) + " status " + status + (reason ? " reason " + reason : ""));
   }
 
@@ -378,6 +596,7 @@ namespace ArcadeCoop {
     var state: State = {
       code: params && typeof params.code === "string" ? params.code : "",
       quick: !!(params && params.quick === "1"),
+      sim: params && typeof params.sim === "string" ? params.sim : "",
       level: level,
       seed: serverSeed(nk),
       phase: "lobby",
@@ -418,6 +637,7 @@ namespace ArcadeCoop {
           sid: String(vars["sid"]),
           name: HubMatch.cleanName(presence.username || "", 16),
           pilot: "",
+          sim: "",
           presence: null,
           present: false,
           hello: false,
@@ -435,12 +655,13 @@ namespace ArcadeCoop {
     return { state: state, accept: false, rejectMessage: "full" };
   }
 
-  export function matchJoin(_ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, dispatcher: nkruntime.MatchDispatcher, _tick: number, state: State, joined: nkruntime.Presence[]): { state: State } {
+  export function matchJoin(ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, dispatcher: nkruntime.MatchDispatcher, _tick: number, state: State, joined: nkruntime.Presence[]): { state: State } {
     for (var i = 0; i < joined.length; i++) {
       var pr = joined[i];
       var seat = pr ? seatOfUser(state, pr.userId) : null;
       if (!seat) continue;
       if (seat.present && seat.presence && seat.presence.sessionId !== pr.sessionId) dispatcher.matchKick([seat.presence]);
+      recordBreak(ctx.matchId || "", seat.seat);
       var back = seat.hello && !seat.present;
       seat.presence = pr;
       seat.present = true;
@@ -464,7 +685,7 @@ namespace ArcadeCoop {
     return { state: state };
   }
 
-  export function matchLeave(_ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, left: nkruntime.Presence[]): { state: State } {
+  export function matchLeave(ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, left: nkruntime.Presence[]): { state: State } {
     for (var i = 0; i < left.length; i++) {
       var pr = left[i];
       var seat = pr ? seatOfUser(state, pr.userId) : null;
@@ -472,6 +693,7 @@ namespace ArcadeCoop {
       seat.present = false;
       seat.presence = null;
       seat.awayTick = tick;
+      recordBreak(ctx.matchId || "", seat.seat);
       if (state.phase === "lobby") {
         // Before the start a seat is just freed, so the code still finds a partner.
         state.seats[seat.seat] = null;
@@ -484,7 +706,7 @@ namespace ArcadeCoop {
     return { state: state };
   }
 
-  function onHello(dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, seat: Seat, body: { [key: string]: unknown }): void {
+  function onHello(nk: nkruntime.Nakama, logger: nkruntime.Logger, dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, seat: Seat, body: { [key: string]: unknown }, matchId: string): void {
     if (body.v !== PROTOCOL) {
       if (seat.presence) send(dispatcher, OP.CANCEL, { reason: "version_mismatch" }, [seat.presence]);
       return;
@@ -496,6 +718,7 @@ namespace ArcadeCoop {
     if (typeof body.pilot !== "string" || !PILOT.test(body.pilot)) return;
     if (state.phase !== "lobby") return;
     seat.pilot = body.pilot;
+    seat.sim = simOf(body);
     seat.hello = true;
     send(dispatcher, OP.LOBBY, lobbyBody(state), livePresences(state));
     var a = state.seats[0], b = state.seats[1];
@@ -506,6 +729,7 @@ namespace ArcadeCoop {
         var s = state.seats[i] as Seat;
         if (s.presence) send(dispatcher, OP.START, startBody(state, s.seat), [s.presence]);
       }
+      startRecording(nk, logger, state, matchId);
     }
   }
 
@@ -543,7 +767,7 @@ namespace ArcadeCoop {
     }
   }
 
-  function onInput(dispatcher: nkruntime.MatchDispatcher, state: State, seat: Seat, body: { [key: string]: unknown }): void {
+  function onInput(dispatcher: nkruntime.MatchDispatcher, state: State, seat: Seat, body: { [key: string]: unknown }, matchId: string): void {
     if (state.phase !== "play" || seat.dropped) return;
     var from = body.from;
     var frames = body.frames;
@@ -569,13 +793,15 @@ namespace ArcadeCoop {
     if (last > state.lastInputTick) state.lastInputTick = last;
     // The seat comes from the sender's presence, never from the body.
     send(dispatcher, OP.INPUT, { seat: seat.seat, from: start, frames: clean }, livePresences(state, seat.seat));
+    recordFrames(matchId, seat.seat, start, clean);
   }
 
-  function onHash(dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, seat: Seat, body: { [key: string]: unknown }): void {
+  function onHash(dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, seat: Seat, body: { [key: string]: unknown }, matchId: string): void {
     if (state.phase !== "play") return;
     if (!isInt(body.tick) || (body.tick as number) < 0) return;
     var h = body.hash;
     if (!(typeof h === "string" && h.length > 0 && h.length <= 64) && !isInt(h)) return;
+    recordHash(matchId, seat.seat, body.tick as number, String(h));
     var key = String(body.tick);
     var row = state.hashes[key] || [null, null];
     row[seat.seat] = String(h);
@@ -608,7 +834,7 @@ namespace ArcadeCoop {
    * A snapshot from the source seat, whole `{tick, state}` or in parts `{tick, part, parts, data}`
    * (the `data` strings joined in part order make `state`). The other seat always gets it whole.
    */
-  function onSnapshot(dispatcher: nkruntime.MatchDispatcher, state: State, seat: Seat, raw: string): void {
+  function onSnapshot(dispatcher: nkruntime.MatchDispatcher, state: State, seat: Seat, raw: string, matchId: string): void {
     if (state.phase !== "play" || seat.seat !== state.source || raw.length > MAX_SNAPSHOT) return;
     var body = parse(raw, MAX_SNAPSHOT);
     if (!body || !isInt(body.tick) || (body.tick as number) < 0) return;
@@ -643,6 +869,8 @@ namespace ArcadeCoop {
     // The snapshot does not clear a failed check: only a later matching hash does, so a run whose
     // last comparison disagreed is not paid until the sims are shown to agree again.
     send(dispatcher, OP.SNAPSHOT, { tick: body.tick, state: whole }, [other.presence]);
+    var rec = recordingOf(matchId);
+    if (rec) rec.rejoined = true;
   }
 
   function onResult(nk: nkruntime.Nakama, logger: nkruntime.Logger, dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, seat: Seat, body: { [key: string]: unknown }, matchId: string): void {
@@ -653,6 +881,8 @@ namespace ArcadeCoop {
     var simTick = isInt(body.tick) ? (body.tick as number) : -1;
     // Anything but an explicit false counts as god mode, so a client that leaves it out is not paid.
     seat.result = { status: status, level: level, tick: simTick, god: body.god !== false };
+    var rec = recordingOf(matchId);
+    if (rec) rec.results[seat.seat] = { status: status, level: level, tick: simTick, god: body.god !== false };
     maybeSettle(nk, logger, dispatcher, tick, state, matchId);
   }
 
@@ -665,7 +895,7 @@ namespace ArcadeCoop {
       if (!seat || !seat.present || !seat.presence || seat.presence.sessionId !== m.sender.sessionId) continue;
       var raw = text(nk, m.data);
       if (m.opCode === OP.SNAPSHOT) {
-        onSnapshot(dispatcher, state, seat, raw);
+        onSnapshot(dispatcher, state, seat, raw, matchId);
         continue;
       }
       var body = parse(raw, 4096);
@@ -674,9 +904,9 @@ namespace ArcadeCoop {
         continue;
       }
       if (!body) continue;
-      if (m.opCode === OP.HELLO) onHello(dispatcher, tick, state, seat, body);
-      else if (m.opCode === OP.INPUT) onInput(dispatcher, state, seat, body);
-      else if (m.opCode === OP.HASH) onHash(dispatcher, tick, state, seat, body);
+      if (m.opCode === OP.HELLO) onHello(nk, logger, dispatcher, tick, state, seat, body, matchId);
+      else if (m.opCode === OP.INPUT) onInput(dispatcher, state, seat, body, matchId);
+      else if (m.opCode === OP.HASH) onHash(dispatcher, tick, state, seat, body, matchId);
       else if (m.opCode === OP.RESULT) onResult(nk, logger, dispatcher, tick, state, seat, body, matchId);
       else if (m.opCode === OP.PING) {
         var c = body.c;
@@ -691,7 +921,9 @@ namespace ArcadeCoop {
       if (s.present || s.dropped || s.awayTick < 0 || state.phase === "lobby" || state.phase === "done") continue;
       if (tick - s.awayTick < GRACE_S * TICK_RATE) continue;
       s.dropped = true;
-      send(dispatcher, OP.SEAT_DROP, { seat: s.seat, tick: Math.max(0, state.lastInputTick) + DROP_LEAD_TICKS }, livePresences(state));
+      var dropTick = Math.max(0, state.lastInputTick) + DROP_LEAD_TICKS;
+      send(dispatcher, OP.SEAT_DROP, { seat: s.seat, tick: dropTick }, livePresences(state));
+      recordDrop(matchId, s.seat, dropTick);
       if (state.phase === "loading") {
         cancel(nk, dispatcher, tick, state, "peer_left");
       } else {
@@ -722,13 +954,17 @@ namespace ArcadeCoop {
       releaseCode(nk, state.code);
       // A short tail so the last OUTCOME/CANCEL frames leave before the match closes.
       if (state.endTick < 0) state.endTick = tick;
-      if (tick - state.endTick >= TICK_RATE * 2 || !anyone) return null;
+      if (tick - state.endTick >= TICK_RATE * 2 || !anyone) {
+        closeRecording(nk, logger, matchId);
+        return null;
+      }
     }
     return { state: state };
   }
 
-  export function matchTerminate(_ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama, dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, _grace: number): { state: State } {
+  export function matchTerminate(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, _grace: number): { state: State } {
     if (state.phase !== "done") cancel(nk, dispatcher, tick, state, "server_shutdown");
+    closeRecording(nk, logger, ctx.matchId || "");
     return { state: state };
   }
 
@@ -757,6 +993,11 @@ namespace ArcadeCoop {
   function levelOf(body: { [key: string]: unknown }): number {
     var level = body.level;
     return isInt(level) && (level as number) >= 1 && (level as number) <= LEVELS ? (level as number) : 0;
+  }
+
+  /** The page's game version, or "" when it did not say one. */
+  function simOf(body: { [key: string]: unknown }): string {
+    return typeof body.sim === "string" && SIM.test(body.sim) ? body.sim : "";
   }
 
   function rateOk(nk: nkruntime.Nakama, userId: string, kind: string, max: number, windowS: number): boolean {
@@ -817,7 +1058,10 @@ namespace ArcadeCoop {
     return JSON.stringify({ match_id: matchId });
   }
 
-  /** arcade.coop_quick {level, pilot} → {match_id}: an open quick room on that level, or a new one. */
+  /**
+   * arcade.coop_quick {level, pilot, sim?} → {match_id}: an open quick room on that level, or a new one. A page
+   * that says its game version only gets a room of the same one. Older pages say none and take any room.
+   */
   export function rpcQuick(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
     var denied = gate(ctx);
     if (denied) return denied;
@@ -828,11 +1072,15 @@ namespace ArcadeCoop {
     if (body.pilot !== undefined && (typeof body.pilot !== "string" || !PILOT.test(body.pilot))) return fail("bad_pilot", "Unknown pilot");
     if (!rateOk(nk, ctx.userId as string, "quick", 20, 60)) return fail("rate_limited", "Too many tries. Try again in a minute.");
     var query = "+label.game:" + GAME_ID + " +label.mode:coop +label.quick:1 +label.open:1 +label.level:" + String(level) + " +label.v:" + String(PROTOCOL);
+    var sim = simOf(body);
+    if (sim) query += " +label.sim:" + sim;
     var found = nk.matchList(10, true, null, 0, SEATS - 1, query) || [];
     for (var i = 0; i < found.length; i++) {
       if (found[i] && found[i].matchId && found[i].size < SEATS) return JSON.stringify({ match_id: found[i].matchId });
     }
-    var matchId = nk.matchCreate(MATCH_NAME, { code: "", level: String(level), quick: "1" });
+    var params: { [key: string]: string } = { code: "", level: String(level), quick: "1" };
+    if (sim) params.sim = sim;
+    var matchId = nk.matchCreate(MATCH_NAME, params);
     logger.info("arcade coop quick room level " + String(level));
     return JSON.stringify({ match_id: matchId });
   }
@@ -847,6 +1095,8 @@ namespace ArcadeCoop {
     matchSignal: matchSignal,
   };
 }
+
+HubChecks.setTitle(ArcadeCoop.GAME_ID, { itemId: "arcade_player_two_title", eventId: "srv.arcade.coop_cleared", to: "both", inventory: HubInventory });
 
 // Nakama resolves these names from InitModule. They stay top-level functions.
 function arcadeCoopInit(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, params: { [key: string]: unknown }) {

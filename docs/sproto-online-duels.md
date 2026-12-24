@@ -10,7 +10,7 @@ the winner takes the 20-Ticket pot. Tickets have no real-money value.
 | --- | --- |
 | `server/modules/src/sproto_duel.ts` | `sproto_duel` match handler and the matchmaker hook |
 | `server/modules/src/schema.ts` (`0010_sproto_fighter_wagers`) | Escrow table `game.sproto_wager` and its SQL functions |
-| `server/modules/src/games/fighter_rooms.ts` | Private rooms: `fighter.room_create`, `fighter.room_join`, and what the match does while a room waits |
+| `server/modules/src/games/fighter_rooms.ts` | Private rooms: `fighter.room_create`, `fighter.room_join`, the room of a party, and what the match does while a room waits |
 | `server/modules/src/games/fighter_records.ts` (`0095_fighter_duel`) | Record table `game.fighter_duel`, its one writer, and `fighter.record` |
 | `server/modules/src/games/fighter_ranked.ts` (`0096_fighter_ranked`) | Ranked duels: `fighter.ranked_check`, the ranked queue, the rating `game.fighter_rating` and the board `fighter_rating` |
 | `server/modules/vendor/sproto-sim.js` | The game's simulation, generated in the game repo |
@@ -145,7 +145,7 @@ A room that has not started ends with `CANCEL {reason}`:
 
 | Reason | When |
 | --- | --- |
-| `join_timeout` | No friend after 10 minutes, or not both ready 120 s after the friend arrived |
+| `join_timeout` | No friend after 10 minutes, or not both ready 120 s after the friend arrived. In a party's room also: not both there after 120 s |
 | `room_closed` | The creator made another room, or nobody was in the room for 120 s |
 | `player_left` | A player was taken off the list and is not in the room (`drop`, below) |
 | `maintenance` | A deploy began while the room had no second player. The code is refused then, and the deploy would wait for the room. A room with both players goes on |
@@ -161,18 +161,33 @@ its players, as ever, and `matchSignal` returns what it was sent.
 | Parameter | Meaning |
 | --- | --- |
 | `players` | One player for a room with a code, or both |
-| `joinS` | Seconds two players have to be ready. They count from the friend's arrival, or from the beginning when the match was made with both |
+| `joinS` | Seconds two players have to be ready. They count from the friend's arrival. A match that was made with both waits as long for them to arrive, and then the seconds count from the first time the second one is there |
 | `waitS`, `code` | Only for a room with a code: how long it waits for the friend, and the code to release |
 
 | Signal | Effect in a room |
 | --- | --- |
 | `admit:<user>` | Gives the second seat to this account. `{"ok":true}`, or `{"ok":false,"error":"room_full"}` or `"room_closed"` |
-| `drop:<user>` | Takes a player off the list. Before the start the room ends: at once, or when they leave if they are in it. After the start it changes nothing. Always `{"ok":true}` ([social-travel.md §7](contracts/social-travel.md)) |
+| `drop:<user>` | Takes a player off the list. Before the start the room ends: at once, or when they leave if they are in it. After the start it changes nothing. Always `{"ok":true}` ([social-travel.md §7.2](contracts/social-travel.md#72-sproto-fighter) says why) |
 | `end:<user>` | Ends the waiting room that this player made. `{"ok":false,"error":"not_waiting"}` in a fight, and for anybody else |
 
 Codes and slots are rows in Nakama storage, collection `sproto_fighter`, which no client can read. They
 work as Sproto Racer's do. A slot is free again when its match is gone, so a restart needs no clean-up.
 While an account's room is being made, a row `making` of that account keeps a second one from being made.
+
+### Two friends of a party
+
+A party's leader starts the trip in the plaza and takes one friend along. Both pages then ask the hub for
+their room, and the first one to ask has it made (`FighterRooms.partyRoom`). It has both players from the
+beginning and no code, takes none of the 12 places, and lets nobody else in. There is no wager in it, and
+the matchmaker never leads to it. Its record says `room`. Whoever started the trip has the first seat, so
+theirs is the stage.
+
+Both have 120 s to be there, from the moment the first page asked, and from the second one's arrival
+another 120 s to be ready. When the friend stays in the plaza, is removed from the party or leaves it on
+the way, the other one gets `CANCEL` `player_left` at once.
+
+It is off until `party_fighter` is on ([social.md](social.md#running-it)). The rules are in
+[social-travel.md §7.2](contracts/social-travel.md#72-sproto-fighter).
 
 ## Records
 
