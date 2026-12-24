@@ -10,7 +10,7 @@ What changes without a change in the game:
 - **Tickets from another site.** `init` and `redeemTicket` remove a portal ticket and do not redeem it when the browser says that another site sent the player. When it says nothing, the ticket is used as before. A game that passes an absolute `hubUrl` must name the host the plaza really runs on; the hub itself opens games from there.
 - **The rest of the address** stays as it was written when the ticket is taken out: `#t=…&level-3` leaves `#level-3`, not `#level-3=`.
 - **`getTicketBalance`** rejects with `session_closed` after a sign-out. 0.16.1 answered 0 Tickets once the login was refused. While saves go on, it gives the real balance.
-- **Two players in one tab.** When the browser's Back shows a page again and another player has opened a game in that tab since, `refreshSession()` no longer answers with that player's session, and the older page no longer replaces or removes it.
+- **Two sessions in one tab.** When the browser's Back shows a page again and a game has been opened in that tab since, the older page no longer replaces or removes the newer session, so a reload of the newer page still finds it. `refreshSession()` no longer answers with another player's session.
 - **A full `sessionStorage`** no longer makes `init` reject. The visit goes on in memory, and a reload does not find the session. So a game asks `sdk.getSession()` whether it has one, and does not look into `sessionStorage` itself.
 - **Friends on the realtime client** call the hub. On a hub without `friends.v1` they reject with `unsupported`, not `not_implemented`.
 - **The built-in mock** (`createHubSdk()` with no server) refuses Tickets, events and the shop for the one game whose own server grants them, as the hub does.
