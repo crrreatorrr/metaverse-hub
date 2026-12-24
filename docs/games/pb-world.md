@@ -12,7 +12,7 @@ The People's Bitcoin (PB) runs its whole game server-side here: numbered worlds 
 | `server/modules/src/games/pb_rpcs.ts` | `pb.worlds`: the world list for world select. `partyRoom`: one world for the friends of a party, see [A party's trip](#a-partys-trip). `pb.bench` (dev only, answers when the runtime env has `PB_DEV_RPCS=1`): runs PB's world bench inside this runtime and returns phase timings. |
 | `server/modules/src/games/pb_sim.d.ts`, `pb_nakama.d.ts` | Typings for the bundle, and `Context.matchId` by interface merging. |
 | `server/test/games/pb_world.test.ts` | Offline test through the hub harness. |
-| `server/test/unit/pb_worlds_pin.test.ts` | `pb.worlds` and a visit, byte for byte as before party trips. |
+| `server/test/unit/pb_worlds_pin.test.ts` | `pb.worlds` and a visit, byte for byte as before party trips, except for `was` in `pb_registry`. |
 | `server/test/games/pb_party.test.ts`, `server/test/pg/pb_party.test.ts` | Which world a party gets, and its trip through the RPCs on Postgres. |
 | `server/test/games/pb_social.test.ts`, `server/test/pg/pb_social.test.ts` | The hub's blocks in two worlds with the real bundle, and their SQL on Postgres. |
 

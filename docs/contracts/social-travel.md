@@ -1234,7 +1234,7 @@ Each later adapter brings its own version of 20 to 24. Fighter is exempt from "r
 21p. The switch without a row is off. Six friends, and one alone. A member who has not said that they are 18 or older: `mature_required`, no session, and they read of the others only "in a game".
 22p. Nobody waits for a friend who stays. One who comes late goes to the same world, also when it has more than 90. `world_full` and `already_online` show as a failed seat.
 23p. Kicked, blocked or gone from the party: nobody is put out, nothing is left to tell the world, and the trip leads them there no more.
-24p. `pb.worlds` and a visit without a party pass `server/test/unit/pb_worlds_pin.test.ts`, which was recorded before the change: every answer, message, kick, log line, storage and database call in order.
+24p. `pb.worlds` and a visit without a party pass `server/test/unit/pb_worlds_pin.test.ts`, which was recorded before the change: every answer, message, kick, log line, storage and database call in order. The one difference is `was` in the row of a world that got a new match, and the test leaves it out.
 24p2. A restart, with people in the world, on the way and in the plaza, also after `enter_by` and for a closed trip: the same number again. In a maintenance: `wait`. With the switch off: `room_ended`.
 24p3. The ignore list is copied before `ready`, once, never while a world has the character, and a copy that fails keeps nobody from arriving.
 
