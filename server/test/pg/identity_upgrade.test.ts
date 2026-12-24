@@ -7,7 +7,7 @@ import { addUser, count, freshPg, openGameSession, seedTickets, type Transform }
 const ALL = 'MIGRATIONS.concat(REGISTERED)';
 const PROBE = '9999_probe';
 /** Boot steps that need a later migration. */
-const LATER_STEPS = ['HubInventory.sync(nk, logger);'];
+const LATER_STEPS = ['HubInventory.sync(nk, logger);', 'SocialPresence.booted(nk);'];
 /** The release whose newest migration is `last`, and the probe if there is one. */
 const upTo = (last: number): Transform => (source) => {
   for (const text of [ALL, ...LATER_STEPS]) assert.equal(source.split(text).length, 2, `the built module has one: ${text}`);
@@ -33,14 +33,14 @@ const NEW = ['account_identity', 'progress_import', 'account_mail', 'account_era
 const world = () => pg.run(pg.run(`SELECT tablename AS t FROM pg_tables WHERE schemaname = 'game' AND tablename NOT IN ('schema_migrations', 'server_flags', 'maint_sweep', '${NEW.join("', '")}') ORDER BY 1`)
   .map(({ t }) => `SELECT '${t}' AS t, count(*)::text AS n, md5(COALESCE(string_agg(r::text, '|' ORDER BY r::text), '')) AS h FROM game.${t} r`).join(' UNION ALL ') + ' ORDER BY 1');
 const before = world();
-/** The tables, columns, checks, indexes and functions of schema game, and the two tables 0091 adds rows to. */
+/** The tables, columns, checks, indexes and functions of schema game, and the two tables 0091 adds rows to. Every start writes its time into `social_boot`. */
 const CATALOG = `
   SELECT 'column' AS kind, table_name || '.' || column_name || ' ' || udt_name || ' ' || is_nullable || ' ' || COALESCE(column_default, '') AS what FROM information_schema.columns WHERE table_schema = 'game'
   UNION ALL SELECT 'constraint', conrelid::regclass || ' ' || conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace = 'game'::regnamespace
   UNION ALL SELECT 'index', indexdef FROM pg_indexes WHERE schemaname = 'game'
   UNION ALL SELECT 'function', md5(pg_get_functiondef(oid)) || ' ' || oid::regprocedure FROM pg_proc WHERE pronamespace = 'game'::regnamespace AND prokind = 'f'
   UNION ALL SELECT 'flag', f::text FROM game.server_flags f
-  UNION ALL SELECT 'sweep', s::text FROM game.maint_sweep s`;
+  UNION ALL SELECT 'sweep', s::text FROM game.maint_sweep s WHERE name <> 'social_boot'`;
 
 // ---------------------------------------------------------------- the upgrade cannot get its lock
 

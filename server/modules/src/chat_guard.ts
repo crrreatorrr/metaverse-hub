@@ -232,12 +232,20 @@ namespace HubChat {
     return until;
   }
 
+  /** A row for whoever reads the reports. `reporter` null: the chat filter. The caller has cut the texts to their length. */
+  export function storeReport(nk: nkruntime.Nakama, reporter: string | null, target: string, channelId: string, messageId: string, text: string, reason: string): void {
+    // PostgreSQL has no NUL character. Encoded, because Nakama writes the arguments of a failed query into its log.
+    var plain = function (value: string): string { return nk.base16Encode(value.replace(/\u0000/g, "")); };
+    nk.sqlExec(
+      "INSERT INTO game.chat_report (reporter, target, channel_id, message_id, text, reason) VALUES ($1::uuid, $2::uuid,"
+        + " convert_from(decode($3::text, 'hex'), 'UTF8'), convert_from(decode($4::text, 'hex'), 'UTF8'), convert_from(decode($5::text, 'hex'), 'UTF8'), convert_from(decode($6::text, 'hex'), 'UTF8'))",
+      [reporter, target, plain(channelId), plain(messageId), plain(text), plain(reason)],
+    );
+  }
+
   function reportAuto(nk: nkruntime.Nakama, logger: nkruntime.Logger, userId: string, channelId: string, text: string): void {
     try {
-      nk.sqlExec(
-        "INSERT INTO game.chat_report (reporter, target, channel_id, message_id, text, reason) VALUES (NULL, $1::uuid, $2, '', $3, 'auto')",
-        [userId, channelId.slice(0, 128), text.slice(0, 512)],
-      );
+      storeReport(nk, null, userId, channelId.slice(0, 128), "", text.slice(0, 512), "auto");
     } catch (e) {
       logger.warn("chat auto report failed " + String(e));
     }
@@ -251,32 +259,20 @@ namespace HubChat {
     return null;
   }
 
-  export function beforeJoin(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, envelope: nkruntime.Envelope): nkruntime.Envelope {
+  export function beforeJoin(ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, envelope: nkruntime.Envelope): nkruntime.Envelope {
     var join = envelope.channelJoin;
     if (!join || !ctx.userId) throw new Error("room_not_allowed");
     var scope = scopeOf(ctx);
     var type = Number(join.type || 1);
     var target = typeof join.target === "string" ? join.target : "";
+    // Direct chat is closed for everyone (docs/contracts/social-travel.md §9). Whoever opens it has to
+    // check blocks, friendship and social_prefs.dms in beforeSend too: a channel outlives an unfriending.
+    if (type === 2) throw new Error("not_allowed");
     if (type === 1) {
       if (!HubGames.roomAllowed(scope, gameOf(ctx), target)) throw new Error("room_not_allowed");
       return envelope;
     }
     if (scope !== "hub" && scope !== "") throw new Error("room_not_allowed");
-    if (type === 2) {
-      if (!UUID.test(target) || target === ctx.userId) throw new Error("room_not_allowed");
-      // The target blocked the caller (friend state 3): no direct channel.
-      try {
-        var list = nk.friendsList(target, 1000, 3);
-        var friends = (list && list.friends) || [];
-        for (var i = 0; i < friends.length; i++) {
-          if (friends[i].user && friends[i].user.userId === ctx.userId) throw new Error("chat_blocked");
-        }
-      } catch (e) {
-        if (String(e).indexOf("chat_blocked") >= 0) throw e;
-        logger.warn("chat block lookup failed " + String(e));
-      }
-      return envelope;
-    }
     if (type === 3) return envelope; // Nakama enforces group membership.
     throw new Error("room_not_allowed");
   }

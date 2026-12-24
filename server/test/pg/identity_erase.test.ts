@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { addAccount, left, one, request, signedInGame } from './identity_kit';
 import { count, freshPg, gameCtx, hubCtx, openGameSession, seedTickets, uuid } from './rig';
+import { ok, plaza, socialOn } from './social_kit';
 
 const pg = freshPg('identity_erase');
 const { mod } = pg;
@@ -39,6 +40,16 @@ const LIST: Record<string, Entry> = {
   ranked_score: ['gone', 'user_id', 'session_id'],
   chat_report: ['gone', 'reporter target'],
   feedback: ['changed', 'user_id'],
+  // friends and parties
+  social_prefs: ['gone', 'user_id'],
+  social_signed_out: ['gone', 'user_id'],
+  friend_ask: ['gone', 'from_user to_user'],
+  party: ['changed', 'leader_id kicked', 'party_id'],
+  party_member: ['gone', 'user_id', 'party_id'],
+  party_invite: ['gone', 'from_user to_user', 'invite_id party_id'],
+  party_ask: ['gone', 'from_user to_user'],
+  party_travel: ['changed', 'leader_id', 'travel_id party_id'],
+  party_seat: ['gone', 'user_id', 'travel_id sid'],
   // money
   tickets_balance: ['kept', 'user_id'],
   tickets_ledger: ['kept', 'user_id', 'event_id ref_id'],
@@ -84,7 +95,7 @@ const LIST: Record<string, Entry> = {
   shooter_verification_worker: ['kept', 'account_id'],
 };
 /** Rows of §4.10 whose tables a later migration makes. That migration's area moves its line up, with the columns. */
-const LATER = ['social_prefs', 'friend_ask', 'party', 'party_member', 'party_invite', 'party_ask', 'party_seat', 'party_travel'];
+const LATER: string[] = [];
 
 const words = (text: string | undefined): string[] => (text ?? '').split(' ').filter(Boolean);
 const lines = (rows: readonly string[]): string => rows.map((row) => `\n  ${row}`).join('');
@@ -195,11 +206,32 @@ live(gone, NAME.gone, MAIL.gone, other);
 pg.run('DELETE FROM game.chat_mute WHERE user_id = $1::uuid; INSERT INTO game.chat_mute (user_id, until, by) VALUES ($1::uuid, now(), $2::uuid)', [other, gone]);
 signedInGame(pg, gone);
 signedInGame(pg, other);
+// Friends and parties. Each leads a party with one more member, has removed the other from it, and is on a trip:
+// one waits for its room, one has it. The invites and requests go both ways.
+const [guest, fourth] = [addAccount(pg, 'mitreisend_1'), addAccount(pg, 'mitreisend_2')];
+const PARTY = { gone: uuid(6), other: uuid(6) };
+const TRIP = { gone: uuid(7), other: uuid(7), old: uuid(7) };
+socialOn(pg);
+for (const [leader, member, party, trip, versus] of [[gone, guest, PARTY.gone, TRIP.gone, other], [other, fourth, PARTY.other, TRIP.other, gone]] as const) {
+  pg.run(`INSERT INTO game.party (party_id, leader_id, kicked) VALUES ($3::uuid, $1::uuid, ARRAY[$5::uuid]);
+    INSERT INTO game.party_member (user_id, party_id, joined_at) VALUES ($1::uuid, $3::uuid, now() - interval '1 minute'), ($2::uuid, $3::uuid, now());
+    INSERT INTO game.party_travel (travel_id, party_id, leader_id, game_id, room, match_id, enter_by)
+      VALUES ($4::uuid, $3::uuid, $1::uuid, 'sproto-coop-battle', 'private', 'm.' || $4, now() + interval '3 minutes');
+    INSERT INTO game.party_seat (travel_id, user_id, state) VALUES ($4::uuid, $1::uuid, 'held'), ($4::uuid, $2::uuid, 'held');
+    INSERT INTO game.party_invite (invite_id, party_id, from_user, to_user, expires_at) VALUES (gen_random_uuid(), $3::uuid, $1::uuid, $5::uuid, now() + interval '2 minutes');
+    INSERT INTO game.party_ask (from_user, to_user) VALUES ($1::uuid, $5::uuid);
+    INSERT INTO game.friend_ask (from_user, to_user) VALUES ($1::uuid, $5::uuid);
+    INSERT INTO game.social_prefs (user_id, presence) VALUES ($1::uuid, 'nobody')`, [leader, member, party, trip, versus]);
+}
+// A trip of the other party that is over, on which the player still had a seat.
+pg.run(`INSERT INTO game.party_travel (travel_id, party_id, leader_id, game_id, room, enter_by, closed_at, closed_code)
+    VALUES ($1::uuid, $2::uuid, $3::uuid, 'nobu', 'none', now() - interval '1 hour', now() - interval '1 hour', 'travel_expired');
+  INSERT INTO game.party_seat (travel_id, user_id, state) VALUES ($1::uuid, $4::uuid, 'joined')`, [TRIP.old, PARTY.other, other, gone]);
 
 /** Which players' ids stand in which listed column. */
 const holders = (): Set<string> => new Set(pg.run(Object.entries(LIST).flatMap(([table, [, players]]) => words(players).map((column) => `
     SELECT DISTINCT '${table}.${column}' AS c, u.id FROM game.${table} t, (VALUES ('${gone}'), ('${other}')) u (id)
-    WHERE ${column === 'allowlist' ? 'u.id::uuid = ANY (t.allowlist)' : `t.${column} = u.id::uuid`}`)).join(' UNION ALL ')).map((row) => `${row.c} ${row.id}`));
+    WHERE ${['allowlist', 'kicked'].includes(column) ? `u.id::uuid = ANY (t.${column})` : `t.${column} = u.id::uuid`}`)).join(' UNION ALL ')).map((row) => `${row.c} ${row.id}`));
 {
   // The tables that are still empty are unused here or belong to a closed game, so one plain row will do. Their
   // checks (hashes, budgets), triggers and foreign keys say nothing about whose row it is.
@@ -272,6 +304,15 @@ pg.run(missing);
 const note = () => pg.run('SELECT user_id, erased_at FROM game.account_erase WHERE user_id = $1::uuid', [gone]).map((row) => row.erased_at);
 assert.deepEqual(note(), [''], 'a note, and not erased yet');
 
+// A server that was rolled back to an older release has only the function in the database. By itself it has to reach
+// the tables of every area, those that came later too.
+{
+  const theirs = Object.entries(LIST).filter(([table, [fate]]) => fate === 'gone' && table !== 'account_erase')
+    .flatMap(([table, [, players]]) => words(players).map((column) => `SELECT '${table}.${column}' AS v FROM game.${table} WHERE ${column} = '${gone}'`));
+  const found = pg.run(`BEGIN; DO $$ BEGIN PERFORM game.account_erase_run('${gone}'); END $$; ${[...theirs, `SELECT 'leader_id' FROM game.party WHERE leader_id = '${gone}'`].join(' UNION ')}; ROLLBACK;`).map((row) => row.v);
+  assert.deepEqual(found, [], 'left of a deleted account after a rollback');
+}
+
 let since: ReturnType<typeof note> = [];
 for (const run of ['first', 'second', "next day's"] as const) {
   if (run === "next day's") pg.run("UPDATE game.account_erase SET erased_at = erased_at - interval '25 hours' WHERE user_id = $1::uuid", [gone]);
@@ -304,5 +345,10 @@ assert.equal(count(pg, "SELECT 1 FROM game.chat_report WHERE channel_id LIKE '4.
 assert.deepEqual(pg.run("SELECT channel_id, reporter FROM game.chat_report WHERE text = 'spam' ORDER BY reporter NULLS FIRST"), [{ channel_id: '2.plaza-1', reporter: '' }, { channel_id: '2.plaza-1', reporter: other }], 'a report from the plaza still says where');
 assert.equal(count(pg, 'SELECT 1 FROM game.chat_mute WHERE by = $1::uuid', [gone]), 1, 'whom they muted stays muted');
 assert.equal(count(pg, 'SELECT 1 FROM game.chat_mute WHERE user_id = $1::uuid', [gone]), 0);
+// Friends and parties: no row names them any more. The party goes on with the next member, and so does its trip.
+assert.deepEqual(mentions(gone).filter((table) => /^game\.(social|friend|party)/.test(table)), []);
+const { party } = ok<{ party: { partyId: string; leaderId: string; members: { userId: string }[]; travel?: { travelId: string } } }>(plaza(pg, guest, 'party.get'));
+assert.deepEqual([party.partyId, party.leaderId, party.members.map((member) => member.userId), party.travel?.travelId], [PARTY.gone, guest, [guest], TRIP.gone]);
+assert.equal(count(pg, 'SELECT 1 FROM game.party_seat WHERE travel_id = $1::uuid', [TRIP.other]), 2, 'the other party and its trip stay as they were');
 pg.audit();
 console.log(`pg identity erase ok (${Object.keys(LIST).length} tables with a uuid column, ${TABLES.length} tables searched)`);

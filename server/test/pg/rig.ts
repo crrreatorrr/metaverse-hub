@@ -112,7 +112,11 @@ const NAKAMA_STUBS = `
     disable_time timestamptz DEFAULT '1970-01-01', metadata jsonb DEFAULT '{}');
   CREATE TABLE storage (collection text, key text, user_id uuid, value jsonb, version text, read int, write int,
     create_time timestamptz DEFAULT now(), update_time timestamptz DEFAULT now(), PRIMARY KEY (collection, key, user_id));
-  CREATE TABLE user_device (id text PRIMARY KEY, user_id uuid);`;
+  CREATE TABLE user_device (id text PRIMARY KEY, user_id uuid);
+  CREATE TABLE notification (id uuid PRIMARY KEY, user_id uuid, subject varchar(255), content jsonb, code smallint, sender_id uuid, create_time timestamptz DEFAULT now());
+  CREATE TABLE user_edge (source_id uuid NOT NULL, position bigint NOT NULL, update_time timestamptz NOT NULL DEFAULT now(),
+    destination_id uuid NOT NULL, state smallint NOT NULL DEFAULT 0, metadata jsonb NOT NULL DEFAULT '{}',
+    PRIMARY KEY (source_id, state, position), UNIQUE (source_id, destination_id));`;
 
 const AUDIT_SQL = readFileSync(fileURLToPath(new URL('../dup/audit.sql', import.meta.url)), 'utf8');
 
@@ -174,6 +178,48 @@ function openSession(db: string): PgSession {
   last = send(`SET application_name = '${name}'`, []);
   last.catch(() => undefined);
   return session;
+}
+
+type Friends = LoadedModule['nk']['friends'];
+
+/** Makes user_edge hold what the fake friends map holds for these users. Rows that stay keep their position, as Nakama's do when a request is accepted. */
+function writeEdges(run: Pg['run'], friends: Friends, users: string[]): void {
+  const edges = users.flatMap((from) => (friends.get(from)?.friends ?? []).map((f) => ({ from, to: f.user.userId, state: f.state })));
+  run(
+    `WITH want AS (
+       SELECT (e->>'from')::uuid AS source_id, (e->>'to')::uuid AS destination_id, (e->>'state')::smallint AS state FROM jsonb_array_elements($2::jsonb) e
+     ), gone AS (
+       DELETE FROM user_edge u WHERE u.source_id = ANY (string_to_array($1, ',')::uuid[])
+         AND NOT EXISTS (SELECT 1 FROM want w WHERE w.source_id = u.source_id AND w.destination_id = u.destination_id)
+     )
+     INSERT INTO user_edge AS u (source_id, destination_id, state, position)
+     SELECT source_id, destination_id, state, (extract(epoch FROM clock_timestamp()) * 1000000)::bigint * 1000 + row_number() OVER () FROM want
+     ON CONFLICT (source_id, destination_id) DO UPDATE SET state = EXCLUDED.state, update_time = now()
+     WHERE u.state <> EXCLUDED.state`,
+    [users.join(','), JSON.stringify(edges)],
+  );
+}
+
+/**
+ * The module's own friend calls write user_edge too, as Nakama's do. Every module of a rig shares one map.
+ * Who exists is what the table users says: the fake learns it before each call, as an account without an email.
+ */
+function mirrorFriends(run: Pg['run'], mod: LoadedModule, friends: Friends): void {
+  mod.nk.friends = friends;
+  const { accounts } = mod.nk;
+  const list = (value: unknown) => (Array.isArray(value) ? value as string[] : []);
+  const nk = mod.nk as unknown as Record<string, (...args: unknown[]) => unknown>;
+  for (const name of ['friendsAdd', 'friendsDelete', 'friendsBlock']) {
+    const real = nk[name]!;
+    nk[name] = (...args) => {
+      const [ids, names] = [list(args[2]), list(args[3])];
+      const known = run('SELECT id, username FROM users WHERE id::text = ANY ($1::text[]) OR username = ANY ($2::text[])', [`{${ids.join(',')}}`, `{${names.map((n) => JSON.stringify(n)).join(',')}}`]);
+      for (const { id, username } of known) if (!accounts.has(id!)) accounts.set(id!, { user: { userId: id, username } });
+      real(...args);
+      const named = [...accounts].filter(([, account]) => names.includes((account as { user: { username: string } }).user.username)).map(([id]) => id);
+      writeEdges(run, friends, [...new Set([args[0] as string, ...ids, ...named])]);
+    };
+  }
 }
 
 // A worker holds the psql process, because this thread stands still while it waits for the answer.
@@ -241,8 +287,12 @@ export function freshPg(name: string, env?: Record<string, string>, transform?: 
   execFileSync('psql', [...PSQL, '-d', 'postgres', '-c', `CREATE DATABASE ${db}`], { stdio: 'pipe' });
   psql(db, NAKAMA_STUBS);
   const run = (sql: string, args: readonly unknown[] = []): Row[] => parseCsv(psql(db, bind(sql, args)));
-  const load = (rewrite?: Transform): LoadedModule =>
-    loadModule({ env, sql: [[() => true, (args, sql) => run(sql, args)]], transform: rewrite });
+  const friends: Friends = new Map();
+  const load = (rewrite?: Transform): LoadedModule => {
+    const loaded = loadModule({ env, sql: [[() => true, (args, sql) => run(sql, args)]], transform: rewrite });
+    mirrorFriends(run, loaded, friends);
+    return loaded;
+  };
   const mod = load(transform);
   const errors = mod.logger.lines.filter((line) => line.level === 'error');
   if (errors.length) throw new Error(`module boot logged errors: ${errors.map((e) => e.message).join('; ').slice(0, 800)}`);
@@ -315,6 +365,25 @@ export function openGameSession(pg: Pg, userId: string, game: string): string {
     [sid, userId, game],
   );
   return sid;
+}
+
+/** One direction of Nakama's friend table, in user_edge and in the fake friends map. null removes it. */
+export function setEdge(pg: Pg, from: string, to: string, state: 0 | 1 | 2 | 3 | null): void {
+  const rows = (pg.mod.nk.friends.get(from)?.friends ?? []).filter((f) => f.user.userId !== to);
+  if (state !== null) rows.push({ user: { userId: to, username: `user_${to.slice(0, 6)}` }, state });
+  pg.mod.nk.friends.set(from, { friends: rows });
+  writeEdges(pg.run, pg.mod.nk.friends, [from]);
+}
+
+export function befriend(pg: Pg, a: string, b: string): void {
+  setEdge(pg, a, b, 0);
+  setEdge(pg, b, a, 0);
+}
+
+/** `from` blocks `to`, as nk.friendsBlock leaves the table: `to`'s own row goes, unless it is a block. */
+export function blockEdge(pg: Pg, from: string, to: string): void {
+  setEdge(pg, from, to, 3);
+  if (pg.mod.nk.friends.get(to)?.friends.some((f) => f.user.userId === from && f.state !== 3)) setEdge(pg, to, from, null);
 }
 
 /** Set a launch flag row the way the owner would in SQL, and drop this module's 5 s flag cache. */

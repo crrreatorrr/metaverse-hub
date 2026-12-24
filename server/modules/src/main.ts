@@ -339,6 +339,89 @@ function rtBeforeMatchmakerRemove(ctx: nkruntime.Context, logger: nkruntime.Logg
   return rtBeforeCoopMatchmakerRemove(ctx, logger, nk, after);
 }
 
+// >>> area: social handlers (friends, parties, travelling together)
+function rpcFriendsList(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubFriends.list, ctx, logger, nk, payload);
+}
+
+function rpcFriendsAdd(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubFriends.add, ctx, logger, nk, payload);
+}
+
+function rpcFriendsRemove(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubFriends.remove, ctx, logger, nk, payload);
+}
+
+function rpcFriendsBlock(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubFriends.block, ctx, logger, nk, payload);
+}
+
+function rpcFriendsUnblock(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubFriends.unblock, ctx, logger, nk, payload);
+}
+
+function rpcSocialBeat(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(SocialPresence.beat, ctx, logger, nk, payload);
+}
+
+function rpcSocialPrefs(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubFriends.prefs, ctx, logger, nk, payload);
+}
+
+function rpcSocialReport(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubFriends.reportRpc, ctx, logger, nk, payload);
+}
+
+function rpcPartyGet(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubParty.get, ctx, logger, nk, payload);
+}
+
+function rpcPartyInvite(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubParty.invite, ctx, logger, nk, payload);
+}
+
+function rpcPartyRespond(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubParty.respond, ctx, logger, nk, payload);
+}
+
+function rpcPartyJoin(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubParty.join, ctx, logger, nk, payload);
+}
+
+function rpcPartyLeave(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubParty.leave, ctx, logger, nk, payload);
+}
+
+function rpcPartySet(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubParty.set, ctx, logger, nk, payload);
+}
+
+function rpcPartyTravel(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(PartyTravel.travel, ctx, logger, nk, payload);
+}
+
+function rpcPartyStay(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(PartyTravel.stay, ctx, logger, nk, payload);
+}
+
+function rpcPartyArrival(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(PartyTravel.arrival, ctx, logger, nk, payload);
+}
+
+function rpcPartyArrived(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(PartyTravel.arrived, ctx, logger, nk, payload);
+}
+
+/** Nakama's own friend, status and party calls: only the RPCs above check blocks and limits. */
+function beforeSocialClosed(_ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama): { [key: string]: unknown } {
+  return HubFriends.closed();
+}
+
+function rtBeforeSocialClosed(_ctx: nkruntime.Context, _logger: nkruntime.Logger, _nk: nkruntime.Nakama, _envelope: nkruntime.Envelope): nkruntime.Envelope | void {
+  return HubFriends.closed();
+}
+// <<< area: social
+
 function InitModule(
   _ctx: nkruntime.Context,
   logger: nkruntime.Logger,
@@ -353,6 +436,8 @@ function InitModule(
   HubInventory.sync(nk, logger);
   // Same reason: no People's Bitcoin world survives a restart, so its pb_online rows are released.
   PbWorld.sweepOnlineAtBoot(nk, logger);
+  // Nobody loses a party, its lead or a running game because the hub was away.
+  SocialPresence.booted(nk);
   initializer.registerRpc("healthcheck", rpcHealthcheck);
   initializer.registerRpc("maint.begin", rpcMaintBegin);
   initializer.registerRpc("maint.live", rpcMaintLive);
@@ -448,6 +533,39 @@ function InitModule(
   initializer.registerRtBefore("ChannelMessageSend", rtBeforeChannelMessageSend);
   initializer.registerRtBefore("ChannelMessageUpdate", rtBeforeChannelMessageEdit);
   initializer.registerRtBefore("ChannelMessageRemove", rtBeforeChannelMessageEdit);
+  // >>> area: social
+  initializer.registerRpc("friends.list", rpcFriendsList);
+  initializer.registerRpc("friends.add", rpcFriendsAdd);
+  initializer.registerRpc("friends.remove", rpcFriendsRemove);
+  initializer.registerRpc("friends.block", rpcFriendsBlock);
+  initializer.registerRpc("friends.unblock", rpcFriendsUnblock);
+  initializer.registerRpc("social.beat", rpcSocialBeat);
+  initializer.registerRpc("social.prefs", rpcSocialPrefs);
+  initializer.registerRpc("social.report", rpcSocialReport);
+  initializer.registerRpc("party.get", rpcPartyGet);
+  initializer.registerRpc("party.invite", rpcPartyInvite);
+  initializer.registerRpc("party.respond", rpcPartyRespond);
+  initializer.registerRpc("party.join", rpcPartyJoin);
+  initializer.registerRpc("party.leave", rpcPartyLeave);
+  initializer.registerRpc("party.set", rpcPartySet);
+  initializer.registerRpc("party.travel", rpcPartyTravel);
+  initializer.registerRpc("party.stay", rpcPartyStay);
+  initializer.registerRpc("party.arrival", rpcPartyArrival);
+  initializer.registerRpc("party.arrived", rpcPartyArrived);
+  // ListFriendsOfFriends is closed in modules/lua/social_hooks.lua: Nakama never calls a JavaScript hook for it.
+  initializer.registerBeforeAddFriends(beforeSocialClosed);
+  initializer.registerBeforeBlockFriends(beforeSocialClosed);
+  initializer.registerBeforeDeleteFriends(beforeSocialClosed);
+  initializer.registerBeforeListFriends(beforeSocialClosed);
+  initializer.registerBeforeImportFacebookFriends(beforeSocialClosed);
+  initializer.registerBeforeImportSteamFriends(beforeSocialClosed);
+  initializer.registerBeforeGetUsers(beforeSocialClosed);
+  initializer.registerBeforeGetAccount(beforeSocialClosed);
+  initializer.registerRtBefore("StatusFollow", rtBeforeSocialClosed);
+  initializer.registerRtBefore("StatusUpdate", rtBeforeSocialClosed);
+  initializer.registerRtBefore("PartyCreate", rtBeforeSocialClosed);
+  initializer.registerRtBefore("PartyJoin", rtBeforeSocialClosed);
+  // <<< area: social
 
   // Game registrations (Contract C5). Inside its block a game adds only
   // initializer.registerMatch(...) / initializer.registerRpc(...) lines (plus PB's
