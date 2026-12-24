@@ -133,7 +133,7 @@ const cases: Record<string, () => Promise<void>> = {
   // The first player has the panel open and must be there first. Asked by the other one with a closed panel, it takes
   // 30 s longer until they are friends, and then the hold ends before both have looked twice.
   'a friend is never shown online': async () => {
-    const { code, out } = await run({ on: ALL_ON, hidden: true }, '--plaza 2 --pb 0 --coop 0 --ramp 3 --hold 50');
+    const { code, out } = await run({ on: ALL_ON, hidden: true }, '--plaza 2 --pb 0 --coop 0 --ramp 5 --hold 50');
     assert.match(out, /2 x friends: a friend who is there is shown offline/, 'each of the two');
     assert.match(out, /1 of 1 planned friendships made, 0 of them seen online/, out);
     assert.match(out, /2 players: NOT PASSED/, out);
