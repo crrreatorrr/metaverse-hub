@@ -572,6 +572,70 @@ for (const what of ['the store moves on', 'the import fails', 'the import fails 
   assert.deepEqual([cloud(hub), stored(visit, `${KEY}:imported-by`), decided(hub)], [{ run: 1, levels: ['tablet'], coins: 0 }, null, 0], what);
 }
 
+// The device's copy is gone when the player says yes, or the browser does not hand it out. Nothing was added, so nothing
+// says so, and the one import is still there when the copy comes back.
+for (const how of ['gone', 'not JSON', 'empty', 'blocked', 'gone at the second try'] as const) {
+  const hub = newHub();
+  await playAlone(hub, ['1', '2']);
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  const local = visit.page.env.local!;
+  const copy = local.getItem(KEY)!;
+  const { getItem } = local;
+  const lose = (): void => {
+    if (how === 'not JSON') local.setItem(KEY, '{');
+    else if (how === 'empty') local.setItem(KEY, JSON.stringify(model.empty()));
+    else if (how === 'blocked') local.getItem = (key) => (key === KEY ? assert.fail('SecurityError') : getItem.call(local, key));
+    else local.removeItem(KEY);
+  };
+  const atTheSecondTry = how === 'gone at the second try';
+  if (!atTheSecondTry) lose();
+  else {
+    whilePutting(visit, () => {
+      hub.player().save(GAME, { run: 1, levels: ['tablet'], coins: 0 });
+      lose();
+    });
+  }
+  assert.equal(await offer.accept(), 'failed', how);
+  const there = atTheSecondTry ? { run: 1, levels: ['tablet'], coins: 0 } : null;
+  assert.deepEqual([cloud(hub), stored(visit, `${KEY}:imported-by`), decided(hub)], [there, null, 0], how);
+  local.getItem = getItem;
+  local.setItem(KEY, copy);
+  const next = await signIn(hub);
+  assert.equal(await (await offerOf(next)).accept(), 'imported', how);
+  assert.deepEqual([next.store.get().levels, decided(hub)], [atTheSecondTry ? ['1', '2', 'tablet'] : ['1', '2'], 1], how);
+}
+
+// Another device has put the same levels into the account meanwhile. There is nothing to add, and nothing is missing.
+{
+  const hub = newHub();
+  await playAlone(hub, ['1', '2']);
+  const visit = await signIn(hub);
+  const offer = await offerOf(visit);
+  hub.player().save(GAME, { run: 1, levels: ['1', '2', '3'], coins: 0 });
+  assert.equal(await offer.accept(), 'imported');
+  assert.deepEqual([visit.store.get().levels, stored(visit, `${KEY}:imported-by`), decided(hub)], [['1', '2', '3'], 'player-1', 1]);
+}
+
+// A listener of the game throws at the end of a save. The question and "Add it" wait for that save, and are not its victims.
+for (const during of ['the question', 'the yes'] as const) {
+  const hub = newHub();
+  await playAlone(hub, ['1']);
+  const visit = await signIn(hub);
+  let offer = during === 'the yes' ? await offerOf(visit) : null;
+  visit.store.update((save) => ({ ...save, coins: 3 }));
+  const off = visit.store.subscribe(() => {
+    if (visit.store.sync() === 'syncing') return;
+    off();
+    throw new Error("the game's own mistake");
+  });
+  const saved = assert.rejects(visit.store.flush(), /own mistake/);
+  offer ??= await offerOf(visit);
+  assert.equal(await offer.accept(), 'imported', during);
+  await saved;
+  assert.deepEqual([cloud(hub), decided(hub)], [{ run: 1, levels: ['1'], coins: 3 }, 1], during);
+}
+
 // The game moves the store on as soon as it hears of the refusal, inside `onError`: Bob's first read is on its way when he
 // plays, and all of it ends as synced.
 {
