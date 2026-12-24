@@ -34,6 +34,8 @@ export interface PlazaOptions {
   /** New shard joined (first join and every re-placement). */
   onShard?: (info: { matchId: string; shard: number; room: string }) => void;
   now?: () => number;
+  /** The instance to ask for instead of this tab's last one: where the party's leader stands. */
+  prefer?: () => string | undefined;
 }
 
 export interface Plaza {
@@ -192,7 +194,7 @@ export async function connectPlaza(opts: PlazaOptions): Promise<Plaza> {
   async function placeOnce(): Promise<void> {
     let lastError: unknown = null;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const prefer = attempt === 0 ? readLast(opts.realm) : undefined;
+      const prefer = attempt === 0 ? opts.prefer?.() ?? readLast(opts.realm) : undefined;
       try {
         const placed = await rt.rpc<{ matchId: string; shard: number; room: string }>('hub.join', { ...(prefer ? { prefer } : {}), ...(opts.realm === 'plaza' ? {} : { realm: opts.realm }) });
         const handle = await rt.joinMatch({ matchId: placed.matchId });

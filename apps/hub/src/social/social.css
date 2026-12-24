@@ -1,0 +1,733 @@
+/* Friends, party and trips (src/social). Pixel boxes like the Account panel and the guide cards, on the
+   same rows as core/touch.css. Nothing here applies before the hub lists the features: the elements
+   do not exist. */
+
+/* ---------- The button in the top bar */
+
+.social-btn {
+  position: relative;
+}
+
+.social-icon {
+  width: 18px;
+  height: 18px;
+  /* Two heads and shoulders, in hard pixels. */
+  background:
+    linear-gradient(currentColor, currentColor) 2px 2px / 6px 6px,
+    linear-gradient(currentColor, currentColor) 0 10px / 10px 6px,
+    linear-gradient(currentColor, currentColor) 11px 4px / 5px 5px,
+    linear-gradient(currentColor, currentColor) 12px 11px / 6px 5px;
+  background-repeat: no-repeat;
+}
+
+.social-badge {
+  min-width: 10px;
+  padding: 5px 4px 3px;
+  background: var(--yellow);
+  box-shadow: 0 0 0 2px var(--ink);
+  font: 400 8px/1 var(--pixel-head);
+  text-align: center;
+  color: var(--ink);
+  text-shadow: none;
+}
+
+.social-badge[hidden] {
+  display: none;
+}
+
+.social-btn .social-badge {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+}
+
+/* The top bar measures its buttons in `--bar-actions` (style.css): one more is in the row now. */
+@media (min-width: 1440px) and (max-width: 1679px) {
+  #hud:has(.social-btn) .verse {
+    right: calc(var(--hud-gap) + 600px);
+    left: auto;
+    transform: none;
+  }
+
+  #hud:has(.social-btn) .brand {
+    max-width: calc(100% - 2 * var(--hud-gap) - 600px - 250px - 16px);
+  }
+}
+
+@media (max-width: 1439px) {
+  #hud:has(.social-btn) {
+    --bar-actions: 580px;
+  }
+}
+
+@media (max-width: 1199px) {
+  #hud:has(.social-btn) {
+    --bar-actions: 404px;
+  }
+
+  .social-btn-text {
+    display: none;
+  }
+}
+
+@media (max-width: 959px) {
+  #hud:has(.social-btn) {
+    --bar-actions: 284px;
+  }
+}
+
+/* The menu's footer has room for three buttons in a row. */
+.menu-foot:has(.social-menu-btn) {
+  flex-wrap: wrap;
+}
+
+/* ---------- Buttons and fields */
+
+.social-do {
+  flex: none;
+  min-height: 30px;
+  padding: 8px 10px 6px;
+  border: 0;
+  background: var(--yellow);
+  box-shadow: 0 0 0 2px var(--ink);
+  font: 400 8px/1.3 var(--pixel-head);
+  text-transform: uppercase;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.social-do.quiet {
+  background: var(--navy);
+  color: var(--cream);
+}
+
+.social-do.danger {
+  background: var(--red-dark);
+  color: var(--cream);
+}
+
+.social-do:hover {
+  background: var(--cream);
+  color: var(--ink);
+}
+
+.social-do[aria-pressed="true"] {
+  background: var(--red);
+  color: var(--yellow);
+}
+
+.social-do[aria-disabled="true"],
+.guide-close[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.social-do.quiet[aria-disabled="true"]:hover {
+  background: var(--navy);
+  color: var(--cream);
+}
+
+#hud .social-do:focus-visible,
+#hud .social-do.pad-focus,
+.trip-card .guide-close:focus-visible,
+.trip-card .guide-close.pad-focus {
+  outline: 2px dashed var(--yellow-2);
+  outline-offset: 4px;
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+#hud .social-field {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 9px 10px 7px;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: var(--ink);
+  box-shadow: 0 0 0 3px var(--blue-3);
+  font: 400 20px/1 var(--pixel-body);
+  color: var(--cream);
+  caret-color: var(--yellow);
+}
+
+#hud .social-field:focus {
+  box-shadow: 0 0 0 3px var(--yellow);
+}
+
+#hud .social-field::placeholder {
+  color: #7f9be0;
+}
+
+#hud .social-story {
+  display: block;
+  width: calc(100% - 6px);
+  margin: 0 3px 14px;
+  line-height: 1.1;
+  resize: none;
+  pointer-events: auto;
+}
+
+/* ---------- The panel */
+
+.social-panel {
+  position: absolute;
+  top: calc(var(--hud-gap) + 60px);
+  right: calc(var(--hud-gap) + 8px);
+  /* Over the guide cards, like the Account panel, which never shows at the same time. */
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  width: 420px;
+  max-width: calc(100% - 2 * var(--hud-gap) - 16px);
+  max-height: calc(100% - 2 * var(--hud-gap) - 76px);
+  box-sizing: border-box;
+  padding: 14px 14px 12px;
+  background: var(--blue);
+  box-shadow: var(--px-gold-frame), inset 4px 4px 0 0 var(--blue-2), inset -4px -4px 0 0 var(--navy), 12px 12px 0 0 rgba(2, 10, 40, 0.5);
+  outline: 0;
+  font: 400 20px/1.05 var(--pixel-body);
+  color: var(--cream);
+  pointer-events: auto;
+}
+
+.social-panel[hidden],
+.social-tabs[hidden],
+.social-back[hidden] {
+  display: none;
+}
+
+body.gated .social-panel {
+  visibility: hidden;
+}
+
+.social-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.social-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: 400 12px/1.5 var(--pixel-head);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--yellow);
+  text-shadow: 2px 2px 0 var(--ink);
+}
+
+/* A tab's name. On the other screens it can be a player's, which stays as they wrote it. */
+.social-back[hidden] + .social-title {
+  text-transform: uppercase;
+}
+
+.social-tabs {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.social-tabs .social-do {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.social-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  /* Room for the outlines of the first and last controls. */
+  margin: 0 -6px;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--blue-3) transparent;
+}
+
+.social-foot {
+  margin: 10px 0 0;
+  outline: 0;
+}
+
+.social-foot:empty {
+  display: none;
+}
+
+.social-note {
+  margin: 10px 0 0;
+  color: var(--yellow-2);
+}
+
+.social-note.bad {
+  color: #ffb3a8;
+}
+
+.social-note:empty {
+  display: none;
+}
+
+.social-part {
+  margin: 0 0 16px;
+}
+
+.social-label {
+  margin: 0 0 8px;
+  font: 400 9px/1.5 var(--pixel-head);
+  text-transform: uppercase;
+  color: var(--yellow);
+  text-shadow: 2px 2px 0 var(--ink);
+}
+
+.social-text {
+  margin: 0 0 12px;
+}
+
+.social-text.soft {
+  color: var(--sky);
+}
+
+.social-text.warn {
+  padding: 8px 10px 6px;
+  background: var(--navy);
+  box-shadow: inset 4px 0 0 0 var(--yellow);
+  padding-left: 14px;
+}
+
+/* Under places that may be old, in the panel and in the party bar. */
+.social-old {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px 6px 14px;
+  background: var(--navy);
+  box-shadow: inset 4px 0 0 0 var(--yellow);
+}
+
+.party-bar .social-old {
+  box-shadow: inset 4px 0 0 0 var(--yellow), 0 0 0 2px var(--ink);
+}
+
+.social-old-text {
+  flex: 1 1 0;
+}
+
+.social-add {
+  display: flex;
+  gap: 14px;
+  margin: 0 3px 16px;
+}
+
+.social-add .social-field {
+  flex: 1;
+}
+
+.social-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.social-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 10px 7px 12px;
+  background: rgba(10, 31, 107, 0.75);
+  box-shadow: inset 4px 0 0 0 var(--accent, var(--blue-3));
+}
+
+.social-row.plaza,
+.social-row.here {
+  --accent: var(--green);
+}
+
+.social-row.game {
+  --accent: var(--cyan);
+}
+
+.social-row.asks {
+  --accent: var(--yellow);
+}
+
+.social-row.offline,
+.social-row.away {
+  --accent: #51629c;
+}
+
+.social-who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.social-name {
+  overflow-wrap: anywhere;
+}
+
+.social-place {
+  font-size: 18px;
+  color: var(--sky);
+}
+
+.social-row.offline .social-name,
+.social-row.away .social-name {
+  color: #c6d3f5;
+}
+
+.social-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 2px 2px 14px;
+}
+
+.social-part > .social-buttons {
+  margin-bottom: 0;
+}
+
+.social-part > .social-choices {
+  margin: 2px 2px 0;
+}
+
+.social-part > .social-choices + .social-text {
+  margin: 10px 0 0;
+}
+
+.social-choices {
+  display: flex;
+  gap: 12px;
+}
+
+.social-choices.wrap {
+  flex-wrap: wrap;
+}
+
+.social-list + .social-do {
+  margin: 14px 2px 2px;
+}
+
+.social-column {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  margin: 2px;
+}
+
+.social-column .social-do {
+  min-height: 36px;
+}
+
+.party-star {
+  margin-right: 6px;
+  color: var(--yellow);
+}
+
+/* ---------- The party while walking */
+
+.party-bar {
+  position: absolute;
+  top: calc(var(--hud-gap) + 66px);
+  left: calc(var(--hud-gap) + 4px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  width: 250px;
+  font: 400 19px/1 var(--pixel-body);
+  color: var(--cream);
+}
+
+.party-bar[hidden],
+body.gated .party-bar {
+  display: none;
+}
+
+#hud .party-head {
+  padding: 9px 10px 7px;
+  border: 0;
+  background: var(--blue);
+  box-shadow: var(--px-blue);
+  font: 400 9px/1 var(--pixel-head);
+  text-transform: uppercase;
+  color: var(--yellow);
+  text-shadow: 2px 2px 0 var(--ink);
+  cursor: pointer;
+}
+
+#hud .party-head:hover,
+#hud .party-head:focus-visible {
+  background: var(--blue-2);
+  box-shadow: var(--px-blue-hover);
+}
+
+.party-members {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.party-member {
+  display: flex;
+  align-items: baseline;
+  padding: 4px 8px 2px;
+  background: rgba(10, 31, 107, 0.82);
+  box-shadow: inset 4px 0 0 0 var(--green), 0 0 0 2px var(--ink);
+  padding-left: 12px;
+}
+
+.party-member.away {
+  box-shadow: inset 4px 0 0 0 #51629c, 0 0 0 2px var(--ink);
+  color: #c6d3f5;
+}
+
+.party-name {
+  flex: 1 1 auto;
+  min-width: 40px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.party-status {
+  flex: 0 0 auto;
+  max-width: 62%;
+  margin-left: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sky);
+}
+
+/* ---------- Cards: an invite, and the trip */
+
+/* An invite waits in the free corner. It is no dialog: the player walks on. */
+.guide-card.invite-card {
+  top: auto;
+  right: calc(var(--hud-gap) + 4px);
+  /* Over the two lines of the controls hint. */
+  bottom: calc(var(--hud-gap) + 88px);
+}
+
+.invite-from {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+
+.trip-card.guide-card {
+  /* In #app, over the menu: whoever is taken along must see it and be able to stay. */
+  z-index: 5;
+  top: 74px;
+  right: 0;
+  left: 0;
+  width: 380px;
+  max-width: calc(100% - 24px);
+  margin: 0 auto;
+  outline: 0;
+  /* Solid: it covers the hints and the chat, and is there to be read in 3 seconds. */
+  background: var(--navy);
+  box-shadow: var(--px-gold-frame), inset 4px 4px 0 0 var(--blue-2);
+}
+
+/* It lies over the plaza's yes / no question, which comes first and has the keys. */
+#app:has(.guide-confirm:not([hidden])) > .trip-card {
+  visibility: hidden;
+}
+
+.trip-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+  color: var(--sky);
+}
+
+.trip-seconds {
+  min-width: 26px;
+  font: 400 24px/1 var(--pixel-head);
+  color: var(--yellow);
+  text-shadow: 3px 3px 0 var(--ink);
+}
+
+.trip-card .guide-close {
+  min-height: 44px;
+  padding-inline: 16px;
+  font-size: 10px !important;
+  line-height: 1.4 !important;
+}
+
+.trip-card .guide-no {
+  white-space: nowrap;
+}
+
+/* The light background of these states needs dark words on the blue button too. */
+.social-card .guide-close:hover,
+.social-card .guide-close:focus-visible,
+.social-card .guide-close.pad-focus {
+  background: var(--cream);
+  color: var(--ink) !important;
+}
+
+.trip-card .guide-no:only-child {
+  flex: 1;
+  background: var(--yellow);
+  color: var(--ink) !important;
+}
+
+.trip-key {
+  margin-left: 10px;
+  padding: 3px 4px 2px;
+  background: var(--ink);
+  font-size: 8px;
+  color: var(--yellow);
+}
+
+/* ---------- Chat: a press on somebody's line */
+
+#hud .chat.open.names .chat-line.from {
+  cursor: pointer;
+}
+
+#hud .chat.open.names .chat-line.from:hover .chat-name,
+#hud .chat.open.names .chat-name:focus-visible {
+  color: var(--yellow);
+  text-decoration: underline;
+}
+
+/* The lines stand close together. */
+#hud .chat.open.names .chat-name:focus-visible {
+  outline-offset: 0;
+}
+
+/* ---------- Touch */
+
+html[data-touch] .social-do {
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 9px;
+}
+
+html[data-touch] #hud .social-field {
+  min-height: 44px;
+}
+
+html[data-touch] .social-btn-text,
+html[data-touch] .menu .social-menu-btn {
+  display: none;
+}
+
+/* Three buttons and a long Verse fit a narrow phone. "How it works" is in the menu as well. */
+@media (max-width: 519px) {
+  html[data-touch] #hud:has(.social-btn) .guide-help-btn {
+    display: none;
+  }
+
+  /* Beside the closed chat, which takes two thirds of the width. */
+  html[data-touch] #hud .party-head,
+  html[data-touch] .party-bar .social-do {
+    padding-inline: 6px;
+    font-size: 8px;
+  }
+}
+
+/* The touch controls are away while the panel is open, so it takes the whole height. */
+html[data-touch] .social-panel {
+  top: calc(var(--edge-t) + 4px);
+  right: calc(var(--edge-r) + 4px);
+  width: 460px;
+  max-width: calc(100% - var(--edge-l) - var(--edge-r) - 8px);
+  max-height: calc(var(--vvh, 100dvh) - var(--safe-t) - var(--safe-b) - 36px);
+}
+
+html[data-touch][data-keyboard="open"] .social-tabs {
+  display: none;
+}
+
+/* One button under the touch buttons, clear of the stick on the left and of Jump below. */
+html[data-touch] .party-bar {
+  top: calc(var(--row-3) + 68px);
+  right: calc(var(--edge-r) + 4px);
+  left: auto;
+  align-items: flex-end;
+  gap: 14px;
+  width: auto;
+}
+
+html[data-touch] #hud .party-head {
+  min-height: 44px;
+  opacity: 0.9;
+}
+
+html[data-touch] .party-members,
+html[data-touch] .party-bar .social-old,
+html[data-touch] .party-bar [data-key="travel"] {
+  display: none;
+}
+
+/* A card has the row, as in core/touch.css. */
+html[data-touch] #hud:has(> .guide-card:not([hidden])) > .party-bar,
+html[data-touch] #hud:has(> .invite-card:not([hidden])) > .guide-card:not(.invite-card) {
+  display: none;
+}
+
+html[data-touch] #hud .guide-card.invite-card {
+  bottom: auto;
+}
+
+html[data-touch] .trip-card.guide-card {
+  top: calc(var(--row-3) + 4px);
+  max-width: calc(100% - var(--edge-l) - var(--edge-r) - 16px);
+}
+
+html[data-touch] #hud .chat.open.names .chat-line.from {
+  padding: 10px 0;
+}
+
+@media (max-height: 499px) {
+  /* The next step stands beside the head: under it is Jump. */
+  html[data-touch] .party-bar {
+    top: calc(var(--row-2) + 68px);
+    flex-direction: row-reverse;
+    align-items: center;
+  }
+
+  /* The keyboard leaves room for the field and little else. */
+  html[data-touch][data-keyboard="open"] .social-head {
+    display: none;
+  }
+
+  html[data-touch] .trip-card.guide-card {
+    top: calc(var(--edge-t) + 4px);
+  }
+
+  /* Who asks, and the answers: the card stays above the player. */
+  html[data-touch] .invite-card .guide-title,
+  html[data-touch] .invite-card .guide-lede {
+    display: none;
+  }
+}
+
+/* A low window on a computer: the names would run into the chat. */
+@media (max-height: 559px) {
+  .party-members,
+  .party-bar .social-old {
+    display: none;
+  }
+}
