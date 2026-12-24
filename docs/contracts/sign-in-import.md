@@ -99,11 +99,19 @@ The port is part of the host. A referrer that is not an http(s) address counts a
 | `t` alone | The table in §2.3 |
 | nothing | `resume` if this tab holds a session for this game, else `none` |
 
+- **A page that takes the ticket out of its address before the SDK has loaded** (Sproto Coop Battle) passes three things to `createHubSdk`, and the first to `beginHubVisit` too. This is a supported use.
+  - `visit`: `location` with the fragment as it arrived, and `replaceUrl(url)`. After a sign-in, `url` is the address the player left **with `#t=<ticket>` in it again**. Such a page keeps the ticket and shows the rest.
+  - `readHash`: the kept fragment, with the ticket, until `writeHash` is called.
+  - `writeHash(hash)`: forgets the ticket when `hash` has no `t`. A `hash` with a `t` gives the ticket back, because the hub did not answer (§3.5) or because the SDK has taken only the other keys out so far. The page then keeps it for the next `init`, or puts it into its address, where a reload finds it too. A `writeHash` that only forgets loses the player's visit when one answer is lost.
+  - `signIn` takes the way back from `visit`, which is the first address. When the player has moved on since, the page passes `signIn(game, { search, hash })`. A ticket that comes later, through `readHash` or in the address, is judged as one that did not open the page (§2.3). The page's present path and query stay.
+- **A game with its own `readHash` and `writeHash` only** handles the fragment. The SDK puts the query back itself, in `init`. A game that reads its query earlier calls `beginHubVisit` first.
+- **The browser may refuse to change the address,** for example in a sandboxed page. The answer and the sign-in are the same. The ticket then stays visible, and one from another site is still not used.
+- **A game with its own `assign`** goes to the address it is given. `exit` and `signIn` give different ones.
 - A record older than 15 minutes still counts as a match. The only difference is that the old address is not put back.
 - The record is deleted the first time a `state` arrives, whether it matches or not.
 - **A `g` key in the arriving address is kept** when the player's address is put back. Otherwise a phone would lose the Low hint after every sign-in.
 - The verdict is kept in `sessionStorage` as `hub:<game>:visit` = `{ t, kind, verified }`, so a reload cannot turn an unverified visit into a verified one. A session without a mark counts as unverified.
-- If the fragment gets a new ticket without a page load, that ticket is judged anew.
+- If the fragment gets a new ticket without a page load, that ticket is judged anew, and is never `verified`.
 - After `cancelled` or `refused`, `init` goes on with the session this tab already had, if any. `redeemTicket` answers `ticket_invalid`.
 
 **Arcade.** `index.html` sends a visit on to `legacy.html`, so `legacy.html` sees Arcade itself as the referrer. Before it forwards, `index.html` saves `document.referrer` in `sessionStorage` as `hub:sproto-arcade:referrer`, but an empty text when the browser says that `index.html` was reloaded (§2.3): `legacy.html` cannot see that. `legacy.html` reads it once, deletes it and passes it as `env.referrer`. `index.html` forwards `#signin=cancelled&…` as well as `#t=`.
@@ -146,6 +154,8 @@ Types: `packages/hub-sdk/src/sessionState.ts`; `sessionState` and `onSessionStat
 | `signed_out` | Hub sign-out, a password reset, or the refresh was refused (7 days idle) | **stop**: progress stays on this device, marked unsynced | **dropped** |
 
 Rewards wait on the device in every case (§3.4). A network failure is never an ending.
+
+**The game hears of an ending after the SDK has dealt with it.** What it does in its `onSessionState` listener already counts as after the end: a reward waits for the player, or finds no session when the state has `atLoad`. `exit()` goes to the hub.
 
 **One exception, with a hub that cannot say why** (no `identity.v1`). If `init` sends a waiting row on its own session and the hub answers that the session is over, the SDK drops the session, as 0.16.1 does: the reason is `closed`, saves stop, and the game runs standalone until the player enters again. When a call later in the visit finds the ending, or the timer that sends a waiting row once more (§3.4), the session is kept, as in the table.
 
@@ -190,22 +200,38 @@ The state changes from the hub's answer. Only when the 6 hours are over and the 
 
 The session is known to be over once `sessionState()` says `ended`. From then on the SDK sends only a key that was sent before, and only while it still has the session, because the hub looks the key up before the session and gives the first answer.
 
-`getTicketBalance` rejects with `session_closed` once the session is gone. 0.16.1 did so for the call that found out, and resolved with 0 Tickets after it. 0.17.0 often knows before any call, so the player would see 0 at once.
+`getTicketBalance` rejects with `session_closed` after `signed_out`. 0.16.1 resolved with 0 Tickets once the login was refused, and 0.17.0 often knows before any call, so the player would see 0 at once. While saves continue, it gives the real balance: the hub does not ask for an open session there.
 
-A page that **loads** after the login is gone (`signed_out`) plays standalone: rewards answer `no_session` and are not stored, as in 0.16.1. What waited before stays for the player's next session.
+A page that **loads** after the login is gone (`signed_out`, `atLoad`) plays standalone, as in 0.16.1. Nothing is stored, and the answers differ: `earnTickets` gives `{ ok: false, reason: 'no_session' }`, `reportEvent` gives `{}` and `reportGoal` gives `[]`. An empty answer does not say why. What waited before stays for the player's next session.
 
-A purchase must not happen by itself days later without the player knowing. A game that says "will be sent later" reads `details.queued`, and treats an answer that decides nothing in the same way. Duel's `stillQueued` follows it.
+**"Can earn" is `sessionState()`, not `getSession()`,** because `getSession()` keeps answering while saves continue. `live`: a reward is paid now. `ended` without `atLoad`: it waits for the next session. `ended` with `atLoad`, or `none`: there is no reward.
+
+**When `signed_out` comes while the page is open, a game does not call the progress store's `release()`.** The progress stays with the account, marked unsynced, and goes up after the next sign-in. After `release()`, new progress would go to the device's own save, and an account that has already imported once would never get it.
+
+**With `atLoad`, it does call `release()`,** as for every visit that did not get a session. The store may still hold progress in memory for a login that will not come, and without `release()` that progress is gone when the page closes.
+
+**When a later `init` on the same page finds the sign-out** (`ended` without `atLoad`), the game calls `attach(sdk, <the player before>)` again if it had called `hold()` for that `init`. The store then keeps new progress for that player. Without it, `pending` holds it in memory only.
+
+**A game asks `rewardWaits(error)`** in the `catch` of `reportEvent` and `earnTickets`. It is true exactly when the SDK keeps the reward and sends it later, by the rule the outbox itself uses. Codes are not enough: a lost connection rejects with a plain `TypeError`, without `code` or `details`, and the reward still waits. `waitingText(name, error)` has the line for the player: sign in to receive it, or it will be sent again. It says "The hub did not answer" after a lost connection or a timeout, and also after other failures of the server that did come with an answer: `rpc_failed` with HTTP 429, 401 or 500, and `unauthorized`. After `too_soon`, `rate_limited` and `maintenance` it leaves that sentence out. That the reward is saved and will be sent again is true each time. Where the browser refuses IndexedDB, the SDK can keep the reward only until the page closes, as in 0.16.1.
+
+**A purchase must not happen by itself days later without the player knowing.** So the row of one that finds the session over is deleted. One that got no answer stays, as in 0.16.1: it may have worked, and the next `init` sends it with the same key. `rewardWaits(error)` tells the two apart. False: nothing was taken, and nothing will be. True: not decided. The game says "not confirmed", and tries again only with the same key and amount: while the first try waits, the SDK sends that one again under its key, whatever amount is asked for. When the browser cannot delete a refused row, the error says `details.queued: true`, so the answer is true then too. One limit of "false": after a try that was not confirmed it proves nothing, because another tab may have sent the row meanwhile. So the game shows the balance. Duel's `stillQueued` does not do this yet: it takes every `session_closed` for undecided.
 
 **Sending what waits.** `init` sends the rows only when the session is open. A refused row does not drop the session any more, because that would also stop the saves. The exception is an older hub (§3.1).
 
-| Answer to a waiting row | The SDK |
+| Answer to a waiting row that `init` sends | The SDK |
 |---|---|
 | `session_ticket_cap` on `tickets.earn` | Keeps the row for the player's next session, unless its amount alone is over the cap (200). Then it can never fit and is deleted |
 | `session_ticket_cap` or `daily_ticket_cap` on `session.event` | Deletes the row. The server stores that refusal under the key, so asking again cannot change it. The Relic or item is granted; only the Tickets are lost |
-| `too_soon` | Keeps it, and sends the waiting rows once more at the error's `retryAt`, counted on the hub's clock |
+| `too_soon` | Keeps it, and sends the waiting rows once more at the error's `retryAt`, counted on the hub's clock. An `init` that opens no other session does not change that time |
 | anything else | [registry-sdk-touch.md §4.2](registry-sdk-touch.md) |
 
+**A direct `earnTickets` that meets a full cap is not kept.** It rejects with `session_ticket_cap`, `rewardWaits(error)` is false, and the SDK drops the row, as in 0.16.1. A game that wants those Tickets keeps its own record and sends the **same key and amount** in the next session. That never pays twice, also when the SDK still has a row for that key.
+
 `init` answers `waiting` (absent when 0), so the game can say "2 rewards are waiting".
+
+**No reward is sent again by itself during a visit,** except when a waiting row that `init` sent was `too_soon`: then all waiting rows go out once more (table above). A game that wants a reward to go out without a reload makes the same call again, with the same key, at the next save and at the browser's `online` event, or after `retryAt`. For a goal it calls `reportGoal` again, which keeps its key.
+
+If such an `earnTickets` meets a full cap, it is a direct call: the SDK drops its row too. So the game keeps the key and the amount until a call has succeeded, and sends them again in the next session.
 
 **A game with a Ticket queue of its own gives way to the SDK.** The SDK keeps a waiting `tickets.earn` row under its key. If the game moves the same Tickets to a new key, both keys can be paid. So:
 
@@ -216,24 +242,39 @@ A purchase must not happen by itself days later without the player knowing. A ga
 
 A refusal is no proof that the SDK has dropped its row. It keeps the row on `too_soon`, `rate_limited` and `maintenance`, and its delete can fail while the browser's storage is slow or blocked.
 
-NOBU breaks this in `bankCarry()` (`src/hub/hubBridge.js`): when the cap is full it moves a carry to a new key without asking about the old one. Played through with its real bridge on the mock, 20 Tickets were paid twice:
-
-| Case | with 0.16.1 | with 0.17.0 |
-|---|---|---|
-| The carry was paid but the answer got lost, then the cap filled up and the page was reloaded | twice, **today** | twice |
-| The carry never arrived, and NOBU's delete of the SDK's row fails or the page closes first | once | twice |
-| Both cases, when `bankCarry()` returns on `session_ticket_cap` and leaves the carry under its key | once | once |
-
-So NOBU changes `bankCarry()` before it takes 0.17.0, better sooner. Its other way to a new key, a refused level clear that becomes a carry (`flush`, `_addCarry`), pays twice only when the SDK's delete fails, with both versions. By the rule above it keeps the key too.
+NOBU follows this rule before it takes 0.17.0, better sooner: on `session_ticket_cap`, `bankCarry()` (`src/hub/hubBridge.js`) returns and leaves the carry under its key. A refused level clear that becomes a carry (`flush`, `_addCarry`) keeps its key too.
 
 ### 3.5 Words
 
 Every game shows `SESSION_ENDED_TEXT` and a Sign in button that calls `signIn()`. The text names no Tickets or Relics, because not every game pays them.
 
-| Saves | Text |
-|---|---|
-| continue | "Your hub session has ended. Your progress is saved. Sign in again to keep earning rewards." |
-| stopped | "Your hub session has ended. Your progress is kept on this device until you sign in. Sign in again to keep earning rewards." |
+| `sessionState()` | Key | Text |
+|---|---|---|
+| `savesContinue: true` | `saved` | "Your hub session has ended. Your progress is saved. Sign in again to keep earning rewards." |
+| `savesContinue: false`, the page was open | `device` | "Your hub session has ended. Your progress is kept on this device until you sign in. Sign in again to keep earning rewards." |
+| `savesContinue: false`, `atLoad: true` | `loaded` | "You are signed out of the hub. Sign in to continue with your account's progress. What you do before that stays on this device." |
+
+So the key is `savesContinue ? 'saved' : atLoad ? 'loaded' : 'device'`. Three things only the game knows:
+
+- **Did its own last save arrive?** `saved` follows `savesContinue` alone, which says that the hub still takes saves. After a save that was refused, or that found no connection, "Your progress is saved" is not true. So the game waits for that save (`await store.flush()`), and shows `device` unless it arrived (`store.sync()` is `synced`).
+- **Does its own server keep the character?** In the online worlds of The People's Bitcoin `saved` is right also when `savesContinue` is false: nothing of that character is on the device.
+- **Who sees the button?** After the end of a session it says Sign in, for a guest too. "Create account" is for a guest whose session is live.
+
+Sign in must work without a pointer. A game that can be played with a controller or keys has it as a row in its menu as well as a button.
+
+`atLoad` says that the session was already gone when the page loaded. Nobody knows who sits there now, so the page shows the device's own save and not the account's. A page that had its session never gets `atLoad`, also when a second `init` finds the sign-out, or when a call found it before that `init`. Its rewards go on waiting for the player. The exception is another player's session, which a second `init` takes from the tab after the browser's Back (below). If that player has signed out, it was before this page had the session: the state has `atLoad`, and nothing earned here is that player's. Until that `init` has answered, the page is still the player's from before, unless it was left with `exit()`: once the page has the other session, rewards wait for the player from before, and saves, exchanges and purchases answer `session_closed`. A page that noticed the sign-out while it was open and is then reloaded has no session to lose: its state is `none`, and the game shows its normal Sign in button.
+
+**Two `init` calls at once,** or an `init` and a `redeemTicket`: when a new ticket has opened a session, or one `init` has found the session gone, a late answer to the other changes nothing. Of two tickets, the newer one that opened a session counts. A new session starts with nothing known about the player before.
+
+**When a new ticket is refused or gets no answer,** `init` rejects and the page keeps the session it had, as in 0.16.1. A ticket without an answer goes back into the address, so that a reload tries it again (through `writeHash`, for a page that has its own: §2.4), but only when no newer ticket has arrived since. `sessionState()` and `supports()` then say what they said before, and the timers for the 6 hours and for a waiting row go on. The same is true when a page that is open calls `init` without a ticket and the hub does not answer. If the sign-out from that session had been noticed before, the state says `ended` again, and rewards go on waiting for that player. An `init` without a ticket leaves the state as it was. So until a ticket has been accepted, what is earned here is the player's from before, also when the ticket was somebody else's: a game offers to try again, and does not play on as the new player.
+
+**The browser's Back** can show a page again as it was, with the account of that moment: after `signIn()`, or after another player has opened a game in the same tab. The game then loads the page again:
+
+```js
+addEventListener('pageshow', (event) => { if (event.persisted) location.reload(); });
+```
+
+Until then the SDK keeps the two apart: no call of the older page uses the other player's session, writes over it or removes it. A newer session of the same player is not written over or removed either. A new `init`, as after the reload, takes the session that the tab holds for this game, or none.
 
 `signIn()` brings the player back to the same place. `exit()` still goes to the plaza.
 
@@ -527,22 +568,38 @@ Types: `packages/hub-sdk/src/progressImport.ts`; `import` and `importOffer()` in
 
 > Add progress from this device to **kenji**? 3 levels, 12 dogs. You can do this once for each game. If you choose Not mine, we will not ask again on this device.
 
-Buttons: "Add it", "Not mine". Closing it stores nothing, and it comes back next visit. The words are in `IMPORT_TEXT` (`question(offer)`, `accept`, `decline`), so every game asks the same. The game draws the question, and puts it on the page as text, never as HTML: a player chose the account name. The SDK owns the rules. The account name is there because the computer may be shared.
+| Button | `IMPORT_TEXT` | Does |
+|---|---|---|
+| "Add it" | `accept` | `offer.accept()` |
+| "Not mine" | `decline` | `offer.decline()` |
+| "Ask me later" | `later` | Only closes the question. Nothing is stored, and it comes back next visit |
+
+**The question ignores input for its first half second.** It opens without being asked for, and its answer cannot be undone, so a key or a tap that was meant for the game must not answer it.
+
+After "Add it" the game shows `IMPORT_TEXT[await offer.accept()]`:
+
+| Answer | Text |
+|---|---|
+| `imported` | "Added to your account." |
+| `pending` | "Added on this device. The hub does not have all of it yet. The game tries again by itself." |
+| `failed` | "Nothing was added. Try again later." |
+
+The words are the same in every game. The game draws the question, and puts it on the page as text, never as HTML: a player chose the account name. The SDK owns the rules. The account name is there because the computer may be shared.
 
 ### 5.3 "Add it"
 
 | # | `accept()` | If it stops here |
 |---|---|---|
-| 1 | Reads the cloud save, the device copy and the `imported-by` mark as they are **now**, not as they were when the question opened, and runs `from()` on them. No cloud save to read, or the device copy went to another account meanwhile: `'failed'` | nothing changed |
+| 1 | Reads the cloud save, the device copy and the `imported-by` mark as they are **now**, not as they were when the question opened, and runs `from()` on them. No cloud save to read, the device copy went to another account meanwhile, or it is gone or cannot be read: `'failed'` | nothing changed |
 | 2 | Checks the size. Too large: `'failed'` | nothing changed |
 | 3 | Marks the device copy as added to this account, so that no other account is offered it. The browser cannot store that: `'failed'` | next visit asks again |
-| 4 | Writes the result to the cloud. Another device was quicker: again from step 1, with its save. Refused: takes the mark back, unless the account's copy here has it all by now (another tab added it), `'failed'`. No answer: keeps the result in the account's copy on this device, `'pending'` | next visit asks again, or records it without asking if the hub has it. After "no answer": sends it and records it, without asking |
+| 4 | Writes the result to the cloud. Another device was quicker: again from step 1, with its save. Refused: takes the mark back, unless the account's copy here has it all by now (another tab added it), `'failed'`. No answer: keeps the result in the account's copy on this device, `'pending'`. If the game has moved the store on during this step, it is `'pending'` too, but nothing is kept here: the question comes back if the hub has not got it | next visit asks again, or records it without asking if the hub has it. After "no answer": sends it and records it, without asking |
 | 5 | Writes the result into the account's copy on this device, and runs `from()` once more with both copies as they are now. Not null, or the player played on meanwhile: `'pending'` | next visit asks again if something is missing, else records it |
 | 6 | `account.import_decide {decision: 'imported'}`, then `'imported'` | `'pending'`; next visit sees there is nothing to add and records it, without asking |
 
-After `'failed'` nothing was added, and the player may press again. Doing it twice changes nothing. **The device copy is never changed or deleted.**
+`accept()` asks the hub first and can take a few seconds, so the game shows that something is happening. After `'failed'` nothing was added, and the player may press again. Doing it twice changes nothing. **The device copy is never changed or deleted.**
 
-Nothing that is too large ever gets into the account's copy on the device by an import: every later save would carry it and fail. Two devices of one account that were both offline can still have more together than fits; that is a matter of `toCloud`, with or without an import.
+The size is checked before anything is sent, so a refused import never gets into the account's copy on the device: every later save would carry it and fail. One case is left. When the write gets no answer, the result stays in that copy, and the next save merges it with what the cloud has by then. If another device has added much meanwhile, both together can be too large: `save_too_large`, and `sync()` is `error`. Two devices of one account that were both offline can still have more together than fits; that is a matter of `toCloud`, with or without an import.
 
 ### 5.4 What is stored where
 
@@ -561,7 +618,7 @@ Anyone can edit what is on their device. Leave out everything that is worth some
 - Tickets, Verse, Relics, items, pets, equipment
 - currency, bank, XP and characters
 - board times and wins, and anything that would be posted as one
-- "already paid" and "claimed" marks, in both directions
+- "already paid" and "claimed" marks, in both directions. A saved field that is progress and also means "already paid" is such a mark: leave it out
 - unlocks that help in PvP or a wager
 
 Story progress, cosmetic medals and personal bests that are never posted are fine. A forged one fools only its owner, and a game session can already write any save it likes.
@@ -575,7 +632,7 @@ Import calls no reward method: no `reportEvent`, `earnTickets` or `submitScore`.
 | Game | Import |
 |---|---|
 | NOBU | Story, levels, dogs, bones, medals, personal best times. `playthrough` and `gauntlets[*].firstPaid` come from the account. Every trial's `pid` becomes null, so no old time is posted. Left out: wallet, lives, gear, score queue |
-| The People's Bitcoin | **Nothing.** The offline save is a whole world with bank and Tickets, and the online character is written by the server. It says: "Your offline game stays on this device. Your online character starts fresh." |
+| The People's Bitcoin | **Nothing.** The offline save is a whole world with bank and Tickets, and the online character is written by the server. It says: "Your offline game stays on this device. Your online character has its own progress." |
 | Each other game | Sorts its own fields by §5.5 in Phase 3, and supplies `import` or states that there is none |
 
 NOBU's function, to start from:
@@ -590,6 +647,11 @@ from(device, account) {
   return canonical(next) === canonical(account) ? null : next; // canonical: JSON with sorted keys
 }
 ```
+
+It leaves two choices to each game:
+
+- **Two equal times:** keep the account's row. Otherwise the player named in that row changes, although nothing got better.
+- **What is worth a question:** marks for an intro or a tutorial alone are not. Give null when nothing else would come over.
 
 Each game tests over many generated saves, unequal playthroughs included:
 
@@ -983,9 +1045,9 @@ SET LOCAL lock_timeout = DEFAULT;
 | `profile.get` | adds `account` and `session` with the states of §3.2, on the mock's clock |
 | `identity.v1` | `account.sign_out`, `account.mature_set`, and the three `account.reset_*` |
 | `import.v1` | `account.import_get`, `account.import_decide`. Only `imported` exists |
-| Sign-in | `hub.signIn(url, { player?, cancel? })` plays the hub's card and gives the fragment to come back with |
+| Sign-in | `hub.signIn(url, { player?, cancel?, graphics? })` plays the hub's card and gives the fragment to come back with. With `graphics: 'low'` it has `g=low` (§2.1), as `hub.enter(game, { graphics: 'low' })` |
 | Reset | As a hub with the flag off: `reset_status` answers `{ available: false }`, `reset_request` answers `reset_unavailable`, `reset_confirm` answers `reset_invalid`. The reset page is tested with the `memory` provider |
-| Sign-out | closes the session, sets the stamp, burns tickets |
+| Sign-out | closes the session, sets the stamp, burns tickets. `atLoad`: `await hub.plaza().rpc('account.sign_out')`, then `createHubSdk(page.reload().env)` |
 | `portal_mature_gate` | off, as at release |
 
 Samples in `packages/hub-sdk/contract/identity.json`, at least:
@@ -1099,8 +1161,8 @@ Tests that exist and must change:
 
 **Phase 3, per game:**
 
-1. Call `beginHubVisit(game, { hubUrl })` first, before anything reads the address.
-2. Show Sign in without a session, and Create account for a guest (`account.guest`). Both call `signIn()`.
+1. Call `beginHubVisit(game, { hubUrl })` first, before anything reads the address, `hubVisitStarting()` included.
+2. Show Sign in without a session or after its end, and Create account for a guest (`account.guest`) whose session is live. Both call `signIn()`.
 3. Show the ended message (§3.5).
 4. Supply `import` with its tests, or state that there is none.
 5. Arcade also sends what is left in its own queue, then removes that queue, and changes `index.html` (§2.4). Duel reads `details.queued`.
@@ -1130,3 +1192,18 @@ Small things that were left for after the merge. None of them loses a purchase, 
 | A purchase pressed again while the browser's storage does not answer | When the row is from an earlier visit and the storage was silent from the start of this one, the page does not know of it, so a refusal carries no `details.queued`. When a deletion takes longer than 2 s, `details.queued: true` is said although the row is gone in the end |
 | Two tabs of one game | A save that ends in one tab clears the "unsynced" mark for what the other tab has just played, so the other tab sends nothing when it closes. The next visit on this device sends it |
 | Back twice during a sign-up from a game | The second press leaves the page at once, and the log-in after the sign-up may not be stored. The player logs in with the new name and password |
+
+### 15.1 Known in SDK 0.17.0, planned for 0.17.1
+
+None of these loses a reward, a save or a session. A game that calls `init` once for each page load can meet only the last one.
+
+| When | What happens | Until then |
+|---|---|---|
+| The page loaded after the sign-out (`atLoad`), and the game calls `init` again without a ticket, or with one that is refused or gets no answer | The state is `none`, and `exit()` does nothing any more | After `atLoad`, call `init` again only with a new ticket, or offer a plain link to the hub |
+| The session has ended, and a later `init` opens no new one. A listener of `onSessionState` calls `exit()` when it hears of the ending again | The page goes to the hub, but `sessionState()` says `live`. It matters only when the browser shows that page again without loading it | `getSession()` is right: it is null |
+| Two `init` calls run at the same time and neither opens a session | When the session had ended, the state says `live`, and `supports()` says false, until the hub's next answer. When a waiting reward brought an item, `newItems` can name it in both calls, in one or in neither | Wait for the first `init`. The hub refuses a call on an ended session as always, and the reward waits |
+| `equipItem` is answered while a later `init` is on its way | `init().worn` can be absent, although the hub has sent the new look. The change itself is stored | `getInventory()` has the look. Draw from `shown` |
+| An `init` with another player's session is on its way (the browser's Back, §3.5) | `getInventory` and `equipItem` already ask for the other player's account. `submitScore` sends nothing and gives no error | Open the item menu and post scores after that `init` |
+| A progress store is attached when the state becomes `live`, and that `init` is still on its way | The other player's progress shows as empty, with sync `error`, until the next save. That save brings the cloud's copy back | Attach after `init` has answered, as in the SDK's README |
+| A hub without `identity.v1`: the session was closed, and then a ticket is refused | The reason changes from `closed` to `signed_out` | It does not happen on a hub with `identity.v1` |
+| The device's copy of the progress is emptied between the question and "Add it" (§5.3) | `accept()` can answer `'imported'` with nothing added, and the question does not come again | Do not empty that copy while the question is open |

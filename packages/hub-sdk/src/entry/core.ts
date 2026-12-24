@@ -72,7 +72,7 @@ export type { HubSessionState, SessionEndReason } from '../sessionState';
 export type { HubFeature } from '../features';
 export { HubSdkError } from '../errors';
 export type { HubSdkErrorDetails } from '../errors';
-export { HUB_OUTBOX_DB, HUB_OUTBOX_DB_SCOPED } from '../live';
+export { HUB_OUTBOX_DB, HUB_OUTBOX_DB_SCOPED, rewardWaits } from '../live';
 export {
   DEFAULT_REQUEST_TIMEOUT_MS,
   LOCAL_NAKAMA,

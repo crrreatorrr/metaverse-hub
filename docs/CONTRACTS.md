@@ -47,21 +47,9 @@ In this repo:
 - Between releases the version ends in `-dev`, and the vendor script refuses to copy it. How to release is in [registry-sdk-touch.md §7.1](contracts/registry-sdk-touch.md#71-the-command).
 - With a release, bump the version in the root `README.md` and `packages/hub-sdk/README.md`.
 
-Then in each game: `npm run vendor:sdk -- <game-repo>` (`scripts/vendor-sdk.mjs`). It copies `dist/`, the IIFE (`dist/hub-sdk.iife.js`, global `HubSDK`), `README.md`, `package.json` and `SOURCE.pin.json`, and rewrites the header of `VENDOR.md`.
+Then in each game: `npm run vendor:sdk -- <game-repo>`. What it copies and refuses is in [registry-sdk-touch.md §7.1](contracts/registry-sdk-touch.md#71-the-command), and what each game must update by hand in [sdk-0.17.0-upgrade.md](sdk-0.17.0-upgrade.md#2-what-the-game-must-change).
 
-The last release is 0.16.1 (`packages/hub-sdk/RELEASED.json`). The source is `0.17.0-dev`. On 2026-12-23 every game's `main` vendors 0.16.1, from hub commit `b67ac08`. To copy a release again, use a checkout of its commit: the source on `main` is newer, and the scripts refuse it.
-
-| Game | Extra steps after the vendor script |
-|---|---|
-| HPOS10I | `tools/qa/originality_allow.txt` pins the SDK lines that name another game's id (denylist term #425). Re-pin the moved line numbers, then run `tools/qa/originality_scan.sh .`. |
-| NOBU | none |
-| The People's Bitcoin | `tests/sdk-hash.test.ts` pins the SDK version and a sha256 over the vendored files. Update both. |
-| Sproto Duel | none |
-| Sproto Fighter | Fighter also keeps the SDK source, which the vendor script does not copy. In a checkout of the released commit, the one `VENDOR.md` names (`b67ac08` for 0.16.1), and never from `main`: copy `packages/hub-sdk/src` into `vendor/hub-sdk/src` and `packages/hub-sdk/scripts/copy-third-party.mjs` into `vendor/hub-sdk/scripts/`, then run `npm run build:hub-sdk` in Fighter: it rebuilds the ESM `dist/` from `src/` with Fighter's own `vendor/hub-sdk/tsconfig.build.json` and should leave `dist/` unchanged. Update the notes below the `VENDOR.md` header. |
-| Sproto Arcade | Run Arcade's own `node tools/vendor-hub-sdk.mjs <path-to-metaverse-hub>`, which runs the vendor script, checks the IIFE `vendor/hub-sdk/dist/hub-sdk.iife.js` (global `HubSDK`) against `SOURCE.pin.json`, rewrites the notes below the `VENDOR.md` header and refreshes the `?v=` script keys. The pages load only the IIFE. |
-| Sproto Coop Battle | The game loads the IIFE (`vendor/hub-sdk/dist/hub-sdk.iife.js`, global `HubSDK`). `scripts/build.mjs` pins the version (0.16.1 today) and the IIFE sha256 and refuses a copy that differs, so update `scripts/build.mjs` and `docs/coop-hub.md` too. |
-| Sproto Open World | Its `vendor/hub-sdk/VENDOR.md`. The game imports only the `/feedback` and `/core` entries. It needs 0.10.0 or later for its own game id. |
-| Sproto Racer | Its `vendor/hub-sdk/VENDOR.md`. The game needs 0.11.0 or later for its own game id. It uses the session, the cloud save and feedback. `init` reads the account's existing Relics. It grants none of its own. |
+The last release is 0.17.0 (`packages/hub-sdk/RELEASED.json`). On 2026-12-23 every game's `main` still had 0.16.1, from hub commit `b67ac08`. They change over one by one, and the hub keeps working with both ([registry-sdk-touch.md §2.2](contracts/registry-sdk-touch.md#22-old-and-new-together)). To copy a release again, use a checkout of its commit: once the source on `main` is newer, the scripts refuse it.
 
 In-game feedback (`docs/feedback.md`) lives in the SDK from 0.7.0. Each game calls `installFeedback` with its own pause, context and theme adapter; the window, the screenshot and the transport come from the vendored copy.
 
@@ -69,7 +57,7 @@ Game ids, Relic ids and events are additive too. An older SDK drops ids it does 
 
 ### Answers to a queued write → only codes 0.16.1 knows
 
-The SDK keeps `session.event`, `tickets.earn`, `tickets.exchange`, `tickets.spend` and `tickets.sell` in the browser until the server answers. All games on the hub origin share that queue, and the game a player opens next sends the other games' rows too. Every game has SDK 0.16.1 (checked 2026-12-23), which **deletes the row for good** when it gets an error code it does not know. A newer SDK in another game cannot prevent that.
+The SDK keeps `session.event`, `tickets.earn`, `tickets.exchange`, `tickets.spend` and `tickets.sell` in the browser until the server answers. All games on the hub origin share that queue, and the game a player opens next sends the other games' rows too. Until the last game has changed over, some have SDK 0.16.1, which **deletes the row for good** when it gets an error code it does not know. A newer SDK in another game cannot prevent that.
 
 | The server answers | SDK 0.16.1 | Use it when |
 |---|---|---|

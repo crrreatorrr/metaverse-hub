@@ -28,6 +28,8 @@ interface World {
   wait(ms: number): void;
   /** Answers are held back until `release` while this is on. */
   hold: { on: boolean; queue: (() => void)[] };
+  /** The hub does a change and answers with nothing in it, while this is on. */
+  empty: { on: boolean };
   /** The account whose session the plaza has. */
   as(player: string): Promise<void>;
   open(): Promise<void>;
@@ -53,6 +55,7 @@ async function world({ features, matureOk, guest, give = [], answer }: Setup = {
   const hub = createMockHub({ ...(features && { features }), now: () => clock, player: { id: 'ann', name: 'Ann', matureOk, guest } });
   for (const id of give) hub.player().give(id);
   const hold: World['hold'] = { on: false, queue: [] };
+  const empty: World['empty'] = { on: false };
   let who = 'ann';
   const client = createInventoryClient({
     async call<T>(id: string, body: object): Promise<T> {
@@ -63,7 +66,7 @@ async function world({ features, matureOk, guest, give = [], answer }: Setup = {
       if (hold.on) await new Promise<void>((go) => { hold.queue.push(go); });
       const got = await work;
       if (id === 'inventory.get') answer?.(got as unknown as Inventory);
-      return got;
+      return id === 'loadout.equip' && empty.on ? ({} as T) : got;
     },
     now: () => clock,
   });
@@ -83,7 +86,7 @@ async function world({ features, matureOk, guest, give = [], answer }: Setup = {
     return row;
   };
   const made: World = {
-    hub, store, panel, root, pet, hold,
+    hub, store, panel, root, pet, hold, empty,
     wait: (ms) => { clock += ms; },
     async as(player) {
       who = player;
@@ -527,14 +530,22 @@ async function main(): Promise<void> {
     w.chip('Trail', 'Speed Trail').dispatch('click');
     await settle();
 
-    // The answer was lost: the hub did it. The panel asks what is stored.
-    const reads = w.gets();
-    w.hub.fail('loadout.equip', 'lost_answer');
-    w.chip('Trail', 'Nothing').dispatch('click');
-    await settle();
-    assert.equal(w.gets(), reads + 1);
-    assert.equal(on(w.chip('Trail', 'Nothing')), true);
-    assert.match(w.slotText('Trail'), /^Nothing, as you chose\. \| The hub did not answer, so this change may not be saved\.$/);
+    // The answer was lost, or came with nothing in it: the hub did it. The panel asks what is stored.
+    for (const how of ['lost', 'empty']) {
+      if (how === 'empty') {
+        w.chip('Trail', 'Speed Trail').dispatch('click');
+        await settle();
+      }
+      const reads = w.gets();
+      if (how === 'lost') w.hub.fail('loadout.equip', 'lost_answer');
+      else w.empty.on = true;
+      w.chip('Trail', 'Nothing').dispatch('click');
+      await settle();
+      w.empty.on = false;
+      assert.equal(w.gets(), reads + 1, how);
+      assert.equal(on(w.chip('Trail', 'Nothing')), true, how);
+      assert.match(w.slotText('Trail'), /^Nothing, as you chose\. \| The hub did not answer, so this change may not be saved\.$/, how);
+    }
   }
 
   // ---------- What is said belongs to one slot, and to its last change

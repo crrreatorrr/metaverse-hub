@@ -1,5 +1,6 @@
 // Generated from registry/games.json by `npm run registry`. Do not edit.
 // Ids only, one per line, and no display names: HPOS10I scans its vendored copy for other games' names.
+import type { RelicId } from './types';
 
 /** Game ids stored on the server and used in `/hub#from=<game>` and `play/<game>`. */
 export const GAME_IDS = [
@@ -14,7 +15,8 @@ export const GAME_IDS = [
   'sproto-racer',
 ] as const;
 
-export const GAME_RELICS = {
+/** The type is written out: the built types then name no game a second time. */
+export const GAME_RELICS: Readonly<Partial<Record<(typeof GAME_IDS)[number], RelicId>>> = {
   'hpos10i': 'hpos10i_core',
   'nobu': 'cones_tip',
   'peoples-bitcoin': 'genesis_shard',
@@ -22,7 +24,7 @@ export const GAME_RELICS = {
   'sproto-fighter': 'tidebreaker_belt',
   'sproto-arcade': 'breakwater_coin',
   'sproto-coop-battle': 'marina_anchor',
-} as const;
+};
 
 /**
  * Nakama leaderboard ids. Sort direction matches the architecture:

@@ -800,6 +800,8 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
     if ((state as RealtimeState) !== 'open') throw new HubSdkError('rt_disconnected', 'Realtime socket is not open');
   }
 
+  // `api.friends.add` says no more than in 0.16.1. `social.friends.add` has the state.
+  const friends = createFriends((id, body) => api.rpc(id, body));
   const api: HubRealtime = {
     get state() { return state; },
     get self() { return self; },
@@ -829,9 +831,9 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
         abort = () => reject(superseded());
       });
       abortConnect = abort;
+      // Starts after 'connecting' is announced and `connecting` is set, so a state
+      // listener that calls connect() joins this attempt instead of replacing it.
       const attemptPromise: Promise<void> = Promise.race([
-        // Starts after 'connecting' is announced and `connecting` is set, so a state
-        // listener that calls connect() joins this attempt instead of replacing it.
         Promise.resolve().then(() => establish(false, gen)),
         aborted,
       ])
@@ -1009,7 +1011,7 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
 
     onNotification: (cb) => notificationEvents.on(cb),
     onError: (cb) => errorEvents.on(cb),
-    friends: createFriends((id, body) => api.rpc(id, body)),
+    friends: { ...friends, add: async (target) => void (await friends.add(target)) },
   };
 
   return api;

@@ -266,16 +266,14 @@ export function createFeedbackQueue(storage: NonNullable<FeedbackOptions['storag
   let flushing = false;
   return {
     author,
-    /** False when the note could not be kept: no storage, or nobody to keep it for. */
     add(note: FeedbackSubmission, by: string | null): boolean {
+      // False when the note could not be kept: no storage, or nobody to keep it for.
       if (!by) return false;
       return write([...read(), { id: `${Date.now()}-${Math.random()}`, author: by, note }]);
     },
-    /**
-     * Send the signed-in player's notes, oldest first; other players' notes stay. The player is
-     * asked for again before each note, unless `access` was answered just now.
-     */
     async flush(access?: FeedbackAccess): Promise<void> {
+      // Send the signed-in player's notes, oldest first; other players' notes stay. The player is
+      // asked for again before each note, unless `access` was answered just now.
       if (flushing) return;
       flushing = true;
       try {
