@@ -334,10 +334,11 @@ for (const out of ['kicked', 'left'] as const) {
 }
 
 // A room that does not confirm that someone is out would still let them in. It is told again until it does, or is over.
-for (const [n, fails] of [() => { throw new Error('the match is busy'); }, () => ''].entries()) {
+// Over in both ways: with a new room for the trip, and with the end of a trip that somebody has joined.
+for (const [n, fails] of [() => { throw new Error('the match is busy'); }, () => '', () => ''].entries()) {
   const { ids, id } = trip(3);
   const [ann, ben, cat] = ids as [string, string, string];
-  const sids = [ann, ben].map((one) => ok<{ sessionId: string }>(enter(one, id)).sessionId);
+  const sids = [ann, ben, ...(n === 2 ? [cat] : [])].map((one) => ok<{ sessionId: string }>(enter(one, id)).sessionId);
   const { matchId } = ok<{ arrival: Arrival }>(arrive(ben, sids[1]!)).arrival;
   const come = () => plain(pg.mod.driver(matchId!).join([presence(ben, 'x', `s-${ben.slice(0, 6)}`)], { userId: ben, vars: { scope: 'game', game: COOP, sid: sids[1]! } })[0]!).accept;
   const tell = nk as unknown as { matchSignal(id: string, data: string): string };
@@ -359,9 +360,14 @@ for (const [n, fails] of [() => { throw new Error('the match is busy'); }, () =>
     later(cat);
     assert.equal(nk.signals.length, signals, 'once it is confirmed, nobody asks again');
   } else {
+    if (n === 2) {
+      arrive(cat, sids[2]!);
+      ok(page(pg, cat, COOP, sids[2]!, 'party.arrived', { travelId: id, ok: true }));
+    }
     nk.matches.get(matchId!)!.ended = true;
     later(cat);
     assert.deepEqual(due(), []);
+    assert.equal(pg.run("SELECT COALESCE(match_id, 'none') AS room FROM game.party_travel WHERE travel_id = $1::uuid", [id])[0]!.room, n === 2 ? matchId : 'none');
     tell.matchSignal = real;
   }
 }
