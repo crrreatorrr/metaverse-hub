@@ -55,7 +55,7 @@ HubChecks.add(nk, logger, {
 
 ## 3. The worker's two calls
 
-HTTP `POST /v2/rpc/<name>?http_key=<key>&unwrap` with a JSON body and no user, like the mail worker's. A call with a user is refused, and Caddy answers 404 for `/v2/rpc/check.*` on both hosts: the worker talks to Nakama on the same machine.
+HTTP `POST /v2/rpc/<name>?unwrap=true` with a JSON body and no user, like the mail worker's. The HTTP key goes in a header, `Authorization: Basic base64(<key>:)`, because addresses are logged. A call with a user is refused, and Caddy answers 404 for `/v2/rpc/check.*` on both hosts: the worker talks to Nakama on the same machine.
 
 **`check.claim`** takes the oldest matches that are due, and is the worker's heartbeat (`game.maint_sweep`, name `check_worker`).
 

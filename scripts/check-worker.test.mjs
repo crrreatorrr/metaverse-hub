@@ -87,7 +87,9 @@ async function pretendHub(...rows) {
     let text = '';
     for await (const chunk of req) text += chunk;
     const name = /^\/v2\/rpc\/check\.(claim|done)\?/.exec(req.url)?.[1];
-    if (req.method !== 'POST' || req.url !== `/v2/rpc/check.${name}?http_key=${KEY}&unwrap`) return res.writeHead(400).end();
+    // The key comes in a header: addresses are logged.
+    const authorization = `Basic ${Buffer.from(`${KEY}:`).toString('base64')}`;
+    if (req.method !== 'POST' || req.url !== `/v2/rpc/check.${name}?unwrap=true` || req.headers.authorization !== authorization) return res.writeHead(400).end();
     const body = JSON.parse(text);
     hub[name === 'claim' ? 'claims' : 'reports'].push(body);
     const next = hub.script[name].shift() ?? hub.answers[name];
@@ -475,7 +477,7 @@ export function check({ signal }) {
     const files = disk();
     const elsewhere = await pretendHub();
     const hub = await pretendHub();
-    hub.script.claim = [(_body, _req, res) => void res.writeHead(307, { Location: `${elsewhere.base}/v2/rpc/check.claim?http_key=${KEY}&unwrap` }).end()];
+    hub.script.claim = [(_body, _req, res) => void res.writeHead(307, { Location: `${elsewhere.base}/v2/rpc/check.claim?unwrap=true` }).end()];
     await workerOn(hub, files).tick();
     assert.equal(hub.claims.length, 1);
     assert.equal(elsewhere.claims.length, 0);

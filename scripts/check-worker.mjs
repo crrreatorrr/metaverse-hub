@@ -211,6 +211,8 @@ export function createWorker({
   httpKey, playDir, stateDir, slugs = slugsById(), times = TIMES, heapMb = HEAP_MB, childFile = CHILD, fetchImpl = fetch, say = (line) => console.log(`[check-worker] ${line}`),
 }) {
   const name = `check-${process.pid}-${randomBytes(3).toString('hex')}`;
+  // In a header, not as ?http_key=: addresses are logged.
+  const authorization = `Basic ${Buffer.from(`${httpKey}:`).toString('base64')}`;
   // The child may read this folder, and node compares real paths.
   const copiesDir = realpathSync(stateDir);
   const copies = createCopies({ playDir, stateDir: copiesDir, slugs, say });
@@ -238,18 +240,14 @@ export function createWorker({
     return false;
   }
 
-  /**
-   * One RPC with the HTTP key. `unwrap` makes the body and the answer plain JSON. The key is part of the
-   * address, so no line here may ever show one.
-   * @param {string} rpc @param {object} body
-   */
+  /** One RPC with the HTTP key. `unwrap` makes the body and the answer plain JSON. @param {string} rpc @param {object} body */
   async function call(rpc, body) {
     let status;
     let text;
     try {
-      const response = await fetchImpl(`${NAKAMA}/v2/rpc/${rpc}?http_key=${httpKey}&unwrap`, {
+      const response = await fetchImpl(`${NAKAMA}/v2/rpc/${rpc}?unwrap=true`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: authorization },
         body: JSON.stringify(body),
         redirect: 'error',
         signal: AbortSignal.timeout(times.callMs),
