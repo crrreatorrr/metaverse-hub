@@ -18,7 +18,7 @@ const FIGHTER = 'sproto-fighter';
 const SIM = /SPROTO_SIM_VERSION\s*=\s*['"]([0-9a-f]+)['"]/.exec(readFileSync(new URL('../../modules/vendor/sproto-sim.js', import.meta.url), 'utf8'))![1]!;
 const DUEL = { hello: 1, start: 2, inputs: 8, outcome: 6, cancel: 7, ack: 9 };
 const ARCADE = 'sproto-arcade';
-const CLEAR = { hello: 1, start: 3, ready: 4, go: 5, input: 10, desync: 12, result: 14, outcome: 15, peer: 16, seatDrop: 17, cancel: 19 };
+const CLEAR = { hello: 1, lobby: 2, start: 3, ready: 4, go: 5, input: 10, desync: 12, result: 14, outcome: 15, peer: 16, seatDrop: 17, cancel: 19 };
 const FLAGS = ['social_friends', 'social_party', 'party_coop_battle'];
 /** They have no row until an owner adds it, and that is off. */
 const NEW_FLAGS = ['party_fighter', 'party_arcade'];
@@ -447,6 +447,7 @@ try {
     assert.deepEqual(await arriveInArcade(bensPage), { result: 'joined' });
     const room = bensPage.matchId!;
     const replaced = await reload(bensPage, true);
+    await until("his old page's hello in the lobby", () => replaced.mail.find((message) => message.opCode === CLEAR.lobby && (message.json() as { seats: { pilot: string }[] }).seats[0]?.pilot));
     const early = await reload(replaced, false, false);
 
     // Someone else with the room's id, from a game page and from the plaza. The quick search and codes lead elsewhere.
@@ -511,6 +512,31 @@ try {
       return arrival?.state === 'ended' ? arrival.code : undefined;
     };
     assert.equal(await until('the end of the trip', back), 'room_ended');
+  });
+
+  await test('Sproto Arcade: a page that comes in while the old one of its player leaves has a seat', async () => {
+    const [ann, ben] = (await Promise.all(['ann', 'ben'].map(player))) as [Player, Player];
+    await together(ann, ben);
+    const party = (await ann.social.party.travel(ARCADE)).travel!;
+    let here = await pageOf(ben, await enter(ben, party.travelId, undefined, ARCADE), ARCADE);
+    assert.deepEqual(await arriveInArcade(here, false), { result: 'joined' });
+    const room = here.matchId!;
+    let next = await load(ben, here.token, here.sid);
+    for (let i = 0; i < 40; i += 1) {
+      const comes = next.rt.joinMatch({ matchId: room });
+      // The old one leaves at once, and up to 1.9 ms later. A timer is too coarse for that.
+      const later = performance.now() + (i % 20) / 10;
+      while (performance.now() < later) { /* wait */ }
+      const leaves = here.match!.leave();
+      next.match = await comes;
+      const mail: MatchData[] = [];
+      next.mail = mail;
+      next.match.onMessage((message) => mail.push(message));
+      await leaves;
+      // Only a page with a seat hears of the lobby.
+      await heard(next, CLEAR.lobby);
+      [here, next] = [next, here];
+    }
   });
 
   await test('Sproto Arcade: whoever is dropped before the start ends the room, in it or not', async () => {

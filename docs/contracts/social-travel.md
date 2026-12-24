@@ -1237,7 +1237,7 @@ Each later adapter brings its own version of 20 to 24. Fighter is exempt from "r
 
 25. Two accounts: request, accept, invite, travel to Coop Battle, same match id. One reloads and is back in the match.
 25f. The same with Sproto Fighter, up to the result: a reload before the start, a stranger with the match id, two others in the queue, and `drop` for a friend who is in the room and for one who never comes.
-25a. The same with Sproto Arcade, up to the cleared level and its reward: two reloads before the start, one while the level loads and one in the run, a stranger with the match id, the quick search, and both kinds of `drop`.
+25a. The same with Sproto Arcade, up to the cleared level and its reward: two reloads before the start, one while the level loads and one in the run, a stranger with the match id, the quick search, and both kinds of `drop`. A page that comes in while the old one of its player leaves has a seat, forty times over.
 26. Stop and start the server: the party is still there with the same leader.
 
 **SDK and browser**
