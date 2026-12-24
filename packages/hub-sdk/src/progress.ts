@@ -468,11 +468,14 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
     let remote: SaveResult = await api.loadSave!();
     const takenBefore = importedBy();
     const hasAll = (account: T): boolean => !rules.from(readSlot({ kind: 'device' }), account);
-    /** Nothing was added, so the mark goes back, unless the account has it all by now: another tab has added it. */
-    const refused = (): 'failed' => {
+    /**
+     * Nothing was added, so the mark goes back, unless the account has it all by now: another tab has added it.
+     * `gone`: there is no device copy to compare with.
+     */
+    const refused = (gone = false): 'failed' => {
       let keep = takenBefore !== null || importedBy() !== o.playerId;
       try {
-        keep ||= hasAll(readSlot(o));
+        keep ||= !gone && hasAll(readSlot(o));
       } catch {
         // The game's own error, which it has heard about already.
       }
@@ -488,7 +491,10 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
         const theirs = remote.data ? fromCloud(remote.data) : null;
         const ours = model.merge(value, readSlot(o));
         const account = theirs ? model.merge(ours, theirs) : ours;
-        const added = rules.from(readSlot({ kind: 'device' }), account);
+        const device = readSlot({ kind: 'device' });
+        const added = rules.from(device, account);
+        // The device's copy is gone, or the browser does not hand it out: the one import is not used up for that.
+        if (!added && takenBefore !== o.playerId && [model.empty(), model.normalize(null)].some((none) => stable(device) === stable(none))) return refused(true);
         const next = added ? mergeToFit(account, added) : account;
         if (!next) return refused();
         const body = toCloud(next);
@@ -550,7 +556,8 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
   async function findImport(): Promise<ImportOffer | null> {
     const rules = options.import;
     if (!rules || !cloud?.importStatus || !cloud.recordImport) return null;
-    await pushing;
+    // A listener of the game that throws at the end of a save is no reason not to ask.
+    await pushing?.catch(() => undefined);
     const o = owner;
     const api = cloud;
     const at = epoch;
@@ -574,7 +581,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
       summary: rules.summary?.(device, value) ?? [],
       async accept() {
         // Between two saves, never during one.
-        while (pushing) await pushing;
+        while (pushing) await pushing.catch(() => undefined);
         if (at !== epoch) return 'failed';
         const adding = addDevice(rules, o, api, at)
           .catch((error: unknown) => {
@@ -714,6 +721,9 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
  * in the URL fragment, or a live session from earlier in this tab. Games call
  * `store.hold()` when it is true, before `init` resolves, so a moment of play before the
  * account is known never lands in the device copy.
+ *
+ * Call `beginHubVisit` first, always (0.17.0). This function says yes to any ticket in the address, also to one that
+ * `beginHubVisit` refuses and removes: the store would then hold for a visit that never starts.
  */
 export function hubVisitStarting(game: GameId, hash?: string, session?: KeyValue): boolean {
   const fragment = hash ?? (typeof location !== 'undefined' ? location.hash : '');

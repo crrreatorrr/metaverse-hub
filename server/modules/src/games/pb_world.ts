@@ -37,6 +37,8 @@ namespace PbWorld {
     presences: { [userId: string]: nkruntime.Presence };
     /** The hub's chat mute of whoever typed here: its end (0 = none), when it was read, when the player was last told. */
     mutes: { [userId: string]: { until: number; readAt: number; toldAt: number } };
+    /** The hub's blocks, for players who have `social_friends`. */
+    social: PbSocial.World;
     env: { nk: nkruntime.Nakama; logger: nkruntime.Logger };
     emptyLoops: number;
     /** Loop timing since the last log: count, total and worst ms. */
@@ -47,7 +49,7 @@ namespace PbWorld {
     return "world-" + n;
   }
 
-  function isVersionError(e: unknown): boolean {
+  export function isVersionError(e: unknown): boolean {
     return String(e).toLowerCase().indexOf("version") >= 0;
   }
 
@@ -224,6 +226,8 @@ namespace PbWorld {
         return { ok: true, holder: holder };
       },
       signalWorld: function (matchId, data) {
+        // The other world's own answer for somebody who is not there.
+        if (!state.social.mayGo(data)) return "offline";
         try {
           return nk().matchSignal(matchId, data);
         } catch (e) {
@@ -361,10 +365,15 @@ namespace PbWorld {
     return { userId: p.userId, sessionId: p.sessionId, username: p.username };
   }
 
+  function room(state: State): PbSocial.Room {
+    return { nk: state.env.nk, logger: state.env.logger, host: state.host as PbSimWorldHost, presences: state.presences };
+  }
+
   /** Sends what the host produced, then kicks, then updates the label. */
   function dispatch(state: State, d: nkruntime.MatchDispatcher, result: PbSimLoopResult): void {
-    for (var i = 0; i < result.messages.length; i++) {
-      var m = result.messages[i];
+    var messages = state.social.out(room(state), result.messages);
+    for (var i = 0; i < messages.length; i++) {
+      var m = messages[i];
       if (m.to === null) {
         d.broadcastMessage(m.op, m.data, null, null, true);
         continue;
@@ -450,6 +459,13 @@ namespace PbWorld {
     return MUTED_LINE;
   }
 
+  /** Hands this message to the host when it is called. */
+  function giving(host: PbSimWorldHost, m: nkruntime.MatchMessage, data: string): () => void {
+    return function () {
+      host.message(bare(m.sender), m.opCode, data);
+    };
+  }
+
   /** A message the host threw on: the sender leaves (logout grace, then a save) and is kicked. */
   function kickAfterError(state: State, d: nkruntime.MatchDispatcher, host: PbSimWorldHost, sender: nkruntime.Presence, logger: nkruntime.Logger): void {
     try {
@@ -473,6 +489,7 @@ namespace PbWorld {
    */
   function closeAfterError(state: State, d: nkruntime.MatchDispatcher, nk: nkruntime.Nakama, host: PbSimWorldHost, logger: nkruntime.Logger): void {
     try {
+      state.social.closing(room(state));
       dispatch(state, d, host.shutdown());
       return;
     } catch (e) {
@@ -506,6 +523,7 @@ namespace PbWorld {
         host: null,
         presences: {},
         mutes: {},
+        social: PbSocial.open(worldNo),
         env: { nk: nk, logger: logger },
         emptyLoops: 0,
         timing: { n: 0, total: 0, worst: 0 },
@@ -538,6 +556,7 @@ namespace PbWorld {
       }
       // WELCOME and the first snapshot go out with the next loop (at most 200 ms).
       host.join(presences.map(bare));
+      state.social.joined(room(state), presences.map(function (p) { return p.userId; }));
       return { state: state };
     },
     matchLeave: function (_ctx, logger, nk, _d, _tick, state, presences) {
@@ -545,7 +564,9 @@ namespace PbWorld {
       for (var i = 0; i < presences.length; i++) {
         var p = state.presences[presences[i].userId];
         if (p && p.sessionId === presences[i].sessionId) delete state.presences[presences[i].userId];
-        if (!state.presences[presences[i].userId]) delete state.mutes[presences[i].userId];
+        if (state.presences[presences[i].userId]) continue;
+        delete state.mutes[presences[i].userId];
+        state.social.left(room(state), presences[i].userId);
       }
       host.leave(presences.map(bare));
       return { state: state };
@@ -562,7 +583,7 @@ namespace PbWorld {
         try {
           var data = text(m.data, nk);
           if (m.opCode === PbSim.constants().OP.CHAT) data = muteChecked(state, d, m.sender, data);
-          host.message(bare(m.sender), m.opCode, data);
+          state.social.message(room(state), d, m.sender, m.opCode, data, giving(host, m, data));
         } catch (e) {
           // Drop the message and remove only its sender; the host saves them after the logout grace.
           failed[m.sender.sessionId] = true;
@@ -572,6 +593,7 @@ namespace PbWorld {
       }
       var result: PbSimLoopResult;
       try {
+        state.social.loop(room(state));
         result = host.loop();
       } catch (e) {
         logger.error("[pb_world " + state.worldNo + "] loop failed, saving everyone and closing " + state.matchId + ": " + errorText(e));
@@ -603,13 +625,16 @@ namespace PbWorld {
     },
     matchTerminate: function (_ctx, logger, nk, d, _tick, state) {
       var host = hostOf(state, nk, logger);
+      state.social.closing(room(state));
       dispatch(state, d, host.shutdown());
       return { state: state };
     },
     matchSignal: function (_ctx, logger, nk, _d, _tick, state, data) {
       var host = hostOf(state, nk, logger);
       // A delivered PM or a kick goes out with the next loop.
-      return { state: state, data: host.signal(data) };
+      var answer = host.signal(data);
+      state.social.came(room(state), data, answer);
+      return { state: state, data: answer };
     },
   };
 }
