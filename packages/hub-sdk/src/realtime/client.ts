@@ -800,6 +800,7 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
     if ((state as RealtimeState) !== 'open') throw new HubSdkError('rt_disconnected', 'Realtime socket is not open');
   }
 
+  const friends = createFriends((id, body) => api.rpc(id, body));
   const api: HubRealtime = {
     get state() { return state; },
     get self() { return self; },
@@ -1009,7 +1010,8 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
 
     onNotification: (cb) => notificationEvents.on(cb),
     onError: (cb) => errorEvents.on(cb),
-    friends: createFriends((id, body) => api.rpc(id, body)),
+    // `add` says no more here than in 0.16.1. `social.friends.add` has the state.
+    friends: { ...friends, add: async (target) => void (await friends.add(target)) },
   };
 
   return api;

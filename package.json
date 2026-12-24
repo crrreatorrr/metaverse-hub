@@ -14,7 +14,7 @@
     "lint": "eslint .",
     "test": "npm run registry:check && node scripts/build-registry.test.mjs && npm run build -w @metaverse/hub-sdk && tsx packages/hub-sdk/test/sdk.test.ts && tsx packages/hub-sdk/test/sdk-0.12.test.ts && tsx packages/hub-sdk/test/sdk-0.13.test.ts && tsx packages/hub-sdk/test/sdk-0.15.test.ts && tsx packages/hub-sdk/test/sdk-0.16.test.ts && tsx packages/hub-sdk/test/realtime.test.ts && tsx packages/hub-sdk/test/realtime-mock.test.ts && tsx packages/hub-sdk/test/feedback.test.ts && tsx packages/hub-sdk/test/progress.test.ts && tsx packages/hub-sdk/test/entries.test.ts && tsx packages/hub-sdk/test/touch.test.ts && node scripts/fetch-game-web.test.mjs && node scripts/deploy-grace.test.mjs && node scripts/deploy-server.test.mjs && node scripts/deploy-guards.test.mjs && node scripts/restore-postgres.test.mjs && node scripts/caddy-headers.test.mjs && node scripts/mail-worker.test.mjs && node scripts/feedback-worker.test.mjs && node scripts/build-sdk-iife.mjs --check && tsx scripts/sim-capsule.ts && tsx apps/hub/test/run.ts && tsx server/test/unit/run.ts",
     "test:dup": "tsx server/test/duplication.test.ts",
-    "test:rt": "tsx server/test/rt/realtime.test.ts",
+    "test:rt": "tsx server/test/rt/realtime.test.ts && tsx server/test/rt/party.test.ts",
     "test:pg": "tsx server/test/pg/run.ts",
     "load:plaza": "tsx scripts/load/plaza-bots.ts",
     "load:mixed": "tsx scripts/load/mixed.ts",

@@ -38,7 +38,12 @@ namespace CoopMatch {
     privateRoom: boolean;
     code: string;
     token: string;
+    /** Who may come in: a matchmade group, or a party without the friends who were dropped. */
     roster: string[];
+    /** A party's room: private, without a code, and only for its roster. An empty roster means nobody. */
+    party: boolean;
+    /** How long a party lobby waits for friends who are missing. */
+    waitS: number;
     names: { [id: string]: string };
     seed: number;
     clockMs: number;
@@ -188,6 +193,8 @@ namespace CoopMatch {
       code: "",
       token: "",
       roster: [],
+      party: false,
+      waitS: 0,
       names: {},
       seed: 1,
       clockMs: Date.now(),
@@ -622,10 +629,30 @@ namespace CoopMatch {
   }
 
   function rosterAllows(state: State, userId: string): boolean {
-    if (state.accounts[userId]) return true;
-    if (state.privateRoom) return true;
+    var known = state.accounts[userId];
+    // In a party room a known account needs its seats, or it could come back after it was dropped.
+    if (known && (!state.party || known.devices.length)) return true;
+    if (state.privateRoom && !state.party) return true;
     for (var i = 0; i < state.roster.length; i++) if (state.roster[i] === userId) return true;
     return false;
+  }
+
+  /** True while a party lobby still waits for friends on the way. */
+  function awaitsFriends(state: State, tick: number): boolean {
+    return state.party && state.phase === "lobby" && tick - state.createdTick < state.waitS * CoopProto.TICK_RATE;
+  }
+
+  /** Roster accounts without a seat, other than this one. */
+  function friendsUnseated(state: State, userId: string): number {
+    var seats = state.session ? state.session.seats : [];
+    var n = 0;
+    for (var i = 0; i < state.roster.length; i++) {
+      if (state.roster[i] === userId) continue;
+      var seated = false;
+      for (var j = 0; j < seats.length; j++) if (seats[j].human && seats[j].accountId === state.roster[i]) seated = true;
+      if (!seated) n++;
+    }
+    return n;
   }
 
   function seatView(state: State): { [key: string]: unknown }[] {
@@ -712,6 +739,28 @@ namespace CoopMatch {
       CoopProtocol.releaseSeat(session, { slot: slot, accountId: account.userId, generation: account.generation });
     }
     account.devices = [];
+  }
+
+  /**
+   * `drop:<userId>`: off the roster at once. Someone who is in the room is not put out and keeps the
+   * seats they hold, but gets no new one after giving them up and cannot come back once they are gone.
+   */
+  function dropFriend(d: nkruntime.MatchDispatcher, nk: nkruntime.Nakama, state: State, userId: string): void {
+    var left: string[] = [];
+    for (var i = 0; i < state.roster.length; i++) if (state.roster[i] !== userId) left.push(state.roster[i]);
+    state.roster = left;
+    // A crash before the next checkpoint must not bring the old roster back.
+    state.forceCheckpoint = true;
+    if (state.present[userId]) return;
+    var account = state.accounts[userId];
+    // Mid-run its seats wait out the reconnect grace. After that rosterAllows refuses it.
+    if (account && account.devices.length && state.phase !== "lobby") return;
+    if (account) {
+      releaseAccount(state, account);
+      delete state.accounts[userId];
+      broadcastSeats(d, state);
+    }
+    CoopMm.clearLive(nk, userId, state.matchId);
   }
 
   /**
@@ -825,7 +874,7 @@ namespace CoopMatch {
     };
   }
 
-  function onHello(d: nkruntime.MatchDispatcher, logger: nkruntime.Logger, nk: nkruntime.Nakama, state: State, presence: nkruntime.Presence, msg: { [key: string]: unknown }): void {
+  function onHello(d: nkruntime.MatchDispatcher, logger: nkruntime.Logger, nk: nkruntime.Nakama, state: State, presence: nkruntime.Presence, msg: { [key: string]: unknown }, tick: number): void {
     var session = state.session;
     if (!session || state.phase === "done") {
       reject(d, presence, "match_ended");
@@ -876,11 +925,11 @@ namespace CoopMatch {
     }
     var account = state.accounts[presence.userId];
     var reclaimed = false;
+    if (!rosterAllows(state, presence.userId)) {
+      reject(d, presence, "not_in_roster");
+      return;
+    }
     if (!account) {
-      if (!rosterAllows(state, presence.userId)) {
-        reject(d, presence, "not_in_roster");
-        return;
-      }
       account = { userId: presence.userId, sessionId: presence.sessionId, generation: 1, ready: false, leftTick: -1, devices: [] };
       state.accounts[presence.userId] = account;
     } else if (account.sessionId !== presence.sessionId || generationBehind(state, account)) {
@@ -894,6 +943,23 @@ namespace CoopMatch {
       account.leftTick = -1;
       state.afkMark[presence.userId] = -1;
       reattach(state, account);
+    }
+    // One member with four controllers would lock the friends out, so a seat stays free for each
+    // friend on the way. Only the extra devices are refused: the client sends all of them every time.
+    if (awaitsFriends(state, tick)) {
+      var spare = CoopProto.MAX_SEATS - countHuman(state) - friendsUnseated(state, presence.userId);
+      var granted: string[] = [];
+      var seated = account.devices.length > 0;
+      for (var g = 0; g < devices.length; g++) {
+        if (!holdsDevice(account, devices[g])) {
+          if (seated && spare < 1) continue;
+          seated = true;
+          spare--;
+        }
+        granted.push(devices[g]);
+      }
+      if (granted.length < devices.length) reject(d, presence, "match_full");
+      devices = granted;
     }
     var before = JSON.stringify(CoopProtocol.lifeFacts(session.state));
     var need = 0;
@@ -1126,7 +1192,7 @@ namespace CoopMatch {
         reject(d, presence, "schema");
         continue;
       }
-      if (op === CoopProto.OP_HELLO) onHello(d, logger, nk, state, presence, msg);
+      if (op === CoopProto.OP_HELLO) onHello(d, logger, nk, state, presence, msg, tick);
       else if (op === CoopProto.OP_READY) onReady(d, state, presence);
       else if (op === CoopProto.OP_RELEASE) onRelease(d, state, presence, msg);
       else if (op === CoopProto.OP_INPUT && msg["t"] === "inputs") {
@@ -1163,17 +1229,24 @@ namespace CoopMatch {
       var account = state.accounts[ids[n]];
       syncDevices(state, account);
       if (!account.devices.length) continue;
+      // Only a lobby that coop.resume brought back holds seats of people who are not here.
+      if (state.party && !state.present[ids[n]] && !awaitsFriends(state, tick)) {
+        releaseAccount(state, account);
+        broadcastSeats(d, state);
+        continue;
+      }
       seated++;
       if (!account.ready || !state.present[ids[n]]) waiting = true;
     }
     if (!seated || waiting) return;
-    if (!state.privateRoom && state.roster.length) {
+    if ((state.party || !state.privateRoom) && state.roster.length) {
+      var fillS = state.party ? state.waitS : CoopProto.QUICK_FILL_S;
       var joined = 0;
       for (var i = 0; i < state.roster.length; i++) {
         var member = state.accounts[state.roster[i]];
         if (member && member.devices.length && state.present[state.roster[i]]) joined++;
       }
-      if (joined < state.roster.length && tick - state.createdTick < CoopProto.QUICK_FILL_S * CoopProto.TICK_RATE) return;
+      if (joined < state.roster.length && tick - state.createdTick < fillS * CoopProto.TICK_RATE) return;
     }
     // The lobby lead may have changed since a CPU's weapon was picked.
     var lead = state.session.seats.find(seat => seat.human);
@@ -1268,6 +1341,8 @@ namespace CoopMatch {
     var out: { [key: string]: unknown }[] = [];
     for (var id in state.accounts) {
       var account = state.accounts[id];
+      // Dropped while its seats were held: a resumed room must not count it as a member.
+      if (!rosterAllows(state, id)) continue;
       out.push({ userId: account.userId, generation: account.generation, devices: copyStrings(account.devices), ready: account.ready });
     }
     return out;
@@ -1295,6 +1370,8 @@ namespace CoopMatch {
       clockMs: state.clockMs,
       privateRoom: state.privateRoom,
       roster: copyStrings(state.roster),
+      party: state.party,
+      waitS: state.waitS,
       names: state.names,
       accounts: accountRows(state),
       seats: JSON.parse(JSON.stringify(session.seats)),
@@ -1652,6 +1729,8 @@ namespace CoopMatch {
       state.code = String(params["code"] || "");
       state.token = String(params["token"] || "");
       state.roster = parseStringList(params["roster"]);
+      state.party = String(params["party"] || "") === "1";
+      state.waitS = Number(params["waitS"]) || 0;
       state.names = parseNameMap(params["names"]);
       var created = CoopProtocol.createMatch({ mode: "banked", seed: seed === 0 ? 1 : seed, matchId: ctx.matchId || "" });
       if (!created.ok) throw new Error("sim_fault");
@@ -1679,6 +1758,8 @@ namespace CoopMatch {
         state.clockMs = Number(row.value["clockMs"]) || state.clockMs;
         state.privateRoom = row.value["privateRoom"] === true;
         state.roster = parseStringList(JSON.stringify(row.value["roster"] || []));
+        state.party = row.value["party"] === true;
+        state.waitS = Number(row.value["waitS"]) || 0;
         state.names = HubMatch.cleanNameMap(row.value["names"], 16);
         var playing = String(row.value["phase"] || "playing") === "playing";
         state.phase = playing ? "playing" : "lobby";
@@ -1751,6 +1832,11 @@ namespace CoopMatch {
       thaw(state);
       for (var i = 0; i < presences.length; i++) {
         var presence = presences[i];
+        // A drop can land between the accepted attempt and this join.
+        if (state.party && !rosterAllows(state, presence.userId)) {
+          d.matchKick([presence]);
+          continue;
+        }
         var account = state.accounts[presence.userId];
         if (account && account.sessionId && account.sessionId !== presence.sessionId) {
           kick(d, state, presence.userId, presence);
@@ -1784,6 +1870,9 @@ namespace CoopMatch {
           // Nothing is at stake before START, so a player who leaves may make or join another room.
           CoopMm.clearLive(nk, presence.userId, ctx.matchId || "");
           state.lobbyLeftTick = tick;
+        } else if (!rosterAllows(state, presence.userId)) {
+          // Dropped from the party and without a seat to come back to: free for another room.
+          CoopMm.clearLive(nk, presence.userId, ctx.matchId || "");
         }
         if (!account || !account.devices.length) continue;
         if (state.phase === "lobby") {
@@ -1906,8 +1995,12 @@ namespace CoopMatch {
       return ret(state);
     },
 
-    matchSignal: function (_ctx, _logger, nk, _d, _tick, state, data) {
+    matchSignal: function (_ctx, _logger, nk, d, _tick, state, data) {
       thaw(state);
+      if (state.party && data.indexOf("drop:") === 0) {
+        dropFriend(d, nk, state, data.substring(5));
+        return { state: ret(state).state, data: "{\"ok\":true}" };
+      }
       if (data === "reset-metrics") {
         state.samples = [];
         state.sampleOver = 0;
@@ -2196,7 +2289,55 @@ namespace CoopMatch {
     var raw = nk.matchSignal(id, req["reset"] === true ? "reset-metrics" : "metrics");
     return raw || "{}";
   }
+
+  /** The room of a party's trip (docs/contracts/social-travel.md §7.1). */
+  export var partyRoom: PartyTravel.RoomAdapter = {
+    // Written out: coop_protocol.ts comes after this file in the bundle.
+    game: "sproto-coop-battle",
+    room: "private",
+    min: 1,
+    seats: 4,
+    flag: "party_coop_battle",
+    versions: function () {
+      return { protocol: String(CoopProto.PROTOCOL), fingerprint: CoopProto.FINGERPRINT };
+    },
+    member: function () {
+      return "";
+    },
+    check: function (ctx, logger, nk, options) {
+      if (Object.keys(options || {}).length) return "bad_options";
+      if (ensureSim(nk, logger)) return "version_mismatch";
+      if (!open(ctx)) return "capacity_dark";
+      return Maint.on(nk) ? "maintenance" : "";
+    },
+    // Unlike coop.room_create this does not mark the caller as in a match: when the trip keeps
+    // another room, the caller must be free to join that one. matchJoin marks whoever comes in.
+    open: function (_ctx, logger, nk, req) {
+      var matchId = nk.matchCreate(CoopProto.MATCH_NAME, {
+        private: "1",
+        party: "1",
+        code: "",
+        roster: JSON.stringify(req.roster),
+        names: JSON.stringify(req.names),
+        waitS: "60",
+        seed: String(CoopProto.serverSeed()),
+        seedSource: "server",
+      });
+      logger.info("sproto_coop party room " + matchId);
+      return matchId;
+    },
+    drop: function (nk, _logger, matchId, userId) {
+      try {
+        var answer = parseJson(nk.matchSignal(matchId, "drop:" + userId));
+        return !!answer && answer["ok"] === true;
+      } catch (e) {
+        return false;
+      }
+    },
+  };
 }
+
+PartyTravel.registerRoom(CoopMatch.partyRoom);
 
 // Nakama resolves these names from InitModule. They stay top-level functions.
 function sprotoCoopInit(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, params: { [key: string]: unknown }) {

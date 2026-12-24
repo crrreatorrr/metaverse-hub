@@ -8,7 +8,7 @@ Agreed 2026-12-23. The registry, migration 0090 and the touch helpers are in `ma
 | Touch helpers, the plaza on phones | built, the graphics hint (§8.3) included | `hub-touch` |
 | SDK types and functions, contract mock, sample runner | built | the integrating session |
 | Server features list | built. Each area adds its features with its own RPCs | `hub-identity` |
-| The RPCs behind each feature | `identity.v1`, `import.v1`, `items.v1`, `rewards.v1`: built. `friends.v1`, `party.v1`: not yet | `hub-identity`, `hub-inventory`, `hub-social`, Phase 2 |
+| The RPCs behind each feature | `identity.v1`, `import.v1`, `items.v1`, `rewards.v1`: built. `friends.v1`, `party.v1`: built, and switched off until the owner turns them on ([social.md](../social.md)) | `hub-identity`, `hub-inventory`, `hub-social`, Phase 2 |
 | Vendor command, size check, the test against 0.16.1, the 0.17.0 release | built (§2.2, §7) | the integrating session, end of Phase 2 |
 
 The last SDK release is 0.17.0. On 2026-12-23 all nine games still had 0.16.1, from hub commit `b67ac08`. They change over one by one ([sdk-0.17.0-upgrade.md](../sdk-0.17.0-upgrade.md)).
@@ -96,7 +96,7 @@ Games call new members with `?.`: `if (hub.supports?.('party.v1')) showPartyMenu
 | | Server before Phase 2 | Server after Phase 2 |
 |---|---|---|
 | **SDK 0.16.1** | as today | Works. It ignores fields it does not know, and puts Relics it does not know in `otherRelics` |
-| **SDK 0.17.0** | Works as 0.16.1. `supports()` is false, so new menus stay hidden | everything that `supports()` names. Friends and parties come with `hub-social` |
+| **SDK 0.17.0** | Works as 0.16.1. `supports()` is false, so new menus stay hidden | everything that `supports()` names. Friends and parties only while their switches are on |
 
 **While games are on both versions,** four tests hold what 0.16.1 uses. A failure means that a change breaks games that are out there. Change it back, or add the new behaviour under a new name.
 
@@ -127,9 +127,9 @@ Types: `packages/hub-sdk/src/features.ts`; `supports` and `InitResult.features` 
 
 ```ts
 namespace HubFeatures {
-  /** At the top level of the area's file. `flag` is a game.server_flags key. */
-  export function add(name: string, flag?: string): void;
-  /** In the order they were added, without those whose flag is off for this user. */
+  /** At the top level of the area's file. `flags` are game.server_flags keys. All of them have to be on. */
+  export function add(name: string, ...flags: string[]): void;
+  /** In the order they were added, without those that have a flag which is off for this user. */
   export function list(nk: nkruntime.Nakama, userId: string, logger: nkruntime.Logger): string[];
 }
 ```
@@ -142,7 +142,7 @@ namespace HubFeatures {
 
 - `list` asks `Flags.on(nk, flag, userId, logger)` for each feature that has a flag. A flag in state `allowlist` or `percent` is decided per user, so without the user id a chosen tester would never see the feature.
 - Every RPC behind a flagged feature checks the same flag for the same user. The list only hides menus. It is not a permission.
-- A flag that cannot be read counts as off, in the list and in the RPC.
+- A flag that cannot be read counts as off, in the list and in the RPC. Friends and parties answer `rpc_failed` instead ([social-travel.md §4](social-travel.md#4-rpcs)).
 - With the flag off, an RPC answers `unsupported`, before it checks anything else about the call. An RPC that can be in the outbox answers `maintenance` instead (§4).
 - A feature is about the server, not the account. A guest gets the same list, and the RPC refuses guests itself.
 

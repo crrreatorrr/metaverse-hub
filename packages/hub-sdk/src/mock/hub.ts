@@ -189,8 +189,9 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     catalog,
     now,
     nextId,
-    has: (feature) => features.includes(feature),
-    isOff: (feature) => features.length > 0 && !features.includes(feature) && areas.some((area) => area.switched?.includes(feature)),
+    // Parties need the heartbeat of friends, and are off without them.
+    has: (feature) => features.includes(feature) && (feature !== 'party.v1' || features.includes('friends.v1')),
+    isOff: (feature) => features.length > 0 && !core.has(feature) && areas.some((area) => area.switched?.includes(feature)),
     // The main player is there from the start: others can find them before a test has named them.
     find: (id) => (id === mainId ? account(id) : accounts.get(id))?.player ?? null,
     owned: (id) => account(id).owned,
@@ -258,7 +259,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
     },
     profile(ctx) {
       if (!features.length) return {};
-      const extra: Record<string, unknown> = { features: [...features] };
+      const extra: Record<string, unknown> = { features: features.filter(core.has) };
       for (const area of areas) Object.assign(extra, area.profile?.(ctx));
       return extra;
     },
@@ -415,7 +416,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
       player,
       rpc,
       get social() {
-        return (social ??= createSocial({ rpc, supports: (feature) => features.includes(feature) }));
+        return (social ??= createSocial({ rpc, supports: core.has }));
       },
     };
   }
