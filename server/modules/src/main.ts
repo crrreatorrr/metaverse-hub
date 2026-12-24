@@ -422,6 +422,16 @@ function rtBeforeSocialClosed(_ctx: nkruntime.Context, _logger: nkruntime.Logger
 }
 // <<< area: social
 
+// >>> area: checks
+function rpcCheckClaim(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubChecks.claim, ctx, logger, nk, payload);
+}
+
+function rpcCheckDone(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+  return guard(HubChecks.done, ctx, logger, nk, payload);
+}
+// <<< area: checks
+
 function InitModule(
   _ctx: nkruntime.Context,
   logger: nkruntime.Logger,
@@ -571,6 +581,10 @@ function InitModule(
   initializer.registerRtBefore("PartyCreate", rtBeforeSocialClosed);
   initializer.registerRtBefore("PartyJoin", rtBeforeSocialClosed);
   // <<< area: social
+  // >>> area: checks
+  initializer.registerRpc("check.claim", rpcCheckClaim);
+  initializer.registerRpc("check.done", rpcCheckDone);
+  // <<< area: checks
 
   // Game registrations (Contract C5). Inside its block a game adds only
   // initializer.registerMatch(...) / initializer.registerRpc(...) lines (plus PB's

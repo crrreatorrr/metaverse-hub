@@ -1433,6 +1433,7 @@ for (const how of ['button', 'Escape', 'pad', 'lost mouse'] as const) {
   bob!.window = true;
   assert.deepEqual([bob!.pad(PAD.B), await state()], [false, ['held', false, true]]);
   bob!.window = false;
+  clock.jump(500);
   assert.deepEqual([bob!.pad(PAD.B), await state()], [true, ['declined', false, false]]);
 }
 
@@ -1513,6 +1514,92 @@ for (const how of ['tap', 'Escape', 'pad'] as const) {
   assert.deepEqual([await seat('bob'), bob!.asked.length], ['declined', 0]);
   await bob!.click('Block: Cat');
   assert.equal(bob!.asked.length, 1);
+}
+{
+  // "Stay here" twice. On a phone the card lies over the list, and "Accept" for a request is under it.
+  const { hub, pages: [, bob], start, seat, pass } = await party(['ann', 'bob']);
+  await hub.plaza('cat').social.friends.add({ userId: 'bob' });
+  await bob!.click('Friends and party');
+  await until(pass, () => bob!.text('social-body').includes('Cat'));
+  await start(COOP);
+  await bob!.click('Stay here');
+  await bob!.click('Accept: Cat', true);
+  assert.deepEqual([await seat('bob'), hub.calls('friends.add').filter((call) => call.userId === 'bob').length], ['declined', 0]);
+  await bob!.click('Accept: Cat');
+  assert.equal(hub.calls('friends.add').filter((call) => call.userId === 'bob').length, 1);
+}
+{
+  // "Go" twice for an 18+ game: the first button of the card is a yes that the account keeps.
+  const { hub, clock, pages: [ann] } = await party(['ann', 'bob']);
+  await ann!.click('Travel');
+  await ann!.click('Go to The People\'s Bitcoin');
+  await ann!.click('I am 18 or older', true);
+  clock.jump(399);
+  await ann!.click('I am 18 or older', true);
+  assert.deepEqual([ann!.saidMature, hub.calls('account.mature_set').length, ann!.shown('trip-card')], [0, 0, true]);
+  await ann!.click('I am 18 or older');
+  assert.deepEqual([ann!.saidMature, hub.calls('account.mature_set').length], [1, 1]);
+}
+{
+  // A question goes, and the panel or an invite is under the finger.
+  const { hub, clock, pages: [ann], pass } = await party(['ann', 'bob']);
+  hub.player('ann').befriend('cat');
+  ann!.yes = false;
+  await ann!.click('Friends and party');
+  await until(pass, () => ann!.text('social-body').includes('Cat'));
+  await ann!.click('More about Cat');
+  await ann!.click('Block: Cat');
+  assert.equal(ann!.asked.length, 1);
+  await ann!.click('Invite: Cat', true);
+  clock.jump(399);
+  await ann!.click('Invite: Cat', true);
+  assert.equal(hub.calls('party.invite').filter((call) => call.body.userId === 'cat').length, 0);
+  await ann!.click('Invite: Cat');
+  assert.equal(hub.calls('party.invite').filter((call) => call.body.userId === 'cat').length, 1);
+}
+{
+  const { hub, pages: [, bob], pass } = await party(['ann', 'bob']);
+  hub.player('cat').befriend('bob');
+  await hub.plaza('cat').social.party.invite('bob');
+  await hub.plaza('cat').social.party.setOpen('friends');
+  await hub.realtime.flush();
+  await settle();
+  // "Accept" twice by keyboard, in a party: the question comes up with the focus on yes, and nobody has read it.
+  const mine = (): number => hub.calls('party.respond').filter((call) => call.userId === 'bob').length;
+  const before = mine();
+  bob!.hasty = true;
+  bob!.yes = false;
+  await bob!.click('Accept');
+  assert.deepEqual([bob!.asked.map((one) => one.question), mine()], [['Leave your party?', 'Leave your party?'], before], 'asked again, and no is no');
+  // "Stay" twice: the invite is under it, and it is not answered.
+  await bob!.click('Not now', true);
+  assert.deepEqual([mine(), bob!.has('Not now')], [before, true]);
+  // The same for "Join party" in the list.
+  await bob!.click('Friends and party, 1 new');
+  await until(pass, () => bob!.has('Join party'));
+  bob!.hasty = true;
+  await bob!.click('Join party: Cat');
+  assert.deepEqual([bob!.asked.length, hub.calls('party.join').length], [4, 0]);
+  bob!.yes = true;
+  await bob!.click('Join party: Cat');
+  assert.deepEqual([bob!.asked.length, hub.calls('party.join').length], [5, 1]);
+}
+{
+  // B twice on a controller closes what is open. The second press does not go on to the trip.
+  const { hub, clock, pages: [, bob], start, seat, pass } = await party(['ann', 'bob']);
+  hub.player('ann').matureOk = true;
+  await bob!.click('Friends and party');
+  await start(ADULT);
+  await pass(500);
+  assert.deepEqual([bob!.pad(PAD.B), bob!.shown('social-panel')], [true, false]);
+  assert.deepEqual([bob!.pad(PAD.B), await seat('bob')], [true, 'held']);
+  clock.jump(500);
+  bob!.window = true;
+  assert.equal(bob!.pad(PAD.B), false);
+  bob!.window = false;
+  assert.deepEqual([bob!.pad(PAD.B), await seat('bob')], [true, 'held']);
+  clock.jump(400);
+  assert.deepEqual([bob!.pad(PAD.B), await seat('bob')], [true, 'declined']);
 }
 
 // ---------- After "Stay here" the keyboard is where it was

@@ -177,6 +177,9 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       });
   }
 
+  /** A question, the panel or a window has just closed. What lay under it is under the finger now. */
+  const closed = createFresh(() => timers.now());
+
   async function ask(question: string, detail: string, yes: string, no: string): Promise<boolean> {
     const from = document.activeElement as HTMLElement | null;
     const fresh = createFresh(() => timers.now());
@@ -185,6 +188,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
     // The question opens with the focus on yes. A yes at once was the second press on what was here before: ask again.
     do answer = await host.confirm(question, detail, yes, no);
     while (answer && fresh.on && !stopped);
+    closed.start();
     // The dialog took the focus. Give it back to the button that asked, or to the panel around it.
     if (!stopped && panel.open) (from?.isConnected && panel.root.contains(from) ? from : panel.root).focus({ preventScroll: true });
     return answer && !stopped;
@@ -203,7 +207,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
     get invites() { return invites; },
     get party() { return social.party.current; },
     old: link.old,
-    get moved() { return panel.moved || (tripCard?.gone ?? false); },
+    get moved() { return panel.moved || closed.on || (tripCard?.gone ?? false); },
     order,
     get prefs() { return prefs; },
     get prefsError() { return prefsError; },
@@ -248,7 +252,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
     ? createInvites({
       hud: host.hud,
       timers,
-      answer: (invite, accept) => screens.answer(invite, accept),
+      answer: (invite, accept) => { if (!screens.moved) screens.answer(invite, accept); },
       pending: (invite: PartyInvite) => pending.has(`answer:${invite.inviteId}`),
       covered: () => panel.open,
       changed: paint,
@@ -483,9 +487,14 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       if (!root) return false;
       // B closes what is open, one after the other. The trip card is the last: a seat that is given back is gone.
       if (frame.pressed(PAD.B)) {
-        if (panel.open) panel.back();
-        else if (host.windowOpen()) return false;
-        else this.back();
+        if (!panel.open && !host.windowOpen()) {
+          // The second of two presses was for what has just closed.
+          if (!closed.on) this.back();
+          return true;
+        }
+        closed.start();
+        if (!panel.open) return false;
+        panel.back();
       } else if (root === panel.root && frame.pressed(PAD.MENU)) panel.close();
       else {
         if (frame.nav) host.padFocus.move(root, frame.nav);

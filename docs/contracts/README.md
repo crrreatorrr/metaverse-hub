@@ -9,6 +9,7 @@ What the plaza, the nine games and the server agree on for accounts, items, frie
 | [items-rewards.md](items-rewards.md) | items that work in several games, how they are earned, what is worn | `hub-inventory` |
 | [social-travel.md](social-travel.md) | friends, blocking, presence, parties, travelling together | `hub-social` |
 | [ghosts.md](ghosts.md) | racing the ghost of a friend or of one of the best, in HPOS10I and NOBU | `ghost-hub` |
+| [result-checks.md](result-checks.md) | online matches that the hub plays again: the queue, the worker's two calls, what a confirmed match gives | |
 | [phase-2-files.md](phase-2-files.md) | who owns which file, migration numbers, the order of merging | all |
 | [findings.md](findings.md) | each finding of the draft review and what became of it | |
 
