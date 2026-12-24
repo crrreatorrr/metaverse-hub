@@ -266,11 +266,11 @@ namespace SprotoDuel {
       if (shown.wagerError) outcome.wagerError = true;
       if (shown.status !== expected || shown.wagerError) logOutcome(logger, ctx, state, "wager " + shown.status, "error=" + String(shown.wagerError));
     }
-    // After the wager, so it cannot keep one from being paid. It never throws and leaves the outcome alone.
-    FighterRecords.write(nk, logger, String(ctx.matchId), state, winnerSeat, reason);
     finish(dispatcher, tick, state, outcome);
-    // Last, so the title can neither delay nor change the wager and the result.
+    // After the result, so the title can neither delay nor change it or the wager.
     if (winnerSeat !== null) awardDuelist(nk, logger, ctx, state, winnerSeat, reason);
+    // Last: the match stands still during a write, and nothing the players get may wait for this one.
+    FighterRecords.write(nk, logger, String(ctx.matchId), state, winnerSeat, reason);
   }
 
   /**
