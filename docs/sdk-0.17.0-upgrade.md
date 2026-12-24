@@ -78,7 +78,7 @@ No game had an unhandled rejection in the trial. NOBU and The People's Bitcoin c
 |---|---|
 | Sproto Duel | `stillQueued` (`src/hub/link.ts`) takes every `session_closed` for a call that is still waiting. For an exchange it must ask `rewardWaits(error)`, or the player is told "nothing was sent" and "it may still go through" in one message |
 | The People's Bitcoin | **Before the upgrade:** `src/game/onlineExchange.ts` keeps the key and the amount of an exchange after every refusal that does not decide it: `session_closed`, `too_soon`, `rate_limited` and `maintenance`, as it does for `offline`, `rpc_failed` and `timeout`. With 0.17.0 the rule is shorter: while `rewardWaits(error)` is true. The player also reads "The exchange failed (session_closed)." |
-| HPOS10I | `canPay()` (`src/hub/hub_client.ts`) stops before it asks the SDK, so Tickets of later clears are lost after a sign-out, as before. The SDK would keep them |
+| HPOS10I | `canPay()` (`src/hub/hub_client.ts`) stops before it asks the SDK, so clears after a sign-out pay no Tickets, as before. **Leave it:** clears without a live session pay none by the owner's decision (the game's `docs/CONTRACTS.md`) |
 | Sproto Coop Battle | `reportStageClear` (`public/js/hub-link.js`) stops in the same way |
 | Sproto Arcade | Until its account work is merged, its own queue (`hub-link.js`) takes `session_ticket_cap` for final, and what is over the cap is lost, as before. With that work, a clear over the cap waits for the next visit under the same key |
 | NOBU | **Before the upgrade:** on `session_ticket_cap`, `bankCarry()` (`src/hub/hubBridge.js`) returns and leaves the carry under its key, with its amount. A level clear that was refused and becomes a carry (`flush`, `_addCarry`) keeps its key and amount too ([sign-in-import.md §3.4](contracts/sign-in-import.md#34-rewards-and-spending-after-the-end)) |
@@ -86,7 +86,7 @@ No game had an unhandled rejection in the trial. NOBU and The People's Bitcoin c
 
 ### The code is already there
 
-Four games have branches that were written for 0.17.0 while 0.16.1 was still in `vendor/`. The new screens stay hidden until the copy is there, and appear with it: nothing has to be switched on. What §2 asks of NOBU and Sproto Coop Battle after the end of a session is done in these branches. HPOS10I's `canPay()` is as it was: leave it, since that game pays no Tickets for clears without a live session by the owner's decision (its `docs/CONTRACTS.md`).
+Four games have branches that were written for 0.17.0 while 0.16.1 was still in `vendor/`. The new screens stay hidden until the copy is there, and appear with it: nothing has to be switched on. What §2 asks of NOBU and Sproto Coop Battle after the end of a session is done in these branches. HPOS10I's `canPay()` is as it was, and stays so (§2).
 
 The code is on the game's `main` when the file in the first column is there. Tried on 2026-12-24 at the commits in the table, with the copy alone. Besides the pins above, this is what the small pull request needs. With both, every test that had failed passed, except HPOS10I's word scan:
 
@@ -97,7 +97,7 @@ The code is on the game's `main` when the file in the first column is there. Tri
 | Sproto Racer, `e25e2b7a`, `src/hub/sdk-next.js` | `--with-mock-module` | **`accept()` in `src/hub/records.js`:** the store writes the account's copy after the hub's answer now, when `adding` is empty again. So a ghost that is too big for the browser would keep the whole copy out. Put the imported ghosts into a list of their own, which `setItem` reads together with `adding`, and empty it and reset `quiet` in `.finally()` of the promise. Not `adding` itself: a run that ends meanwhile empties it. `tests/hub-session-end.test.js`, the session that was over at load: the text says `signed out of the hub` now |
 | Sproto Coop Battle, `41b7720b`, `tests/hub-mock.cjs` | `--with-mock` | `tests/hub-visit.test.js`, the visit that is refused: the message is empty, because the game shows the SDK's words, and `unlocked` is 5, because the page stays on the player's own copy. Then the exact sizes: `UPDATE_BASELINE=1 COOP_ALLOW_DEV_KEY=1 node scripts/check-budgets.mjs` |
 
-NOBU's tests for the new parts **skip** when the mock is missing, and the run stays green, so check that they ran. Sproto Racer's fail then. If the code has changed since, run the tests first and change only what fails. Comments that say "0.16.1 has none of it" are out of date then: HPOS10I's `src/hub/sdk_next.ts`, NOBU's `src/hub/nextSdk.js`.
+NOBU's tests for the new parts **skip** when the mock is missing, and the run stays green, so check that they ran. Sproto Racer's fail then. If the code has changed since, run the tests first and change only what fails. Comments that say "0.16.1 has none of it" are out of date then: HPOS10I's `src/hub/sdk_next.ts`, `src/items/sdk_items.ts` and `docs/CONTRACTS.md`, NOBU's `src/hub/nextSdk.js` and `src/hub/sharedItems.js`.
 
 ## 3. What a game can use
 
