@@ -7,8 +7,8 @@ The hub runs one Nakama OSS node. Realtime pieces are authoritative matches (one
 | Thing | Values |
 | --- | --- |
 | Game ids (`ctx.vars.game`, matchmaker `properties.game`, label `game`) | `nobu`, `sproto` (Sproto Duel), `sproto-fighter`, `sproto-arcade`, `sproto-coop-battle`, `sproto-open-world`, `sproto-racer`, `peoples-bitcoin`, `hpos10i`. The plaza is scope `hub` with no game. `sproto-duel` is never an id. |
-| Match modules | `hub` (plaza), `sproto_duel` (Sproto Fighter, existing), `sproto_arena` (Sproto Duel), `sproto_arcade_coop` (Sproto Arcade), `sproto_coop` (Sproto Coop Battle), `sproto_racer` (Sproto Racer), `pb_world` (People's Bitcoin) |
-| Realtime RPCs | hub: `hub.join`, `hub.presence`, `hub.champions`, `chat.report`. Sproto Duel: `sproto.room_create`, `sproto.room_join`, `sproto.online_count`, `sproto.standalone_session`. Sproto Arcade: `arcade.coop_create`, `arcade.coop_join`, `arcade.coop_quick`. Coop Battle: `coop.version`, `coop.room_create`, `coop.room_join`, `coop.queue_cancel`, `coop.resume`, `coop.metrics`, `coop.golden`. Sproto Fighter: `fighter.record`, `fighter.room_create`, `fighter.room_join`. Racer: `racer.version`, `racer.room_create`, `racer.room_join`, `racer.online_count`, `racer.metrics`. PB: `pb.worlds`, `pb.bench`. New ids are prefixed by their owner. `InitModule` in `server/modules/src/main.ts` has the full list, with the economy, save, board, pet and feedback RPCs. |
+| Match modules | `hub` (plaza), `sproto_duel` (Sproto Fighter, existing), `sproto_arena` (Sproto Duel), `sproto_arcade_coop` (Sproto Arcade), `sproto_coop` (Sproto Coop Battle), `sproto_racer` (Sproto Racer), `pb_world` (People's Bitcoin), `open_world` (Sproto Open World) |
+| Realtime RPCs | hub: `hub.join`, `hub.presence`, `hub.champions`, `chat.report`. Sproto Duel: `sproto.room_create`, `sproto.room_join`, `sproto.online_count`, `sproto.standalone_session`. Sproto Arcade: `arcade.coop_create`, `arcade.coop_join`, `arcade.coop_quick`. Coop Battle: `coop.version`, `coop.room_create`, `coop.room_join`, `coop.queue_cancel`, `coop.resume`, `coop.metrics`, `coop.golden`. Sproto Fighter: `fighter.record`, `fighter.room_create`, `fighter.room_join`. Racer: `racer.version`, `racer.room_create`, `racer.room_join`, `racer.online_count`, `racer.metrics`. PB: `pb.worlds`, `pb.bench`. Open World: `openworld.join`. New ids are prefixed by their owner. `InitModule` in `server/modules/src/main.ts` has the full list, with the economy, save, board, pet and feedback RPCs. |
 | Migrations | One shared sequence. Take the next free number in [migration-allocations.md](migration-allocations.md). |
 
 ## SDK (`@metaverse/hub-sdk` 0.17.0)
@@ -89,6 +89,7 @@ Every authoritative label is JSON with `game`; most also have `kind` (Sproto Arc
 | Hub | `{"game":"hub","kind":"hub","shard":N,"players":n,"max":100,"open":bool}` |
 | Sproto Duel | `{"game":"sproto","kind":"sproto_arena","v":"2","open":bool,"code":"ABC234"|""}` |
 | PB | `{"game":"peoples-bitcoin","kind":"pb_world","world":N,"players":n,"max":100,"open":bool,"sim":"<PB_SIM_VERSION>"}` |
+| Open World | `{"game":"sproto-open-world","kind":"open_world","shard":N,"max":60,"open":bool}` |
 
 - Query booleans as `+label.open:T` (`:true` matches nothing). Numeric ranges work (`+label.players:<90`). Query by `+label.kind:<kind>`.
 - A new match shows in `matchList` about 1 s after `matchCreate`, so placement returns the id it created. Use the listing's live `size` for fullness; the label count lags.
@@ -152,13 +153,140 @@ Constants (`HubMatch`, mirrored in `apps/hub/src/net/protocol.ts`; a unit test c
 
 Bandwidth at 100 players in one shard: a full delta is ≈ 2.4 KB of JSON (asserted < 3.2 KB in the unit test), so worst case ≈ 32 KB/s per client with base64 overhead when everyone stands within the 3×3 cells, and less when they are spread out. Relics are refreshed in one batched query, a quarter of the slots every 10 s.
 
+## Open World room
+
+Players of Sproto Open World see each other in rooms of the match module `open_world` (`server/modules/src/games/open_world_room.ts`). The rooms are off until both flags, `social_friends` and `open_world_presence`, are on; a flag without a row is off. The feature `openworld.v1` in `profile.get` follows the same two flags. A room only passes on where people stand and who waves. It gives nothing, saves nothing, and nothing is decided from what a player sends about themselves.
+
+This is version 1 of the message format. The hub and the game both follow it: change this section first, then the code.
+
+### Constants
+
+| Thing | Value |
+| --- | --- |
+| Label | `{"game":"sproto-open-world","kind":"open_world","shard":N,"max":60,"open":bool}`. `open` is true below 50 players. There is no `players` field, because no count is ever sent |
+| Ticks | 5 a second, 200 ms |
+| Players | 60 at most, new ones until 50, at most 8 rooms. A room that is empty for 2 minutes closes, also the first one |
+| Position | whole centimetres of the feet, or of the ground under the bull while riding: x −1000 to 589800, y −5000 to 30000, z −1000 to 257000. The ground itself is x 0–1536 m, z 0–2560 m (overworld), x 4096–4608, z 0–512 (Rootdeep) and x 5120–5888, z 0–768 (Pacha) |
+| Cell | 64 m: `floor(x / 6400)`, `floor(z / 6400)`. Height does not count. Near means your cell and the 8 around it |
+| Direction `yaw` | 0 to 255 for a full turn. 0 looks to +Z, 64 to +X |
+| Class | 0 `wizard`, 1 `soldier`, 2 `pepe_warrior`, 3 `pepe` |
+| Animation | the first that fits: 5 fly (riding, in the air), 4 ride, 3 jump (not on the ground), 0 idle (under 0.3 m/s), 1 walk (under 2.6 m/s), 2 run. Attacks, hits, rolls and lying defeated are sent as what the legs do |
+| Time `t` | whole milliseconds on the room's own clock since it started. Not a tick number: a slow server skips ticks |
+
+**Slot.** A whole number from 0 to 119 that stands for one connection in one room. Hiding, pausing and changing settings keep it. Every new connection gets a new one, also a second tab and a reconnect. The slot that is free longest is given first, so a slot rests before somebody else gets it. The game never stores or shows a slot, and uses `u` for hide, block and report.
+
+### `openworld.join`
+
+Over the socket: `rt.joinViaRpc('openworld.join', { v: 1 }, { v: '1' })`. Request `{"v":1}`, answer `{"matchId":"<id>","v":1}`, 6 calls a minute. An account that still stands in a room gets the same room again, also a full one, so that a second tab replaces the first. Everyone else goes to the emptiest open room, as in the plaza (`HubShards.place`).
+
+| Code | When | The game tries again |
+| --- | --- | --- |
+| `unauthorized` | no account | never |
+| `unsupported` | one of the two flags is off | after 5 min |
+| `wrong_scope`, `session_closed`, `wrong_game` | not an open game session of this game | never |
+| `bad_json` | the body is no object, or `v` is no whole number | never |
+| `rate_limited` | more than 6 in a minute | after 1 min |
+| `version_mismatch` with `want: 1` | the hub does not know this `v` | never |
+| `rooms_full` | 8 rooms and none below 50 | after 1 min |
+| `rpc_failed`, `status` 500 | a flag or the database cannot be read | after 1 min |
+
+"1 min" is 60 s plus a random 0 to 30 s, "5 min" is 5 min plus 0 to 60 s, "never" is until the page loads again or the player changes the setting "Other players". Errors of the SDK itself: `no_session` never, a timeout or a lost connection after 1 min, any other code after 5 min. The player sees no error message, and the game goes on alone.
+
+The match checks everything again. Join data is `{ v: "1" }` and nothing else. A refusal arrives as `match_rejected:<reason>`: `unauthorized`, `wrong_scope`, `wrong_game`, `session_closed`, `version_mismatch` (never), `unsupported` (5 min), `full` (60 connections, and this account has none of them) and `try_later` (a flag or the session cannot be read; both 1 min).
+
+### Game to room
+
+Every body is JSON text. The room ignores what it cannot read, without an answer. Unknown extra fields are ignored alone.
+
+| Op | Body | Limit | Rules |
+| --- | --- | --- | --- |
+| 1 `POSE` | `[x, y, z, yaw, anim]`, five whole numbers | 64 bytes | the newest in a tick counts. A wrong one keeps the old position and is no sign of life |
+| 1 `POSE` (hide me) | the text `0` | | hides at once, also when a pose follows in the same tick. Shown again 1 s after the hide at the earliest, with the newest pose since then |
+| 2 `SETTINGS` | `{"class":2,"show":0,"slow":0}`: `show` 0 everyone, 1 friends; `slow` 0 or 1. All three, always | 64 bytes | the newest in a tick counts. `class` counts once per connection. `show: 1` works at once, going back to 0 only 5 s after the last change. A wrong one keeps the old settings |
+| 3 `GREET` | `{"to":17}`, a slot | 32 bytes | one in 3 s, only to someone the room has shown you. Dropped without a word when you are muted or hidden, or they have gone |
+| 4 `REFRESH` | `{}` | 16 bytes | reads your blocks, friends and preference again at once. Once in 2 s; one that comes sooner waits and is never lost |
+
+After `joinViaRpc` and after every `onRejoin` the game sends `SETTINGS`, then `POSE`. Until both have arrived nobody sees you and you see nobody. The game sends a pose at most 5 times a second when one of the five numbers changed, otherwise one every 2 s.
+
+### Room to game
+
+Order within a tick: 15, 12, 13, 14. The game ignores a message with an unknown number or a wrong shape, a single wrong row or entry, an unknown field, and every slot it does not know, also its own.
+
+| Op | Body | When, and what the game does |
+| --- | --- | --- |
+| 11 `HELLO` | `{"v":1,"you":4}` | once after each join. `you` is your slot. Another `v`: leave, never again on this page |
+| 12 `NEAR` | `{"t":81200,"all":1,"add":[Entry],"del":[9]}` | who came near or left. `all`, `add` and `del` may be missing. At most 16 entries, the nearest first, the rest in the next ticks. Apply `all`, then `del`, then `add` |
+| 13 `MOVES` | `{"t":81400,"p":[[17,25631,1350,5822,66,2]]}`, rows `[slot, x, y, z, yaw, anim]` | only people whose pose changed since your last `MOVES`. No row means no change, never "gone". Not sent when empty |
+| 14 `GREETED` | `{"from":17,"to":4}` or `{"from":17}` | goes to everyone who sees `from`, not to `from`. Only the person greeted gets `to`, their own slot |
+| 15 `OUT` | `{"v":1,"reason":"replaced"}` | just before the room ends your connection |
+
+`Entry = {"s":17,"u":"<user id>","c":2,"p":[25600,1350,5800,64,2],"n":"Kenji"}`: slot, user id, class, position as in `POSE`, name. `n` is there only for friends: 1 to 24 characters from A–Z a–z 0–9 space `_` `-` `.`; show it as text, never as HTML. An entry for a known slot replaces the old one.
+
+`all: 1` means "forget everyone first". It is on the first `NEAR` each time you become visible, also when nobody is near. After a join, a rejoin or a hide the game ignores 12, 13 and 14 until it comes.
+
+`OUT` reasons: `replaced` (a newer connection of this account) and `session_closed`: never again on this page. `off` (a flag was turned off): 5 min. `restart` (the server stops), `full` or an unknown reason: 1 min. `idle` (no valid pose for 10 minutes): join again when the player plays on. The game calls `rt.disconnect()` itself: Nakama says nothing to a connection that was sent away, and the SDK's match stays `open`.
+
+`slow: 1` holds 13 back to the ticks where `tick % 5` is 0 or 2, with everything that changed since the last one. 12, 14 and 15 are never slowed.
+
+### Who sees whom
+
+A and B see each other only when all of this holds, and then both do:
+
+1. Both have sent `SETTINGS`, sent a valid pose in the last 10 s, and are not hidden. Somebody who falls silent disappears for the others and is sent nothing until poses come again.
+2. They are near each other.
+3. Neither has the other in the list of `HubFriends.blockedIds`, and both lists could be read.
+4. If one of them has `show: 1`, they are friends: each is in the other's `friendIds`.
+
+No message ever holds a row, an entry or a wave of someone the receiver may not see. People who see the same share one text per cell; everyone else gets their own. The table is about these messages, not about what Nakama itself sends to a match.
+
+| | Stranger (guests too) | Friend |
+| --- | --- | --- |
+| Slot, user id, class, position, direction, animation, waves | yes | yes |
+| Name `n` | never; shown as the class | `HubMatch.cleanName`, left out when it is empty, when `HubChat.filter` masks or refuses it, or when that friend's preference is `presence: nobody` |
+| Level, items, health, progress, number of players, "they blocked you", "you are muted" | never | never |
+
+The game takes people from these messages only. It never reads, shows, counts or logs `match.presences`, `match.onPresence` or `match.label`.
+
+The room checks every player again every 30 s, spread over the ticks: blocks, friends, preference, name, both flags, and that the session is still open. A flag or session that cannot be read changes nothing. While blocks or friends cannot be read, this player sees nobody and is seen by nobody, and the room tries again every 5 s. A block or a new friend works in the next tick when the game sends `REFRESH`, otherwise within 30 s. To the other person a block looks like someone who left.
+
+### What the game does
+
+| Event | Game | Room and the others |
+| --- | --- | --- |
+| Dream, Infinite Blue | sends `0` and empties its list. Afterwards poses again | `del` in the next tick |
+| Pause, a menu that stops the game, a hidden tab, loading | sends nothing and keeps its list until the next `all: 1` | after 10 s without a valid pose the same as a hide |
+| Dungeon, title, arena, yard, waves, "Other players: off" | `rt.disconnect()` | `del` in the next tick |
+| Second tab or device | the old page gets `OUT` with `replaced` and stays out | the old slot goes, a new one comes |
+| Block | hides the person at once by `u`, calls `friends.block`, then sends `REFRESH`. If the call fails they stay hidden on this page, and the game says so | both get a plain `del` in the next tick |
+| New friend | sends `REFRESH` after a `friends.add` that answered `state: 0` | names in the next tick |
+| Connection lost | removes everyone at once. The SDK joins the same room again for up to 60 s, then 1 min | `del` when Nakama notices, at the latest after 10 s without a pose |
+| `kicked` or `ended` without `OUT` | 1 min | |
+
+The game shows the room 0.4 s late, 1 s with `slow: 1`. After a gap of more than 0.6 s (1.2 s) between two rows the person stood still until just before the new row. More than 45 m/s is a jump: fade out and in. Everyone up to 64 m away is always in the list, farther ones only sometimes, so nobody is drawn beyond 64 m.
+
+### Late lines
+
+Lateness is `(arrival − t)` minus the smallest `(arrival − t)` of the last 60 s, measured on 12 and 13. Three messages in a row over 1.5 s: `slow: 1`. Three over 3 s: disconnect, 1 min. Nothing over 0.5 s for 60 s: `slow: 0`. Do not measure in the first 2 s after a hidden tab or a frame longer than 1 s.
+
+### Versions
+
+`v` goes up only when an old reader would get something wrong. A new op to the game, a new field, class, animation or `OUT` reason needs none: the hub learns it first, then the game sends it. An unknown class is drawn as 0, an unknown animation as 0, or as 2 when the person moves.
+
+Samples both sides test: `[25600,1350,5800,64,2]`, `[419200,0,9600,0,0]` (cell 65,1), `[550400,4000,6800,255,5]` (cell 86,1) and `0` are good. `[1,2,3,4]`, `[1.5,0,0,0,0]`, `["1",0,0,0,0]`, `[600000,0,0,0,0]`, `[0,30001,0,0,0]`, `[0,0,0,256,0]`, `[0,0,0,0,6]`, `[0,0,0,0,0,0]`, `1`, `null`, `{}` and an empty body are not. Wrong settings: `{"class":4,"show":0,"slow":0}`, `{"class":1}`, `{"class":1,"show":true,"slow":0}`. Wrong greetings: `{"to":120}`, `{"to":"4"}`, your own slot.
+
+### Size
+
+With 60 people in one spot a `MOVES` is about 1.9 KB of JSON at most. Neither 12 nor 13 may be larger than 2,600 bytes (asserted in the unit test). 60 people who all walk in one spot get about 12 KB/s each, base64 and envelope included; spread over 1.5 km about 1 KB/s. A tick then took 3 to 5 ms of processor time in goja (mean, on a busy Apple M5 Pro); the server has not been measured. `scripts/load/open-world-bots.ts` fills rooms on a test server and checks the budget: 95% of the players get at most 16 KB/s and send at most 1 KB/s.
+
+Tests: `server/test/games/open_world_room.test.ts` (every rule of the room, in `npm test`) and, on a live stack, `npx tsx server/test/rt/open_world.test.ts`.
+
 ## Chat
 
 Rooms are `hub.<shard>` from `hub.join`. `HubChat` (RT before-hooks) enforces: rooms per scope (hub: `hub.<n>`, DMs and groups; game scope: only rooms its game registered, none in this round); content `{text, color?, effect?}` ≤ 512 bytes, text NFC-normalised, control/zero-width characters removed, whitespace collapsed, 1–120 characters, colour/effect allowlists (unknown keys dropped); mute (`game.chat_mute`, cached 30 s); profanity masked and hard-list slurs rejected (`chat_rejected`, auto report); token bucket burst 5, 1 per 1.5 s (guests, i.e. accounts without an email, 1 per 3 s); repeats within 30 s rejected (`chat_duplicate`). Edits and removals are rejected (moderators remove through the console). DMs check the target's block list (friend state 3). The client sends `{text, color, effect}` from the `red:wave:` prefixes and shows only the server's copy.
 
 ## Scaling
 
-1. **Within a node:** N plaza shards × 100 and N PB worlds × 100, created on demand. Each match is one goroutine and one JS VM, and each VM evaluates the whole `index.js`. Expected capacity on a CCX23 is roughly 600–1000 concurrent plaza/world players, CPU-bound by match loops; confirm with a load test before relying on it (`npm run load:plaza -- --url <nakama> --bots 100`, `scripts/load/plaza-bots.ts`; it needs a named target, and `--test-server <host>` when that is not this computer). All parts together: [load test](operations/load-test.md).
+1. **Within a node:** N plaza shards × 100 and N PB worlds × 100, created on demand. Each match is one goroutine and one JS VM, and each VM evaluates the whole `index.js`. Expected capacity on a CCX23 is roughly 600–1000 concurrent plaza/world players, CPU-bound by match loops; confirm with a load test before relying on it (`npm run load:plaza -- --url <nakama> --bots 100`, `scripts/load/plaza-bots.ts`; it needs a named target, and `--test-server <host>` when that is not this computer; the Open World rooms alone: `npx tsx scripts/load/open-world-bots.ts --url <nakama> --bots 60 --spread 40`). All parts together: [load test](operations/load-test.md).
 2. **Vertical:** CCX33/CCX43. Postgres stays on the same box until about 2k CCU.
 3. **Multi-node:** Nakama OSS does not cluster; the path is Heroic Cloud / Nakama Enterprise. Labels, `matchList` placement, channels and notifications work unchanged across a cluster, so it is a deploy change. Separate regional stacks are not recommended because they split the economy.
 4. **Runtime knobs** (`deploy/nakama/config.yml`): `runtime.js_max_count 64`, `socket.max_message_size_bytes 8192`, `socket.outgoing_queue_size 256`, `match.input_queue_size 256`, `match.call_queue_size 256`. `socket.max_message_size_bytes` caps each message Nakama reads from a client socket; a bigger one closes that socket with 1009. The dev compose (`server/docker-compose.yml`, also used by CI) sets only that one, to the same 8192. The other four run at Nakama's defaults there.

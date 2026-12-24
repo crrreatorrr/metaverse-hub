@@ -42,7 +42,7 @@ The other contracts are [sign-in-import.md](sign-in-import.md), [items-rewards.m
 
 `online` (`match`, `create`, `join`, `resume`, `flag`) is in `registry/games.json`. Neither `GameRegistry` nor the plaza's `LIVE_GAMES` carries it, and `LIVE_GAMES` has no `seats` either.
 
-A party adapter names its match and RPCs in its own code. A unit test compares them, and its seat count, with the JSON, as `server/test/unit/game_registry.test.ts` compares the JSON with what `InitModule` registers. A game is not required to call `HubGames.register` because it is online: The People's Bitcoin is online without it, and Open World calls it while `online` is null.
+A party adapter names its match and RPCs in its own code. A unit test compares them, and its seat count, with the JSON, as `server/test/unit/game_registry.test.ts` compares the JSON with what `InitModule` registers. A game is not required to call `HubGames.register` because it is online: The People's Bitcoin is online without it, and Open World calls it while `online` is null, also with its [rooms](../realtime.md#open-world-room): they show other players, but nobody has a seat in them.
 
 ### 1.3 Database
 
@@ -120,6 +120,7 @@ Types: `packages/hub-sdk/src/features.ts`; `supports` and `InitResult.features` 
 | `identity.v1`, `import.v1` | `hub-identity` |
 | `items.v1`, `rewards.v1` | `hub-inventory` |
 | `friends.v1`, `party.v1` | `hub-social` |
+| `openworld.v1` | `open-world-room` ([realtime.md](../realtime.md#open-world-room)) |
 
 ### 3.1 Server
 
