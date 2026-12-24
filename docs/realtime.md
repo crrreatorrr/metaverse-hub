@@ -276,7 +276,7 @@ Samples both sides test: `[25600,1350,5800,64,2]`, `[419200,0,9600,0,0]` (cell 6
 
 ### Size
 
-With 60 people in one spot a `MOVES` is about 1.9 KB of JSON at most. Neither 12 nor 13 may be larger than 2,600 bytes (asserted in the unit test). 60 people who all walk in one spot get about 12 KB/s each, base64 and envelope included; spread over 1.5 km about 1 KB/s. A tick then took 3 to 5 ms of processor time in goja (mean, on a busy Apple M5 Pro); the server has not been measured. `scripts/load/open-world-bots.ts` fills rooms on a test server and checks the budget: 95% of the players get at most 16 KB/s and send at most 1 KB/s.
+With 60 people in one spot a `MOVES` is about 1.9 KB of JSON at most. Neither 12 nor 13 may be larger than 2,600 bytes (asserted in the unit test). 60 people who all walk in one spot get about 12 KB/s each, base64 and envelope included; spread over 1.5 km about 1 KB/s. A tick then took 2 to 5 ms of processor time in goja (mean, on a busy Apple M5 Pro); the server has not been measured. `scripts/load/open-world-bots.ts` fills rooms on a test server and checks the budget: 95% of the players get at most 16 KB/s and send at most 1 KB/s.
 
 Tests: `server/test/games/open_world_room.test.ts` (every rule of the room, in `npm test`) and, on a live stack, `npx tsx server/test/rt/open_world.test.ts`.
 
