@@ -27,9 +27,10 @@ export function frame(tick: number): number[] {
   return [tick, [0, 90, 127, -64][(k >> 5) & 3]!, k & 64 ? -90 : 127, (33000 + 37 * k) & 0xffff, Math.round(900 * Math.sin(k / 40)), 120 + (k & 7), -970 + (k >> 3), (k % 50 === 0 ? 1 << (2 + ((k / 50) % 12)) : 0) | ((k >> 4) & 3)];
 }
 /** The guest's INPUT for hub tick t: its two new frames after the two of the message before. */
-export function input(t: number): string {
-  const from = FIRST_TICK + 2 * t;
-  return JSON.stringify({ t: from, f: [from - 2, from - 1, from, from + 1].filter((tick) => tick >= FIRST_TICK).flatMap(frame) });
+export const input = (t: number): string => inputAt(FIRST_TICK + 2 * t, FIRST_TICK);
+/** An INPUT with the new frames `from` and `from + 1`, of a page whose first frame was number `first`. */
+export function inputAt(from: number, first: number): string {
+  return JSON.stringify({ t: from, f: [from - 2, from - 1, from, from + 1].filter((tick) => tick >= first).flatMap(frame) });
 }
 /** The host's piece number n. Only its shape is right. */
 export const piece = (n: number) => ({ n, i: [`AwAAAXQBQ3po2rGWm${n % 10}AA`, 'AA=='], g: [FIRST_TICK + 60 * n, 60], h: `733d18b20af6${(4096 + n).toString(16)}` });
