@@ -99,7 +99,7 @@ npm run pack:sdk    # tarball of the released SDK that a game repo can npm insta
 npm run preview     # serves the production build
 ```
 
-CI (`.github/workflows/ci.yml`) runs lint, typecheck, test, and build, then the duplication and realtime tests against Nakama and Postgres.
+CI (`.github/workflows/ci.yml`) runs lint, typecheck, test, and build, then the duplication and realtime tests against Nakama and Postgres. The duplication suite runs as six jobs at once, `dup-part (1)` to `dup-part (6)`; `server/test/dup/parts.ts` says which suite runs where, and the job `duplication` passes only if all six did. A new suite needs an entry there. `DUP_PART=3 npm run test:dup` runs one part.
 
 `npm run build` inlines `VITE_NAKAMA_SERVER_KEY` into the plaza and stops with an error when it is empty or unset, because an empty key makes every login fail. For a release build, set it to `NAKAMA_SERVER_KEY` from `deploy/.env`, either in the shell or in `apps/hub/.env.production` (gitignored; the shell value wins). CI builds with a placeholder value that no server accepts. `npm run build -w @metaverse/hub -- --mode development` builds a local bundle with the dev key instead.
 
