@@ -518,10 +518,10 @@ The new hint ships in Phase 2 even without a provider. While it is not available
 |---|---|---|
 | 1 | `beforeDeleteAccount` | `hubLoginOnly` with `login_ok`, as today and §4.4. Then it writes a row in `game.account_erase`. Nothing is deleted yet, because Nakama can still fail |
 | 2 | Nakama | Deletes the account with its own rows, and ends every login and socket |
-| 3 | `afterDeleteAccount`, new | `HubChecks.erase(nk, userId)`, `HubParty.erase(nk, userId)`, `HubInventory.erase(nk, userId)`, then `game.account_erase_run` (§8). The last one also sets `erased_at` in the row of step 1 |
+| 3 | `afterDeleteAccount`, new | `HubChecks.erase(nk, userId)`, `HubParty.erase(nk, userId)`, `HubInventory.erase(nk, userId)`, `FighterRanked.erase(nk, userId)`, then `game.account_erase_run` (§8). The last one also sets `erased_at` in the row of step 1 |
 | 4 | The hourly run, a day later | Step 3 once more, and then the row goes. A Coop battle that is still running while the account is deleted saves its players' names again |
 
-- After a rollback to an older release only the function is left. So 0092 and 0093 each replace `game.account_erase_run` with the body before and one line more: `DELETE FROM game.loadout …`, and `PERFORM game.social_erase(p_user);` right after the `portal:` lock. `inventory_migration.test.ts` compares the bodies, and `identity_erase.test.ts` runs the function alone. A later area with a player's id in a table does the same.
+- After a rollback to an older release only the function is left. So 0092, 0093 and 0096 each replace `game.account_erase_run` with the body before and one line more: `DELETE FROM game.loadout …`, `PERFORM game.social_erase(p_user);` right after the `portal:` lock, and `DELETE FROM game.fighter_rating …` before `ranked_score`. `inventory_migration.test.ts` compares the bodies, and `identity_erase.test.ts` runs the function alone. A later area with a player's id in a table does the same.
 - Every part of step 3 can run twice. Nakama drops an error of an after-hook, so the hook logs it and the row of step 1 stays as it was. Once an hour `portal.enter` runs step 3 for rows older than a minute that have no `erased_at`, and step 4 for those with one older than a day. It is claimed through `game.maint_sweep` (name `account_erase`), the way `sweepExpiredTickets` does it. A row whose account still exists after a day is dropped: that deletion never happened.
 - `game.login_ok` is false for an account that is gone. So an old access token that outlives a server restart opens no session, ticket or code for it.
 
@@ -534,7 +534,7 @@ The new hint ships in Phase 2 even without a provider. While it is not available
 | **Deleted: logins and limits** | `auth_ticket`, `portal_attempt`, `play_lease`, `godmode_user`, `chat_mute` where they are muted, `fault_arm` (only tests fill it) |
 | **Deleted: items and look** | `item_owned`, `item_owned_pending`, `relic_claim_pending`; `loadout` (from 0092) |
 | **Deleted: friends and parties** (from 0093) | `social_prefs`, `social_signed_out`, `friend_ask`, `party_member`, `party_invite`, `party_ask`, `party_seat` |
-| **Deleted: boards** | `score_best`, `ranked_score` |
+| **Deleted: boards** | `score_best`, `ranked_score`; `fighter_rating` (from 0096) |
 | **Deleted: reports about the player** | `chat_report` where they are the `target` |
 | **Deleted: rows of the server that name the player** | `storage`: `coop_verified_progress/<user>`, `sproto_sa_rl/sproto:sa:u:<user>`, and every `sproto_coop/ckpt:…` whose `names` has the player |
 | **Kept, without the person** | `feedback`: the text of a bug report stays, `username` becomes "Deleted player", also where they stand in its history (`feedback_event.by_name`), `meta` is emptied, and the picture (`feedback_image`) is deleted. `chat_report` they wrote: `reporter` becomes null. `channel_id` is emptied in every report from a direct chat of theirs, because its id is made of both players' ids. `party` and `party_travel` stay for the other members: the next member leads, and no column names the player any more ([social-travel.md §6.7](social-travel.md#67-clean-up)). `result_check` (from 0094) stays for the other player, with `player_a` or `player_b` null ([result-checks.md](result-checks.md)) |

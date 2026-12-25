@@ -29,6 +29,8 @@ declare namespace nkruntime {
   interface MatchmakerResult {
     properties: { [key: string]: string | number };
     presence: Presence;
+    /** Set when a party queued together. */
+    partyId?: string;
   }
 
   interface Nakama {

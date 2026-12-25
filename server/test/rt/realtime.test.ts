@@ -276,6 +276,135 @@ await test('sproto duel: a Relic fighter needs its Relic on the account', async 
   }
 });
 
+await test('sproto fighter: ranked players meet each other and nobody else', async () => {
+  const flag = async (state: 'on' | 'off') => {
+    psql(`UPDATE game.server_flags SET state = '${state}', updated_at = now() WHERE key = 'fighter_ranked'`);
+    await sleep(6500); // a flag is cached for 5 s
+  };
+  const sim = SPROTO_PIN.simVersion;
+  const signedIn = async () => {
+    const who = await guest();
+    const name = `rk${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`;
+    const claimed = await call('account.claim', { username: name, email: `${name}@example.test`, password: crypto.randomUUID() }, who.token);
+    assert.equal(claimed.body.claimed, true, JSON.stringify(claimed.body));
+    return who;
+  };
+  interface Check { open?: boolean; reason?: string; rating?: number; duels?: number }
+  /** fighter.ranked_check as Caddy passes it on, from this address (documentation addresses, RFC 5737). */
+  const check = async (who: { token: string }, address: string): Promise<Check> => {
+    const response = await fetch(`${BASE}/v2/rpc/fighter.ranked_check?unwrap=true`, {
+      method: 'POST', body: '{}', signal: AbortSignal.timeout(20_000),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${who.token}`, 'X-Forwarded-For': address },
+    });
+    return (await response.json()) as Check;
+  };
+  const [a, b, c, d, stranger] = [await signedIn(), await signedIn(), await guest(), await signedIn(), await guest()];
+  const [ra, rb, rc, rd, rs] = [a, b, c, d, stranger].map((who) => socket(who.token)) as [HubRealtime, HubRealtime, HubRealtime, HubRealtime, HubRealtime];
+  await Promise.all([ra, rb, rc, rd, rs].map((rt) => rt.connect()));
+  const matched = new Map<HubRealtime, string[]>();
+  for (const rt of [ra, rb, rc, rd]) {
+    matched.set(rt, []);
+    rt.onMatchmakerMatched((m) => matched.get(rt)!.push(m.matchId ?? ''));
+  }
+  const ticket = (wager: string, query = `+properties.game:sproto-fighter +properties.wager:${wager} +properties.sim:${sim}`) =>
+    ({ query, minCount: 2, maxCount: 2, stringProperties: { game: 'sproto-fighter', wager, sim, rematch: 'none' } });
+  const refused = (code: string) => (e: unknown) => e instanceof HubSdkError && (e.code === code || e.message.includes(code));
+  /** Joins the pair's match with both, says HELLO, and returns what each was told first. */
+  const sit = async (matchId: string, other = rb) => {
+    const mail: MatchData[][] = [[], []];
+    const seats = [await ra.joinMatch({ matchId }), await other.joinMatch({ matchId })];
+    seats.forEach((match, i) => {
+      match.onMessage((msg) => mail[i]!.push(msg));
+      match.send(1, { fighter: sprotoSim.PLAYABLE_FIGHTERS[i]!, stage: 'ranch', sim });
+    });
+    const first = await Promise.all(mail.map((box) => until('START or CANCEL', () => box.find((m) => m.opCode === 2 || m.opCode === 7))));
+    assert.deepEqual(first.map((m) => m.opCode), [2, 2], JSON.stringify(first[0]!.json()));
+    return { mail, seats, ranked: first.map((m) => m.json<{ ranked?: unknown }>().ranked) };
+  };
+  try {
+    await flag('off');
+    assert.deepEqual(await check(a, '203.0.113.7'), { open: false, reason: 'ranked_off' });
+    await assert.rejects(ra.addMatchmaker(ticket('ranked')), refused('ranked_off'));
+    await flag('on');
+    assert.equal((await check(stranger, '203.0.113.9')).reason, 'sign_in_required');
+    await assert.rejects(rs.addMatchmaker(ticket('ranked')), refused('sign_in_required'));
+    await assert.rejects(ra.addMatchmaker(ticket('ranked')), refused('check_first'));
+    await assert.rejects(ra.addMatchmaker({ ...ticket('ranked'), stringProperties: { game: 'sproto-fighter-ranked', wager: 'ranked', sim } }), refused('wrong_scope'));
+    assert.deepEqual([(await check(a, '203.0.113.7')).open, (await check(b, '198.51.100.20')).open], [true, true]);
+
+    // One ranked player, one quick player whose queries take anybody of this game, one wager: nobody fits. To Nakama a tab
+    // or a line end is no space: what stands around it is one value.
+    await ra.addMatchmaker(ticket('ranked'));
+    const wide = ['+properties.game:sproto-fighter', ...['\t', '\n'].map((gap) => `+properties.wager:ranked x${gap}+properties.game:sproto-fighter`)];
+    const quick = [];
+    for (const query of wide) quick.push(await rc.addMatchmaker({ ...ticket('0'), query }));
+    await sleep(20_000); // the matchmaker runs every 15 s
+    for (const { ticket: id } of quick) await rc.removeMatchmaker(id);
+    const wager = await rd.addMatchmaker(ticket('1'));
+    await sleep(17_000);
+    await rd.removeMatchmaker(wager.ticket);
+    assert.deepEqual([ra, rc, rd].map((rt) => matched.get(rt)), [[], [], []]);
+    await rb.addMatchmaker(ticket('ranked'));
+    const matchId = await until('a ranked duel', () => matched.get(ra)![0], 45_000);
+    assert.equal(await until('the same duel for the other one', () => matched.get(rb)![0]), matchId);
+
+    const duel = await sit(matchId);
+    assert.deepEqual(duel.ranked, [0, 1].map(() => ({ rated: true, rating: 1000, win: 16, draw: 0, lose: -16 })));
+    await duel.seats[1]!.leave();
+    const outcome = (await until('OUTCOME', () => duel.mail[0]!.find((m) => m.opCode === 6), 20_000)).json<{ reason: string; record: unknown }>();
+    assert.deepEqual([outcome.reason, outcome.record], ['forfeit', { state: 'changed', change: 16, rating: 1016, duels: 1 }]);
+
+    // The same two from one address: a duel without a rating.
+    await sleep(3000); // the first match ends
+    for (const who of [a, b]) assert.equal((await check(who, '203.0.113.7')).open, true);
+    await Promise.all([ra, rb].map((rt) => rt.addMatchmaker(ticket('ranked'))));
+    const again = await sit(await until('a second ranked duel', () => matched.get(ra)![1], 45_000));
+    assert.deepEqual(again.ranked, [0, 1].map(() => ({ rated: false, reason: 'same_network' })));
+    await Promise.all(again.seats.map((match) => match.leave()));
+    const [mine, theirs] = [await check(a, '203.0.113.7'), await check(b, '198.51.100.20')];
+    assert.deepEqual([mine.rating, mine.duels, theirs.rating, theirs.duels], [1016, 1, 984, 1]);
+    assert.deepEqual([rc, rd].map((rt) => matched.get(rt)), [[], []]);
+
+    // Two tickets of one player and two opponents: both pairs get a match, and the newer one is played.
+    await sleep(3000);
+    for (const [who, address] of [[a, '203.0.113.7'], [b, '198.51.100.20'], [d, '192.0.2.30']] as const) assert.equal((await check(who, address)).open, true);
+    for (const rt of [ra, ra, rb, rd]) await rt.addMatchmaker(ticket('ranked'));
+    await until('two duels', () => matched.get(ra)!.length === 4 && matched.get(rb)!.length === 3 && matched.get(rd)!.length === 1, 45_000);
+    const pairs = [[rb, matched.get(rb)![2]!], [rd, matched.get(rd)![0]!]] as const;
+    assert.deepEqual(new Set(pairs.map(([, id]) => id)), new Set(matched.get(ra)!.slice(2)));
+    const first = await Promise.all(pairs.map(async ([rt, id]) => {
+      const heard: MatchData[] = [];
+      const match = await rt.joinMatch({ matchId: id });
+      match.onMessage((msg) => heard.push(msg));
+      await sleep(1000);
+      return { rt, id, match, told: heard.map((m) => ({ op: m.opCode, body: m.json<{ reason?: string; record?: unknown }>() })) };
+    }));
+    const [over, open] = [first.filter((duel) => duel.told.length), first.filter((duel) => !duel.told.length)];
+    assert.deepEqual(over.map((duel) => duel.told.map(({ op, body }) => [op, body.reason, body.record])), [[[7, 'other_duel', { state: 'unchanged', reason: 'no_result' }]]]);
+    assert.equal(open.length, 1);
+
+    // In that duel one stream goes on alone while the other player waits: nobody gains or loses.
+    const rated = await sit(open[0]!.id, open[0]!.rt);
+    assert.deepEqual(rated.ranked.map((own) => (own as { rated: boolean }).rated), [true, true]);
+    const started = Date.now();
+    for (let frame = 0; !rated.mail[0]!.some((m) => m.opCode === 6 || m.opCode === 7) && Date.now() - started < 20_000; frame += 6) {
+      rated.seats[0]!.send(8, { start: frame, masks: [0, 0, 0, 0, 0, 0] });
+      if (frame < 60) rated.seats[1]!.send(8, { start: frame, masks: [0, 0, 0, 0, 0, 0] });
+      await sleep(100);
+    }
+    for (const box of rated.mail) {
+      const end = box.find((m) => m.opCode === 6 || m.opCode === 7)!;
+      assert.deepEqual([end.opCode, end.json<{ reason: string }>().reason, end.json<{ record: unknown }>().record], [7, 'stalled', { state: 'unchanged', reason: 'no_result' }]);
+    }
+    assert.ok(Date.now() - started > 9000, 'not before 10 s');
+    const still = await check(a, '203.0.113.7');
+    assert.deepEqual([still.rating, still.duels], [1016, 1]);
+  } finally {
+    for (const rt of [ra, rb, rc, rd, rs]) rt.disconnect();
+    await flag('off');
+  }
+});
+
 await test('sproto fighter: a room with a code, from create to the record', async () => {
   const [a, b, c] = await Promise.all([guest(), guest(), guest()]);
   const [ra, ra2, rb, rc] = [socket(a.token), socket(a.token), socket(b.token), socket(c.token)];

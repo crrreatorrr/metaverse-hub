@@ -920,7 +920,7 @@ export async function runMigrations(test: DupTest): Promise<void> {
     assert.match(stored, /^[0-9a-f]{64}$/);
   });
 
-  await test('migration', '0042/0049/0091/0093/0094 server_flags seeds every launch flag off, 0062 opens hub_exchange, 0084 opens pet_buying, and the checks hold', async () => {
+  await test('migration', '0042/0049/0091/0093/0094/0096 server_flags seeds every launch flag off, 0062 opens hub_exchange, 0084 opens pet_buying, and the checks hold', async () => {
     const duelFlag = '0049_sproto_duel_wager_flag';
     assert.equal(migrationIds().filter((id) => id === duelFlag).length, 1, 'root Duel migration is discovered once');
     assert.equal(psql(`SELECT checksum FROM game.schema_migrations WHERE id = '${duelFlag}'`), fileChecksum(duelFlag), 'root Duel migration checksum');
@@ -930,6 +930,7 @@ export async function runMigrations(test: DupTest): Promise<void> {
       'check_duel=off:0:0',
       'check_pays=off:0:0',
       'diagnostics_prompt=off:0:0',
+      'fighter_ranked=off:0:0',
       'hub_exchange=on:0:0',
       'maint=off:0:0',
       'party_coop_battle=off:0:0',

@@ -28,6 +28,7 @@ const OLD = {
     nobu_trial_time: 'nobu',
     pb_total_xp: 'peoples-bitcoin',
     sproto_wins: 'sproto',
+    fighter_rating: 'sproto-fighter',
     coop_stage_clear_ms_v1: 'sproto-coop-battle',
   },
   BOARD_MODE: {
@@ -35,9 +36,10 @@ const OLD = {
     nobu_trial_time: 'asc',
     pb_total_xp: 'desc',
     sproto_wins: 'incr',
+    fighter_rating: 'desc',
     coop_stage_clear_ms_v1: 'asc',
   },
-  SERVER_BOARDS: ['meta', 'sproto_wins'],
+  SERVER_BOARDS: ['fighter_rating', 'meta', 'sproto_wins'],
   /** hub_feedback.ts, in filter order. */
   PREFIX: [
     ['hub', 'HUB'],
@@ -215,7 +217,7 @@ const sorted = (ids: readonly string[]) => [...ids].sort();
   const variants: Record<string, string> = { nobu_trial_time: '1', coop_stage_clear_ms_v1: (mod.global.CoopRewards as { BOSSES: string[] }).BOSSES[0]! };
   const unread = ids.filter((id) => mod.call<Answer>('leaderboard.top', hub, { boardId: id, variant: variants[id] }).error === 'bad_board');
   assert.deepEqual(unread, ['shooter_story_clear_ms_v1', ...NEVER], 'every other board can be read');
-  assert.deepEqual(orders, { hpos10i_act_time: 'asc', nobu_trial_time: 'asc', pb_total_xp: 'desc', sproto_wins: 'desc', coop_stage_clear_ms_v1: 'asc', meta: 'desc' });
+  assert.deepEqual(orders, { hpos10i_act_time: 'asc', nobu_trial_time: 'asc', pb_total_xp: 'desc', sproto_wins: 'desc', fighter_rating: 'desc', coop_stage_clear_ms_v1: 'asc', meta: 'desc' });
 
   mod.nk.onSql(/INSERT INTO game\.win_record/, () => [{ result: JSON.stringify({ recorded: true }) }]);
   const incr = ids.filter((id) => { try { return boards.recordWin(mod.nk, USER, id, 'm'); } catch { return false; } });

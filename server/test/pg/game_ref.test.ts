@@ -30,9 +30,13 @@ const chain = (...steps: Transform[]): Transform => (source) => steps.reduce((te
 const SYNC_CALL = 'GameRef.sync(nk, logger);';
 /** Boot steps that need a later migration. */
 const LATER_STEPS: string[] = ['HubInventory.sync(nk, logger);', 'SocialPresence.booted(nk);'];
+/** Boards that a later migration brought. The registry of an earlier release does not have them. */
+const LATER_BOARDS = ['fighter_rating'];
+const withLater = (ids: { games: string[]; boards: string[] }) => ({ ...ids, boards: [...ids.boards, ...LATER_BOARDS].sort() });
 const upTo = (last: number): Transform => chain(
   (source) => swap(source, 'MIGRATIONS.concat(REGISTERED)', `MIGRATIONS.concat(REGISTERED).filter(function (m) { return migrationNumber(m.id) <= ${last}; })`),
   ...LATER_STEPS.map((step): Transform => (source) => swap(source, step, '')),
+  ...LATER_BOARDS.map((id): Transform => (source) => swap(source, new RegExp(`\\{ id: "${id}",[^}]*\\},`).exec(source)?.[0] ?? id, '')),
 );
 /** The release before 0090: no later migration, no sync. */
 const release0089: Transform = chain(upTo(89), (source) => swap(source, SYNC_CALL, ''));
@@ -328,7 +332,7 @@ pg.audit();
 
 // The release as it is now, with every later migration, starts on this database too.
 assert.deepEqual(errorsOf(pg.reload()), []);
-assert.deepEqual(refs(pg), opened);
+assert.deepEqual(refs(pg), withLater(opened));
 pg.audit();
 
 // ---------------------------------------------------------------- replay
@@ -345,7 +349,7 @@ pg.audit();
     return { ledger: ledger(again), catalog: catalog(again), rows: { ...rowsOf(again), server_flags: null }, refs: refs(again) };
   };
   const before = all();
-  assert.deepEqual(before.refs, SHIPPED);
+  assert.deepEqual(before.refs, withLater(SHIPPED));
   again.run("DELETE FROM game.schema_migrations WHERE split_part(id, '_', 1)::int >= 59");
   // The probe runs last: 0090's lock_timeout must not reach the migrations after it.
   const probe: Transform = (source) => `${source}\nHubSchema.register({ id: "9999_probe", statements: ["CREATE TABLE game.probe AS SELECT current_setting('lock_timeout') AS lock_timeout"] });`;

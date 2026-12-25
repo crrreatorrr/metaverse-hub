@@ -78,9 +78,10 @@ const eraseLines = (): string[] => JSON.parse(pg.run("SELECT to_json(string_to_a
 const eraseOf0091 = eraseLines();
 const mod = pg.reload();
 {
-  // 0092 replaces it, because a rollback to 0091 has nothing else that knows the loadout, and 0093 once more for
-  // friends and parties. One line more each, and no other difference: when 0091 changes, this says that both have to follow.
-  const mine = ['  DELETE FROM game.loadout WHERE user_id = p_user;', '  PERFORM game.social_erase(p_user);'];
+  // 0092 replaces it, because a rollback to 0091 has nothing else that knows the loadout, 0093 once more for
+  // friends and parties, and 0096 for Sproto Fighter's rating. One line more each, and no other difference: when 0091
+  // changes, this says that all of them have to follow.
+  const mine = ['  DELETE FROM game.fighter_rating WHERE user_id = p_user;', '  DELETE FROM game.loadout WHERE user_id = p_user;', '  PERFORM game.social_erase(p_user);'];
   assert.deepEqual(eraseOf0091.filter((line) => mine.includes(line)), []);
   assert.deepEqual(eraseLines().filter((line) => mine.includes(line)).sort(), mine);
   assert.deepEqual(eraseLines().filter((line) => !mine.includes(line)), eraseOf0091);
