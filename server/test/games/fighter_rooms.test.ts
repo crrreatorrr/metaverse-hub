@@ -351,6 +351,43 @@ function pair(creator = A) {
   assert.deepEqual(plain(mod.nk.sqlCalls.filter((call) => call.sql.includes('fighter_duel_record')).map((call) => call.args.slice(4, 8))), [['forfeit', 'room', 'rivet', 'vela']]);
 }
 
+// ---- a second page of the same player takes the place in a waiting room: the first one is told, and then loses it
+{
+  const { m, host, friend, matchId } = pair();
+  const told: unknown[] = [];
+  const kick = m.dispatcher.matchKick.bind(m.dispatcher);
+  m.dispatcher.matchKick = (who) => { told.push(sent(m, OP.CANCEL).length); kick(who); };
+  const page = (message: { presences?: { sessionId: string }[] | null }) => [...(message.presences ?? [])].map((p) => p.sessionId);
+  const news = () => m.dispatcher.broadcasts.filter((message) => message.opCode === OP.CANCEL).map((message) => [page(message), JSON.parse(String(message.data))]);
+  const ELSEWHERE = { status: 'cancelled', reason: 'open_elsewhere', seat: null };
+  const [host2, friend2] = [user(A, 'ada', 's2'), user(B, 'bea', 's2')];
+  enter(m, host2);
+  assert.deepEqual(news(), [[[host.sessionId], ELSEWHERE]], 'that page alone');
+  assert.deepEqual([told, plain(m.dispatcher.kicks).flat().map((p) => (p as { sessionId: string }).sessionId)], [[1], [host.sessionId]], 'while it still has its place');
+  enter(m, friend2);
+  assert.deepEqual(news()[1], [[friend.sessionId], ELSEWHERE], 'the friend as well');
+  // The room itself goes on, and the old page leaving takes nothing from the new one.
+  m.leave([host, friend]);
+  assert.deepEqual([state(m).phase, state(m).outcome, matchId === m.match.matchId], ['joining', null, true]);
+  // A page that lost its connection and comes back, after the hub saw it go, replaces nobody.
+  m.leave([host2]);
+  const back = user(A, 'ada', 's3');
+  enter(m, back);
+  assert.equal(news().length, 2);
+  // In the fight a page that takes over changes nothing that is sent: it may be the same one, back on a new connection.
+  m.loop([hello(back), hello(friend2)]);
+  assert.equal(state(m).phase, 'playing');
+  enter(m, user(A, 'ada', 's4'));
+  assert.equal(news().length, 2);
+  // A matchmade duel says nothing either, as before.
+  for (const more of [{ wager: '0' }, { wager: '1' }, { wager: '0', ranked: 'rated' }]) {
+    const duel = mod.driver((mod.nk.matchCreate as (name: string, params: object) => string)('sproto_duel', { players: JSON.stringify([A, B]), names: '{}', sim, ...more }));
+    enter(duel, host);
+    enter(duel, host2);
+    assert.deepEqual([duel.dispatcher.kicks.length, duel.dispatcher.broadcasts.length], [1, 0]);
+  }
+}
+
 // ---- one waiting room for each account
 {
   mod = server(); // the rooms above that did not end still have their slots

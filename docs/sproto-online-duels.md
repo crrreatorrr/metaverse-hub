@@ -151,6 +151,12 @@ A room that has not started ends with `CANCEL {reason}`:
 | `maintenance` | A deploy began while the room had no second player. The code is refused then, and the deploy would wait for the room. A room with both players goes on |
 | `sim_mismatch`, `bad_fighter`, `fighter_locked`, `flood`, `server_error`, `server_shutdown` | As in every duel |
 
+**Two pages of one player.** The newest page has the place. When it takes the place from another page in a
+waiting room with a code, that page gets `CANCEL` `open_elsewhere`, with `seat` null, and is then removed from
+the match. The message is for that page alone: the room goes on, and nobody else hears it. The page must not join
+again by itself, or the two would take the place from each other. In a party's room, in a fight and in every
+other duel the old page is removed without a message.
+
 Somebody who leaves before the start may come back, also after a reload. The page needs the match id for
 that, because the code has ended. **A join before the start takes the player's `HELLO` back**, after a lost
 connection too: the page sends it again if its player was ready, or when they press Ready again.

@@ -442,7 +442,8 @@ await test('sproto fighter: a room with a code, from create to the record', asyn
     const host = await sit(ra2, made.matchId!);
     friend.hello(sprotoSim.PLAYABLE_FIGHTERS[1]!);
     await sleep(1000);
-    assert.deepEqual([...page.mail, ...host.mail, ...friend.mail].map((m) => m.opCode), []);
+    assert.deepEqual([...host.mail, ...friend.mail].map((m) => m.opCode), []);
+    assert.deepEqual(page.mail.map((m) => [m.opCode, m.json<{ reason: string }>().reason]), [[7, 'open_elsewhere']], 'the page it took over from is told, and nobody else');
     host.hello(sprotoSim.PLAYABLE_FIGHTERS[0]!);
     const [startA, startB] = [await host.first(), await friend.first()];
     assert.deepEqual([startA.opCode, startB.opCode], [2, 2], JSON.stringify(startA.json()));
