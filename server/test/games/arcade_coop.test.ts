@@ -1,7 +1,7 @@
 // Sproto Arcade 2P co-op relay (protocol v1): rooms, start barrier, input relay, hash checks,
 // grace and seat drop, and the server-settled clear reward.
 import assert from 'node:assert/strict';
-import { loadModule, presence, type Presence } from '../unit/harness';
+import { loadModule, plain, presence, type Presence } from '../unit/harness';
 
 const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const sid = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, '0')}`;
@@ -432,6 +432,23 @@ for (const away of [0, 1]) {
   const many = Math.ceil(coop.MAX_SNAPSHOT / big.length) + 1;
   for (let i = 0; i < many; i += 1) m.loop([{ sender: P(1), opCode: OP.SNAPSHOT, data: { tick: 2, part: i, parts: many, data: big } }]);
   assert.equal(m.dispatcher.sent(OP.SNAPSHOT).length, 0);
+}
+
+// Nakama answers a join before it calls matchJoin, so what a page says once can come before that (early_messages.ts).
+{
+  const { mod } = setup();
+  const room = mod.call<{ match_id: string; code: string }>('arcade.coop_create', GAME(1), { level: 2, pilot: 'sproto' });
+  const m = mod.driver(room.match_id);
+  mod.call('arcade.coop_join', GAME(2), { code: room.code });
+  for (const [n, pilot] of [[1, 'sproto'], [2, 'goldie']] as const) {
+    assert.equal(m.joinAttempt(P(n), GAME(n)).accept, true);
+    m.loop([{ sender: P(n), opCode: OP.HELLO, data: { v: 1, pilot } }]);
+    assert.equal(m.dispatcher.sent(OP.START).length, 0);
+    m.join([P(n)], GAME(n));
+    m.ticks(1);
+  }
+  const starts = m.dispatcher.sent<{ pilots: string[] }>(OP.START);
+  assert.deepEqual(plain(starts.map(({ body, to }) => [body.pilots, to?.map((p) => p.sessionId)])), [1, 2].map((n) => [['sproto', 'goldie'], [`sess-${n}`]]));
 }
 
 console.log('arcade coop tests ok');

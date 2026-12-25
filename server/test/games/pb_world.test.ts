@@ -377,4 +377,21 @@ assert.ok(world1.dispatcher.sent<Body>(OP.KICK).some((b) => b.body.reason === 's
   assert.equal(awards().length, 2);
 }
 
+// Nakama answers a join before it calls matchJoin, so what a page says once can come before that (early_messages.ts).
+{
+  const hub = loadModule({ gojaState: true });
+  const vars = { vars: { scope: 'game', game: 'peoples-bitcoin', sid: SID_A } };
+  const world = hub.driver(hub.call<typeof first>('pb.worlds', { userId: A, ...vars }).worlds[0]!.matchId);
+  const alice = presence(A, 'Alice');
+  assert.equal(world.joinAttempt(alice, vars).accept, true);
+  world.loop([{ sender: alice, opCode: OP.HELLO, data: { proto: 1, sim } }]);
+  assert.equal(world.dispatcher.broadcasts.length, 0);
+  world.join([alice], vars);
+  world.ticks(5);
+  assert.deepEqual([OP.WELCOME, OP.SNAPSHOT].map((op) => world.dispatcher.sent(op).length), [1, 1]);
+  // Whoever has not said HELLO after 20 s is sent away.
+  world.ticks(30 * 5);
+  assert.deepEqual([world.dispatcher.sent(OP.KICK).length, world.dispatcher.kicks.length], [0, 0]);
+}
+
 console.log('pb_world ok');

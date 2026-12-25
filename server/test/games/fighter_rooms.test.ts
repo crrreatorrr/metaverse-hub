@@ -642,4 +642,27 @@ function pair(creator = A) {
   assert.equal(mod.nk.sqlCalls.some((call) => call.sql.includes('wager')), false);
 }
 
+// Nakama answers a join before it calls matchJoin, so what a page says once can come before that (early_messages.ts).
+// ---- a matchmade duel, whose pages say HELLO at once, and a page that comes back to a room it was ready in
+{
+  mod = server();
+  const duel = mod.driver((mod.nk.matchCreate as (name: string, params: object) => string)('sproto_duel', { players: JSON.stringify([A, B]), names: '{}', sim, wager: '0' }));
+  const early = (m: MatchDriver, who: ReturnType<typeof user>, fighter?: string) => {
+    assert.equal(m.joinAttempt(who, hub(who.userId)).accept, true);
+    m.loop([hello(who, fighter)]);
+    assert.equal(sent(m, OP.START).length, 0);
+    enter(m, who);
+    m.ticks(1);
+  };
+  early(duel, user(A), 'vela');
+  early(duel, user(B));
+  assert.deepEqual(sent(duel, OP.START).map(({ to, body }) => [to, body.fighters]), [[[A], ['vela', 'rivet']], [[B], ['vela', 'rivet']]]);
+
+  const { m, host, friend } = pair();
+  m.leave([friend]);
+  m.loop([hello(host)]);
+  early(m, user(B, 'bea', 's2'));
+  assert.equal(state(m).phase, 'playing');
+}
+
 console.log('fighter rooms tests ok');

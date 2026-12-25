@@ -522,5 +522,19 @@ test('23. dropped while in the room', () => {
   });
 }
 
+test('a page that comes back says HELLO at once, and that can be before matchJoin (early_messages.ts)', () => {
+  const { m, ann, ben } = both();
+  m.loop([hello(ben)]);
+  m.leave([ben]);
+  const back = P(BEN, 'b');
+  assert.deepEqual(plain(m.joinAttempt(back, as(BEN))), { accept: true });
+  m.loop([hello(back), hello(ann)]);
+  assert.equal(state(m).phase, 'joining');
+  m.join([back], as(BEN));
+  m.ticks(1);
+  assert.equal(state(m).phase, 'playing');
+  assert.deepEqual(starts(m).map(([, socket]) => socket).sort(), who([ann, back]).sort());
+});
+
 if (failed) process.exit(1);
 console.log('duel party tests ok');

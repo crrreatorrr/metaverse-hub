@@ -469,4 +469,18 @@ for (const gone of [true, false]) {
   assert.deepEqual(cancels(m).at(-1), ['server_shutdown', socket(ann), socket(ben)]);
 }
 
+// ---- a page that comes back says HELLO at once, and that can be before the room knows its new connection
+{
+  const { m, ann, ben } = both();
+  m.loop([hello(ben)]);
+  m.leave([ben]);
+  const back = user(BEN, 's2');
+  assert.deepEqual(plain(m.joinAttempt(back, game(BEN))), yes);
+  m.loop([hello(back), hello(ann)]);
+  assert.equal(state(m).phase, 'lobby');
+  m.join([back], game(BEN));
+  m.ticks(1);
+  assert.deepEqual([state(m).phase, sent(m, OP.START).flatMap(({ to }) => to).sort()], ['loading', [socket(ann), socket(back)].sort()]);
+}
+
 console.log('arcade party tests ok');

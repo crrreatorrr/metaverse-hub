@@ -99,7 +99,7 @@ namespace SprotoArena {
     checking?: boolean;
   }
 
-  export interface State {
+  export interface State extends EarlyMessages.Waiting {
     players: string[];
     names: { [userId: string]: string };
     sids: { [userId: string]: string };
@@ -802,6 +802,8 @@ namespace SprotoArena {
       var recorder = SprotoRecord.of(ctx.matchId || "");
       var pieces = 0;
       var counts: { [userId: string]: number } = {};
+      // A page that comes back to a party's room says HELLO as soon as its join is answered. Elsewhere HELLO counts at once.
+      if (state.party) messages = EarlyMessages.sort(nk, state, messages, tick, OP_HELLO, function (id) { return state.present[id]; });
       for (var i = 0; i < messages.length; i++) {
         var m = messages[i];
         var uid = m.sender.userId;

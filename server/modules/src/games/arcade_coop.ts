@@ -137,7 +137,7 @@ namespace ArcadeCoop {
     sids: { [userId: string]: string };
   }
 
-  export interface State {
+  export interface State extends EarlyMessages.Waiting {
     code: string;
     quick: boolean;
     /** A quick room's game version, "" when the page that opened it did not say. */
@@ -980,6 +980,11 @@ namespace ArcadeCoop {
 
   export function matchLoop(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, dispatcher: nkruntime.MatchDispatcher, tick: number, state: State, messages: nkruntime.MatchMessage[]): { state: State } | null {
     var matchId = ctx.matchId || "";
+    // The page says HELLO once, as soon as its join is answered.
+    messages = EarlyMessages.sort(nk, state, messages, tick, OP.HELLO, function (id) {
+      var own = seatOfUser(state, id);
+      return own && own.present ? own.presence : null;
+    });
     for (var i = 0; i < messages.length; i++) {
       var m = messages[i];
       if (!m || !m.sender) continue;

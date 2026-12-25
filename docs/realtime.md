@@ -70,6 +70,9 @@ Rules:
 | `HubShards` | `shards.ts` | `place(nk, logger, { module, kind, max, softMax, params?, preferMatchId? })` |
 | `HubChat` | `chat_guard.ts` | channel join/send guard (validation, rate limit, mute, filter) |
 | `HubRt` | `rt_hooks.ts` | matchmaker dispatcher, `MatchmakerAdd` / `MatchCreate` before-hooks |
+| `EarlyMessages` | `early_messages.ts` | `sort(nk, state, messages, tick, opCode, here)` at the start of `matchLoop`, for a message that the page says only once |
+
+**A page's first message can come before its `matchJoin`.** Nakama answers a join before it calls `matchJoin`, and a loop that was already queued runs in between. Until `matchJoin` Nakama also drops, without a word, what the match sends to that socket. So a room that ignores a sender it does not know, or answers one, loses the `HELLO` of a page that says it only once. `EarlyMessages.sort` keeps such a message, one for each socket, and hands it out in the loop after the `matchJoin`. It forgets it after 256 loops. The rooms of Sproto Arcade, Sproto Fighter, a Sproto Duel party, People's Bitcoin (`HELLO`) and Open World (`SETTINGS`) use it. Coop Battle does the same in its own `onHello`. Sproto Racer's page repeats its `HELLO` until it is answered, and the plaza's page sends its profile after the first `SNAPSHOT`.
 
 Ticket crediting from a match goes through `HubEconomy` only:
 

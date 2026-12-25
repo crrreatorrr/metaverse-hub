@@ -29,7 +29,7 @@ namespace PbWorld {
    */
   var MUTED_LINE = '{"ch":"quick","phrase":"-"}';
 
-  export interface State {
+  export interface State extends EarlyMessages.Waiting {
     worldNo: number;
     matchId: string;
     host: PbSimWorldHost | null;
@@ -572,12 +572,14 @@ namespace PbWorld {
       host.leave(presences.map(bare));
       return { state: state };
     },
-    matchLoop: function (_ctx, logger, nk, d, _tick, state, messages) {
+    matchLoop: function (_ctx, logger, nk, d, tick, state, messages) {
       var host = hostOf(state, nk, logger);
       var started = Date.now();
       // An exception must never leave matchLoop: Nakama then stops the match without
       // matchTerminate, so nobody is saved and every pb_online row is left behind (SRV-001).
       var failed: { [sessionId: string]: boolean } = {};
+      // The page says HELLO once, as soon as its join is answered, and the host asks for it within 20 s.
+      messages = EarlyMessages.sort(nk, state, messages, tick, PbSim.constants().OP.HELLO, function (id) { return state.presences[id]; });
       for (var i = 0; i < messages.length; i++) {
         var m = messages[i];
         if (failed[m.sender.sessionId]) continue;

@@ -150,7 +150,7 @@ namespace OpenWorldRoom {
     until: number;
   }
 
-  interface Room {
+  interface Room extends EarlyMessages.Waiting {
     matchId: string;
     shard: number;
     /** Milliseconds since the room started. It never goes back. */
@@ -979,6 +979,9 @@ namespace OpenWorldRoom {
       if (!room) return null;
       var started = Date.now();
       tell(room, true);
+      // The page tells its settings once, as soon as its join is answered. Nobody is seen without them.
+      var people = room.byUser;
+      messages = EarlyMessages.sort(nk, room, messages, tick, OP.SETTINGS, function (id) { return people[id] ? people[id].who : null; });
       if (!room.people.length) {
         for (var key in room.coming) if (room.coming[key].until <= room.clock) delete room.coming[key];
         if (room.clock - room.emptyAt >= EMPTY_MS && !Object.keys(room.coming).length) {

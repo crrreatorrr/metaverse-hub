@@ -163,7 +163,7 @@ namespace SprotoDuel {
   var ACK_EVERY = TICK_RATE / 2;
   var FNV_START = 0x811c9dc5;
 
-  export interface DuelState {
+  export interface DuelState extends EarlyMessages.Waiting {
     players: string[];          // seat order
     wager: boolean;
     sim: string;
@@ -531,6 +531,8 @@ namespace SprotoDuel {
       }
       if (tick - state.msgWindow >= TICK_RATE) { state.msgWindow = tick; state.msgCount = [0, 0]; }
       var tickCount = [0, 0];
+      // The page says HELLO once, as soon as its join is answered.
+      messages = EarlyMessages.sort(nk, state, messages, tick, OP_HELLO, function (id) { return state.present[id]; });
       for (var m = 0; m < messages.length; m++) {
         var msg = messages[m], from = msg.sender.userId, seat = seatOf(state, from);
         if (seat < 0) continue;
