@@ -19,7 +19,7 @@ import { createPanel, type Panel } from './panel';
 import { createPartyBar, type PartyBar } from './party-bar';
 import { createPeople, type People } from './people';
 import type { Screens, Tab } from './screens';
-import { errorText } from './texts';
+import { errorText, placesSureAt } from './texts';
 import { createTripCard, isTyping, type TripCard } from './trip';
 import type { PlazaSocket, SocialHost, SocialSession } from './types';
 import './social.css';
@@ -297,6 +297,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
       hud: host.hud,
       me,
       gameName: (id) => gameInfo(id as GameId)?.label,
+      now: () => timers.now(),
       step,
       uncovered,
       open: () => panel.show('party'),
@@ -364,6 +365,8 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
   // ---------- The party
 
   let inParty = false;
+  /** Draws the rows again when a trip is old enough for its members' places to count (texts.ts). */
+  let placesTimer: ReturnType<typeof timers.set> | null = null;
   /** The party that the player has left with a block. */
   let left: string | null = null;
   /** The player left by themselves, so nobody has to tell them. */
@@ -374,6 +377,9 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
     inParty = party !== null;
     if (party?.partyId !== left) left = null;
     tripCard?.follow(party);
+    if (placesTimer !== null) timers.clear(placesTimer);
+    const wait = party?.travel ? placesSureAt(party.travel) - timers.now() : 0;
+    placesTimer = wait > 0 ? timers.set(paint, wait) : null;
     paint();
   }
 
@@ -510,6 +516,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
     },
     stop() {
       stopped = true;
+      if (placesTimer !== null) timers.clear(placesTimer);
       social.stop();
       link.stop();
       for (const off of offs) off();

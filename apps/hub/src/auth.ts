@@ -40,6 +40,12 @@ const ASKED = 'asked';
 const REFRESH_MARGIN_S = 300;
 /** A sign-in, sign-up or refresh request with no answer by then counts as offline. */
 export const AUTH_TIMEOUT_MS = 12_000;
+/**
+ * The same for the log-in into an account that this page has just made. The plaza's files are on their way by
+ * then, and on a slow line the answer waits behind them. Giving up early says that the log-in failed when it
+ * is only late: at 2 Mbit/s up to 7 MB go first, which is 29 s. It makes no account, so waiting can do no harm.
+ */
+export const NEW_ACCOUNT_LOGIN_MS = 60_000;
 /** A returning player whose stored token still has time left waits no longer than this for the hub. */
 export const REOPEN_WAIT_MS = 4_000;
 
@@ -133,7 +139,7 @@ function tokenExp(token: string): number {
   }
 }
 
-async function nakamaPost(path: string, body: object, authorization: string, left?: AbortSignal): Promise<NakamaSession> {
+async function nakamaPost(path: string, body: object, authorization: string, left?: AbortSignal, limitMs = AUTH_TIMEOUT_MS): Promise<NakamaSession> {
   let response: Response;
   let text: string;
   const abort = new AbortController();
@@ -147,7 +153,7 @@ async function nakamaPost(path: string, body: object, authorization: string, lef
         signal: abort.signal,
       });
       return { response: answer, text: await answer.text() };
-    })(), AUTH_TIMEOUT_MS));
+    })(), limitMs));
   } catch {
     // Offline or silent. The caller never sees an answer that arrives after this.
     abort.abort();
@@ -227,7 +233,8 @@ export function normalizeUsername(value: string): string {
 export async function logIn(rawUsername: string, password: string, options: LogInOptions = {}): Promise<SignedIn> {
   const username = normalizeUsername(rawUsername);
   const query = new URLSearchParams({ create: 'false', username });
-  const session = await nakamaPost(`/v2/account/authenticate/email?${query}`, { email: '', password }, basicAuth(), options.left);
+  const limitMs = username === claimedHere ? NEW_ACCOUNT_LOGIN_MS : AUTH_TIMEOUT_MS;
+  const session = await nakamaPost(`/v2/account/authenticate/email?${query}`, { email: '', password }, basicAuth(), options.left, limitMs);
   return signedIn(session, username, options);
 }
 

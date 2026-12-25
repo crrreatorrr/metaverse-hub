@@ -2445,6 +2445,8 @@ button:disabled {
   font: 400 19px/1.05 var(--pixel-body);
   color: var(--cream);
   pointer-events: auto;
+  /* Over the names and speech of the players, which come and go behind it. */
+  z-index: 1;
 }
 
 .guide-card[hidden],

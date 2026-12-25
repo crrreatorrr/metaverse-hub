@@ -1797,6 +1797,13 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     return true;
   }
 
+  // A finger beside the open panel closes it, because the touch buttons are under it. Its own button in the top bar does that already.
+  document.addEventListener('pointerdown', (event) => {
+    const panel = accountPanel();
+    if (event.pointerType !== 'touch' || !panel || panel.hidden || !(event.target instanceof Element)) return;
+    if (!event.target.closest('#account, #account-toggle')) setAccountOpen(false);
+  }, true);
+
   function bindAccount(session: HubSession): void {
     const toggle = document.querySelector('#account-toggle');
     const panel = document.querySelector('#account');
@@ -1970,11 +1977,25 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     } else {
       plazaLine = detail;
     }
-    if (status) status.textContent = plazaLine ? `${who} · ${plazaLine}` : who;
+    if (status) showStatus(status, plazaLine ? `${who} · ${plazaLine}` : who);
     if (changed && (state === 'elsewhere' || state === 'offline')) chat.system(detail || 'Plaza offline');
   }
 
   let sessionLabel = '';
+
+  /** The line under the name of the hub. A narrow phone leaves "Signed in as" out, for the name itself (touch.css). */
+  function showStatus(status: HTMLElement, line: string): void {
+    const lead = 'Signed in as ';
+    if (!line.startsWith(lead)) return void (status.textContent = line);
+    const [name = '', ...rest] = line.slice(lead.length).split(' · ');
+    const part = (className: string, text: string): HTMLElement => {
+      const node = document.createElement('span');
+      node.className = className;
+      node.textContent = text;
+      return node;
+    };
+    status.replaceChildren(part('status-lead', lead), part('status-name', name), rest.map((words) => ` · ${words}`).join(''));
+  }
 
   /** Chat follows the shard: hub.<shard>, joined once per room. */
   async function joinShardChat(session: HubSession, room: string): Promise<void> {

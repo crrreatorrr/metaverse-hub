@@ -3,7 +3,7 @@
  * (docs/contracts/social-travel.md §4, §4.1, §5.5, §5.6); a code itself never reaches the player.
  * Pure: no DOM.
  */
-import type { Place, ReportReason, SeatState } from '@metaverse/hub-sdk';
+import type { PartyMember, PartyView, Place, ReportReason, SeatState, TravelView } from '@metaverse/hub-sdk';
 
 export const FALLBACK_TEXT = 'That did not work. Try again in a moment.';
 export const SILENT_TEXT = 'The hub is not answering. Try again in a moment.';
@@ -153,6 +153,31 @@ export function seatText(state: SeatState, code: string | undefined, solo: boole
   if (state === 'joined' || (state === 'entered' && solo && !code)) return 'In the game';
   if (state === 'entered') return (code && SEAT_CODES[code]) || 'Loading';
   return 'Getting ready';
+}
+
+/** A trip takes players for this long (docs/contracts/social-travel.md §5.5). */
+const TRIP_MS = 600_000;
+/** Until this long after the last beat of the plaza, the hub still has somebody there who has left it (§5.3). */
+const PLACE_MS = 150_000;
+
+/** From then on, "in the plaza" is true of everybody who set out when the trip began. */
+export function placesSureAt(travel: TravelView): number {
+  return travel.enterBy - TRIP_MS + PLACE_MS;
+}
+
+/**
+ * What a row of the party says. A seat stays with its player until the trip is over, also when they walk in the
+ * plaza again: then it says where they are. Whoever is on the way counts as in the plaza until the game's page
+ * reports, so a seat that has only been entered goes by the place once that is not in doubt any more.
+ * `here`: the row of the player who reads it, with a seat they can take again.
+ */
+export function memberText(member: PartyMember, travel: PartyView['travel'], gameName: (id: string) => string | undefined, now: number, here: boolean): string {
+  const place = member.state === 'away' ? 'Away' : placeText(member, gameName);
+  const seat = travel?.seats.find((one) => one.userId === member.userId);
+  if (!seat || !travel) return place;
+  const back = seat.state === 'joined' || (seat.state === 'entered' && now >= placesSureAt(travel));
+  if (here || (back && member.state !== 'away' && member.where === 'plaza')) return 'In the plaza';
+  return seatText(seat.state, seat.code, travel.room === 'none');
 }
 
 /** `PartyView.blocked`: why the player cannot come along. The trip may not have started: the leader can still pick again. */

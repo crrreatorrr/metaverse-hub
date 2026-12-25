@@ -8,7 +8,7 @@ import { inviteText, sizeText } from './invites';
 import type { Old } from './link';
 import { leaderMark } from './party-bar';
 import { leads, memberOf, type Screens, type Someone, type Tab, type View } from './screens';
-import { REPORT_REASONS, REPORT_TEXT_MAX, blockedText, errorText, placeText, seatText } from './texts';
+import { REPORT_REASONS, REPORT_TEXT_MAX, blockedText, errorText, memberText, placeText } from './texts';
 
 type At<K extends View['at']> = Extract<View, { at: K }>;
 
@@ -203,10 +203,10 @@ function partyParts(c: Screens): Node[] {
 
   const memberRow = (member: PartyMember): HTMLElement => {
     const who: Someone = { userId: member.userId, name: member.name || 'Player' };
-    const seat = trip?.seats.find((one) => one.userId === member.userId);
-    const place = member.state === 'away' ? 'Away' : placeText(member, nameOf(c));
-    const status = seat && trip ? seatText(seat.state, seat.code, trip.room === 'none') : trip ? `${place}  ·  not on this trip` : place;
-    return personRow(c, who, member.userId === c.me ? `You  ·  ${status}` : status, [], member.state, member.leader);
+    const own = member.userId === c.me;
+    const comes = !trip || trip.seats.some((one) => one.userId === member.userId);
+    const status = memberText(member, trip, nameOf(c), c.now(), own && step === 'rejoin') + (comes ? '' : '  ·  not on this trip');
+    return personRow(c, who, own ? `You  ·  ${status}` : status, [], member.state, member.leader);
   };
   nodes.push(part(`Party (${party.members.length} of ${party.max})`, list(party.members.map(memberRow))));
 

@@ -160,6 +160,22 @@
   }
 }
 
+/* On its side the form has two columns (login.css). The sentence about the reset goes under both. */
+@media (pointer: coarse) and (max-height: 499px) and (min-width: 520px) {
+  .login-note {
+    margin-bottom: 4px;
+  }
+
+  #login-form .login-note {
+    order: 1;
+    grid-column: 1 / -1;
+  }
+
+  .login-link {
+    align-self: end;
+  }
+}
+
 /* While somebody types: the two fields and the button fit in 300px, also where the keyboard lies over the
    page and `max-height` does not notice it. The tabs are back when the keyboard is gone. */
 html[data-keyboard="open"] :is(.login-note, .login-link, .login[data-mode="login"] .login-tabs) {
