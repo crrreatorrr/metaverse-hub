@@ -1446,6 +1446,82 @@ test('"Add friend" makes no old name of a new friend in the hub, and the row kno
   assert.deepEqual(h.gameFriends('Ann'), ['Ben']);
 });
 
+test('a friendship that ends just before the page asks for its list takes nobody else offline', () => {
+  const h = hub('Ann', 'Ben', 'Cat', 'Dan');
+  h.saved('Ann', { friends: ['Cat'] });
+  h.plaza.friends('Ann', 'Dan');
+  h.plaza.friends('Ann', 'Ben');
+  for (const who of ['Ben', 'Cat', 'Dan', 'Ann']) h.join(who);
+  h.wait();
+  assert.deepEqual(h.lists('Ann')!.friends, [{ name: 'Cat', world: 1 }, { name: 'Ben', world: 1 }, { name: 'Dan', world: 1 }]);
+  h.plaza.unfriend('Ben', 'Ann');
+  // The host makes this list before the world looks at the hub again.
+  h.send('Ann', [OP.SOCIAL, { op: 'filters', public: 'on', private: 'friends', trade: 'on' }]);
+  assert.deepEqual(h.lists('Ann')!.friends, [{ name: 'Cat', world: 1 }, { name: 'Dan', world: 1 }]);
+  h.wait();
+  assert.deepEqual([h.lists('Ann')!.friends, h.logins('Ann')], [[{ name: 'Cat', world: 1 }, { name: 'Dan', world: 1 }], []]);
+});
+
+test('"Add friend" makes no old name of a friend in the hub who has no place on the list', () => {
+  const old = Array.from({ length: 150 }, (_, n) => `Old ${n}`);
+  const pals = Array.from({ length: 60 }, (_, n) => `Pal ${n}`);
+  const h = hub('Ann', ...old, ...pals);
+  h.saved('Ann', { friends: old });
+  h.nk.friends.set(h.id('Ann'), { friends: pals.map((name) => ({ user: { userId: h.id(name), username: name }, state: 0 })) });
+  h.join('Ann');
+  h.wait();
+  const list = h.gameFriends('Ann');
+  assert.deepEqual([list.length, list.includes('Pal 0')], [200, false]);
+  h.befriend('Ann', 'Pal 0');
+  assert.deepEqual([h.texts('Ann'), h.gameFriends('Ann')], [['system: Your friends list is full.'], list]);
+  // The next free place is theirs, as the hub's friend.
+  h.nk.friends.set(h.id('Ann'), { friends: [{ user: { userId: h.id('Pal 0'), username: 'Pal 0' }, state: 0 }] });
+  h.wait(62);
+  assert.deepEqual([h.gameFriends('Ann'), h.hubFriends('Ann').includes('Pal 0')], [[...old, 'Pal 0'], true]);
+});
+
+test('"Add friend" makes no old name of a friend in the hub before the row could be read', () => {
+  const h = hub('Ann', 'Ben');
+  h.plaza.friends('Ann', 'Ben');
+  const back = without(h, 'storageRead');
+  h.join('Ann');
+  h.befriend('Ann', 'Ben');
+  assert.deepEqual([h.gameFriends('Ann'), h.texts('Ann')], [[], ['system: Ben is already on your list.']]);
+  back();
+  h.wait(62);
+  assert.deepEqual([h.gameFriends('Ann'), h.hubFriends('Ann')], [['Ben'], ['Ben']]);
+  h.plaza.unfriend('Ann', 'Ben');
+  h.wait();
+  assert.deepEqual(h.gameFriends('Ann'), []);
+});
+
+test('"Add friend" ends an ignore in this game only, and a friend in the hub comes back as one', () => {
+  // Ignored since an earlier evening, or a moment ago while the hub did not take the block.
+  for (const since of ['before', 'now'] as const) {
+    const h = hub('Ann', 'Ben', 'Cat', 'Dan');
+    h.plaza.friends('Ann', 'Ben');
+    h.saved('Ann', { friends: ['Cat'], ignores: since === 'before' ? ['Ben'] : [] });
+    h.join('Ann');
+    assert.deepEqual(h.gameFriends('Ann'), since === 'now' ? ['Cat', 'Ben'] : ['Cat']);
+    h.down.add('block');
+    h.ignore('Ann', since === 'now' ? 'Ben' : 'Dan');
+    h.down.clear();
+    const rest = since === 'now' ? [] : ['Dan'];
+    assert.deepEqual([h.gameFriends('Ann'), h.ignores('Ann')], [['Cat'], ['Ben', ...rest]], since);
+    // The row has just been written for that ignore. This write waits for no five seconds, so the page sees both at once.
+    h.befriend('Ann', 'Ben');
+    assert.deepEqual([h.gameFriends('Ann'), h.ignores('Ann'), h.hubFriends('Ann'), h.hereOnly('Ann'), h.texts('Ann')], [['Cat', 'Ben'], rest, ['Ben'], rest, []], since);
+    h.world(1).ticks(5);
+    assert.deepEqual([h.lists('Ann')!.friends.map((one) => one.name), h.lists('Ann')!.ignores], [['Cat', 'Ben'], rest], since);
+    h.leave('Ann');
+    h.join('Ann');
+    assert.deepEqual([h.gameFriends('Ann'), h.ignores('Ann')], [['Cat', 'Ben'], rest], since);
+    h.plaza.unfriend('Ann', 'Ben');
+    h.wait();
+    assert.deepEqual(h.gameFriends('Ann'), ['Cat'], since);
+  }
+});
+
 test('a write of the row that failed and went through all the same', () => {
   const h = hub('Ann', 'Ben');
   h.plaza.friends('Ann', 'Ben');

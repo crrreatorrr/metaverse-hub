@@ -84,8 +84,8 @@ migration: a key without a row in `game.server_flags` is off.
 Its worlds have their own list of friends and their own ignore list. With `social_friends` on for a player, both work
 together with the hub:
 
-- Hub friends are on the list of friends in the worlds, after the player's own old names there. A new or ended friendship
-  shows within 30 s. Only the plaza removes a hub friend.
+- Hub friends are on the list of friends in the worlds, after the player's own old names there. An ended friendship
+  shows within 30 s, a new one within a minute. Only the plaza removes a hub friend.
 - An ignore in a world is a block in the hub, and the other way round.
 - An old name is nobody's hub friend by itself. The game's page can offer to send each of them a request:
   `rt.rpc('pb.friends_move', {})` lists them, and `rt.rpc('pb.friends_move', { ask: ids })` asks up to ten. An account can

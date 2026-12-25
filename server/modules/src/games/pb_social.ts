@@ -33,6 +33,8 @@ namespace PbSocial {
   var BLOCKS = 30;
   var FRIENDS_BLOCKED = 5;
   var FULL = "Your ignore list is full.";
+  /** In the host's own words. */
+  var FRIENDS_FULL = "Your friends list is full.";
   var PLAZA = "Unblock players in the plaza, under Friends.";
   var FRIENDS_PLAZA = "Remove friends in the plaza.";
   /** People in one call of pb.friends_move. */
@@ -637,8 +639,15 @@ namespace PbSocial {
         social.friends = friends;
         tell(d, sender, text);
       };
-      // Also a hub friend from a moment ago, who enters the list with the next row.
-      if (met && (find(hubs, met.id) || (fromHub[met.id] && find(k.pals || [], met.id)))) return undo(met.name + " is already on your list.");
+      // A friend in the hub is no old name, whether they are on the list, wait for the next row or have no place on it.
+      if (met && (find(hubs, met.id) || find(k.pals || [], met.id))) {
+        if (!find(ignores, met.id)) return undo(k.read && !fromHub[met.id] ? FRIENDS_FULL : met.name + " is already on your list.");
+        // They were ignored in this game only. That ends, and fillFriends() brings them back as the hub's: at once, when
+        // the row is written before the host sends the list.
+        social.friends = friends;
+        met = undefined;
+        k.savedAt = 0;
+      }
       if (removing) {
         var left = without(friends, social.friends)[0];
         if (left && find(hubs, left.id)) return undo(FRIENDS_PLAZA);
@@ -688,12 +697,14 @@ namespace PbSocial {
      * The list of friends, where everybody with a block between them is offline, and a friend in the hub who hides where
      * they are, and before it the lines about who has come and gone since the last one. They follow from what the page
      * shows, so an end or a start of a block reads as any other. While the blocks cannot be read, everybody is offline
-     * without a word, and `worlds` stays for later.
+     * without a word, and `worlds` stays for later. Whoever has left the list since the host made it is not sent.
      */
     function friendsOut(room: Room, userId: string, m: PbSimOutbound, lines: PbSimOutbound[]): PbSimOutbound[] {
+      // The list as the host has just sent it. fresh() can write a new one, without a friend from a moment ago.
+      var friends = known[userId].view.player.social.friends;
       var k = fresh(room, userId);
       if (!k) return lines.concat([m]);
-      var friends = k.view.player.social.friends;
+      var there = idsOf(k.view.player.social.friends);
       var body = JSON.parse(m.data) as { friends: { name: string; world: number | null }[] };
       // Friends stand in the host's order.
       var equal = friends.length === body.friends.length;
@@ -703,8 +714,14 @@ namespace PbSocial {
       var out: PbSimOutbound[] = [];
       var worlds: { [userId: string]: number | null } = {};
       var changed = false;
+      var stay: { name: string; world: number | null }[] = [];
       for (var i = 0; i < body.friends.length; i++) {
         var one = body.friends[i];
+        if (equal && !there[friends[i].id]) {
+          changed = true;
+          continue;
+        }
+        stay.push(one);
         var world = between && !between[friends[i].id] && !k.quiet[friends[i].id] ? one.world : null;
         if (between) {
           var was = k.worlds[friends[i].id];
@@ -721,6 +738,7 @@ namespace PbSocial {
         k.worlds = worlds;
         k.late = false;
       }
+      body.friends = stay;
       return out.concat([changed ? { op: m.op, data: JSON.stringify(body), to: m.to } : m]);
     }
 
