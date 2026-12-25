@@ -363,9 +363,17 @@ namespace PbSocial {
       return on;
     }
 
+    /** The lists in the character. Null: it has left the world, and a view shows no player then. */
+    function listsOf(k: Known): PbSimView["player"]["social"] | null {
+      var player = k.view.player as PbSimView["player"] | undefined;
+      return player ? player.social : null;
+    }
+
     /** Forgets who is no longer on the list, so that a later ignore of them counts as a new one. */
     function tidy(k: Known): void {
-      var there = idsOf(k.view.player.social.ignores);
+      var lists = listsOf(k);
+      if (!lists) return;
+      var there = idsOf(lists.ignores);
       [k.only, k.hub].forEach(function (part) {
         for (var id in part) {
           if (there[id]) continue;
@@ -423,7 +431,8 @@ namespace PbSocial {
       } catch (e) {
         warn(room, "row of " + userId + " not saved", e);
         // It may have been. So nobody else enters the list before a write that is known.
-        k.stored = idsOf(k.view.player.social.friends);
+        var lists = listsOf(k);
+        k.stored = lists ? idsOf(lists.friends) : {};
         if (!PbWorld.isVersionError(e)) savesFrom = pause(from, SAVE_EVERY_MS);
         // Somebody else has written it. If that is the world where the player is now, its row is the newer one.
         else if (here) k.read = false;
@@ -857,8 +866,9 @@ namespace PbSocial {
         safely(room, function () {
           for (var i = 0; i < userIds.length; i++) {
             var k = known[userIds[i]];
-            if (!k) continue;
-            var there = idsOf(k.view.player.social.friends);
+            var lists = k && listsOf(k);
+            if (!lists) continue;
+            var there = idsOf(lists.friends);
             for (var id in k.friends) {
               if (there[id] || !k.stored[id]) continue;
               // No saved list has them any more, so nobody can take them for an old name. The game may make them one again.

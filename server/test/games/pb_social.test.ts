@@ -1664,6 +1664,23 @@ test('a world that closes writes the rows that still wait', () => {
   }
 });
 
+test('a row that waits for a player who is gone holds nobody else back', () => {
+  const h = hub('Ann', 'Ben', 'Cat', 'Dan');
+  h.plaza.friends('Ann', 'Dan');
+  for (const who of ['Ann', 'Ben']) h.join(who);
+  h.down.add('block');
+  const back = without(h, 'storageWrite');
+  h.ignore('Ann', 'Cat');
+  h.leave('Ann');
+  h.wait(20);
+  h.ignore('Ben', 'Cat');
+  back();
+  // Ann's character is no longer in the world when it closes.
+  h.world(1).terminate(5);
+  assert.deepEqual([h.hereOnly('Ann'), h.hubFriends('Ann'), h.hereOnly('Ben')], [['Cat'], ['Dan'], ['Cat']]);
+  assert.deepEqual(h.mod.logger.lines.map((line) => line.message).filter((text) => text.includes('TypeError')), []);
+});
+
 test('switched off, everything is as before', () => {
   const h = hub('Ann', 'Ben', 'Cat');
   h.saved('Ann', { ignores: ['Ben'], friends: ['Cat'] });
