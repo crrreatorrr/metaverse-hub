@@ -994,7 +994,8 @@ async function deletions(test: TestFn): Promise<void> {
 
   /**
    * A world writes characters with nk.storageWrite, which is one transaction, and storage rows refer to
-   * users. The deleted player here was never saved, which is the harder case for the world: their save fails.
+   * users. The deleted player here was never saved, which is the harder case for the world: their save is refused, and
+   * the world lets go of them.
    * One write with both characters, when a world shuts down, is in unit/identity_world.test.ts.
    */
   await test('identity', "deleting an account in a People's Bitcoin world does not stop others there from being saved", async () => {
@@ -1021,12 +1022,13 @@ async function deletions(test: TestFn): Promise<void> {
     assert.equal((await account(gone.who.token, 'DELETE', '/v2/account')).status, 200);
     await until('the deleted player to drop out', () => gone.socket.closed, 3_000);
     // The world saves a player about 10 s after they left, and each of them once a minute besides.
-    const failed = `logout save of ${gone.who.userId} failed`;
-    await until('the save of the deleted player to fail', () => compose(['logs', '--no-log-prefix', '--since', '2m', 'nakama']).includes(failed), 30_000);
+    const log = () => compose(['logs', '--no-log-prefix', '--since', '2m', 'nakama']);
+    await until('the world to let go of the deleted player', () => log().includes(`the account ${gone.who.userId} is deleted; its character is not kept`), 30_000);
     const version = saved(leaving.who);
     leaving.socket.close();
     await until('the other player to be saved after that', () => saved(leaving.who) !== version, 30_000);
     assert.equal(saved(gone.who), '');
+    assert.ok(!log().includes(`logout save of ${gone.who.userId} failed`), 'the world still tries to save the deleted player');
 
     // The world itself goes on for the third.
     const before = staying.socket.seen.get(103) ?? 0;
