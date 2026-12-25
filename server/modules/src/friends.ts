@@ -18,6 +18,8 @@ namespace HubFriends {
   var REMOVE_CALLS = 300;
   /** Longer than any call runs. */
   var BLOCKING_S = 60;
+  /** Requests for names from The People's Bitcoin, once per account. game.friend_ask_claim counts them. */
+  var MOVES = 50;
   var REASONS = ["harassment", "hate", "sexual", "spam", "cheating", "name", "other"];
   var REPORT_TEXT = 512;
   var REPORT_CHANNEL = 128;
@@ -137,12 +139,17 @@ namespace HubFriends {
       var found = nk.sqlQuery("SELECT id::text AS id FROM users WHERE username = convert_from(decode($1::text, 'hex'), 'UTF8')", [nk.base16Encode(username)]);
       other = found && found.length ? String(found[0].id) : "";
     }
-    if (other === me) throw SocialCall.refuse("self");
-    if (!exists(nk, other) || HubChat.isGuest(nk, call.logger, other)) throw SocialCall.refuse("not_found");
-    // A muted player asks nobody new, but still answers the people who asked them.
-    if (HubChat.mutedUntil(nk, call.logger, me) > Date.now() && edge(nk, me, other) !== ASKED_ME) throw SocialCall.refuse("muted");
+    mayAsk(nk, call.logger, me, other);
     return { state: ask(nk, call.logger, me, other, false) };
   });
+
+  /** What comes before every request, whoever sends it for the player. The caller has seen to it that `me` is no guest. */
+  function mayAsk(nk: nkruntime.Nakama, logger: nkruntime.Logger, me: string, other: string): void {
+    if (other === me) throw SocialCall.refuse("self");
+    if (!exists(nk, other) || HubChat.isGuest(nk, logger, other)) throw SocialCall.refuse("not_found");
+    // A muted player asks nobody new, but still answers the people who asked them.
+    if (HubChat.mutedUntil(nk, logger, me) > Date.now() && edge(nk, me, other) !== ASKED_ME) throw SocialCall.refuse("muted");
+  }
 
   /** Sends or accepts a request. 0: they are friends now. 1: it waits. Throws a refusal. */
   function ask(nk: nkruntime.Nakama, logger: nkruntime.Logger, me: string, other: string, moved: boolean): number {
@@ -151,7 +158,9 @@ namespace HubFriends {
     );
     if (claim.state === "friends") return FRIEND;
     if (claim.state === "waiting") return ASKED;
-    if (claim.state === "new" && claim.hidden === true) {
+    // Many moved requests come in one call, so there a hidden one goes the way of any other and takes as long. Nakama does
+    // nothing with it.
+    if (claim.state === "new" && claim.hidden === true && !moved) {
       changed(nk, logger, [me]);
       return ASKED;
     }
@@ -184,6 +193,10 @@ namespace HubFriends {
       nk.sqlExec("UPDATE game.friend_ask SET hidden = true WHERE from_user = $1::uuid AND to_user = $2::uuid AND NOT ended", [me, other]);
     }
     var seen = now !== null;
+    if (seen && claim.hidden === true) {
+      // The block ended a moment ago, so this one went out.
+      nk.sqlExec("UPDATE game.friend_ask SET hidden = false WHERE from_user = $1::uuid AND to_user = $2::uuid", [me, other]);
+    }
     if (now === ASKED && (claim.state !== "new" || hasEnded(nk, me, other))) {
       // The caller took it back before Nakama had it, or the request they said yes to was gone. Then nothing waits.
       part(nk, me, other);
@@ -435,9 +448,49 @@ namespace HubFriends {
     );
   }
 
-  /** One friend request for a name from The People's Bitcoin's old list: its own allowance, once per account. */
+  /**
+   * One friend request for a name from The People's Bitcoin's old list: its own allowance, once per account. 0: they are
+   * friends now. 1: it waits. Refuses what friends.add refuses, but for `from` being a guest, which the caller looks at.
+   */
   export function askMoved(nk: nkruntime.Nakama, logger: nkruntime.Logger, from: string, to: string): number {
+    mayAsk(nk, logger, from, to);
     return ask(nk, logger, from, to, true);
+  }
+
+  /** How many new requests askMoved still sends for this account. */
+  export function movesLeft(nk: nkruntime.Nakama, me: string): number {
+    var rows = nk.sqlQuery("SELECT pb_moved FROM game.social_prefs WHERE user_id = $1::uuid", [me]);
+    return Math.max(0, MOVES - (rows && rows.length ? Number(rows[0].pb_moved) : 0));
+  }
+
+  /**
+   * What askMoved would find for each of these people. `ask`: they can be asked, or have asked `me`. `waits`: the request
+   * of `me` waits. `friends`. `no`: they cannot be asked, because there is no such account, it is a guest or `me`, `me` has
+   * blocked them, or an earlier request has ended and `retryAt` is still to come. Somebody who has blocked `me` looks like
+   * anybody else, before a request and after it.
+   */
+  export function movable(nk: nkruntime.Nakama, me: string, ids: string[]): { [userId: string]: { state: string; retryAt?: number } } {
+    var out: { [userId: string]: { state: string; retryAt?: number } } = {};
+    for (var i = 0; i < ids.length; i++) out[ids[i]] = { state: "no" };
+    var rows = ids.length ? nk.sqlQuery(
+      "SELECT u.id::text AS id, COALESCE(e.state, -1) AS state, COALESCE(" + WAITS + ", false)::text AS waits,"
+        + " CASE WHEN a.asked_at > now() - interval '24 hours' THEN game.social_ms(a.asked_at + interval '24 hours') END::text AS retry_at"
+        + " FROM users u LEFT JOIN user_edge e ON e.source_id = $1::uuid AND e.destination_id = u.id"
+        + " LEFT JOIN game.friend_ask a ON a.from_user = $1::uuid AND a.to_user = u.id"
+        + " WHERE u.id = ANY ($2::uuid[]) AND u.id <> $1::uuid AND COALESCE(u.email, '') <> ''",
+      [me, SocialCall.uuids(ids)],
+    ) || [] : [];
+    for (var r = 0; r < rows.length; r++) {
+      var one = out[String(rows[r].id)];
+      var state = Number(rows[r].state);
+      if (state === BLOCKED) continue;
+      if (state === FRIEND) one.state = "friends";
+      else if (state === ASKED_ME) one.state = "ask";
+      else if (state === ASKED || HubIdentity.isTrue(rows[r].waits)) one.state = "waits";
+      else if (rows[r].retry_at) one.retryAt = Number(rows[r].retry_at);
+      else one.state = "ask";
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------- Nakama's own calls (§9)

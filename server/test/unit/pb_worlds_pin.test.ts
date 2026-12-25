@@ -3,7 +3,9 @@
 // pb_worlds_pin.json holds everything the module did in the scenarios below: every answer, every message and who got
 // it, every kick, log line, storage and database call in order, and each match that was made. It was recorded with the
 // module of commit e376e7a2, before party trips could lead into a world. The one thing left out is `was` in the row of
-// a world that got a new match, the ids of its earlier matches, which came after it (docs/games/pb-world.md).
+// a world that got a new match, the ids of its earlier matches, which came after it (docs/games/pb-world.md). The last
+// scenario was recorded with the module of commit 70f072ae, before friends in the hub came onto the list of a player who
+// has the switch.
 //
 // The host of the world is a stub here, so a new game bundle does not change the file. To record again after a change
 // that is meant to be seen: PB_WORLDS_PIN=write npx tsx server/test/unit/pb_worlds_pin.test.ts
@@ -17,10 +19,12 @@ const WRITE = process.env.PB_WORLDS_PIN === 'write';
 const NOW = 1_700_000_000_000;
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [ANN, BEN, CAT] = [id(1), id(2), id(3)];
-const OP = { HELLO: 1, CHAT: 3 };
+const OP = { HELLO: 1, CHAT: 3, SOCIAL: 5 };
 
 type Call = (...args: unknown[]) => unknown;
 interface Outbound { op: number; data: string; to: string[] | null }
+interface Named { id: string; name: string }
+type Lists = { friends: Named[]; ignores: Named[] };
 
 class Run {
   readonly events: string[] = [];
@@ -28,7 +32,9 @@ class Run {
   private readonly matches: string[] = [];
   private readonly sim: string;
   /** What the stub of the host sends with its next loop. */
-  readonly next: { messages: Outbound[]; kick: string[] } = { messages: [], kick: [] };
+  readonly next: { messages: Outbound[]; kick: string[]; save?: string[] } = { messages: [], kick: [] };
+  /** The lists of the players in the world. Without them the stub has no `viewOf`. */
+  lists: Record<string, Lists> | null = null;
 
   constructor(env: Record<string, string> = {}) {
     this.mod = loadModule({ clock: NOW, gojaState: true, env });
@@ -42,7 +48,8 @@ class Run {
     const { global } = this.mod;
     const { next } = this;
     const note = (text: string): void => this.note(text);
-    const createWorldHost = ({ worldNo }: { worldNo: number }) => {
+    const createWorldHost = ({ worldNo, io }: { worldNo: number; io: { saveCharacters(rows: object[]): unknown } }) => {
+      const { lists } = this;
       const here = new Set<string>();
       const say = (what: string, ...args: unknown[]) => note(`host ${worldNo} ${what} ${JSON.stringify(args)}`);
       const flush = () => ({ messages: next.messages.splice(0), kick: next.kick.splice(0) });
@@ -54,11 +61,16 @@ class Run {
         join(list: { userId: string }[]) { say('join', list); for (const p of list) here.add(p.userId); },
         leave(list: { userId: string }[]) { say('leave', list); for (const p of list) here.delete(p.userId); },
         message: (...args: unknown[]) => say('message', ...args),
-        loop: flush,
+        loop() {
+          const saved = next.save?.splice(0) ?? [];
+          if (saved.length) note(`saved ${JSON.stringify(io.saveCharacters(saved.map((userId) => ({ userId, data: { player: { social: lists![userId] } } }))))}`);
+          return flush();
+        },
         signal(data: string) { say('signal', data); return 'offline'; },
         shutdown() { say('shutdown'); return { messages: [], kick: [...here] }; },
         label: () => `world ${worldNo}`,
         size: () => here.size,
+        ...(lists ? { viewOf: (userId: string) => (here.has(userId) ? { player: { displayName: userId, social: lists[userId] } } : undefined) } : {}),
       };
     };
     global.PbSim = Object.create(global.PbSim as object, { createWorldHost: { value: createWorldHost } }) as object;
@@ -196,6 +208,28 @@ const scenarios: Record<string, (run: Run) => void> = {
     m.loop([]);
     m.leave([ben]);
     m.ticks(2);
+    m.terminate(5);
+  },
+  'lists of friends while the switch is off': (run) => {
+    const cat = { id: CAT, name: 'cat' };
+    run.lists = { [ANN]: { friends: [cat], ignores: [] }, [BEN]: { friends: [], ignores: [cat] } };
+    const [one] = run.worlds();
+    const m = run.world(one!.matchId);
+    const [ann, ben] = [presence(ANN, 'ann', 'socket-a'), presence(BEN, 'ben', 'socket-b')];
+    for (const who of [ann, ben]) m.join([who], { userId: who.userId, vars: { scope: 'game', game: 'peoples-bitcoin', sid: id(90) } });
+    const social = (friends: object[]) => ({ op: 106, data: JSON.stringify({ friends, ignores: [], filters: {} }), to: [ANN] });
+    for (const data of [{ op: 'addFriend', name: 'ben' }, { op: 'delFriend', name: 'cat' }, { op: 'addIgnore', name: 'cat' }, { op: 'delIgnore', name: 'cat' }]) {
+      run.next.messages.push({ op: 104, data: '{"ch":"system","text":"cat has logged in."}', to: [ANN] }, social([{ name: 'cat', world: 2 }]));
+      m.loop([{ sender: ann, opCode: OP.SOCIAL, data }]);
+    }
+    run.next.save = [ANN, BEN];
+    // Two of the rounds in which a world looks at the hub.
+    m.ticks(310);
+    run.next.messages.push(social([{ name: 'cat', world: null }]));
+    m.leave([ann]);
+    run.next.save = [ANN];
+    m.ticks(30);
+    run.note(`lists ${JSON.stringify(run.lists)}`);
     m.terminate(5);
   },
 };

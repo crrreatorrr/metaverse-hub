@@ -636,6 +636,7 @@ function InitModule(
   initializer.registerMatch("pb_world", { matchInit: pbWorldInit, matchJoinAttempt: pbWorldJoinAttempt, matchJoin: pbWorldJoin, matchLeave: pbWorldLeave, matchLoop: pbWorldLoop, matchTerminate: pbWorldTerminate, matchSignal: pbWorldSignal });
   initializer.registerRpc("pb.worlds", rpcPbWorlds);
   initializer.registerRpc("pb.bench", rpcPbBench);
+  initializer.registerRpc("pb.friends_move", rpcPbFriendsMove);
   // <<< game: peoples-bitcoin
   // ----
   // >>> game: sproto-open-world registrations

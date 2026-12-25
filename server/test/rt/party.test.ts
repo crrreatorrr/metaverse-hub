@@ -21,7 +21,7 @@ const SIM = /SPROTO_SIM_VERSION\s*=\s*['"]([0-9a-f]+)['"]/.exec(readFileSync(new
 const DUEL = { hello: 1, start: 2, inputs: 8, outcome: 6, cancel: 7, ack: 9 };
 const BITCOIN = 'peoples-bitcoin';
 const PB_PIN = JSON.parse(readFileSync(new URL('../../modules/vendor/pb-sim.pin.json', import.meta.url), 'utf8')) as { simVersion: string; protocolVersion: number };
-const WORLD = { hello: 1, welcome: 101, snapshot: 102, delta: 103, kick: 107 };
+const WORLD = { hello: 1, social: 5, welcome: 101, snapshot: 102, delta: 103, chat: 104, friends: 106, kick: 107 };
 const RACER = 'sproto-racer';
 const RACER_PIN = JSON.parse(readFileSync(new URL('../../modules/vendor/racer-sim.pin.json', import.meta.url), 'utf8')) as { netVersion: string; simVersion: string };
 const RACER_VERSIONS = { version: RACER_PIN.netVersion, simVersion: RACER_PIN.simVersion };
@@ -944,6 +944,64 @@ try {
     // Ann calls the trip off. The world runs on, and the plaza offers no way back to it any more.
     await ann.social.party.cancelTravel();
     assert.deepEqual([(await ann.social.party.get())!.travel, (await listed()).matchId], [null, matchId]);
+  });
+
+  // Test 10j on the live stack, and the list of friends in a world.
+  await test("a world of The People's Bitcoin lists hub friends, and old names of the game are asked", async () => {
+    const [ann, ben, cat, dan] = (await Promise.all(['ann', 'ben', 'cat', 'dan'].map(player))) as [Player, Player, Player, Player];
+    await Promise.all([ann, ben, cat, dan].map(adult));
+    await befriend(ann, cat);
+    await dan.social.friends.block(ann.id);
+    // Ann, Ben and Dan stand in the same world. Cat stays in the plaza.
+    const visit = async (page: Page): Promise<void> => {
+      const { worlds } = await page.rt.rpc<{ worlds: World[] }>('pb.worlds', {});
+      page.matchId = worlds[0]!.matchId;
+      page.match = await until('a place in the world', () => page.rt.joinMatch({ matchId: page.matchId! }).catch(() => null), 30_000);
+      page.match.onMessage((message) => page.mail.push(message));
+      page.match.send(WORLD.hello, { proto: PB_PIN.protocolVersion, sim: PB_PIN.simVersion });
+      await heard(page, WORLD.snapshot);
+    };
+    const pages = await Promise.all([ann, ben, dan].map(async (one) => {
+      const { gameToken, sessionId } = await openGame(one.token, BITCOIN);
+      return load(one, gameToken, sessionId);
+    })) as [Page, Page, Page];
+    await Promise.all(pages.map(visit));
+    const [anns] = pages;
+    const listed = (page: Page): string[] => (page.mail.filter((message) => message.opCode === WORLD.friends).at(-1)?.json<{ friends: { name: string }[] }>().friends ?? []).map((one) => one.name);
+    const shows = (page: Page, ...names: Player[]) => until(`the friends ${names.map((one) => one.name).join(', ')}`, () => JSON.stringify(listed(page)) === JSON.stringify(names.map((one) => one.name)), 40_000);
+    await shows(anns, cat);
+    for (const one of [ben, dan]) anns.match!.send(WORLD.social, { op: 'addFriend', name: one.name });
+    await shows(anns, ben, dan, cat);
+    // Only the plaza takes a hub friend off.
+    anns.match!.send(WORLD.social, { op: 'delFriend', name: cat.name });
+    await until('the answer', () => anns.mail.some((message) => message.opCode === WORLD.chat && message.json<{ text?: string }>().text === 'Remove friends in the plaza.'));
+    await shows(anns, ben, dan, cat);
+    await ann.social.friends.remove(cat.id);
+    await shows(anns, ben, dan);
+
+    // The world saves her character when she leaves.
+    anns.rt.disconnect();
+    interface Moved { names: { userId: string; name: string; state: string }[]; left: number }
+    interface Asked { asked: { userId: string; state?: string; error?: string }[]; left: number }
+    const move = <T>(body: object): Promise<T> => again.rt.rpc<T>('pb.friends_move', body);
+    const again = await load(ann, anns.token, anns.sid);
+    const [bens, dans] = [ben, dan].map((one) => ({ userId: one.id, name: one.name, state: 'ask' })) as [Moved['names'][0], Moved['names'][0]];
+    // Twenty calls a minute.
+    const saved = async () => { const now = await move<Moved>({}); if (now.names.length === 2) return now; await sleep(4_000); return null; };
+    assert.deepEqual(await until('the old names', saved, 80_000), { names: [bens, dans], left: 50 });
+    assert.equal(await codeOf(ann.rt.rpc('pb.friends_move', {})), 'wrong_scope');
+    // Ben says yes later. Dan has blocked her: she cannot tell, and he hears nothing.
+    const quiet = dan.heard.length;
+    assert.deepEqual(await move<Asked>({ ask: [ben.id, dan.id, cat.id] }), { asked: [{ userId: ben.id, state: 'waits' }, { userId: dan.id, state: 'waits' }, { userId: cat.id, error: 'not_found' }], left: 48 });
+    assert.deepEqual(await move<Moved>({}), { names: [{ ...bens, state: 'waits' }, { ...dans, state: 'waits' }], left: 48 });
+    const states = async (one: Player, state: 1 | 2) => (await one.social.friends.list(state)).map((other) => other.userId).sort();
+    assert.deepEqual([await states(ann, 1), await states(ben, 2), await states(dan, 2)], [[ben.id, dan.id].sort(), [ann.id], []]);
+    await until('the request', () => ben.heard.some((line) => line.startsWith('-2 ')));
+    assert.deepEqual(dan.heard.slice(quiet), []);
+    await ben.social.friends.add({ userId: ann.id });
+    assert.deepEqual((await move<Moved>({})).names.map((one) => one.state), ['friends', 'waits']);
+    // Now she is on his list as well, where nobody stood.
+    await shows(pages[1], ann);
   });
 
   // Tests 26 and 26p, in the middle of three trips.
