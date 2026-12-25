@@ -228,6 +228,8 @@ interface Tab {
   saidMature: number;
   /** The tab is on its way to this game. */
   left: string | null;
+  /** The game this tab has just come from. */
+  from: GameId | null;
   said: string[];
   asked: { question: string; detail: string }[];
   /** The answer to the next yes / no question. */
@@ -270,14 +272,14 @@ function world(options: MockHubOptions = {}) {
   const hub: MockHub = createMockHub({ player: { id: 'ann', name: 'Ann' }, ...options, now: clock.now });
   for (const id of ['bob', 'cat', 'dan']) hub.player(id).name = id[0]!.toUpperCase() + id.slice(1);
 
-  async function tab(id: string, more: { visible?: boolean; shard?: string; place?: boolean; hold?: string } = {}): Promise<Tab> {
+  async function tab(id: string, more: { visible?: boolean; shard?: string; place?: boolean; hold?: string; from?: GameId } = {}): Promise<Tab> {
     const page = new Page();
     if (more.visible === false) page.document.visibilityState = 'hidden';
     const plaza = hub.plaza(id);
     const inside = <T>(run: () => T): T => inPage.run(page, run);
     const held = new Map<string, Promise<void>>();
     const one: Tab = {
-      page, launches: [], saidMature: 0, left: null, said: [], asked: [], yes: true, hasty: false, signIns: 0, busy: false, window: false, blocked: new Set(), press: null, edit: null, release: null,
+      page, launches: [], saidMature: 0, left: null, from: more.from ?? null, said: [], asked: [], yes: true, hasty: false, signIns: 0, busy: false, window: false, blocked: new Set(), press: null, edit: null, release: null,
       screens: null as never,
       chat: inside(() => createChat({ name: () => id, onOpen() {}, onClose() {}, onEscape: () => one.screens.answerTrip() })),
       chatKey: (key, more = {}) => inside(() => page.hud.querySelector('.chat-field')!.emit('keydown', { key, stopPropagation() {}, ...more })),
@@ -350,6 +352,7 @@ function world(options: MockHubOptions = {}) {
           return error;
         }
       },
+      justLeft: (game) => one.from === game,
       busy: () => one.busy,
       windowOpen: () => one.window || one.chat.open,
       clicked: () => page.clicked,
@@ -1324,6 +1327,102 @@ for (const features of [[], ['identity.v1'], ['party.v1']] as MockHubOptions['fe
   await pass(3000);
   await hub.realtime.flush();
   assert.match(of('Bob'), /Loading/);
+}
+
+// ---------- Back in the plaza from the very game that the party is going to
+
+{
+  // Bob is playing Coop Battle on his own when the party sets out for it. The plaza asks him, and never takes him back by itself.
+  const w = await party(['ann', 'bob']);
+  w.pages[1]!.do(() => w.pages[1]!.screens.close());
+  const travel = await w.start(COOP);
+  const bob = await w.tab('bob', { from: COOP });
+  assert.equal(bob.text('trip-card'), 'Your party is going to Sproto Coop BattleYou have just left this game. Do you want to go back with your party?GoStay here');
+  await w.pass(60_000);
+  assert.deepEqual([bob.launches, bob.shown('trip-card'), await w.seat('bob')], [[], true, 'held']);
+  await bob.click('Go');
+  assert.deepEqual([bob.launches, bob.left], [[{ game: COOP, ranked: false, travel }], COOP], 'as the countdown would have done it');
+}
+for (const say of ['button', 'Escape']) {
+  // "Stay here" gives the seat back.
+  const w = await party(['ann', 'bob']);
+  w.pages[1]!.do(() => w.pages[1]!.screens.close());
+  await w.start(COOP);
+  const bob = await w.tab('bob', { from: COOP });
+  w.clock.jump(500);
+  if (say === 'button') await bob.click('Stay here');
+  else bob.key('Escape');
+  await w.pass(1000);
+  assert.deepEqual([await w.seat('bob'), bob.shown('trip-card'), bob.launches], ['declined', false, []], say);
+}
+{
+  // The trip is called off while the question is up.
+  const w = await party(['ann', 'bob']);
+  w.pages[1]!.do(() => w.pages[1]!.screens.close());
+  await w.start(COOP);
+  const bob = await w.tab('bob', { from: COOP });
+  await w.hub.plaza('ann').social.party.cancelTravel();
+  await w.pass(1000);
+  assert.deepEqual([bob.shown('trip-card'), bob.said], [false, ['The trip was called off.']]);
+}
+{
+  // From another game he comes for the trip ("Go" on that game's page), so it starts as ever.
+  const w = await party(['ann', 'bob']);
+  w.pages[1]!.do(() => w.pages[1]!.screens.close());
+  await w.start(COOP);
+  const bob = await w.tab('bob', { from: SOLO });
+  assert.match(bob.text('trip-card'), /Going to Sproto Coop Battle with your party3/);
+  await w.pass(3000);
+  assert.equal(bob.left, COOP);
+}
+{
+  // A game for 18+ asks its own question, once.
+  const w = await party(['ann', 'bob']);
+  w.pages[1]!.do(() => w.pages[1]!.screens.close());
+  await w.start(ADULT);
+  const bob = await w.tab('bob', { from: ADULT });
+  await bob.click('I am 18 or older');
+  assert.equal(bob.left, ADULT);
+}
+for (const inParty of [true, false]) {
+  // A trip that starts later finds a player who is in the plaza: it takes them along as anybody, also to the game they came from.
+  const w = await party(['ann', 'bob']);
+  w.pages[1]!.do(() => w.pages[1]!.screens.close());
+  if (!inParty) await w.hub.plaza('bob').social.party.leave();
+  const bob = await w.tab('bob', { from: COOP });
+  await w.pass(5000);
+  if (!inParty) {
+    await w.pass(60_000);
+    await w.hub.plaza('ann').social.party.invite('bob');
+    await w.hub.realtime.flush();
+    await settle();
+    await bob.click('Accept');
+  }
+  await w.start(COOP);
+  assert.match(bob.text('trip-card'), /Going to Sproto Coop Battle with your party3/);
+  await w.pass(3000);
+  assert.equal(bob.left, COOP);
+}
+for (const later of [false, true]) {
+  // Back through the browser's cache: the page goes on where it was. What counts is whether the trip was there by then.
+  const w = await party(['ann', 'bob']);
+  const bob = w.pages[1]!;
+  bob.do(() => bob.page.document.visibilityState = 'hidden');
+  if (!later) {
+    bob.edit = () => { throw new Error('frozen'); };
+    await w.start(COOP);
+    bob.edit = null;
+  }
+  bob.from = COOP;
+  bob.page.document.visibilityState = 'visible';
+  bob.do(() => bob.page.window.emit('pageshow', { persisted: true }));
+  await settle();
+  if (later) {
+    await w.pass(5000);
+    await w.start(COOP);
+  }
+  await w.pass(4000);
+  assert.deepEqual([bob.left, bob.has('Go')], later ? [COOP, false] : [null, true]);
 }
 
 // ---------- Stay here: a button, Esc, or Y on a controller
