@@ -16,7 +16,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { brotliCompressSync, gzipSync } from 'node:zlib';
+import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const caddy = process.env.CADDY_BIN || 'caddy';
@@ -129,11 +129,12 @@ let log = '';
 child.stderr.on('data', (d) => { log += d; });
 
 // fetch() drops a Host header, so use node:http.
-function once(host, path, enc, method = 'GET') {
+function once(host, path, enc, method = 'GET', more = {}) {
   return new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port, method, path, headers: { Host: `${host}:${port}`, 'Accept-Encoding': enc } }, (res) => {
-      res.resume();
-      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers }));
+    const req = request({ host: '127.0.0.1', port, method, path, headers: { Host: `${host}:${port}`, 'Accept-Encoding': enc, ...more } }, (res) => {
+      const parts = [];
+      res.on('data', (part) => parts.push(part));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts) }));
     });
     req.on('error', reject);
     req.end();
@@ -263,6 +264,37 @@ try {
     const ok = res.status === 200 && reached.length === 1;
     if (!ok) failed++;
     console.log(`${ok ? 'ok  ' : 'FAIL'} POST ${host} /v2/rpc/account.reset_request -> ${res.status}${ok ? '' : ' want 200 from Nakama'}`);
+  }
+  // The second visit: a browser asks whether its copy is still good. 304 keeps the copy, while a 200 without
+  // a body would replace the page with an empty one. One path for each file_server of the deploy file.
+  for (const [host, path, file] of [
+    ['hub.test', '/hub/', 'hub/current/hub/index.html'],
+    ['hub.test', '/assets/index-AbC123xy.js', 'hub/current/assets/index-AbC123xy.js'],
+    ['hub.test', '/world/v2/pet.glb', 'hub/current/world/v2/pet.glb'],
+    ['play.hub.test', '/sproto-arcade/', 'play/sproto-arcade/current/index.html'],
+    ['play.hub.test', '/shared-assets/sproto/rigs/wizard.glb', 'play/shared-assets/sproto/current/rigs/wizard.glb'],
+  ]) {
+    const whole = readFileSync(join(srv, file));
+    for (const [enc, unpack] of [['br, gzip', brotliDecompressSync], ['gzip', gunzipSync], ['identity', (body) => body]]) {
+      const check = (what, ok, res) => {
+        if (!ok) failed++;
+        console.log(`${ok ? 'ok  ' : 'FAIL'} ${host}${path} (${enc}) ${what} -> ${res.status}, ${res.body.length} bytes`);
+      };
+      const full = (res) => res.status === 200 && !res.headers['content-range'] && res.body.length > 0 && whole.equals(unpack(res.body));
+      const first = await once(host, path, enc);
+      check('first visit', full(first) && Boolean(first.headers.etag) && Boolean(first.headers['last-modified']), first);
+      const same = await once(host, path, enc, 'GET', { 'If-None-Match': first.headers.etag });
+      check('same copy by ETag', same.status === 304 && same.body.length === 0 && same.headers['cache-control'] === first.headers['cache-control'], same);
+      const since = await once(host, path, enc, 'GET', { 'If-Modified-Since': first.headers['last-modified'] });
+      check('same copy by date', since.status === 304 && since.body.length === 0, since);
+      const old = await once(host, path, enc, 'GET', { 'If-None-Match': '"old"' });
+      check('older copy', full(old), old);
+    }
+    // A media player asks for a piece and needs to hear which piece it got.
+    const piece = await once(host, path, 'identity', 'GET', { Range: 'bytes=2-5' });
+    const ok = piece.status === 206 && piece.headers['content-range'] === `bytes 2-5/${whole.length}` && whole.subarray(2, 6).equals(piece.body);
+    if (!ok) failed++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${host}${path} piece -> ${piece.status} ${piece.headers['content-range'] ?? null}`);
   }
   const gz = await get('hub.test', '/world/v2/pet.glb', 'gzip');
   assert.equal(gz.headers['content-encoding'], 'gzip');
