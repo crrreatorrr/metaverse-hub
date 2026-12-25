@@ -283,11 +283,12 @@ console.log('hub net tests ok');
   let attempts = 0; const statuses: string[] = []; const delays: number[] = [];
   server.registerRpc('hub.join', () => ++attempts === 1 ? { error: 'rate_limited' } : { matchId, shard: 1, room: 'hub.sandbox.1' });
   let release!: () => void; const windowElapsed = new Promise<void>(resolve => { release = resolve; });
-  const connecting = connectPlaza({ realm: 'sandbox', realtime: server.connect({ userId: 'limited' }), getToken: () => '', onStatus: s => statuses.push(s), wait: ms => { delays.push(ms); return windowElapsed; } });
+  const connecting = connectPlaza({ realm: 'sandbox', realtime: server.connect({ userId: 'limited' }), getToken: () => '', onStatus: (s, detail) => statuses.push(s, detail), wait: ms => { delays.push(ms); return windowElapsed; } });
   await server.flush(); await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(delays, [60000]);
   assert.equal(attempts, 1, 'no retry before the limit window');
   assert.ok(statuses.includes('waiting'), 'rate_limited_shows_wait_message');
+  assert.equal(statuses.at(-1), 'Too fast: wait a minute…');
   assert.ok(!statuses.includes('offline'));
   release(); const realm = await connecting;
   assert.equal(attempts, 2); assert.equal(realm.room, 'hub.sandbox.1'); realm.close();
@@ -310,11 +311,15 @@ console.log('hub net tests ok');
   });
   const delays: number[] = [];
   const statuses: string[] = [];
+  const offline: string[] = [];
   const plaza = await connectPlaza({
     realm: 'plaza',
     realtime: server.connect({ userId: 'retry-user' }),
     getToken: () => '',
-    onStatus: (st) => statuses.push(st),
+    onStatus: (st, detail) => {
+      statuses.push(st);
+      if (st === 'offline') offline.push(detail);
+    },
     wait: (ms) => { delays.push(ms); return Promise.resolve(); },
   });
   assert.equal(joins, 1);
@@ -326,6 +331,7 @@ console.log('hub net tests ok');
   assert.ok(plaza.matchId, 'placed again');
   assert.equal(plaza.room, 'hub.4');
   assert.ok(statuses.includes('offline') && statuses.at(-1) === 'online');
+  assert.deepEqual(offline, Array(2).fill('Plaza offline. Trying again…'), 'a sentence for players, not the text of the error');
   assert.equal(plazaRetryDelay(99), 60000);
   plaza.close();
 }
@@ -359,7 +365,7 @@ for (const how of ['message', 'kick'] as const) {
   await server.flush();
   assert.equal(plaza.world.players.size, 1);
   replace = true; server.tick(); await server.flush();
-  assert.deepEqual(seen.at(-1), ['elsewhere', 'The plaza is open in another tab'], how);
+  assert.deepEqual(seen.at(-1), ['elsewhere', 'The plaza is open in another tab. Reload this page to come back here.'], how);
   assert.equal(plaza.world.players.size, 0, 'the old tab clears its world');
   assert.equal(plaza.matchId, null);
   const joins = joinedMatch;
