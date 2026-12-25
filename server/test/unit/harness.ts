@@ -429,22 +429,41 @@ function checkParams(args: unknown): void {
   if (args !== null && typeof args === 'object' && stateArrays.has(args)) throw new TypeError('expects array of query params');
 }
 
+/** What a callback assigned into the top level of its state, and what lies in it. That stays JavaScript until the callback ends. */
+const madeHere = new WeakSet<object>();
+/** Arrays that a callback assigned further down, into what came back from Go. See gojaView. */
+const slices = new WeakSet<object>();
+function mark(value: unknown, as: WeakSet<object>): void {
+  if (value === null || typeof value !== 'object' || as.has(value)) return;
+  if (Array.isArray(value) || as === madeHere) as.add(value);
+  for (const part of Object.values(value)) mark(part, as);
+}
+
 /**
  * Match state as a goja callback sees it. Nakama exports the returned state to Go maps and slices
  * after every callback and wraps those again for the next one. Reads and nested writes reach the Go
  * value, but assigning a value stores an exported copy, so a fresh object or array assigned into the
  * state and then changed through a local reference (`var row = state.rows[k] = []; row[0] = x`)
  * loses the later change. Plain JS state hides that bug.
+ *
+ * An array that was assigned below the top level (`state.accounts[id].devices = left`) is a bare Go slice until the
+ * next callback begins, when Nakama puts a pointer to every slice in the state (`pointerizeSlices`). Until then each read
+ * wraps the slice anew: replacing an element reaches the state, and what is pushed is lost.
  */
-export function gojaView<T>(value: T): T {
+export function gojaView<T>(value: T, top = true): T {
   if (value === null || typeof value !== 'object') return value;
-  const view = new Proxy(value as unknown as object, {
+  const source = value as unknown as object;
+  const slice = slices.has(source) ? (source as unknown[]) : null;
+  const view = new Proxy(slice ? [...slice] : source, {
     get(target, key, receiver) {
       const v = Reflect.get(target, key, receiver) as unknown;
-      return typeof key === 'string' && v !== null && typeof v === 'object' ? gojaView(v) : v;
+      return typeof key === 'string' && v !== null && typeof v === 'object' ? gojaView(v, false) : v;
     },
     set(target, key, v) {
-      return Reflect.set(target, key, exported(v));
+      const copy = exported(v as unknown);
+      mark(copy, top || madeHere.has(source) ? madeHere : slices);
+      if (slice && Number(key) < slice.length) slice[Number(key)] = copy;
+      return Reflect.set(target, key, copy);
     },
   });
   if (Array.isArray(value)) stateArrays.add(view);

@@ -488,6 +488,34 @@ await test('sproto fighter: a room with a code, from create to the record', asyn
   }
 });
 
+await test('coop battle: a device given back and another one claimed at once: the answer names the new one', async () => {
+  const { gameToken } = await login('sproto-coop-battle');
+  const rt = socket(gameToken);
+  await rt.connect();
+  try {
+    const pin = JSON.parse(readFileSync(new URL('../../modules/vendor/coop-sim.pin.json', import.meta.url), 'utf8')) as { contentSha256: string };
+    const { matchId } = await rt.rpc<{ matchId: string }>('coop.room_create', {});
+    const match = await rt.joinMatch({ matchId });
+    const answers: string[][] = [];
+    match.onMessage((msg) => { if (msg.opCode === 2 || msg.opCode === 14) answers.push(msg.json<{ yours: string[] }>().yours); });
+    const claim = (device: string): void => match.send(1, { t: 'hello', protocol: 1, fingerprint: pin.contentSha256, devices: [device] });
+    claim('k1');
+    await until('the first seat', () => answers.length === 1);
+    // Two messages sent together are nearly always in one step of the match, so a few rounds have one that is.
+    const expected = [['k1']];
+    for (let round = 0; round < 10; round += 1) {
+      const [back, next] = round % 2 ? ['gp0', 'k1'] : ['k1', 'gp0'];
+      match.send(16, { t: 'release', device: back });
+      claim(next!);
+      expected.push([next!]);
+      await until('the answer', () => answers.length === expected.length);
+    }
+    assert.deepEqual(answers, expected);
+  } finally {
+    rt.disconnect();
+  }
+});
+
 await test('NOBU score from an unranked session shows in leaderboard.top (ms); god mode posts nothing', async () => {
   const session = await login('nobu');
   const value = 15000 + Math.floor(Math.random() * 1000);
