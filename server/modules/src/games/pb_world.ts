@@ -53,6 +53,21 @@ namespace PbWorld {
     return String(e).toLowerCase().indexOf("version") >= 0;
   }
 
+  /** Storage rows belong to a user, so Postgres refuses the whole write when one of its users is not there (23503). */
+  function isNoUserError(e: unknown): boolean {
+    return String(e).indexOf("23503") >= 0;
+  }
+
+  /**
+   * Which of these accounts have been deleted. Throws when the database gives no answer. The query names the missing
+   * ones, so that an empty answer can never cost a character. Not usersGetId: a banned account is not a deleted one.
+   */
+  function deletedOf(nk: nkruntime.Nakama, userIds: string[]): string[] {
+    var sql = "SELECT id::text AS id FROM unnest($1::uuid[]) AS asked(id) WHERE NOT EXISTS (SELECT 1 FROM users WHERE users.id = asked.id)";
+    var rows = nk.sqlQuery(sql, ["{" + userIds.join(",") + "}"]);
+    return rows.map(function (row) { return String(row.id); });
+  }
+
   /** Canonical Relic ids of one player, or null when the read failed. */
   function relicsOf(state: State, w: PbSimWho): string[] | null {
     if (!w || !w.userId) return null;
@@ -100,7 +115,35 @@ namespace PbWorld {
     var who = function (w: PbSimWho): HubEconomy.Who {
       return { userId: w.userId, sid: w.sid, game: GAME_ID };
     };
-    return {
+    /** Accounts found deleted while this world had their character. An id is never given out again. */
+    var deleted: { [userId: string]: boolean } = {};
+    /**
+     * After a refused write: is one of these accounts deleted? Then the world writes nothing for it any more. Without
+     * an answer nobody counts as deleted, and the host tries again.
+     */
+    var foundDeleted = function (userIds: string[]): boolean {
+      if (!userIds.length) return false;
+      try {
+        var gone = deletedOf(nk(), userIds);
+        for (var i = 0; i < gone.length; i++) {
+          deleted[gone[i]] = true;
+          state.env.logger.info("[pb_world " + state.worldNo + "] the account " + gone[i] + " is deleted; its character is not kept");
+        }
+        return gone.length > 0;
+      } catch (e) {
+        state.env.logger.warn("[pb_world " + state.worldNo + "] accounts not read " + String(e));
+        return false;
+      }
+    };
+    /**
+     * The online row of a deleted account. A player still in the world leaves it like any other. For everybody else
+     * the row counts as another world's: the host drops a character it has kept, and refuses a join.
+     */
+    var claimDeleted = function (userId: string, entry: PbSimOnline): { ok: boolean; holder: PbSimOnline } {
+      var here = !!(state.host && state.host.viewOf && state.host.viewOf(userId));
+      return here ? { ok: true, holder: entry } : { ok: false, holder: { world: 0, matchId: "", at: entry.at } };
+    };
+    var io: PbSimIO = {
       nowMs: function () {
         return Date.now();
       },
@@ -116,7 +159,10 @@ namespace PbWorld {
         }
         return out;
       },
-      saveCharacters: function (rows) {
+      saveCharacters: function (given) {
+        // To the host the character of a deleted account is saved: it lets go of it and does not try again.
+        var rows = given.filter(function (r) { return !deleted[r.userId]; });
+        if (!rows.length) return { ok: true, versions: {} };
         var writes: nkruntime.StorageWrite[] = rows.map(function (r) {
           return {
             collection: CHARACTER.collection,
@@ -134,9 +180,17 @@ namespace PbWorld {
           for (var i = 0; i < acks.length; i++) versions[acks[i].userId] = acks[i].version;
           return { ok: true, versions: versions };
         } catch (e) {
-          if (!isVersionError(e)) return { ok: false, error: String(e) };
+          var ids = rows.map(function (r) { return r.userId; });
+          if (!isVersionError(e)) {
+            // Once more, without the deleted account: it must not hold the others back.
+            if (isNoUserError(e) && foundDeleted(ids)) return io.saveCharacters(rows);
+            return { ok: false, error: String(e) };
+          }
           // One transaction failed on a version: find whose row moved on.
-          var current = PbWorld.versions(nk(), rows.map(function (r) { return r.userId; }));
+          var current = PbWorld.versions(nk(), ids);
+          // A saved character goes with its account, and then its version is what fails.
+          var missing = rows.filter(function (r) { return r.version !== undefined && !current[r.userId]; });
+          if (foundDeleted(missing.map(function (r) { return r.userId; }))) return io.saveCharacters(rows);
           var conflicts: string[] = [];
           for (var k = 0; k < rows.length; k++) {
             var had = rows[k].version === undefined ? null : rows[k].version;
@@ -202,6 +256,7 @@ namespace PbWorld {
         ]);
       },
       claimOnline: function (userId, entry, replace) {
+        if (deleted[userId]) return claimDeleted(userId, entry);
         // Compare-and-set on the row's storage version ("*" = create only): two worlds that read
         // the same row at once can't both write it, so only one seats the account (SRV-008).
         var rows = nk().storageRead([{ collection: ONLINE.collection, key: ONLINE.key, userId: userId }]);
@@ -220,6 +275,7 @@ namespace PbWorld {
             },
           ]);
         } catch (e) {
+          if (isNoUserError(e) && foundDeleted([userId])) return claimDeleted(userId, entry);
           if (!isVersionError(e)) throw e;
           return { ok: false, holder: null };
         }
@@ -272,6 +328,7 @@ namespace PbWorld {
         else state.env.logger.info(line);
       },
     };
+    return io;
   }
 
   /**
