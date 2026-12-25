@@ -938,6 +938,7 @@ Rules for every private room:
 - Places in a People's Bitcoin world are not reserved. `world_full` or `already_online` shows as a failed seat.
 - In Fighter and Duel, a hello with a wrong version cancels the room for both players. The version check in `party.arrival` runs before anyone joins, so `versions` must have the same pins the hello carries.
 - `hub-social` builds only Coop Battle's adapter. Each other game's session builds its own, in its own match file, and turns its flag on after its own test. Fighter's is in `games/fighter_rooms.ts` (§7.2), Racer's in `games/racer_match.ts` (§7.3), Duel's in `games/sproto_arena.ts` (§7.4), Arcade's in `games/arcade_coop.ts` (§7.5), The People's Bitcoin's in `games/pb_rpcs.ts` (§7.6).
+- A page may say HELLO as soon as its join is answered, and needs to say it only once. The rooms keep one that comes before their own `matchJoin` ([realtime.md](../realtime.md#shared-server-helpers)). Racer's page repeats it until it is answered.
 - An adapter's flag needs no migration. A flag without a row in `game.server_flags` is off, and the owner's `INSERT` turns it on ([social.md](../social.md#running-it)).
 
 ### 7.1 Coop Battle

@@ -1464,6 +1464,22 @@ test('random play: nobody ever gets anything about someone they may not see, and
   }
 });
 
+test('settings that come before the matchJoin of their connection count (early_messages.ts)', () => {
+  const w = world();
+  const [ann, ben] = [w.player('ann'), w.player('ben')];
+  // The first one finds an empty room, the second one does not.
+  for (const one of [ann, ben]) {
+    assert.equal(w.attempt(one), 'ok');
+    w.stand(one, HERE, { cls: 3 });
+    w.tick();
+    w.join(one);
+  }
+  // The page tells its position again every two seconds, and its settings only once.
+  w.tick(30);
+  assert.deepEqual([w.names(ann), w.names(ben)], [['ben'], ['ann']]);
+  assert.equal(ann.drawn!.get(ben.slot)!.c, 3);
+});
+
 if (failures) {
   console.error(`${failures} of ${ran} open world room tests failed`);
   process.exit(1);
