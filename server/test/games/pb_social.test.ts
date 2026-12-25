@@ -1681,6 +1681,23 @@ test('a row that waits for a player who is gone holds nobody else back', () => {
   assert.deepEqual(h.mod.logger.lines.map((line) => line.message).filter((text) => text.includes('TypeError')), []);
 });
 
+test('a character that is stored only after its player has gone', () => {
+  const h = hub('Ann', 'Ben');
+  h.plaza.friends('Ann', 'Ben');
+  h.join('Ann');
+  const real = h.nk.storageWrite as (rows: { collection: string }[]) => unknown;
+  h.nk.storageWrite = (rows: { collection: string }[]) => {
+    if (rows.some((one) => one.collection === 'pb_character')) throw new Error('storage is away');
+    return real(rows);
+  };
+  h.drop('Ann');
+  h.world(1).ticks(60);
+  h.nk.storageWrite = real;
+  h.wait();
+  assert.deepEqual([h.friendsSaved('Ann'), h.hubFriends('Ann')], [['Ben'], ['Ben']]);
+  assert.deepEqual(h.mod.logger.lines.map((line) => line.message).filter((text) => text.includes('TypeError')), []);
+});
+
 test('switched off, everything is as before', () => {
   const h = hub('Ann', 'Ben', 'Cat');
   h.saved('Ann', { ignores: ['Ben'], friends: ['Cat'] });
