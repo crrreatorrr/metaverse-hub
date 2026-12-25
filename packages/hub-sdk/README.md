@@ -2,6 +2,10 @@
 
 Client for a game page that was opened from the hub. The hub puts a one-time ticket in the URL fragment (`#t=`). `redeemTicket` strips that fragment immediately and exchanges it for a Nakama session using the server key only. Later calls use that session. With no ticket and no saved session, every method no-ops, so the game still runs on its own.
 
+Version 0.17.3 loses nobody who enters a room at the same moment. No method, type or option changes.
+- **`match.presences` and `onPresence`.** Who came or went while `joinMatch` or a re-join was still on its way is in the list now. Before, that player could be missing for the whole match.
+- **A match that ends, or removes the player, before `joinMatch` is done** rejects it with `match_ended`. Before, the page got a match that looked open and never said a word.
+
 Version 0.17.2 brings a player back in time after a lost connection. No method, type or option changes, and a game's code stays as it is.
 - **`reconnect.giveUpAfterMs`.** One pause between two tries could be longer than the time that was left, so a player lost a seat that the server still held although the network was back. A pause now takes at most half of the time that is left. After the end of that time the state is `closed` about a hundredth of it later. It could take 15 s more before.
 - **Online again.** When the browser reports that it is online again, the client tries at once, with every setting except `reconnect: false`. A try that still hangs is replaced.

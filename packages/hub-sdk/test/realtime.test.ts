@@ -254,10 +254,13 @@ async function connectAndMatch(): Promise<void> {
   assert.equal(match.state, 'reconnecting');
   const rejoin = ws2.last('match_join')!;
   assert.deepEqual(rejoin.match_join, { match_id: 'm1.node', metadata: { k: 'v' } });
+  ws2.serverSend({ match_presence_event: { match_id: 'm1.node', joins: [{ user_id: 'u7', session_id: 'u7', username: 'u7' }] } });
   ws2.serverSend({ cid: rejoin.cid, match: { match_id: 'm1.node', presences: [], self: { user_id: 'u1', session_id: 's9', username: 'alice' } } });
+  ws2.serverSend({ match_presence_event: { match_id: 'm1.node', joins: [{ user_id: 'u8', session_id: 'u8', username: 'u8' }] } });
   await tick();
   assert.deepEqual(rejoined, [1]);
   assert.equal(match.self.sessionId, 's9');
+  assert.deepEqual(match.presences.map((one) => one.userId), ['u7', 'u8'], 'who came around the reply to the re-join is there');
   const chatRejoin = ws2.last('channel_join')!;
   assert.deepEqual(chatRejoin.channel_join, { target: 'hub.1', type: 1, persistence: true, hidden: false });
   ws2.serverSend({ cid: chatRejoin.cid, channel: { id: '2...hub.1', presences: [] } });
@@ -372,6 +375,41 @@ async function earlyMatchData(): Promise<void> {
   const got: unknown[] = [];
   match.onMessage((m) => got.push(m.json()));
   assert.deepEqual(got, [{ snap: 1 }]);
+  rt.disconnect();
+}
+
+/** Presence events around a join: before its reply, and right behind it, while joinMatch has not run on yet. */
+async function earlyPresence(): Promise<void> {
+  FakeSocket.all = [];
+  const rt = createRealtime({ serverUrl: 'http://hub.test', getToken: () => jwt('u1', 'a'), WebSocketImpl: FakeSocket as unknown as new (url: string) => WebSocket });
+  const p = rt.connect();
+  await tick();
+  const ws = FakeSocket.all[0]!;
+  ws.open();
+  await p;
+  const who = (n: number) => ({ user_id: `u${n}`, session_id: `s${n}`, username: `p${n}` });
+  const event = (joins: number[], leaves: number[] = []) => ws.serverSend({ match_presence_event: { match_id: 'm9.node', joins: joins.map(who), leaves: leaves.map(who) } });
+  const joining = rt.joinMatch({ matchId: 'm9.node' });
+  await tick();
+  event([2]);
+  // No await from here on: a socket can hand over several messages before any promise goes on.
+  ws.serverSend({ cid: ws.last('match_join')!.cid, match: { match_id: 'm9.node', presences: [who(1), who(3)], self: who(1) } });
+  event([1, 4]);
+  event([5], [3]);
+  ws.serverSend({ match_data: { match_id: 'm9.node', op_code: '2', data: bytesToBase64(utf8Encode('{"snap":1}')) } });
+  const match = await joining;
+  assert.deepEqual(match.presences.map((one) => one.userId).sort(), ['u2', 'u4', 'u5']);
+  const got: unknown[] = [];
+  match.onMessage((m) => got.push(m.json()));
+  assert.deepEqual(got, [{ snap: 1 }]);
+  // The match is over, or the server has removed the page, before joinMatch has run on: no handle that looks open.
+  for (const last of [{ match_ended: { match_id: 'm8.node' } }, { match_presence_event: { match_id: 'm8.node', leaves: [who(1)] } }]) {
+    const over = rt.joinMatch({ matchId: 'm8.node' });
+    await tick();
+    ws.serverSend({ cid: ws.last('match_join')!.cid, match: { match_id: 'm8.node', presences: [], self: who(1) } });
+    ws.serverSend(last);
+    await assert.rejects(over, (error: { code?: string }) => error.code === 'match_ended');
+  }
   rt.disconnect();
 }
 
@@ -891,6 +929,7 @@ await protocolBasics();
 await connectAndMatch();
 await chatHistory();
 await earlyMatchData();
+await earlyPresence();
 await noReconnectWhenDisabled();
 await disconnectDuringGetToken();
 await reconnectAfterAbortedConnect();

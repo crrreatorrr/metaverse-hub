@@ -1,6 +1,6 @@
 {
   "package": "@metaverse/hub-sdk",
-  "version": "0.17.2",
+  "version": "0.17.3",
   "entry": "src/index.ts",
   "format": "iife",
   "global": "HubSDK",
@@ -42,7 +42,7 @@
     "src/progress.ts": "8f726bf49f72b1d1dc7502e1c6c711b29e954f6fa66a53e6dfc80e3bb7130635",
     "src/progressImport.ts": "244474d5a63e8f141869fae2e677fe7e02f2dfce17acef96aeed090f0dc0a5f6",
     "src/realtime/chatRules.ts": "26913facb5c4c28c0a3529a4ecb6a3a50fadfe067736c74fb571184a9aa81b0e",
-    "src/realtime/client.ts": "c08ce95d89fdf0327b5dbcc0832d0c022be107d981ee0d38348c343c846d27ee",
+    "src/realtime/client.ts": "674d5bf0d7a4767db208fd37fab2392abc3bc49653e3141cdd3f40982faa963f",
     "src/realtime/friends.ts": "961e61bbcc8c01ecbfa32416010a8d20d3f1dd6651db137bfd167926ea4d98ec",
     "src/realtime/mock.ts": "135401c1dc596707da5907f4ff9b2cf3520658001f6335353a674b6aa98627ef",
     "src/realtime/protocol.ts": "9f25c52103c82110eb518043395fed92a71f5c713f70c6e7369072ce988ea14e",
@@ -67,5 +67,5 @@
     "src/types.ts": "26d168174c0d5946629739136155ad88df74fbd3c70f838c8dba491211e81aef",
     "src/visit.ts": "0a0f847a7fd14723ba12b6e7404dbada245ebaaabaf9e5407c78d3c7fe340f21"
   },
-  "iifeSha256": "c02956a3798d34baffc4645ad12431775b7588ef22232e59301515496a685711"
+  "iifeSha256": "43c02d4e36587cf20ed51416d7f19d64da4025467a963808dd23948475d8172c"
 }
