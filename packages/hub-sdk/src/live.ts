@@ -521,7 +521,7 @@ async function forget(box: Outbox, row: OutboxRecord): Promise<boolean> {
  * Milliseconds on a clock that nobody sets. The device's own can be wrong, and be put right in the middle of a visit.
  * Only the time between two readings means something.
  */
-const steadyMs = (): number => (typeof performance === 'object' && typeof performance.now === 'function' ? performance.now() : Date.now());
+const steadyMs = (): number => performance.now();
 
 /**
  * Hub SDK backed by Nakama. A `#t=` ticket is exchanged with `authenticateCustom`

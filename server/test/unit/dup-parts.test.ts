@@ -41,7 +41,7 @@ assert.throws(() => inPart('migration', 'typo'), /DUP_PART=typo is not a part/);
 
 // ci.yml starts every part.
 const ci = readFileSync(resolve(dup, '../../../.github/workflows/ci.yml'), 'utf8');
-assert.deepEqual(/^ +part: \[(.+)\]$/m.exec(ci)?.[1]?.split(', '), names, 'the dup-part matrix in ci.yml');
+assert.deepEqual(/^ +part: \[(.+)\]$/m.exec(ci.slice(ci.indexOf('\n  dup-part:')))?.[1]?.split(', '), names, 'the dup-part matrix in ci.yml');
 
 // The merged report passes only with one good result from every part.
 const require = createRequire(import.meta.url);
