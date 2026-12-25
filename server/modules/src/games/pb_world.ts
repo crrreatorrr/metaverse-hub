@@ -54,7 +54,7 @@ namespace PbWorld {
   }
 
   /** Storage rows belong to a user, so Postgres refuses the whole write when one of its users is not there (23503). */
-  function isNoUserError(e: unknown): boolean {
+  export function isNoUserError(e: unknown): boolean {
     return String(e).indexOf("23503") >= 0;
   }
 

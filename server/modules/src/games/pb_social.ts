@@ -429,6 +429,11 @@ namespace PbSocial {
         for (var id in k.friends) k.stored[id] = true;
         if (here) fillFriends(k);
       } catch (e) {
+        if (PbWorld.isNoUserError(e)) {
+          // The account is deleted, and its row with it. This write has no other player's row, so nobody else waits.
+          k.unsaved = false;
+          return;
+        }
         warn(room, "row of " + userId + " not saved", e);
         // It may have been. So nobody else enters the list before a write that is known.
         var lists = listsOf(k);

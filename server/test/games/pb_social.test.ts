@@ -1681,6 +1681,29 @@ test('a row that waits for a player who is gone holds nobody else back', () => {
   assert.deepEqual(h.mod.logger.lines.map((line) => line.message).filter((text) => text.includes('TypeError')), []);
 });
 
+test('the row of a deleted account is given up at once, and nobody else waits for it', () => {
+  const h = hub('Ann', 'Ben', 'Cat');
+  for (const who of ['Ann', 'Ben']) h.join(who);
+  h.down.add('block');
+  h.world(1).ticks(30);
+  const real = h.nk.storageWrite as (rows: { collection: string; userId: string }[]) => unknown;
+  let refused = 0;
+  h.nk.storageWrite = (rows: { collection: string; userId: string }[]) => {
+    if (rows.some((one) => one.collection === 'pb_social' && one.userId === h.id('Ann'))) {
+      refused += 1;
+      throw new Error('GoError: failed to write storage objects: ERROR: insert or update on table "storage" violates foreign key constraint "storage_user_id_fkey" (SQLSTATE 23503)');
+    }
+    return real(rows);
+  };
+  h.ignore('Ann', 'Cat');
+  h.leave('Ann');
+  h.ignore('Ben', 'Cat');
+  h.world(1).ticks(26);
+  assert.deepEqual(h.hereOnly('Ben'), ['Cat'], 'the row of somebody else waits');
+  h.wait(120);
+  assert.equal(refused, 1, 'it is tried again');
+});
+
 test('a character that is stored only after its player has gone', () => {
   const h = hub('Ann', 'Ben');
   h.plaza.friends('Ann', 'Ben');
