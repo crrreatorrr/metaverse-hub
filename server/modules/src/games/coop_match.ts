@@ -988,7 +988,10 @@ namespace CoopMatch {
         reject(d, presence, assigned.reason);
         return;
       }
-      account.devices.push(devices[i]);
+      // A new list, never a push: Nakama loses what is pushed to a list that was put into the state in this same step (onRelease).
+      var held = copyStrings(account.devices);
+      held.push(devices[i]);
+      account.devices = held;
       var player = session.state.players[slot];
       player.name = HubMatch.cleanName(state.names[presence.userId], 16) || HubMatch.cleanName(presence.username, 16) || "P" + String(slot + 1);
       if (!loadouts.picks[devices[i]] && (msg["fighter"] !== undefined || msg["weapon"] !== undefined)) {

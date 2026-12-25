@@ -275,6 +275,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
         return matureOk;
       },
       launch: (trip) => (gameInfo(trip.game) ? host.launch(trip) : Promise.resolve(new HubSdkError('bad_game', 'This page does not know the game'))),
+      justLeft: host.justLeft,
       mayTakeOver: () => ask('Rejoin here?', 'Your game may still be open in another window. It closes there.', 'Rejoin', 'Not now'),
       visible,
       busy: host.busy,
@@ -411,10 +412,12 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
     tripCard?.shown(visible());
     if (visible()) people?.shown();
   };
+  /** The first look at the party since the player came to this page. A lost one leaves it to the next. */
+  const lookForTrip = (): Promise<void> => social.party.get().then(() => tripCard?.settled(), () => undefined);
   const onReturn = (event: Event): void => {
     if (!(event as PageTransitionEvent).persisted) return;
     tripCard?.returned();
-    if (tripCard && !guest) void social.party.get().catch(() => undefined);
+    if (tripCard && !guest) void lookForTrip();
   };
   document.addEventListener('visibilitychange', onVisible);
   window.addEventListener('pageshow', onReturn);
@@ -422,7 +425,7 @@ function createLive(host: SocialHost, session: SocialSession, has: (feature: Soc
 
   /** The party and the waiting invites, which a guest does not have, and whom the player blocks. */
   const first: Promise<unknown>[] = [
-    ...(has('party.v1') && !guest ? [social.party.get().catch(() => undefined)] : []),
+    ...(has('party.v1') && !guest ? [lookForTrip()] : []),
     ...(people ? [people.known] : []),
   ];
   const known = new Promise<void>((done) => {

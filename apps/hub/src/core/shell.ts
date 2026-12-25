@@ -543,6 +543,11 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
     exchangeTickets,
   });
 
+  /** The game this tab was sent to last, until the return card has been shown for it. */
+  const sentTo = (): GameId | null => readStored('session', TRIP_KEY, (stored) => parseTrip(stored, Date.now()))?.game ?? null;
+  /** The game the player has just come from: named by its "Return to Hub", or the one this tab was sent to before a Back in the browser. */
+  let cameFrom: readonly (GameId | null)[] = [parseReturnGame(window.location.hash), sentTo()];
+
   // Friends, parties and the party's trip (src/social). Quiet until the hub lists the features.
   const social = createSocialScreens({
     app,
@@ -559,6 +564,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
       social.closePanel();
       return travel(game, page, false, trip).then((error) => error ?? null);
     },
+    justLeft: (game) => cameFrom.includes(game),
     saidMature() { matureOk = true; },
     busy: () => covered({ gate, guide, content, feedback, traveling }),
     windowOpen: () => menu.open || chat.open || guide.dismissable || accountPanel()?.hidden === false,
@@ -2133,6 +2139,7 @@ export async function startRealm(definition: RealmDefinition): Promise<void> {
   // stands in the ring they left through: a fresh dwell would send them back in after 1 s.
   window.addEventListener('pageshow', (event) => {
     if (!event.persisted) return;
+    cameFrom = [sentTo()];
     traveling = false;
     dwell = heldDwell(portalContaining(PORTALS, player.position.x, player.position.z)?.id ?? null);
     wipe.classList.remove('on');

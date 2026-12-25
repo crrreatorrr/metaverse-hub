@@ -486,8 +486,8 @@ HubSchema.register({
      END;
      $fn$`,
     // 0093's function (0091's, the loadout, and friends and parties) with one line more. A server that is rolled back
-    // to an older release deletes an account with this function only. A test compares them: a change in an earlier one
-    // has to come here too. The rating goes before the list, the order in which a duel writes them.
+    // to an older release, 0091 or later, deletes an account with this function only. A test compares them: a change
+    // in an earlier one has to come here too. The rating goes before the list, the order in which a duel writes them.
     `CREATE OR REPLACE FUNCTION game.account_erase_run(p_user uuid)
 RETURNS boolean LANGUAGE plpgsql AS $fn$
 BEGIN

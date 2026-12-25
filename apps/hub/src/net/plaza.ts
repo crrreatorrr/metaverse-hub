@@ -211,7 +211,7 @@ export async function connectPlaza(opts: PlazaOptions): Promise<Plaza> {
       } catch (error) {
         lastError = error;
         if (error instanceof HubSdkError && error.code === 'rate_limited') {
-          status('waiting', 'Traveling too quickly. Please wait a minute…');
+          status('waiting', 'Too fast: wait a minute…');
           await wait(60000);
           if (closed) return;
           attempt -= 1;

@@ -214,13 +214,15 @@ export function textureLimit(url: string, tier: GraphicsTier): number {
 
 /** World models come as `name.glb` and a small `name-lod1.glb`. Characters and staffs have one file. */
 const SMALL_FILES = /\/v2\/(?:web|pets)\/[^/]+\.glb$/;
+/** Except these: small as they are, and known to have one file. Asking for a `-lod1` first would be a 404 on every visit. */
+const ONE_FILE = /\/v2\/web\/relic_gems\.glb$/;
 
 /**
  * The files to try for a model, best first. Without LOD0 the small file stands in for the full one,
  * and the full one is the fallback, so art that arrives without a `-lod1` still shows.
  */
 export function modelFiles(url: string, lod0: boolean): string[] {
-  if (lod0 || !SMALL_FILES.test(url)) return [url];
+  if (lod0 || !SMALL_FILES.test(url) || ONE_FILE.test(url)) return [url];
   const full = url.replace(/-lod1\.glb$/, '.glb');
   return [full.replace(/\.glb$/, '-lod1.glb'), full];
 }

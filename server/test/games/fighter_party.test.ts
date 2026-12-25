@@ -303,7 +303,7 @@ for (const who of [ANN, BEN]) {
   const tab = tabs.come(who, 's2');
   tabs.m.leave([socketOf(tabs, who)]);
   tabs.m.ticks(SECOND);
-  assert.equal(state(tabs.m).phase, 'joining');
+  assert.deepEqual([state(tabs.m).phase, cancels(tabs.m)], ['joining', []], 'only a room with a code tells the first page');
   tabs.m.loop([hello(tab), hello(socketOf(tabs, other))]);
   assert.equal(state(tabs.m).phase, 'playing');
 

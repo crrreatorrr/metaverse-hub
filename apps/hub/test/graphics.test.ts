@@ -207,6 +207,9 @@ assert.deepEqual(modelFiles('/hub/world/v2/pets/pet_new.glb', false), ['/hub/wor
 const player = `/hub/${CHARACTERS[0]!.asset}`;
 const staff = `/hub/${STAFFS.find((entry) => entry.asset)!.asset}`;
 assert.deepEqual(modelFiles(player, false), [player], 'characters have one file');
+for (const lod0 of [true, false]) {
+  assert.deepEqual(modelFiles('/hub/world/v2/web/relic_gems.glb', lod0), ['/hub/world/v2/web/relic_gems.glb'], 'known to have one file: asked for once');
+}
 {
   const asked: string[] = [];
   const got = await firstLoaded(modelFiles(web, false), async (file) => {
