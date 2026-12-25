@@ -1,4 +1,4 @@
-# Upgrading a game from SDK 0.16.1 to 0.17.0
+# Upgrading a game from SDK 0.16.1 to 0.17.0 or 0.17.1
 
 For the session that upgrades one game. Each game changes over on its own, in its own pull request. Until then 0.16.1 keeps working on the new hub, and games on both versions share their waiting rewards without paying one twice.
 
@@ -10,7 +10,7 @@ The upgrade was tried on a copy of each game's `main` on 2026-12-23, with the ch
 
 ## 1. Copy it in
 
-The hub's 0.17.0 must be merged first. **Copy from the release commit, not from the newest `main`:** after the first change to the SDK that follows the release, the command refuses there. The release commit is the one that brought [pull request 275](https://github.com/crrreatorrr/metaverse-hub/pull/275) into `main`. The second line finds it, as the last commit that changed the release record. In a hub checkout, and with the game on a branch of its own:
+**Copy from the release commit, not from the newest `main`:** after the first change to the SDK that follows the release, the command refuses there. The second line finds the newest release, 0.17.1, as the last commit that changed the release record. The rest of this page is about 0.17.0 and holds for 0.17.1 as well; §7 has the difference. 0.17.0 itself came with [pull request 275](https://github.com/crrreatorrr/metaverse-hub/pull/275), commit `3ef8171`. In a hub checkout, and with the game on a branch of its own:
 
 ```bash
 git fetch origin main
@@ -20,7 +20,7 @@ npm ci
 npm run vendor:sdk -- /absolute/path/to/the-game
 ```
 
-- It says `vendored @metaverse/hub-sdk 0.17.0 (main <commit>)`, and `VENDOR.md` gets `branch: main`: the commit is on `main`, although this checkout is on no branch.
+- It says `vendored @metaverse/hub-sdk 0.17.1 (main <commit>)`, and `VENDOR.md` gets `branch: main`: the commit is on `main`, although this checkout is on no branch.
 - It stops and changes nothing when something is not clean, and says what. The rules are in [registry-sdk-touch.md §7.1](contracts/registry-sdk-touch.md#71-the-command).
 - **The mock hub is not in the copy.** Add `--with-mock` only when the game's tests or local play use `createMockHub()`. A game that imports the SDK, such as HPOS10I, takes `--with-mock-module`: the same without the classic script. Build output never contains the mock: `node scripts/check-prod-bundle.mjs <the folder that is published>`.
 - **Read its last lines.** When the game's `.gitignore` would keep some of the files out of a commit, it says so and gives the `git add -f` command. That happens in Sproto Coop Battle, which ignores every folder called `dist`.
@@ -76,7 +76,7 @@ No game had an unhandled rejection in the trial. NOBU and The People's Bitcoin c
 
 | Game | Now |
 |---|---|
-| Sproto Duel | `stillQueued` (`src/hub/link.ts`) takes every `session_closed` for a call that is still waiting. For an exchange it must ask `rewardWaits(error)`, or the player is told "nothing was sent" and "it may still go through" in one message |
+| Sproto Duel | Nothing before the upgrade: `stillQueued` (`src/hub/link.ts`) reads `details.queued` first. The game's own upgrade to 0.17.0 replaces it with `rewardWaits(error)` |
 | The People's Bitcoin | **Before the upgrade:** `src/game/onlineExchange.ts` keeps the key and the amount of an exchange after every refusal that does not decide it: `session_closed`, `too_soon`, `rate_limited` and `maintenance`, as it does for `offline`, `rpc_failed` and `timeout`. With 0.17.0 the rule is shorter: while `rewardWaits(error)` is true. The player also reads "The exchange failed (session_closed)." |
 | HPOS10I | `canPay()` (`src/hub/hub_client.ts`) stops before it asks the SDK, so clears after a sign-out pay no Tickets, as before. **Leave it:** clears without a live session pay none by the owner's decision (the game's `docs/CONTRACTS.md`) |
 | Sproto Coop Battle | `reportStageClear` (`public/js/hub-link.js`) stops in the same way |
@@ -137,7 +137,7 @@ Most need a feature of the hub. After `init`, ask `sdk.supports?.('<feature>')`,
 **The import question:**
 
 - The game draws it, as text and never as HTML: a player chose the account name in it. **Let it ignore input for its first half second.** It opens without being asked for, and its answer cannot be undone.
-- The order at the start: `beginHubVisit`, `progress.hold()`, `init`, then `attach`, or `release` without a session. One exception, for a game that calls `init` again on an open page: when that finds the player signed out (`ended` without `atLoad`), call `attach` again with the player before. Give `attach` the SDK itself. A wrapper must pass on `importStatus` and `recordImport`, or there is no question.
+- The order at the start: `beginHubVisit`, `progress.hold()`, `init`, then `attach`, or `release` without a session. One exception, for a game that calls `init` again on an open page: when that finds the player signed out (`ended` without `atLoad`), call `attach` again with the player before. Give `attach` the SDK itself. A wrapper must pass on `importStatus` and `recordImport`, or there is no question, and `getSession`, or the store does not notice another player on the page.
 - **When `store.sync()` is `syncing`, call `await store.flush()` before `importOffer()`.** Something saved while the store was reading the cloud, such as a setting or a story scene, waits for the next push, and until then there is no question.
 - "Ask me later" only closes it. After "Add it", show `IMPORT_TEXT[await offer.accept()]`. `accept()` asks the hub first and can take a few seconds, so show that something is happening.
 - When another player is on the page, the store's `onError` gets `session_closed`. A game that calls `hold()` before each `init` never has to show that.
@@ -175,7 +175,7 @@ Most need a feature of the hub. After `init`, ask `sdk.supports?.('<feature>')`,
 
 Small differences that need no work are in the [changelog](../packages/hub-sdk/README.md), "Version 0.17.0": a portal ticket is not used when the browser says that another site sent it, a full Ticket cap no longer deletes a reward that `init` sends again, `submitScore` can answer the reason `guest` on HPOS10I's open board, and the rest of the page address keeps its exact text. All nine games give the SDK the hub's right address (`hubUrl`), so tickets from the plaza are accepted. With a wrong one the game opens without the account and says nothing.
 
-Eight small faults are known and planned for 0.17.1. [sign-in-import.md §15.1](contracts/sign-in-import.md#151-known-in-sdk-0170-planned-for-0171) lists them, and what a game does until then.
+0.17.0 has some small faults, most of them only in a game that calls `init` more than once on a page. They are repaired in 0.17.1 (§7).
 
 ## 5. Size
 
@@ -188,3 +188,37 @@ The classic script grows from 267,527 to about 318,000 bytes, and from 62 to 76 
 3. `git status --ignored vendor/hub-sdk` lists no file of the SDK as ignored, and no mock is in the published folder (§1).
 4. One visit by hand from the plaza into the game and back: a reward arrives, the save is there after a reload.
 5. A build with the real server key has no practice key of Nakama in it. In HPOS10I, NOBU, The People's Bitcoin, Duel, Fighter, Racer and Open World such a build fails by itself when a practice value is left. 0.17.0 adds none.
+
+## 7. From 0.17.0 to 0.17.1
+
+**A game changes nothing in its code.** No method, type, option, export or storage key is gone or different, and a game can go straight from 0.16.1 to 0.17.1 with this page.
+
+1. Copy it in as in §1. The command there finds the newest release by itself.
+2. Update the same pins as in §2: version, hashes, notes. In HPOS10I the allowed lines may move again.
+3. Run the game's checks.
+
+All nine games copy it, each when it suits. None has to hurry: a game that calls `init` once for each page load could meet only two of the faults. One is the device's progress emptied while the import question is open. The other is the next paragraph.
+
+**What a game can notice** with one `init` for each page load: when a waiting reward finds the session over, and the login is renewed on the way, `sessionState()` is `ended` right after `init`. 0.17.0 still said `live`. The login is renewed when less than five minutes of it are left, or when the device's clock is hours ahead. On a hub without `identity.v1`, `init` then answers without a session, as it always did without the renewal. A test of the game that expects `live` there has to expect `ended`.
+
+**What a game can notice** when it calls `init` again on an open page ([sign-in-import.md §15.1](contracts/sign-in-import.md#151-known-in-sdk-0170-repaired-in-0171) has every case):
+
+- After an ending, a second `init` that opens no session leaves the state `ended`, and `exit()` still goes to the hub. A plain link as a way around it can go.
+- While another player's session is on its way, `submitScore`, `getInventory`, `equipItem`, `setMatureOk` and `recordImport` reject with `session_closed` and `details.arriving: true`. Before, the first sent nothing without a word, and the others already used the new account. Call them again after that `init`.
+- A progress store may be attached before `init` is through. It waits. When no session comes of it, `sync()` is `error`, and the progress stays on the device for the player's next visit.
+- A store that got an object of the game's own needs `getSession` in it, to notice another player. Sproto Open World has such an object, without `getSession`. It calls `init` once for each page load, so nothing is wrong today.
+- `init().worn` is right when calls overlap, or absent.
+- Of calls that overlap, the newest names each new item, once. When that one is refused or brings another player, the item is in `newItems` only when the same player calls `init` again on this page. In 0.17.0 the older call named it.
+- `offer.accept()` can answer `failed` when another tab has emptied the device's progress meanwhile. `IMPORT_TEXT.failed` fits, and the player can be asked again.
+
+**On the mock hub,** a page that arrives with a party must send the same `versions` as on the server. A test without them gets `version_mismatch`. 0.17.0 asked only for Coop Battle's. A trip to Sproto Racer with a `courseId` is now `bad_options`, as on the server.
+
+| Game | `versions` |
+|---|---|
+| Coop Battle | `protocol`, `fingerprint` |
+| Sproto Fighter | `sim` |
+| Sproto Racer | `version`, `simVersion` |
+| Sproto Duel, Sproto Arcade | `v` |
+| The People's Bitcoin | `proto`, `sim` |
+
+The mock also knows ghosts of best runs now ([ghosts.md](contracts/ghosts.md)).

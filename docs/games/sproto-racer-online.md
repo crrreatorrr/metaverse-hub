@@ -3,7 +3,9 @@
 Server side of Sproto Racer's online races (game id `sproto-racer`; repo `Sproto-Racer`, wire format in
 its `docs/online-netcode.md`). Code: `server/modules/src/games/racer_match.ts` and `racer_protocol.ts`.
 Tests: `server/test/games/racer_match.test.ts` (offline) and the `racer:` cases in
-`server/test/rt/realtime.test.ts` (real Nakama). A race grants nothing: no Tickets, no Relic, no score.
+`server/test/rt/realtime.test.ts` (real Nakama). `racer_pin.test.ts` compares 48 recorded races message by
+message: a change that must not touch the other rooms leaves `racer_pin.json` as it is. The room of a party has
+its own tests ([below](#friends-of-a-party)). A race grants nothing: no Tickets, no Relic, no score.
 The only row it writes is a room code in storage collection `sproto_racer`, deleted when the room closes.
 
 **It is off until the owner turns it on.** Making a room, joining one and racing again all need the
@@ -68,6 +70,31 @@ connected get an `ERROR` message with the reason (`lobby_timeout`, `race_timeout
 Room codes are six characters from the game's alphabet, made from Nakama's CSPRNG. A code is an
 invitation, not a password for the match id: knowing the match id does not get an account in.
 
+Besides `metrics`, which answers `racer.metrics`, a room knows two signals (`nk.matchSignal`). Only server code can send them.
+
+| Signal | Effect |
+|---|---|
+| `admit:<user>` | Lets an account that used the code into a private room. `{"ok":true}`, or `{"ok":false,"error":"room_closed"}`: always that in the room of a party |
+| `drop:<user>` | Only in the room of a party: this friend is not coming, or no longer belongs to it. `{"ok":true}`, or `{"ok":false,"error":"next_room"}` when the race after this one did not confirm it |
+
+### Friends of a party
+
+A party's leader starts the trip in the plaza with one to five friends. Each page then asks the hub for the
+room, and the first one to ask has it made (`RacerMatch.partyRoom`). It is a private room without a code: the
+friends who travel get in and nobody else, by no way, also when they race again. It takes one of the 12
+places. The server picks the circuit.
+
+The race starts when all of them are in the lobby and ready. A friend who stays in the plaza, is removed from
+the party or leaves it on the way is no longer waited for, and one who just does not come is waited for 60 s
+from the moment the first page asked. One who was in the lobby and left it, as a page does that loads again,
+is waited for at least 30 s from then on. Somebody who is removed while in the room keeps the place or the
+kart they have, and does not go along to the next race.
+
+It is off until `party_racer` is on ([social.md](../social.md#running-it)), and `racer_online` has to be on
+for every friend. The rules are in [social-travel.md §7.3](../contracts/social-travel.md#73-sproto-racer).
+Tests: `server/test/games/racer_party.test.ts`, `server/test/pg/racer_party.test.ts` and the Racer cases in
+`server/test/rt/party.test.ts`.
+
 ## Racing again
 
 The result opens a minute in which anyone who raced can send `REMATCH` (op 20, `{"yes":true}`). The first
@@ -77,7 +104,7 @@ yes makes a **new match**; the rest are told where it is. `REMATCH_STATE` (op 21
 |---|---|---|
 | `open` | to everyone when the race ends, and to a player who says HELLO after that; again to everyone if the next match closed because nobody stayed in it; `waitS` is the time left | A yes is accepted. |
 | `started` | to everyone after the first yes, and to a player who says HELLO after that; `matchId`, `name` of who asked, and `waitS`, the time that match still waits for the group | Join that match. |
-| `closed` | to everyone when the time is up; to the asker alone with `reason` (`online_off`, `maintenance`, `room_failed`) | No race from here. |
+| `closed` | to everyone when the time is up; to the asker alone with `reason` (`online_off`, `maintenance`, `room_failed`); in a party's room to a friend who was dropped (`not_admitted`) | No race from here. |
 
 - The new match has the same circuit, size and kind of room, and a new seed. Everybody who held a seat
   may join it; the places of those still connected are kept for 15 s.
@@ -94,8 +121,8 @@ yes makes a **new match**; the rest are told where it is. `REMATCH_STATE` (op 21
 - An account may send 20 requests in one match. More are dropped, and so is anything but `{"yes":true}`.
 - The flag and `maint.begin` are checked at the first yes.
 - One race is one match id. Anything paid per match can be paid once per match id and no more: a match
-  has one result, and a rematch cannot repeat it. A caller that stores a match id (a party's trip) has
-  to follow `started` to the next one.
+  has one result, and a rematch cannot repeat it. A caller that stores a match id has to follow `started` to
+  the next one. A party's trip does not: it stays with the first match, which passes a `drop` on.
 - A result row's `human` says who drove at the line, not who drove the race. `raceTicks` counts from GO
   to the kart's finish and `drivenTicks` how many of those its player drove; whoever pays for a race has
   to look at that share. An open page with hands off counts as driving, while its kart stands still.
@@ -137,7 +164,7 @@ ON CONFLICT (key) DO UPDATE SET state = 'on', updated_at = now();
 ```
 
 `allowlist` and `percent` work as for every flag (`server/README.md`). Every player needs it, also one who
-joins a friend's room. Turning the flag off stops new rooms, tickets, joins and rematches (`online_off`);
+joins a friend's room or travels there with a party. Turning the flag off stops new rooms, tickets, joins and rematches (`online_off`);
 a race that is on runs to its end, and its players may come back to it. A change is seen within five
 seconds.
 

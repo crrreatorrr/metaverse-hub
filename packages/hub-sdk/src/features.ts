@@ -9,10 +9,11 @@ export type HubFeature =
   | 'rewards.v1'
   | 'friends.v1'
   | 'party.v1'
+  | 'ghosts.v1'
   | (string & {});
 
 /** The features this SDK has code for. */
-export const HUB_FEATURES: readonly HubFeature[] = ['identity.v1', 'import.v1', 'items.v1', 'rewards.v1', 'friends.v1', 'party.v1'];
+export const HUB_FEATURES: readonly HubFeature[] = ['identity.v1', 'import.v1', 'items.v1', 'rewards.v1', 'friends.v1', 'party.v1', 'ghosts.v1'];
 
 /** Reads the `features` field of `profile.get`. Absent or malformed reads as an older server: none. */
 export function readFeatures(value: unknown): string[] {

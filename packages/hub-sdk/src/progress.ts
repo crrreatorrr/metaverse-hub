@@ -39,7 +39,10 @@ export type ProgressOwner = { kind: 'device' } | { kind: 'pending' } | { kind: '
 /** Cloud state for an account: `local` (device or pending), `syncing`, `synced`, `offline` (will retry), `error` (will not). */
 export type ProgressSync = 'local' | 'syncing' | 'synced' | 'offline' | 'error';
 
-/** `getSession` tells the store when another player has signed in on the page (0.17.0): pass the SDK itself. */
+/**
+ * Pass the SDK itself. `getSession` tells the store when another player has signed in on the page (0.17.0). Without it the
+ * store cannot know, and its next save goes to whoever is signed in then.
+ */
 export type ProgressCloud = Pick<HubSdk, 'loadSave' | 'writeSave' | 'onBeforeExit' | 'importStatus' | 'recordImport' | 'getSession'>;
 
 export interface ProgressStoreOptions<T> {
@@ -127,6 +130,17 @@ function isFinal(error: unknown): boolean {
   return error instanceof HubSdkError && (error.code === 'bad_save' || error.code === 'save_too_large' || error.code === 'session_closed');
 }
 
+/**
+ * The SDK's refusal while the `init` that brings a player is still on its way (0.17.1): until it is through, the page is
+ * the player's before. A store that a game has attached for the new player already waits for that moment.
+ */
+function stillArriving(error: unknown): boolean {
+  return error instanceof HubSdkError && error.details?.arriving === true;
+}
+
+/** How long a store waits before it asks such an `init` again. */
+const ARRIVING_MS = 100;
+
 /** Compare-and-set refusals a push merges and retries at once before it backs off. */
 const CONFLICT_RETRIES = 3;
 
@@ -159,6 +173,11 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
   let pushing: Promise<void> | null = null;
   /** Bumped on every owner change, so a push that outlives its account changes nothing. */
   let epoch = 0;
+  /**
+   * The SDK has refused something of this store because a player is on the way (`stillArriving`). From then on it needs their
+   * session: without one the SDK would answer an empty save, and without `getSession` it could be somebody else's.
+   */
+  let awaited = false;
   /** Bumped on every local change, so a push clears the unsynced mark only if nothing changed meanwhile. */
   let revision = 0;
   /**
@@ -263,11 +282,26 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
    */
   function otherPlayer(): boolean {
     const now = cloud?.getSession?.()?.playerId;
-    return owner.kind === 'account' && now !== undefined && now !== owner.playerId;
+    return owner.kind === 'account' && now !== owner.playerId && (now !== undefined || awaited);
   }
 
   function checkPlayer(): void {
-    if (otherPlayer()) throw new HubSdkError('session_closed', 'Another player has signed in on this page; this progress waits on the device for its own player');
+    if (otherPlayer()) throw new HubSdkError('session_closed', 'This page is not signed in as the player of this progress; it waits on the device for them');
+  }
+
+  /** The cloud copy of this store's player, as soon as the SDK acts for them. */
+  async function readCloud(api: ProgressCloud, at: number): Promise<SaveResult> {
+    for (;;) {
+      checkPlayer();
+      try {
+        return await api.loadSave!();
+      } catch (error) {
+        if (at !== epoch || !stillArriving(error)) throw error;
+        awaited = true;
+        await new Promise((resolve) => setTimeout(resolve, ARRIVING_MS));
+        if (at !== epoch) throw error;
+      }
+    }
   }
 
   function schedulePush(delay: number): void {
@@ -300,8 +334,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
       // after it would wait for it for ever.
       await null;
       try {
-        checkPlayer();
-        let remote: SaveResult = await api.loadSave!();
+        let remote = await readCloud(api, at);
         if (at !== epoch) return;
         let fromRemote = false;
         for (let attempt = 0; ; attempt += 1) {
@@ -355,7 +388,9 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
   /** A cloud write failed: report it, and retry later unless a retry cannot fix it. */
   function failed(error: unknown): void {
     options.onError?.(error);
-    if (isFinal(error)) {
+    const arriving = stillArriving(error);
+    awaited ||= arriving;
+    if (isFinal(error) && (!arriving || otherPlayer())) {
       status = 'error';
       return;
     }
@@ -370,6 +405,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
 
   function moveTo(next: ProgressOwner): void {
     epoch += 1;
+    awaited = false;
     cloudVersion = undefined;
     keepaliveBody = null;
     offBeforeExit?.();
@@ -463,8 +499,9 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
   /**
    * "Add it": the account with this device's progress goes to the cloud first, and into the copy kept here only
    * when the hub took it or may have taken it. After a refusal nothing is left that later saves would carry along.
+   * `shown`: the device's copy that the question was about.
    */
-  async function addDevice(rules: ProgressImport<T>, o: ProgressOwner & { kind: 'account' }, api: ProgressCloud, at: number): Promise<'added' | 'pending' | 'failed'> {
+  async function addDevice(rules: ProgressImport<T>, o: ProgressOwner & { kind: 'account' }, api: ProgressCloud, at: number, shown: T): Promise<'added' | 'pending' | 'failed'> {
     let remote: SaveResult = await api.loadSave!();
     const takenBefore = importedBy();
     const hasAll = (account: T): boolean => !rules.from(readSlot({ kind: 'device' }), account);
@@ -497,6 +534,10 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
         if (!added && takenBefore !== o.playerId && [model.empty(), model.normalize(null)].some((none) => stable(device) === stable(none))) return refused(true);
         const next = added ? mergeToFit(account, added) : account;
         if (!next) return refused();
+        // The question was about more than the device has now, and the account would not get it: another tab has emptied
+        // the copy. Nothing is added, and the next question is about what is there then.
+        const shrunk = stable(device) !== stable(shown) && stable(model.merge(device, shown)) !== stable(device);
+        if (shrunk && rules.from(shown, next)) return refused(true);
         const body = toCloud(next);
         const base = remote.data ? remote.version : '';
         const sent = revision;
@@ -583,7 +624,7 @@ export function createProgressStore<T>(options: ProgressStoreOptions<T>): Progre
         // Between two saves, never during one.
         while (pushing) await pushing.catch(() => undefined);
         if (at !== epoch) return 'failed';
-        const adding = addDevice(rules, o, api, at)
+        const adding = addDevice(rules, o, api, at, device)
           .catch((error: unknown) => {
             options.onError?.(error);
             return 'failed' as const;

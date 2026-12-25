@@ -20,6 +20,7 @@ import { runInThisContext } from 'node:vm';
 import { createMockHub, type MockHub, type MockPlayer } from '../src/entry/mock';
 import { SERVER_ONLY_GAME } from '../src/earnRules';
 import { HubSdkError, canonicalGameId, type GameId } from '../src/index';
+import { seedGhosts, type GhostGiven } from '../src/mock/ghosts';
 import { seedSocial, type SocialGiven } from '../src/mock/social';
 
 type Json = Record<string, unknown>;
@@ -94,6 +95,7 @@ const GIVEN: Record<string, Seed<MockHub>> = {
     ok: (value) => isObject(value) && Array.isArray(value.members) && value.members.includes(value.leader) && Object.keys(value).every((key) => ['leader', 'members', 'open'].includes(key)),
     put: (hub, party: SocialGiven['party']) => seedSocial(hub, { party }),
   },
+  ghosts: { ok: isObject, put: (hub, ghosts: Record<string, Record<string, GhostGiven>>) => seedGhosts(hub, ghosts) },
 };
 
 function put<T>(seeds: Record<string, Seed<T>>, to: T, fields: Json): void {

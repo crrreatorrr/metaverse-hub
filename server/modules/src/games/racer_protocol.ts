@@ -70,6 +70,8 @@ namespace RacerProto {
   export var REMATCH_S = 60;
   /** A rematch waits this long for the rest of the group, then starts once everyone who came is ready. */
   export var REMATCH_WAIT_S = 30;
+  /** The lobby of a party's room waits at least this long for a friend who was in it and left: a page that loads again. */
+  export var PARTY_BACK_S = 30;
   /** Requests to race again that one account may send in one match. */
   export var REMATCH_ASKS = 20;
   /** A join that was accepted but never arrived frees its place after this long. */

@@ -20,6 +20,8 @@ import { runPartyArrival, socialFromSdk, type HubSocial, type PartyArrivalResult
 const GAME = 'sproto-arcade';
 const LEVELS = 5;
 const TICKETS_PER_CLEAR = 20;
+/** What the page's HELLO says, as a string. The hub lets a page into a party's room only with the server's version. */
+const PROTOCOL = '1';
 
 /** What a player keeps between visits. */
 export interface Story {
@@ -104,7 +106,7 @@ export async function startGame(page: GamePage = {}): Promise<Game> {
   social?.start();
   const party: PartyArrivalResult =
     social && me && page.joinRoom
-      ? await runPartyArrival(social, { versions: {}, join: ({ matchId }) => page.joinRoom!(matchId, me.playerId) })
+      ? await runPartyArrival(social, { versions: { v: PROTOCOL }, join: ({ matchId }) => page.joinRoom!(matchId, me.playerId) })
       : { result: 'none' };
 
   /** One key per clear: sent again after a lost answer, it must not pay twice. */
