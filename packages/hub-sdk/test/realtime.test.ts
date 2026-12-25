@@ -596,6 +596,291 @@ async function heartbeat(): Promise<void> {
   assert.equal(t.queue.length, 0, 'no timer is left');
 }
 
+/** A clock for the timers and for `now`, and a server that can be reached or not. Its sockets answer by themselves. */
+function world() {
+  let time = 0;
+  let id = 0;
+  const queue: { id: number; at: number; fn: () => void }[] = [];
+  const timers = {
+    setTimeout: ((fn: () => void, ms = 0) => {
+      id += 1;
+      queue.push({ id, at: time + ms, fn });
+      return id as unknown as ReturnType<typeof setTimeout>;
+    }) as unknown as typeof setTimeout,
+    clearTimeout: ((handle: unknown) => {
+      const i = queue.findIndex((t) => t.id === handle);
+      if (i >= 0) queue.splice(i, 1);
+    }) as unknown as typeof clearTimeout,
+  };
+  /** 'up' answers in 50 ms, 'down' refuses in 5 ms, 'silent' never answers. */
+  const net = { state: 'up' as 'up' | 'down' | 'silent' };
+  const live = new Set<FakeSocket>();
+  /** When each socket was asked for. */
+  const tries: number[] = [];
+  class NetSocket extends FakeSocket {
+    constructor(url: string) {
+      super(url);
+      tries.push(time);
+      const { state } = net;
+      if (state === 'silent') return;
+      timers.setTimeout(() => {
+        if (this.readyState !== 0) return;
+        if (state === 'down') return this.drop();
+        live.add(this);
+        this.open();
+      }, state === 'up' ? 50 : 5);
+    }
+    override send(data: string): void {
+      super.send(data);
+      const { cid, match_join: join } = this.sent.at(-1) as Sent & { match_join?: { match_id: string } };
+      if (join) timers.setTimeout(() => this.serverSend({ cid, match: { match_id: join.match_id, presences: [], self: { user_id: 'u1', session_id: 's', username: 'a' } } }), 50);
+    }
+  }
+  return {
+    net,
+    tries,
+    queue,
+    now: () => time,
+    cut(state: 'down' | 'silent') {
+      net.state = state;
+      for (const ws of live) ws.drop();
+      live.clear();
+    },
+    async until(end: number): Promise<void> {
+      for (;;) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        queue.sort((a, b) => a.at - b.at || a.id - b.id);
+        if (!queue.length || queue[0]!.at > end) break;
+        const next = queue.shift()!;
+        time = next.at;
+        next.fn();
+      }
+      time = end;
+    },
+    /** A player with a seat, and when the seat was theirs again or was given up. */
+    async player(reconnect?: { maxDelayMs?: number; giveUpAfterMs?: number }) {
+      const rt = createRealtime({
+        serverUrl: 'https://hub.test',
+        getToken: () => jwt('u1', 'a'),
+        WebSocketImpl: NetSocket as unknown as new (url: string) => WebSocket,
+        timers,
+        now: () => time,
+        heartbeat: false,
+        reconnect,
+      });
+      const seat = { rt, backAt: null as number | null, lostAt: null as number | null };
+      const joining = rt.connect().then(() => rt.joinMatch({ matchId: 'm1' }));
+      await this.until(time + 200);
+      const match = await joining;
+      match.onRejoin(() => { seat.backAt = time; });
+      match.onClose(() => { seat.lostAt = time; });
+      return seat;
+    },
+  };
+}
+
+async function withRandom(next: () => number, run: () => Promise<void>): Promise<void> {
+  const random = Math.random;
+  Math.random = next;
+  try {
+    await run();
+  } finally {
+    Math.random = random;
+  }
+}
+
+/** The same numbers in every run. */
+function numbers(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a = (a * 16807) % 2147483647;
+    return a / 2147483647;
+  };
+}
+
+/** Browser events for the page, which Node has not. `count` is how many listen to 'online'. */
+async function withPageEvents(run: (page: { online(): void; readonly count: number }) => Promise<void>): Promise<void> {
+  const page = globalThis as unknown as Record<string, unknown>;
+  const listening = new Set<() => void>();
+  page.addEventListener = (type: string, fn: () => void) => { if (type === 'online') listening.add(fn); };
+  page.removeEventListener = (type: string, fn: () => void) => { if (type === 'online') listening.delete(fn); };
+  try {
+    await run({ online: () => [...listening].forEach((fn) => fn()), get count() { return listening.size; } });
+  } finally {
+    delete page.addEventListener;
+    delete page.removeEventListener;
+  }
+}
+
+// A server holds a seat for 15 s. The network is back inside that time, and so is the player, whatever the pauses are.
+async function backInTime(): Promise<void> {
+  const chances: [string, () => () => number][] = [['longest', () => () => 0.9999], ['middle', () => () => 0.5]];
+  for (let seed = 1; seed <= 20; seed += 1) chances.push([`seed ${seed}`, () => numbers(seed * 7919)]);
+  for (const [name, random] of chances) {
+    for (const back of [1, 5, 9, 11, 13, 14]) {
+      await withRandom(random(), async () => {
+        const w = world();
+        const seat = await w.player({ giveUpAfterMs: 15_000 });
+        const start = w.now();
+        w.cut('down');
+        await w.until(start + back * 1000);
+        w.net.state = 'up';
+        await w.until(start + 20_000);
+        assert.equal(seat.lostAt, null, `back after ${back} s, ${name}: the seat is kept`);
+        assert.ok(seat.backAt! - start < 15_000, `back after ${back} s, ${name}: at ${seat.backAt! - start} ms`);
+        seat.rt.disconnect();
+      });
+    }
+  }
+}
+
+// A network that stays away: the seat is given up when its time is over. Never before, because Coop Battle reads a match
+// that closes early as a restart of the server.
+async function givesUpOnTime(): Promise<void> {
+  for (const random of [() => 0.9999, () => 0.5, numbers(5)]) {
+    await withRandom(random, async () => {
+      const w = world();
+      const seat = await w.player({ giveUpAfterMs: 15_000 });
+      const start = w.now();
+      w.cut('down');
+      await w.until(start + 40_000);
+      const away = seat.lostAt! - start;
+      assert.ok(away >= 15_000 && away <= 15_300, `given up after ${away} ms`);
+      const tries = w.tries.length - 1;
+      assert.ok(tries >= 5 && tries < 60, `${tries} tries`);
+      assert.equal(seat.rt.state, 'closed');
+      assert.equal(w.queue.length, 0, 'no timer is left');
+    });
+  }
+}
+
+// Without giveUpAfterMs the pauses are as they were: they double up to 15 s, and nothing gives up.
+async function pausesWithoutLimit(): Promise<void> {
+  await withRandom(() => 1, async () => {
+    const w = world();
+    const seat = await w.player();
+    const start = w.now();
+    w.cut('down');
+    await w.until(start + 70_000);
+    // Each refusal takes 5 ms.
+    assert.deepEqual(w.tries.slice(1).map((at, i) => at - start - i * 5), [500, 1500, 3500, 7500, 15_500, 30_500, 45_500, 60_500]);
+    assert.equal(seat.rt.state, 'reconnecting');
+    seat.rt.disconnect();
+  });
+}
+
+// A restart of the server cuts everybody at once. They all come back in time, and not in the same moment.
+async function spreadAfterRestart(): Promise<void> {
+  await withRandom(numbers(42), async () => {
+    await withPageEvents(async () => {
+      const w = world();
+      const seats = [];
+      for (let i = 0; i < 100; i += 1) seats.push(await w.player({ giveUpAfterMs: 15_000 }));
+      const start = w.now();
+      w.cut('down');
+      await w.until(start + 11_000);
+      w.net.state = 'up';
+      const before = w.tries.length;
+      await w.until(start + 20_000);
+      assert.equal(seats.filter((seat) => seat.lostAt === null && seat.backAt! - start < 15_000).length, 100, 'everybody is back in time');
+      const back = w.tries.slice(before);
+      assert.equal(back.length, 100, 'one try each');
+      const busiest = Math.max(...back.map((at) => back.filter((other) => other >= at && other < at + 100).length));
+      assert.ok(busiest <= 25, `${busiest} of 100 players in one tenth of a second`);
+      for (const { rt } of seats) rt.disconnect();
+    });
+  });
+}
+
+// The browser says that it is online again: a try at once, also in place of one that hangs, and one listener at most.
+async function onlineAgain(): Promise<void> {
+  await withRandom(() => 0.9999, async () => {
+    await withPageEvents(async (page) => {
+      for (const reconnect of [undefined, { giveUpAfterMs: 60_000 }]) {
+        const w = world();
+        const seat = await w.player(reconnect);
+        assert.equal(page.count, 0, 'nobody listens while connected');
+        const start = w.now();
+        w.cut('down');
+        assert.equal(page.count, 1);
+        await w.until(start + 20_000);
+        assert.equal(page.count, 1, 'one listener after many tries');
+        w.net.state = 'up';
+        const before = w.tries.length;
+        page.online();
+        await w.until(start + 20_100);
+        assert.equal(seat.backAt, start + 20_100);
+        assert.equal(page.count, 0, 'the listener is gone');
+        await w.until(start + 60_000);
+        assert.equal(w.tries.length, before + 1, 'the pause that was cut short brings no second try');
+        assert.equal(seat.rt.state, 'open');
+
+        // The try that hangs is replaced. When its own time is up, the new connection stays.
+        const again = w.now();
+        w.cut('silent');
+        await w.until(again + 1000);
+        const hanging = FakeSocket.all.at(-1)!;
+        assert.equal(hanging.readyState, 0);
+        w.net.state = 'up';
+        page.online();
+        assert.equal(hanging.readyState, 3, 'the hanging try is closed');
+        await tick();
+        page.online();
+        await w.until(again + 1200);
+        assert.equal(seat.rt.state, 'open');
+        page.online();
+        await w.until(again + 40_000);
+        assert.equal(seat.rt.state, 'open');
+        assert.equal(seat.lostAt, null);
+
+        // Closed by the game, or given up.
+        w.cut('down');
+        assert.equal(page.count, 1);
+        seat.rt.disconnect();
+        assert.equal(page.count, 0);
+        const tries = w.tries.length;
+        page.online();
+        await w.until(again + 80_000);
+        assert.equal(w.tries.length, tries, 'no try after disconnect()');
+      }
+      const w = world();
+      await w.player({ giveUpAfterMs: 15_000 });
+      w.cut('down');
+      await w.until(w.now() + 20_000);
+      assert.equal(page.count, 0, 'nobody listens after giving up');
+    });
+  });
+}
+
+// The token of a replaced try hangs until its own time is up. That does not close the socket of the new one.
+async function overtakenTokenLeavesNewSocket(): Promise<void> {
+  await withPageEvents(async (page) => {
+    const { rt, t, asks } = deferredTokenClient({ baseDelayMs: 100, maxDelayMs: 100 });
+    const connecting = rt.connect();
+    await tick();
+    asks[0]!.resolve(jwt('u1', 'a'));
+    await tick();
+    FakeSocket.all[0]!.open();
+    await connecting;
+    FakeSocket.all[0]!.drop();
+    t.runNext();
+    await tick();
+    assert.equal(asks.length, 2, 'this one hangs');
+    const old = t.queue.find((timer) => timer.ms === 15_000)!;
+    page.online();
+    await tick();
+    asks[2]!.resolve(jwt('u1', 'a'));
+    await tick();
+    assert.equal(FakeSocket.all.length, 2);
+    old.fn();
+    await tick();
+    FakeSocket.all[1]!.open();
+    await tick();
+    assert.equal(rt.state, 'open');
+    rt.disconnect();
+  });
+}
+
 async function fromSdk(): Promise<void> {
   const sdk = createHubSdk({ local: memoryKeyValue(), session: memoryKeyValue(), readHash: () => '' });
   await sdk.init('nobu');
@@ -614,5 +899,11 @@ await disconnectWhileSocketOpening();
 await disconnectWhileGetTokenHangs();
 await reentrantConnectFromListener();
 await heartbeat();
+await backInTime();
+await givesUpOnTime();
+await pausesWithoutLimit();
+await spreadAfterRestart();
+await onlineAgain();
+await overtakenTokenLeavesNewSocket();
 await fromSdk();
 console.log('hub-sdk realtime tests ok');
