@@ -360,6 +360,7 @@ A seat is **live** when it is `joined`, or `held` before `enter_by`, or `entered
 - Only the visible plaza tab launches, and the automatic launch never sends `confirm`.
 - "Stay here" calls `party.stay`.
 - When the plaza starts and finds a `held` seat in `party.get`, it shows the same banner.
+- **Back from the very game that the trip goes to**, nothing starts by itself. The player was in it when the party set out, for example alone, and has just left it. Their seat is still `held`, because only the plaza can take it. The card says "Your party is going to X. You have just left this game. Do you want to go back with your party?" and waits for "Go" or "Stay here". "Go" is the same launch, without `confirm`. The plaza knows the game from its own address (`#from=<game>`), and after a Back in the browser from the game it last sent this tab to. This is only for a trip that is open when the player arrives. One that starts later takes them along after 3 seconds as anybody in the plaza.
 - For a `mature` game, a member without `matureOk` is asked first and never moved automatically. "No" declines the seat, and the others see only `declined`.
 
 **A member in another game** sees "Your party is going to X" with "Go" and "Stay here". "Go" calls `sdk.exit()`, and the plaza finds the held seat. "Stay here" calls `party.stay`, which works from a game page.

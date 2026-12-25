@@ -307,6 +307,16 @@ assert.deepEqual(unnoted(), [gone], 'the account that is gone, and nobody who st
 // A password reset deletes the recovery code and leaves the verified email, which may be all there is of a player.
 const quiet = uuid(1);
 assert.ok(unnoted(`INSERT INTO game.account_identity (user_id, verified_email) VALUES ('${quiet}', 'quiet@example.test')`).includes(quiet), 'also one with nothing but a verified email');
+// Any one of these may be all there is of a player as well.
+{
+  const own = Object.entries(LIST).filter(([table, [fate]]) => fate === 'gone' && table !== 'account_erase');
+  const other = `UPDATE game.feedback SET username = 'Deleted player' WHERE user_id = '${gone}'`;
+  const without = (kept: string) => [other, ...own.filter(([table]) => table !== kept)
+    .map(([table, [, players]]) => `DELETE FROM game.${table} WHERE ${words(players).map((column) => `${column} = '${gone}'`).join(' OR ')}`)].join('; ');
+  assert.deepEqual(unnoted(without('')), [], 'nobody, when no row is left');
+  for (const table of ['progress_import', 'item_owned', 'loadout', 'score_best', 'ranked_score', 'fighter_rating', 'chat_report', 'social_prefs', 'friend_ask'])
+    assert.deepEqual(unnoted(without(table)), [gone], `also one with nothing but rows in ${table}`);
+}
 pg.run('DELETE FROM game.account_erase WHERE user_id = $1::uuid', [gone]);
 pg.run(missing);
 const note = () => pg.run('SELECT user_id, erased_at FROM game.account_erase WHERE user_id = $1::uuid', [gone]).map((row) => row.erased_at);

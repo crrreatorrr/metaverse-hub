@@ -192,6 +192,9 @@ Object.assign(FakeElement.prototype, {
   const shell = readFileSync(new URL('../src/core/shell.ts', import.meta.url), 'utf8');
   assert.match(shell, /createSocialScreens\(\{[\s\S]*?busy: \(\) => covered\(\{ gate, guide, content, feedback, traveling \}\),/);
   assert.match(shell, /createSocialScreens\(\{[\s\S]*?saidMature\(\) \{ matureOk = true; \},/);
+  // Where the player comes from: read before the return card forgets it, and again after a Back in the browser.
+  assert.match(shell, /let cameFrom: .* = \[parseReturnGame\(window\.location\.hash\), sentTo\(\)\];[\s\S]*?createSocialScreens\(\{[\s\S]*?justLeft: \(game\) => cameFrom\.includes\(game\),/);
+  assert.match(shell, /if \(!event\.persisted\) return;\n {4}cameFrom = \[sentTo\(\)\];/);
   assert.match(shell, /createSocialScreens\(\{[\s\S]*?clicked: \(\) => focusFromPointer && !usingPad,/);
   assert.match(shell, /createChat\(\{[\s\S]*?onEscape: \(\) => social\.answerTrip\(\),/);
   assert.match(shell, /createChat\(\{[\s\S]*?onBlocked: \(userId\) => overheads\.hide\(userId\),/);

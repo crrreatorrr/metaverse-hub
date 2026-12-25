@@ -499,7 +499,11 @@ namespace SprotoDuel {
       for (var i = 0; i < joined.length; i++) {
         // A second socket of the same player (reconnect, another tab) takes the seat; the old one goes.
         var old = state.present[joined[i].userId];
-        if (old && old.sessionId !== joined[i].sessionId) dispatcher.matchKick([old]);
+        if (old && old.sessionId !== joined[i].sessionId) {
+          // The room goes on, so this CANCEL is for the old page alone, before it loses its place.
+          if (FighterRooms.tellsReplaced(state)) sendTo(dispatcher, state, old.userId, OP_CANCEL, { status: "cancelled", reason: "open_elsewhere", seat: null });
+          dispatcher.matchKick([old]);
+        }
         state.present[joined[i].userId] = joined[i];
         delete state.leftTick[joined[i].userId];
         if (state.room) FighterRooms.joined(nk, state, joined[i], tick);
