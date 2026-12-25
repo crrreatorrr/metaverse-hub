@@ -2,9 +2,10 @@
  * The party's trip on this page (docs/contracts/social-travel.md §5.6): the banner that counts down and
  * takes the player along, the 18+ question, and a card with a way on for every refusal of `portal.enter`.
  *
- * Three rules hold everywhere here. Only a page whose card can be seen starts by itself. What starts by
+ * Four rules hold everywhere here. Only a page whose card can be seen starts by itself. What starts by
  * itself never sends `confirm`, which would end a run in another window. A game for 18+ never starts by
- * itself for a player whose account has not said yes.
+ * itself for a player whose account has not said yes. Nobody is taken back by itself to the game they have
+ * just left.
  */
 import type { GameId, HubParty, HubSdkError, PartyView, SocialTimers, TravelView } from '@metaverse/hub-sdk';
 import { audio } from '../audio';
@@ -29,6 +30,8 @@ interface How {
 
 type Card =
   | { kind: 'count'; trip: Trip; left: number }
+  /** The player has just come from this very game: it waits for a press. */
+  | { kind: 'back'; trip: Trip }
   | { kind: 'mature'; trip: Trip; how: How; asking: boolean }
   | { kind: 'refused'; trip: Trip; how: How; code: string; text: string }
   /** The launch is on its way. The plaza's own wipe covers the page. */
@@ -46,6 +49,8 @@ export interface TripOptions {
   /** Says so now. False: this hub cannot store it. */
   sayMature(): Promise<boolean>;
   launch(trip: PartyLaunch): Promise<unknown>;
+  /** The player has come to this page from this game. */
+  justLeft(game: GameId): boolean;
   /** "Rejoin", and the seat may still be in use: may the game close there? */
   mayTakeOver(): Promise<boolean>;
   visible(): boolean;
@@ -81,6 +86,8 @@ export interface TripCard {
   shown(visible: boolean): void;
   /** The page came back from the browser's cache in the middle of a launch. */
   returned(): void;
+  /** The party has been read since the player came to this page: a trip from now on finds them in the plaza. */
+  settled(): void;
   /** What the card wants from the player. Null when there is none, or something covers it. */
   readonly up: 'count' | 'choice' | null;
   /** The card went a moment ago, and what lay under it is under the finger now. */
@@ -101,6 +108,8 @@ export function createTripCard(options: TripOptions): TripCard {
   let card: Card | null = null;
   /** Trips the player has answered, or that this page has tried to start. They never start by themselves again. */
   const dealt = new Set<string>();
+  /** The player has only just come to this page. A trip that is open already may lead to the game they have left. */
+  let arriving = true;
   let timer: unknown = null;
   let tickedAt = 0;
   /** The page was hidden: is the seat still ours? The countdown waits for the answer. */
@@ -174,7 +183,7 @@ export function createTripCard(options: TripOptions): TripCard {
 
   function draw(now: Exclude<Card, { kind: 'leaving' }>): void {
     const name = options.gameName(now.trip.game);
-    const title = el('h2', 'guide-title', now.kind === 'refused' ? name : `Going to ${name} with your party`);
+    const title = el('h2', 'guide-title', now.kind === 'refused' ? name : now.kind === 'back' ? `Your party is going to ${name}` : `Going to ${name} with your party`);
     const row = el('div', 'guide-row');
     const parts: HTMLElement[] = [title];
     secondsNode = null;
@@ -195,6 +204,9 @@ export function createTripCard(options: TripOptions): TripCard {
       count(now);
       row.append(no);
       parts.push(line);
+    } else if (now.kind === 'back') {
+      parts.push(el('p', 'guide-lede', 'You have just left this game. Do you want to go back with your party?'));
+      row.append(answer('Go', 'yes', () => go(now.trip, { confirm: false, rejoin: false })), answer('Stay here', 'no', leave));
     } else if (now.kind === 'mature') {
       parts.push(el('p', 'guide-lede', 'This game is for players who are 18 or older. Do you want to go?'));
       row.append(answer('I am 18 or older', 'yes', () => void sayYes(now), now.asking), answer('Stay here', 'no', leave));
@@ -260,9 +272,9 @@ export function createTripCard(options: TripOptions): TripCard {
     tickSoon();
   }
 
-  function open(trip: Trip): void {
+  function open(trip: Trip, back: boolean): void {
     if (options.isMature(trip.game) && !options.matureOk()) show({ kind: 'mature', trip, how: { confirm: false, rejoin: false }, asking: false });
-    else show({ kind: 'count', trip, left: COUNT_MS });
+    else show(back ? { kind: 'back', trip } : { kind: 'count', trip, left: COUNT_MS });
   }
 
   // ---------- What the party says
@@ -273,7 +285,7 @@ export function createTripCard(options: TripOptions): TripCard {
     const seat = trip?.seats.find((one) => one.userId === options.me);
     if (card && card.kind !== 'leaving') {
       const same = trip?.travelId === card.trip.travelId;
-      const waits = card.kind === 'count' || card.kind === 'mature';
+      const waits = card.kind !== 'refused';
       // A refusal about a trip that is over stays until it is read. A newer trip takes its place.
       if (waits ? !same || (seat?.state !== 'held' && !(card.kind === 'mature' && card.how.rejoin)) : trip !== null && !same) {
         // Another of the player's pages took the seat, or the trip was called off. Without a party the
@@ -282,7 +294,8 @@ export function createTripCard(options: TripOptions): TripCard {
         show(null);
       }
     }
-    if (!card && trip && seat?.state === 'held' && !dealt.has(trip.travelId)) open(trip);
+    if (!card && trip && seat?.state === 'held' && !dealt.has(trip.travelId)) open(trip, arriving && options.justLeft(trip.game));
+    if (view) arriving = false;
   }
 
   // ---------- Going and staying
@@ -408,8 +421,10 @@ export function createTripCard(options: TripOptions): TripCard {
       });
     },
     returned() {
+      arriving = true;
       if (card?.kind === 'leaving') show(null);
     },
+    settled() { arriving = false; },
     get up() {
       if (!card || !answerable()) return null;
       return card.kind === 'count' ? 'count' : 'choice';

@@ -304,6 +304,11 @@ namespace FighterRooms {
     releaseCode(nk, state);
   }
 
+  /** A page that another one of the same player replaces is told so: in a room with a code, before the start. */
+  export function tellsReplaced(state: SprotoDuel.DuelState): boolean {
+    return state.phase === "joining" && !!state.room && state.room.waitTicks > 0;
+  }
+
   /**
    * Signals from the server. `admit:<user>` gives the second place to somebody who has the code.
    * `drop:<user>` takes a player off the list before the start, which ends the room: at once, or when they

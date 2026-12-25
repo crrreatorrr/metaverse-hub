@@ -911,6 +911,37 @@ function resumed(run: Party, n = 0): Party {
   assert.deepEqual(plain(come(resumed(run), 1)), REFUSED);
 }
 
+// A player gives one device back and takes another, both in one server step. The answer names the device that plays,
+// and the hub knows it as theirs: in the lobby, and in a run, where nothing but the answer says so.
+{
+  const yours = (run: Party) => run.m.dispatcher.sent<{ yours: string[] }>(OP.WELCOME).at(-1)!.body.yours;
+  const swap = (run: Party, back: string, take: string[]) => run.m.loop([
+    { sender: friend(0), opCode: OP.RELEASE, data: { t: 'release', device: back } },
+    { sender: friend(0), opCode: OP.HELLO, data: { t: 'hello', protocol: PROTO, fingerprint: FP, devices: take } },
+  ]);
+  const known = (run: Party) => plain(stateOf(run.m).accounts[USERS[0]!]!.devices);
+  const run = party(2);
+  seat(run, 0);
+  swap(run, 'k1', ['gp0']);
+  assert.deepEqual([yours(run), known(run), devicesOf(run, 0)], [['gp0'], ['gp0'], ['gp0']]);
+  // One that stays, and one that is new.
+  hello(run.m, friend(0), ['gp0', 'k1']);
+  swap(run, 'gp0', ['k1', 'k2']);
+  assert.deepEqual([yours(run), known(run).sort(), devicesOf(run, 0).sort()], [['k1', 'k2'], ['k1', 'k2'], ['k1', 'k2']]);
+
+  const live = party(2);
+  for (const n of [0, 1]) seat(live, n);
+  for (const n of [0, 1]) ready(live.m, friend(n));
+  live.m.ticks(2);
+  assert.equal(phaseOf(live), 'playing');
+  swap(live, 'k1', ['gp0']);
+  live.m.ticks(2);
+  assert.deepEqual([yours(live), known(live), devicesOf(live, 0)], [['gp0'], ['gp0'], ['gp0']]);
+  // So a lost connection keeps the seat for as long as any other.
+  live.m.leave([friend(0)]);
+  assert.ok(stateOf(live.m).accounts[USERS[0]!]!.leftTick >= 0);
+}
+
 // 21. The first of four asks for four devices. Each friend still gets a place.
 {
   const run = party(4);
