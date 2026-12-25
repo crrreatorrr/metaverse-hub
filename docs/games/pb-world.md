@@ -57,6 +57,15 @@ Match signals (`nk.matchSignal`): `{ t: 'pm', from, fromName, fromWorld, to, tex
 
 A version conflict on a character write means another session wrote it: this world never overwrites it and kicks the player with `superseded`.
 
+### Deleted accounts
+
+The rows above belong to a user and go with the account. Nakama then refuses every write for that user, and with it all other rows of the same call. The adapter (`makeIO` in `pb_world.ts`) looks for deleted accounts only after a write was refused because of a missing user, or because of the version of a character whose row is gone. It asks the table `users` once.
+
+- **Deleted:** the adapter logs one line, writes the other players' rows again without this one, and never writes for the account again. To the world the character counts as saved, so it is let go when the player leaves. A join with a login from before the deletion is refused (`already_online`).
+- **No answer, or any other error:** the character is kept and tried again as before. Storage that is away for a moment never costs a character.
+
+Tests: `server/test/games/pb_deleted_account.test.ts`, and `server/test/pg/pb_deleted_account.test.ts` for the SQL.
+
 ## Tickets
 
 Through `HubEconomy` only, with the player's `sid` from `matchJoinAttempt` and the game `peoples-bitcoin`:
