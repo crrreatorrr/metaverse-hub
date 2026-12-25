@@ -1,4 +1,4 @@
-# Upgrading a game from SDK 0.16.1 to 0.17.0, 0.17.1 or 0.17.2
+# Upgrading a game from SDK 0.16.1 to 0.17.0, 0.17.1, 0.17.2 or 0.17.3
 
 For the session that upgrades one game. Each game changes over on its own, in its own pull request. Until then 0.16.1 keeps working on the new hub, and games on both versions share their waiting rewards without paying one twice.
 
@@ -10,7 +10,7 @@ The upgrade was tried on a copy of each game's `main` on 2026-12-23, with the ch
 
 ## 1. Copy it in
 
-**Copy from the release commit, not from the newest `main`:** after the first change to the SDK that follows the release, the command refuses there. The second line finds the newest release, 0.17.2, as the last commit that changed the release record. The rest of this page is about 0.17.0 and holds for 0.17.1 and 0.17.2 as well; §7 and §8 have the differences. 0.17.0 itself came with [pull request 275](https://github.com/crrreatorrr/metaverse-hub/pull/275), commit `3ef8171`. In a hub checkout, and with the game on a branch of its own:
+**Copy from the release commit, not from the newest `main`:** after the first change to the SDK that follows the release, the command refuses there. The second line finds the newest release, 0.17.3, as the last commit that changed the release record. The rest of this page is about 0.17.0 and holds for 0.17.1, 0.17.2 and 0.17.3 as well; §7, §8 and §9 have the differences. 0.17.0 itself came with [pull request 275](https://github.com/crrreatorrr/metaverse-hub/pull/275), commit `3ef8171`. In a hub checkout, and with the game on a branch of its own:
 
 ```bash
 git fetch origin main
@@ -20,7 +20,7 @@ npm ci
 npm run vendor:sdk -- /absolute/path/to/the-game
 ```
 
-- It says `vendored @metaverse/hub-sdk 0.17.2 (main <commit>)`, and `VENDOR.md` gets `branch: main`: the commit is on `main`, although this checkout is on no branch.
+- It says `vendored @metaverse/hub-sdk 0.17.3 (main <commit>)`, and `VENDOR.md` gets `branch: main`: the commit is on `main`, although this checkout is on no branch.
 - It stops and changes nothing when something is not clean, and says what. The rules are in [registry-sdk-touch.md §7.1](contracts/registry-sdk-touch.md#71-the-command).
 - **The mock hub is not in the copy.** Add `--with-mock` only when the game's tests or local play use `createMockHub()`. A game that imports the SDK, such as HPOS10I, takes `--with-mock-module`: the same without the classic script. Build output never contains the mock: `node scripts/check-prod-bundle.mjs <the folder that is published>`.
 - **Read its last lines.** When the game's `.gitignore` would keep some of the files out of a commit, it says so and gives the `git add -f` command. That happens in Sproto Coop Battle, which ignores every folder called `dist`.
@@ -247,3 +247,14 @@ The mock also knows ghosts of best runs now ([ghosts.md](contracts/ghosts.md)).
 - While it reconnects, the client listens to `online` on the page. It stops when it is connected, closed, or has given up.
 
 `maxDelayMs` still works beside it. With 2000, for example, a player whose browser reports nothing waits less for the next try. All players try again within that time after a restart of the server, so do not make it very small.
+
+## 9. From 0.17.2 to 0.17.3
+
+**A game changes nothing in its code.** No method, type, option, export or storage key is gone or different. A game that has not copied 0.17.2 yet goes straight to 0.17.3 and reads §8 too.
+
+0.17.3 is about the moment in which a page enters a match, or comes back into it:
+
+- **Who came or went in that moment is in `match.presences`.** The server names such a player once, in a message of its own. The client dropped that message when it came ahead of the server's answer, or right behind it. The player was then missing from the list for the whole match.
+- **`joinMatch` rejects with `match_ended`** when the match has ended, or the server has removed the page from it, before the join was done. Before, the page got a match that looked open and stayed silent.
+
+**What the server can still leave out:** when several players join at the same moment, Nakama itself can fail to name one of them to another. A page that shows who is in the room takes that from the room's own messages, not from `presences` alone.
