@@ -3,7 +3,7 @@
 // createChat on a fake DOM: an unknown slash command says so (HUB-013), and the ignore list belongs
 // to the account that set it, not to the browser (HUB-027).
 import assert from 'node:assert/strict';
-import { CHAT_TEXT_MAX, type ChatChannel, type ChatMessage } from '@metaverse/hub-sdk';
+import { CHAT_TEXT_MAX, HubSdkError, type ChatChannel, type ChatMessage } from '@metaverse/hub-sdk';
 import { CHAT_MAX_LENGTH, createChat, createSpeakerBook, parseChat, type ChatConnection } from '../src/chat';
 import { installFakeDom } from './support/fake-dom';
 
@@ -57,6 +57,7 @@ function chatPage() {
   const chat = createChat({ name: () => 'me', onOpen() {}, onClose() {} });
   const field = doc.hud.findAll('chat-field')[0]!;
   const sent: unknown[] = [];
+  let refusal: Error | null = null;
   let deliver: (m: ChatMessage) => void = () => {};
   const channel = {
     id: 'ch',
@@ -67,6 +68,7 @@ function chatPage() {
     history: async () => ({ messages: [] }),
     send: async (content: unknown) => {
       sent.push(content);
+      if (refusal) throw refusal;
     },
   } as unknown as ChatChannel;
   return {
@@ -74,6 +76,9 @@ function chatPage() {
     sent,
     channel,
     deliver: (m: ChatMessage) => deliver(m),
+    refuse(error: Error) {
+      refusal = error;
+    },
     say(text: string, event: { isComposing?: boolean; keyCode?: number } = {}) {
       chat.show();
       field.value = text;
@@ -109,6 +114,16 @@ function connection(selfId: string, roster: Record<string, string> = {}): ChatCo
   assert.equal(page.last(), 'No player called nobody here.', 'known commands behave as before');
   page.say('hello');
   assert.deepEqual(page.sent, [{ text: 'hello' }], 'plain lines still send');
+}
+{
+  // A line without an answer is on its way already, and may arrive when the network is back.
+  const page = chatPage();
+  await page.chat.attach(page.channel, connection('me-id'));
+  page.refuse(new HubSdkError('rt_timeout', 'Realtime request timed out'));
+  page.say('said while away');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(page.last(), 'No answer yet. Your line may still arrive.');
+  assert.doesNotMatch(page.last(), /again/i, 'nobody is asked to send it twice');
 }
 {
   // HUB-027: one ignore list per browser was shared by every account that signed in there.

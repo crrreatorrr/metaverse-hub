@@ -114,6 +114,7 @@ interface MatchmakerEntry {
   request: MatchmakerRequest;
 }
 
+const CONNECTING = 0;
 const OPEN = 1;
 /** After an unanswered ping: a page that was frozen gets this long to deliver what already arrived. */
 const HEARTBEAT_GRACE_MS = 1000;
@@ -245,6 +246,10 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
   function setState(next: RealtimeState, info: { code?: number; reason?: string } = {}): void {
     if (state === next) return;
     state = next;
+    // Only a browser has this event. Adding or removing the same listener twice does nothing.
+    const page = globalThis as Partial<Pick<Window, 'addEventListener' | 'removeEventListener'>>;
+    if (next === 'reconnecting') page.addEventListener?.('online', onOnline);
+    else page.removeEventListener?.('online', onOnline);
     stateEvents.emit(next, { attempt, ...info });
   }
 
@@ -481,9 +486,10 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
         }),
       ]);
     } catch (error) {
-      if (expired) {
+      if (expired) attemptPromise.catch(() => undefined);
+      // An attempt that was overtaken leaves the newer one's socket alone.
+      if (expired && isCurrent(gen)) {
         // Close whatever the late attempt opens; it must never become the live socket.
-        attemptPromise.catch(() => undefined);
         const ws = socket;
         if (ws && ws.readyState !== OPEN) {
           socket = null;
@@ -623,10 +629,40 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
     setState('open');
   }
 
+  /** One try to come back. It runs after its pause, or at once when the browser is online again. */
+  function reconnect(): void {
+    reconnectTimer = null;
+    if (!wanted) return;
+    const gen = generation;
+    establish(true, gen).catch((error: unknown) => {
+      // disconnect() or a newer attempt owns the state now.
+      if (!isCurrent(gen)) return;
+      // restore() lost the socket mid-way: the close handler already scheduled the next try.
+      if (reconnectTimer || (socket && socket.readyState === OPEN)) return;
+      socket = null;
+      scheduleReconnect(undefined, error instanceof Error ? error.message : String(error));
+    });
+  }
+
+  function onOnline(): void {
+    // Connected already, and re-joining. When that fails, its close plans the next try.
+    if (socket && socket.readyState !== CONNECTING) return;
+    if (reconnectTimer) {
+      timers.clearTimeout(reconnectTimer);
+    } else {
+      // A try that began without a network can hang until openTimeoutMs. A new one takes its place.
+      generation += 1;
+      const ws = socket;
+      socket = null;
+      ws?.close(1000, 'online again');
+    }
+    reconnect();
+  }
+
   function scheduleReconnect(code?: number, reason?: string): void {
     if (!downSince) downSince = now();
-    const tooLong = reconnectCfg ? now() - downSince >= reconnectCfg.giveUpAfterMs : false;
-    if (!reconnectCfg || !wanted || attempt >= reconnectCfg.maxAttempts || tooLong) {
+    const left = reconnectCfg ? reconnectCfg.giveUpAfterMs - (now() - downSince) : 0;
+    if (!reconnectCfg || !wanted || attempt >= reconnectCfg.maxAttempts || left <= 0) {
       wanted = false;
       downSince = 0;
       restoring = false;
@@ -636,21 +672,20 @@ export function createRealtime(options: RealtimeOptions): HubRealtime {
     }
     for (const entry of matches.values()) entry.rejoined = false;
     setState('reconnecting', { code, reason });
-    const delay = Math.min(reconnectCfg.maxDelayMs, reconnectCfg.baseDelayMs * 2 ** attempt) * Math.random();
+    const hundredth = reconnectCfg.giveUpAfterMs / 100;
+    if (left < hundredth) {
+      // Too short for a try. The end comes a little late and never early: a game takes an early one for something else.
+      reconnectTimer = timers.setTimeout(() => {
+        reconnectTimer = null;
+        if (wanted) scheduleReconnect(code, reason);
+      }, left + hundredth);
+      return;
+    }
+    // At most half of the time that is left, so a try follows in time whenever the network is back. Every pause is
+    // random, the last ones too: a restart of the server cuts all players in the same moment.
+    const limit = Math.min(reconnectCfg.maxDelayMs, reconnectCfg.baseDelayMs * 2 ** attempt, left / 2);
     attempt += 1;
-    reconnectTimer = timers.setTimeout(() => {
-      reconnectTimer = null;
-      if (!wanted) return;
-      const gen = generation;
-      establish(true, gen).catch((error: unknown) => {
-        // disconnect() or a newer connect() owns the state now.
-        if (!isCurrent(gen)) return;
-        // restore() lost the socket mid-way: the close handler already scheduled the next try.
-        if (reconnectTimer || (socket && socket.readyState === OPEN)) return;
-        socket = null;
-        scheduleReconnect(undefined, error instanceof Error ? error.message : String(error));
-      });
-    }, delay);
+    reconnectTimer = timers.setTimeout(reconnect, limit * Math.random());
   }
 
   function handleClose(ws: WebSocket, code: number, reason: string): void {

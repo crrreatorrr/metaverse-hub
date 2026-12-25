@@ -33,7 +33,8 @@ const ERROR_TEXT: Record<string, string> = {
   chat_empty: '',
   rt_disconnected: 'Not connected. Try again in a moment.',
   rt_closed: 'Not connected. Try again in a moment.',
-  rt_timeout: 'The server did not answer. Try again.',
+  // The line is on its way already. Sent again, it could be there twice.
+  rt_timeout: 'No answer yet. Your line may still arrive.',
 };
 
 export interface ChatConnection {

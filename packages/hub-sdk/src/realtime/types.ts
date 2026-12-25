@@ -18,6 +18,8 @@ export interface RealtimeOptions {
    * reports each `attempt`); a match stays joined and its `state` reads `'reconnecting'`. When
    * `maxAttempts` failed tries or `giveUpAfterMs` of outage (0.12.0) run out, state goes `'closed'`
    * and every match closes with `'rejoin_failed'`. Games that show a countdown should set one of the caps.
+   * With `giveUpAfterMs`, a pause takes at most half of the time that is left, so a network that comes back
+   * is tried again before it runs out (0.17.2). A browser that says it is online again is tried at once (0.17.2).
    */
   reconnect?: false | { maxAttempts?: number; baseDelayMs?: number; maxDelayMs?: number; giveUpAfterMs?: number };
   /** Nakama status presence (friends see you online). Default false. */
