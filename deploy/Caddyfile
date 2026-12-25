@@ -59,6 +59,34 @@
 	}
 }
 
+# A build's files, with the .br or .gz beside them. For those Caddy sets Range: bytes=0- itself, so that the
+# answer has a Content-Length, and its status is 206. Browsers take a 206 they did not ask for as a network
+# error, which breaks wasm. So a plain request gets `status 200`.
+# That line turns every status into 200, also 304 (your copy is still good): the browser would replace its
+# page with an empty one. A request that asks about a copy therefore goes without it. Its If-Range fits no
+# file, so Caddy's own Range is ignored, and the answer is 304 or the whole file.
+# A client that asks for a piece itself, as media players do, gets its 206.
+(built_files) {
+	@plain {
+		not header Range *
+		not header If-None-Match *
+		not header If-Modified-Since *
+	}
+	@has_copy `!header({'Range': '*'}) && (header({'If-None-Match': '*'}) || header({'If-Modified-Since': '*'}))`
+	request_header @has_copy If-Range none
+	header @plain {
+		defer
+		-Content-Range
+	}
+	file_server @plain {
+		precompressed br gzip
+		status 200
+	}
+	file_server {
+		precompressed br gzip
+	}
+}
+
 # args: url path, 0|1 coop toggle, matcher suffix
 (game) {
 	handle_path /{args[0]}/* {
@@ -111,17 +139,7 @@
 			-Server
 		}
 		import coop_{args[1]}
-		# Caddy sets Range: bytes=0- so ServeContent emits Content-Length on a
-		# precompressed body. That status is 206. Browsers treat a 206 without
-		# a client Range as a network error, which breaks wasm. Force 200.
-		file_server {
-			precompressed br gzip
-			status 200
-		}
-		header {
-			defer
-			-Content-Range
-		}
+		import built_files
 	}
 }
 
@@ -153,21 +171,14 @@
 	}
 
 	# deploy-hub.sh writes .br and .gz beside each compressible file. Serve
-	# those (same 206 workaround as the play host); `encode gzip` above still
-	# covers anything without a sibling, and skips a body already encoded.
+	# those; `encode gzip` above still covers anything without a sibling, and
+	# skips a body already encoded.
 	handle /assets/* {
 		root * /srv/hub/current
 		@assetwasm path_regexp hub_asset_wasm "\.wasm$"
 		header Cache-Control "public, max-age=31536000, immutable"
 		header @assetwasm Content-Type "application/wasm"
-		file_server {
-			precompressed br gzip
-			status 200
-		}
-		header {
-			defer
-			-Content-Range
-		}
+		import built_files
 	}
 
 	# /world/ is copied from public/ with stable names, so it cannot be
@@ -178,14 +189,7 @@
 		@worldwasm path_regexp hub_world_wasm "\.wasm$"
 		header Cache-Control "public, max-age=3600, stale-while-revalidate=86400"
 		header @worldwasm Content-Type "application/wasm"
-		file_server {
-			precompressed br gzip
-			status 200
-		}
-		header {
-			defer
-			-Content-Range
-		}
+		import built_files
 	}
 
 	handle {
@@ -198,14 +202,7 @@
 			Cache-Control "no-cache"
 		}
 		header @wasm Content-Type "application/wasm"
-		file_server {
-			precompressed br gzip
-			status 200
-		}
-		header {
-			defer
-			-Content-Range
-		}
+		import built_files
 	}
 }
 
@@ -270,14 +267,7 @@ play.{$DOMAIN} {
 			Cross-Origin-Resource-Policy cross-origin
 			-Server
 		}
-		file_server {
-			precompressed br gzip
-			status 200
-		}
-		header {
-			defer
-			-Content-Range
-		}
+		import built_files
 	}
 
 	handle {
