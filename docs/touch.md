@@ -55,6 +55,7 @@ time in a crowded plaza.
 Nothing in it lists assets. New art works in Low with no extra step:
 
 - A world model or pet `name.glb` uses `name-lod1.glb` when that file exists, and itself when it does not.
+  `relic_gems.glb` is known to have one file (`ONE_FILE` in `core/graphics.ts`), so only that one is asked for.
 - Textures are shrunk to the cap as they load, by folder: `v2/avatar`, `v2/pets` and `v2/staffs` count as
   characters, everything else as scenery. This saves graphics memory, not download, so a small `-lod1`
   still helps on a phone's connection.
