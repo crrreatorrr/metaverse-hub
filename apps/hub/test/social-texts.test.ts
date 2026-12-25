@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { HubSdkError } from '@metaverse/hub-sdk';
-import { FALLBACK_TEXT, SILENT_TEXT, blockedText, codeOf, errorText, hasText, placeText, refusalOf, seatText } from '../src/social/texts';
+import { FALLBACK_TEXT, SILENT_TEXT, blockedText, codeOf, errorText, hasText, memberText, placeText, refusalOf, seatText } from '../src/social/texts';
 
 const contract = readFileSync(new URL('../../../docs/contracts/social-travel.md', import.meta.url), 'utf8');
 const part = (from: string, to: string): string => {
@@ -74,6 +74,26 @@ assert.deepEqual(
 assert.equal(seatText('failed', 'some_code', false), 'Did not get in');
 assert.equal(seatText('entered', undefined, true), 'In the game');
 assert.equal(seatText('entered', undefined, false), 'Loading');
+
+// A row of the party: the seat while its player is on the way or in the game, and the place once they are back.
+{
+  const bob = (where: string, state = 'here') => ({ userId: 'bob', name: 'Bob', where, state, leader: false, ...(where === 'game' && { game: 'sproto' }) });
+  const trip = (state: string, room: string, code?: string) => ({ travelId: 't', game: 'sproto', room, enterBy: T + 600_000, seats: [{ userId: 'bob', state, ...(code && { code }) }] });
+  const says = (member: object, travel: object | null, after: number, here = false): string => memberText(member as never, travel as never, names, T + after, here);
+  assert.equal(says(bob('plaza'), null, 0), 'In the plaza');
+  assert.equal(says(bob('game'), null, 0), 'In Sproto Duel');
+  assert.equal(says(bob('offline', 'away'), null, 0), 'Away');
+  assert.equal(says(bob('plaza'), trip('entered', 'open'), 5_000), 'Loading', 'the game has not reported yet');
+  assert.equal(says(bob('plaza'), trip('entered', 'none'), 5_000), 'In the game');
+  assert.equal(says(bob('plaza'), trip('entered', 'open'), 5_000, true), 'In the plaza', 'the player who reads it knows better');
+  for (const room of ['open', 'none']) assert.equal(says(bob('plaza'), trip('entered', room), 150_001), 'In the plaza');
+  assert.equal(says(bob('plaza'), trip('joined', 'open'), 60_000), 'In the plaza');
+  for (const where of ['game', 'offline']) assert.equal(says(bob(where), trip('joined', 'open'), 200_000), 'In the game');
+  assert.equal(says(bob('plaza'), trip('held', 'open'), 200_000), 'Getting ready');
+  assert.equal(says(bob('plaza'), trip('declined', 'open'), 200_000), 'Stays here');
+  assert.equal(says(bob('plaza'), trip('failed', 'open', 'too_late'), 200_000), 'Did not come in time');
+}
+
 for (const code of ['away', 'gate_locked', 'not_open', 'some_code']) assert.ok(!blockedText(code, 'Sproto Duel').includes('_'));
 
 console.log('social texts OK');

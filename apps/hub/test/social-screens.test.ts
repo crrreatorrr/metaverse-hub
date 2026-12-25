@@ -1270,6 +1270,22 @@ for (const features of [[], ['identity.v1'], ['party.v1']] as MockHubOptions['fe
   assert.equal(w.hub.calls().filter((call) => call.rpc.startsWith('party.')).length, 0);
 }
 
+// ---------- Back in the plaza, a player keeps the seat, and the rows say where they are
+
+{
+  const { pages: [left], start, pass, tab } = await party(['ann', 'bob']);
+  await start(COOP);
+  await pass(4000);
+  assert.match(left!.text('party-bar'), /AnnLoading.*BobLoading/, 'on the way');
+  const ann = await tab('ann');
+  assert.match(ann.text('party-bar'), /AnnIn the plaza.*BobLoading.*Rejoin/, 'the reader is back');
+  await pass(200_000);
+  assert.match(ann.text('party-bar'), /AnnIn the plaza.*BobIn the plaza.*Rejoin/, 'so is Bob: his page in the plaza goes on');
+  await ann.click('Your party: 2 of 6. Open the party screen');
+  const bob = ann.page.app.querySelectorAll('.social-row').find((row) => row.shown && row.textContent.includes('Bob'))!;
+  assert.match(bob.textContent, /In the plaza/);
+}
+
 // ---------- Invite → accept → travel → the banner → portal.enter
 
 {

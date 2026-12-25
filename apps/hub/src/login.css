@@ -767,6 +767,8 @@ body.gated #hud {
 
 @media (pointer: coarse) {
   .login {
+    /* The middle of the window frame. */
+    --login-fill: #07309d;
     --login-t: env(safe-area-inset-top, 0px);
     --login-r: env(safe-area-inset-right, 0px);
     --login-b: env(safe-area-inset-bottom, 0px);
@@ -827,10 +829,30 @@ body.gated #hud {
     right: 8px;
     min-width: 56px;
     height: 44px;
+    font-size: 9px !important;
+  }
+
+  .login-tag {
+    margin-block: -3px;
+    padding: 2px 5px 1px;
+    font: 16px/1 var(--pixel-body);
   }
 
   .login-or {
     margin: 12px 4px 10px;
+  }
+
+  /* When the form is taller than its window, the button stays at the edge and the fields go on under it.
+     The ring in the window's blue covers what passes. */
+  #login-form-view {
+    scroll-padding-bottom: 72px;
+  }
+
+  #login-submit {
+    position: sticky;
+    z-index: 1;
+    bottom: 4px;
+    box-shadow: var(--px-edge), inset 4px 4px 0 0 var(--yellow-2), inset -4px -4px 0 0 var(--gold), 0 0 0 12px var(--login-fill);
   }
 }
 
@@ -861,6 +883,25 @@ body.gated #hud {
   }
 }
 
+/* Low windows, upright or on the side: what only decorates goes, and a hint waits for the keyboard or an
+   error, because the first field has the focus from the start. */
+@media (pointer: coarse) and (max-height: 600px) {
+  .login-sub,
+  .login-or {
+    display: none;
+  }
+
+  html:not([data-keyboard="open"]) .login-field:focus-within .login-hint:not(.is-error) {
+    display: none;
+  }
+
+  .login:not([data-failed]) #login-foot-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
 /* On its side: no ribbon and tighter margins, so the form and the guest button fit. */
 @media (pointer: coarse) and (max-height: 499px) {
   .login-panel {
@@ -869,8 +910,7 @@ body.gated #hud {
     border-image-width: 16px;
   }
 
-  .login-head,
-  .login-or {
+  .login-head {
     display: none;
   }
 
@@ -881,6 +921,72 @@ body.gated #hud {
 
   .login-coin-stage {
     display: none;
+  }
+}
+
+/* There is no height for the form in one column, but there is width for two. */
+@media (pointer: coarse) and (max-height: 499px) and (min-width: 520px) {
+  .login[data-view="form"] .login-panel {
+    display: grid;
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) auto;
+    width: min(720px, calc(100% - var(--login-l) - var(--login-r) - 12px));
+    margin-bottom: max(var(--login-b), 6px);
+    padding-block: 4px 2px;
+  }
+
+  #login-form-view {
+    grid-column: 1 / -1;
+    padding-block: 4px 2px;
+  }
+
+  .login-tabs {
+    margin-bottom: 4px;
+  }
+
+  .login-tab,
+  #login-form .login-input,
+  .login-submit,
+  .login-guest {
+    min-height: 44px;
+  }
+
+  .login-reveal {
+    height: 40px;
+  }
+
+  #login-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 16px;
+  }
+
+  /* Beside the last field. */
+  #login-submit {
+    align-self: end;
+    bottom: 2px;
+    margin: 4px;
+    box-shadow: var(--px-edge), inset 4px 4px 0 0 var(--yellow-2), inset -4px -4px 0 0 var(--gold), 0 0 0 6px var(--login-fill);
+  }
+
+  /* The form scrolls to its end for this. */
+  #login-error {
+    order: 1;
+    grid-column: 1 / -1;
+  }
+
+  .login-actions {
+    flex-direction: row;
+  }
+
+  .login-actions .login-guest {
+    flex: 1;
+  }
+
+  .login-foot {
+    max-width: 290px;
+    margin: 0 4px 0 12px;
+    padding-top: 0;
+    border-top: 0;
   }
 }
 
@@ -897,4 +1003,12 @@ html[data-keyboard="open"] .login-panel {
 
 html[data-keyboard="open"] :is(.login-head, .login-actions, .login-foot, .login-lede) {
   display: none !important;
+}
+
+html[data-keyboard="open"] #login-submit {
+  position: static;
+}
+
+html[data-keyboard="open"] #login-form-view {
+  scroll-padding-bottom: 0;
 }

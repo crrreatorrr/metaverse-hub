@@ -26,7 +26,7 @@ Object.defineProperty(globalThis, 'sessionStorage', {
   },
 });
 const {
-  AUTH_TIMEOUT_MS, AuthError, PASSWORD_TEXT, SIGN_OUT_WAIT_MS, SIGNED_OUT_HERE, deviceGuest, forgetResetLogin, leaveAccount, logIn, passwordFits,
+  AUTH_TIMEOUT_MS, NEW_ACCOUNT_LOGIN_MS, AuthError, PASSWORD_TEXT, SIGN_OUT_WAIT_MS, SIGNED_OUT_HERE, deviceGuest, forgetResetLogin, leaveAccount, logIn, passwordFits,
   REOPEN_WAIT_MS, recheckLogin, refreshRefused, reopen, resume, signOut, signUp, storeMatureYes, takeSignedOutNotice,
 } = await import('../src/auth');
 
@@ -241,6 +241,46 @@ function heldReply(): { promise: Promise<Response>; resolve: (response: Response
     globalThis.setTimeout = realTimeout;
   }
   assert.equal(AUTH_TIMEOUT_MS, 12_000);
+}
+
+// A slow line: the log-in into an account that was just made waits behind the plaza's files. It gets more
+// time, not for ever, and the next try finds the same account.
+{
+  const realTimeout = globalThis.setTimeout;
+  const timers: { run: () => void; ms: number }[] = [];
+  const settled = () => new Promise<void>((resolve) => void realTimeout(resolve, 5));
+  const claimed = () => server({ [DEVICE]: [guest('g8')], [CLAIM]: [{ status: 200, body: {} }] });
+  /** Answers everything but the log-in, which waits for the test. */
+  const slowLogin = (): ReturnType<typeof heldReply> => {
+    claimed();
+    const rest = globalThis.fetch;
+    const reply = heldReply();
+    globalThis.fetch = ((input: string, init?: RequestInit) => (String(input).startsWith(LOGIN) ? reply.promise : rest(input, init))) as typeof fetch;
+    return reply;
+  };
+  globalThis.setTimeout = ((run: () => void, ms: number) => timers.push({ run, ms })) as unknown as typeof setTimeout;
+  try {
+    store.clear();
+    const late = slowLogin();
+    const made = signUp('slowada', 'password1', 'slow@example.test');
+    await settled();
+    assert.equal(timers.at(-1)?.ms, NEW_ACCOUNT_LOGIN_MS);
+    late.resolve(new Response(JSON.stringify(session.body)));
+    assert.equal((await made).username, 'slowada');
+
+    timers.length = 0;
+    slowLogin();
+    const failed = assert.rejects(signUp('slowbob', 'password1', 'slow@example.test'), isAuth('form', /reach the hub server/));
+    await settled();
+    timers.at(-1)!.run();
+    await failed;
+    const calls = server({ [LOGIN]: [session] });
+    assert.equal((await logIn('slowbob', 'password1')).username, 'slowbob');
+    assert.deepEqual(calls, [LOGIN], 'no second account');
+  } finally {
+    globalThis.setTimeout = realTimeout;
+  }
+  assert.ok(NEW_ACCOUNT_LOGIN_MS > AUTH_TIMEOUT_MS && NEW_ACCOUNT_LOGIN_MS <= 60_000);
 }
 
 // ---------- docs/contracts/sign-in-import.md
