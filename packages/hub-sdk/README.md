@@ -2,6 +2,11 @@
 
 Client for a game page that was opened from the hub. The hub puts a one-time ticket in the URL fragment (`#t=`). `redeemTicket` strips that fragment immediately and exchanges it for a Nakama session using the server key only. Later calls use that session. With no ticket and no saved session, every method no-ops, so the game still runs on its own.
 
+Version 0.17.2 brings a player back in time after a lost connection. No method, type or option changes, and a game's code stays as it is.
+- **`reconnect.giveUpAfterMs`.** One pause between two tries could be longer than the time that was left, so a player lost a seat that the server still held although the network was back. A pause now takes at most half of the time that is left. After the end of that time the state is `closed` about a hundredth of it later. It could take 15 s more before.
+- **Online again.** When the browser reports that it is online again, the client tries at once, with every setting except `reconnect: false`. A try that still hangs is replaced.
+- Without `giveUpAfterMs` the pauses are as before.
+
 Version 0.17.1 repairs what 0.17.0 left open. No method, type or option changes, and a game's code stays as it is.
 - **More than one `init` on a page.** After an ending, a second `init` that opens no session leaves the state `ended` and `exit()` working. Calls that overlap keep what was known, and name each new item once. A look that the hub has confirmed is in `init().worn`, also when `init` gets no answer.
 - **A waiting reward that finds the session over** while the login is renewed on the way: the state is `ended` at once. It stayed `live` before. This one can also happen with one `init` for each page load.
