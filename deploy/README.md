@@ -313,6 +313,9 @@ docker compose --env-file .env -f compose.yml exec -T postgres psql -U postgres 
    SELECT t.user_id FROM (SELECT user_id FROM game.account_identity UNION SELECT user_id FROM game.progress_import
      UNION SELECT user_id FROM game.recovery_code UNION SELECT user_id FROM game.item_owned
      UNION SELECT user_id FROM game.score_best UNION SELECT user_id FROM game.ranked_score
+     UNION SELECT user_id FROM game.fighter_rating UNION SELECT user_id FROM game.loadout
+     UNION SELECT user_id FROM game.social_prefs
+     UNION SELECT from_user FROM game.friend_ask UNION SELECT to_user FROM game.friend_ask
      UNION SELECT target FROM game.chat_report UNION SELECT reporter FROM game.chat_report
      UNION SELECT user_id FROM game.feedback WHERE username <> 'Deleted player') t
    WHERE t.user_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = t.user_id)
@@ -461,7 +464,7 @@ To go back further, restore a dump (see Backups).
 | `game.chat_mute` | Counts in the plaza, not in The People's Bitcoin's worlds |
 | Items won | Are stored, also those that only the newer release shows |
 | Online Fighter duels won | Give no title and are missing in the Fighter record, also after you go forward |
-| Accounts deleted | Leave their rows in `game.*`, and an account deleted before is on the Verse board with a short id for a name |
+| Accounts deleted | Leave their rows in `game.*`, also a Fighter rating and its place in the ranked list, and an account deleted before is on the Verse board with a short id for a name |
 
 - The mail worker and the check worker only log a 404. Stop them, or let them run.
 - When you are forward again, write the missing notes for accounts that were deleted meanwhile, with the last command under [After a restore](#after-a-restore-repeat-the-account-deletions).

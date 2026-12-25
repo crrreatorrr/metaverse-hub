@@ -321,8 +321,9 @@ with `leaderboard.top {boardId: "fighter_rating"}`; only the server writes it. A
 duel a player leaves the list. The rating stays, and the next rated duel puts them back. `fighter.ranked_check`
 removes them, at most once an hour (`game.maint_sweep`, name `fighter_ranked`).
 
-When an account is deleted, its rating and its place in the list are deleted. The duels stay, as above. A rated duel
-that is still running then writes the rating once more; the second clean-up, a day later, removes it.
+When an account is deleted, its rating and its place in the list are deleted (not while a release from before 0091
+runs, see `deploy/README.md`, Upgrading Nakama). The duels stay, as above. A rated duel that is still running then
+writes the rating once more; the second clean-up, a day later, removes it.
 
 ## Relic fighters
 
