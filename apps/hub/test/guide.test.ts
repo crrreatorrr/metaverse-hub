@@ -350,4 +350,9 @@ console.log('guide ok');
   assert.equal(escAction({ menuOpen: false, accountOpen: true, helpOpen: false, typing: false }), 'close-account');
   assert.equal(escAction({ menuOpen: false, accountOpen: true, helpOpen: true, typing: true }), 'close-account');
   assert.equal(escAction({ menuOpen: true, accountOpen: true, helpOpen: false, typing: false }), 'close-menu');
+  // A phone has no Esc: a finger beside the panel closes it, because it lies over the touch buttons.
+  const shell = readFileSync(new URL('../src/core/shell.ts', import.meta.url), 'utf8');
+  const outside = /addEventListener\('pointerdown', \(event\) => \{\s*const panel = accountPanel\(\);[\s\S]*?\}, true\);/.exec(shell)?.[0] ?? '';
+  assert.match(outside, /pointerType !== 'touch'/, 'a mouse keeps the panel open');
+  assert.match(outside, /closest\('#account, #account-toggle'\)\) setAccountOpen\(false\)/);
 }

@@ -29,6 +29,9 @@ shared layout, and a game that does not import them pays nothing.
 - `core/soft-keyboard.ts` sets `--kb`, `--vvh`, `--vvt` and `<html data-keyboard="open">` while an
   on-screen keyboard is up. Anything with a text field should fit in `--vvh`.
 - Keep targets at least 44 px, and keep them inside `env(safe-area-inset-*)`.
+- The Account panel lies over the buttons at the top, so a touch beside it closes it.
+- The login form (`login.css`) keeps its main button in sight: in two columns on a phone on its side, and
+  upright at the lower edge while the fields go on under it.
 
 ## Graphics
 

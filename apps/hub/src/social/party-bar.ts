@@ -5,7 +5,7 @@
 import type { PartyView } from '@metaverse/hub-sdk';
 import { button, el, redraw } from './dom';
 import type { Old } from './link';
-import { OLD_TEXTS, placeText, seatText } from './texts';
+import { OLD_TEXTS, memberText } from './texts';
 
 export interface PartyBar {
   readonly root: HTMLElement;
@@ -17,6 +17,7 @@ export interface PartyBarOptions {
   hud: HTMLElement;
   me: string;
   gameName(id: string): string | undefined;
+  now(): number;
   /** Where the player's own seat waits, if it does and no card asks about it. */
   step(party: PartyView): 'go' | 'rejoin' | null;
   open(): void;
@@ -64,16 +65,15 @@ export function createPartyBar(options: PartyBarOptions): PartyBar {
       head.className = 'party-head';
       const list = el('ul', 'party-members');
       const { travel } = party;
+      const step = options.step(party);
       for (const member of party.members) {
         const item = el('li', `party-member ${member.state}${member.leader ? ' leader' : ''}`);
-        const seat = travel?.seats.find((one) => one.userId === member.userId);
-        const status = seat && travel ? seatText(seat.state, seat.code, travel.room === 'none') : member.state === 'away' ? 'Away' : placeText(member, options.gameName);
+        const status = memberText(member, travel, options.gameName, options.now(), step === 'rejoin' && member.userId === options.me);
         if (member.leader) item.append(leaderMark());
         item.append(el('span', 'party-name', member.name || 'Player'), el('span', 'party-status', status));
         list.append(item);
       }
       const nodes: HTMLElement[] = [head, list];
-      const step = options.step(party);
       if (step === 'go') nodes.push(button('Join trip', meant(options.go), { key: 'step' }));
       else if (step === 'rejoin') nodes.push(button('Rejoin', meant(options.rejoin), { key: 'step' }));
       else if (party.leaderId === options.me && !travel) nodes.push(button('Travel', meant(options.chooseGame), { key: 'travel', label: 'Travel: pick a game for your party' }));

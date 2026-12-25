@@ -73,6 +73,22 @@ html[data-touch] #hud .brand-status {
   margin-top: 0;
   font-size: 18px;
   white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* The touch buttons leave about 100px here: enough for a name, its world and the count. */
+@media (max-width: 359px) {
+  html[data-touch] #hud .brand-status {
+    font-size: 16px;
+  }
+
+  html[data-touch] #hud .status-lead {
+    display: none;
+  }
+
+  html[data-touch] #hud .status-name {
+    word-break: break-all;
+  }
 }
 
 html[data-touch] #hud .hud-actions {
@@ -105,6 +121,10 @@ html[data-touch] #hud .account {
 html[data-touch] #hud .btn {
   min-height: 44px;
   font-size: 9px;
+}
+
+html[data-touch] #hud .account :is(.btn, .account-label) {
+  font-size: 10px;
 }
 
 /* ---------- Hint, Bar board and chat */
@@ -167,6 +187,13 @@ html[data-touch] #hud .chat {
   width: min(300px, 66%);
 }
 
+/* The hint takes two lines here. */
+@media (max-width: 430px) {
+  html[data-touch] #hud .chat {
+    top: calc(var(--row-3) + 74px);
+  }
+}
+
 html[data-touch] #hud .chat-log {
   max-height: 96px;
 }
@@ -178,8 +205,8 @@ html[data-touch] #hud .chat-prompt {
 
 /* Open, the box sits on the keyboard. */
 html[data-touch] #hud .chat.open {
-  /* Over the speech bubbles while somebody types. */
-  z-index: 1;
+  /* Over the speech bubbles and the cards while somebody types. */
+  z-index: 2;
   top: auto;
   right: calc(var(--edge-r) + 4px);
   bottom: max(calc(var(--edge-b) + 4px), calc(var(--kb, 0px) + 12px));
@@ -410,6 +437,21 @@ html[data-touch] .menu :is(.pet-deploy, .relic-toggle, .wallet-exchange) {
 
 html[data-touch] .menu-input {
   min-height: 44px;
+}
+
+/* The whole line of a checkbox. */
+html[data-touch] .menu label.menu-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin-bottom: 4px;
+}
+
+html[data-touch] .menu label.menu-note input {
+  flex: none;
+  width: 24px;
+  height: 24px;
 }
 
 /* As many characters as fit, and staffs in columns wide enough for their names. */

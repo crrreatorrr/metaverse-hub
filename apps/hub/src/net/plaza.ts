@@ -134,7 +134,7 @@ export async function connectPlaza(opts: PlazaOptions): Promise<Plaza> {
     match = null;
     void handle.leave();
     world.clear();
-    status('elsewhere', 'The plaza is open in another tab');
+    status('elsewhere', 'The plaza is open in another tab. Reload this page to come back here.');
   }
 
   rt.onState((state) => {
@@ -229,7 +229,9 @@ export async function connectPlaza(opts: PlazaOptions): Promise<Plaza> {
     if (!placing) {
       placing = placeOnce()
         .catch((error: unknown) => {
-          status('offline', error instanceof Error ? error.message : 'Plaza offline');
+          // The error's own words are for developers. Every failure here is tried again (placeLater, or the caller).
+          console.error('[plaza] no place', error);
+          status('offline', 'Plaza offline. Trying again…');
           throw error;
         })
         .finally(() => {

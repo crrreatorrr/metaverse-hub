@@ -49,7 +49,7 @@ In this repo:
 
 Then in each game: `npm run vendor:sdk -- <game-repo>`. What it copies and refuses is in [registry-sdk-touch.md §7.1](contracts/registry-sdk-touch.md#71-the-command), and what each game must update by hand in [sdk-0.17.0-upgrade.md](sdk-0.17.0-upgrade.md#2-what-the-game-must-change).
 
-The last release is 0.17.1 (`packages/hub-sdk/RELEASED.json`). On 2026-12-24 seven games had 0.17.0 on their `main`. HPOS10I and Sproto Open World still had 0.16.1, from hub commit `b67ac08`. They change over one by one, and the hub keeps working with all three ([registry-sdk-touch.md §2.2](contracts/registry-sdk-touch.md#22-old-and-new-together)). To copy a release again, use a checkout of its commit: once the source on `main` is newer, the scripts refuse it.
+The last release is 0.17.2 (`packages/hub-sdk/RELEASED.json`). On 2026-12-24 eight games had 0.17.0 on their `main`. HPOS10I still had 0.16.1, from hub commit `b67ac08`. They change over one by one, and the hub keeps working with all of these versions ([registry-sdk-touch.md §2.2](contracts/registry-sdk-touch.md#22-old-and-new-together)). To copy a release again, use a checkout of its commit: once the source on `main` is newer, the scripts refuse it.
 
 In-game feedback (`docs/feedback.md`) lives in the SDK from 0.7.0. Each game calls `installFeedback` with its own pause, context and theme adapter; the window, the screenshot and the transport come from the vendored copy.
 

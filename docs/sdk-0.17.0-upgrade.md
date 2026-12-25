@@ -1,4 +1,4 @@
-# Upgrading a game from SDK 0.16.1 to 0.17.0 or 0.17.1
+# Upgrading a game from SDK 0.16.1 to 0.17.0, 0.17.1 or 0.17.2
 
 For the session that upgrades one game. Each game changes over on its own, in its own pull request. Until then 0.16.1 keeps working on the new hub, and games on both versions share their waiting rewards without paying one twice.
 
@@ -10,7 +10,7 @@ The upgrade was tried on a copy of each game's `main` on 2026-12-23, with the ch
 
 ## 1. Copy it in
 
-**Copy from the release commit, not from the newest `main`:** after the first change to the SDK that follows the release, the command refuses there. The second line finds the newest release, 0.17.1, as the last commit that changed the release record. The rest of this page is about 0.17.0 and holds for 0.17.1 as well; §7 has the difference. 0.17.0 itself came with [pull request 275](https://github.com/crrreatorrr/metaverse-hub/pull/275), commit `3ef8171`. In a hub checkout, and with the game on a branch of its own:
+**Copy from the release commit, not from the newest `main`:** after the first change to the SDK that follows the release, the command refuses there. The second line finds the newest release, 0.17.2, as the last commit that changed the release record. The rest of this page is about 0.17.0 and holds for 0.17.1 and 0.17.2 as well; §7 and §8 have the differences. 0.17.0 itself came with [pull request 275](https://github.com/crrreatorrr/metaverse-hub/pull/275), commit `3ef8171`. In a hub checkout, and with the game on a branch of its own:
 
 ```bash
 git fetch origin main
@@ -20,7 +20,7 @@ npm ci
 npm run vendor:sdk -- /absolute/path/to/the-game
 ```
 
-- It says `vendored @metaverse/hub-sdk 0.17.1 (main <commit>)`, and `VENDOR.md` gets `branch: main`: the commit is on `main`, although this checkout is on no branch.
+- It says `vendored @metaverse/hub-sdk 0.17.2 (main <commit>)`, and `VENDOR.md` gets `branch: main`: the commit is on `main`, although this checkout is on no branch.
 - It stops and changes nothing when something is not clean, and says what. The rules are in [registry-sdk-touch.md §7.1](contracts/registry-sdk-touch.md#71-the-command).
 - **The mock hub is not in the copy.** Add `--with-mock` only when the game's tests or local play use `createMockHub()`. A game that imports the SDK, such as HPOS10I, takes `--with-mock-module`: the same without the classic script. Build output never contains the mock: `node scripts/check-prod-bundle.mjs <the folder that is published>`.
 - **Read its last lines.** When the game's `.gitignore` would keep some of the files out of a commit, it says so and gives the `git add -f` command. That happens in Sproto Coop Battle, which ignores every folder called `dist`.
@@ -222,3 +222,28 @@ All nine games copy it, each when it suits. None has to hurry: a game that calls
 | The People's Bitcoin | `proto`, `sim` |
 
 The mock also knows ghosts of best runs now ([ghosts.md](contracts/ghosts.md)).
+
+## 8. From 0.17.1 to 0.17.2
+
+**A game changes nothing in its code.** No method, type, option, export or storage key is gone or different. A game can go straight from 0.16.1 or 0.17.0 to 0.17.2: copy it in as in §1, update the pins as in §2, read §7 too, and run the game's checks.
+
+0.17.2 is about the realtime client after a lost connection:
+
+- **With `reconnect.giveUpAfterMs`,** a pause between two tries takes at most half of the time that is left. Before, one pause could be longer than that, and the player lost a seat that the server still held although the network was back.
+- **When the browser reports that it is online again,** the client tries at once. This needs no option.
+
+| Game | Sets | What it gets |
+|---|---|---|
+| Coop Battle, Sproto Arcade | 15 s | The seat comes back when the network does so inside the 15 s. **These two should copy it in first** |
+| Sproto Racer | 25 s, pauses of 4 s at most | The end of the 25 s is used too |
+| Sproto Open World | 60 s | The same, inside its 60 s |
+| The other games that use the realtime client | nothing | Only the try when the browser is online again |
+| Games without it | | Nothing changes |
+
+**What a game can notice:**
+
+- `closed` and `rejoin_failed` come about a hundredth of `giveUpAfterMs` after its end, and never before it, unless `maxAttempts` ends it. A try that hangs can still delay them, by `openTimeoutMs` at most. Before, the last pause delayed them too.
+- There are more tries near the end. A test that counts tries or names pauses with `giveUpAfterMs` can need new numbers. A game that also sets `maxAttempts` reaches it sooner; no game does today.
+- While it reconnects, the client listens to `online` on the page. It stops when it is connected, closed, or has given up.
+
+`maxDelayMs` still works beside it. With 2000, for example, a player whose browser reports nothing waits less for the next try. All players try again within that time after a restart of the server, so do not make it very small.
