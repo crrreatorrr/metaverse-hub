@@ -15,7 +15,7 @@ import { FIRST_TICK, OP as ARENA, inputAt, result, round } from '../games/sproto
 const COOP = 'sproto-coop-battle';
 const PIN = JSON.parse(readFileSync(new URL('../../modules/vendor/coop-sim.pin.json', import.meta.url), 'utf8')) as { contentSha256: string };
 const VERSIONS = { protocol: '1', fingerprint: PIN.contentSha256 };
-const OP = { hello: 1, welcome: 2, ready: 3, start: 4 };
+const OP = { hello: 1, welcome: 2, ready: 3, start: 4, seats: 12 };
 const FIGHTER = 'sproto-fighter';
 const SIM = /SPROTO_SIM_VERSION\s*=\s*['"]([0-9a-f]+)['"]/.exec(readFileSync(new URL('../../modules/vendor/sproto-sim.js', import.meta.url), 'utf8'))![1]!;
 const DUEL = { hello: 1, start: 2, inputs: 8, outcome: 6, cancel: 7, ack: 9 };
@@ -367,9 +367,17 @@ try {
     assert.deepEqual(await arrive(again), { result: 'joined' });
     assert.equal(again.matchId, matchId);
     await until('the running match', () => again.mail.length > 0);
-    // Nakama tells the others on its own time: first that the old connection is gone, then that Ben is here again.
-    const others = [ann, ben, dan].map((one) => one.id).sort().join();
-    await until('the other three, each once', () => pages[2]!.match!.presences.map((one) => one.userId).sort().join() === others);
+    // The room tells the others that Ben is back on his seat, and that nobody has two. Who sits there comes from the room's
+    // own message: the presences can lack a friend who joined in the same moment, whom Nakama then never names.
+    const cats = pages[2]!;
+    const everyone = crew.map((one) => one.id).sort().join();
+    await until('the seats, with Ben back on his', () => {
+      const told = cats.mail.filter((message) => message.opCode === OP.seats).at(-1)?.json<{ seats: { accountId: string; generation: number }[] }>();
+      const taken = (told?.seats ?? []).filter((one) => one.accountId);
+      return taken.map((one) => one.accountId).sort().join() === everyone && taken.find((one) => one.accountId === ben.id)!.generation === 2;
+    });
+    // Nakama tells them on its own time: first that the old connection is gone, then that Ben is here again.
+    await until('Ben, once, on the new connection', () => cats.match!.presences.filter((one) => one.userId === ben.id).map((one) => one.sessionId).join() === again.match!.self.sessionId);
 
     // The leader leaves the party. The others play on, in the same room, and one of them leads.
     await ann.social.party.leave();

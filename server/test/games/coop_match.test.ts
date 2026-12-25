@@ -1189,6 +1189,43 @@ function resumed(run: Party, n = 0): Party {
   assert.equal(run.mod.call<{ error?: string }>('coop.room_create', game(USERS[1]!), {}).error, undefined);
 }
 
+// Nakama answers a join before it calls matchJoin, and a loop that was already queued runs in between. So a HELLO can come
+// before the matchJoin of its own socket, and Nakama drops whatever is sent to that socket until then.
+{
+  const answers = (run: Party, op: number, socket: string) => run.m.dispatcher.sent(op).filter((one) => one.to?.some((p) => p.sessionId === socket)).length;
+  const letIn = (run: Party, n: number, socket = 'a') => assert.equal(run.m.joinAttempt(friend(n, socket), game(USERS[n]!, `s-${n}-${socket}`)).accept, true);
+
+  const run = party(2);
+  seat(run, 0);
+  letIn(run, 1);
+  hello(run.m, friend(1));
+  assert.deepEqual([answers(run, OP.WELCOME, 's-1-a'), devicesOf(run, 1)], [0, []], 'nothing is said to a socket that hears nothing yet');
+  come(run, 1);
+  assert.deepEqual([answers(run, OP.WELCOME, 's-1-a'), devicesOf(run, 1)], [1, ['k1']], 'welcomed as soon as it is in the room');
+  run.m.ticks(2);
+  assert.equal(answers(run, OP.WELCOME, 's-1-a'), 1, 'once');
+  for (const n of [0, 1]) ready(run.m, friend(n));
+  assert.equal(phaseOf(run), 'playing');
+
+  // The page loads again while its old connection is still open.
+  letIn(run, 1, 'b');
+  hello(run.m, friend(1, 'b'));
+  assert.equal(answers(run, OP.RESUME, 's-1-b'), 0);
+  come(run, 1, 'b');
+  assert.deepEqual([answers(run, OP.RESUME, 's-1-b'), devicesOf(run, 1)], [1, ['k1']]);
+  // Words of the old connection that come late change nothing, now or at the next join.
+  hello(run.m, friend(1));
+  assert.deepEqual([answers(run, OP.RESUME, 's-1-a'), stateOf(run.m).accounts[USERS[1]!]!.generation], [0, 2]);
+
+  // A friend who is dropped before matchJoin gets no place by an early HELLO.
+  const gone = party(2);
+  letIn(gone, 1);
+  hello(gone.m, friend(1));
+  assert.equal(dropped(gone, 1), true);
+  assert.deepEqual(plain(come(gone, 1)), REFUSED);
+  assert.deepEqual([devicesOf(gone, 1), answers(gone, OP.WELCOME, 's-1-a')], [[], 0]);
+}
+
 // A lobby that coop.resume brought back keeps the wait, and a friend who never returns does not block it.
 {
   const start = () => {

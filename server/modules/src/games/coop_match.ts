@@ -59,6 +59,8 @@ namespace CoopMatch {
     session: CoopSession | null;
     accounts: { [id: string]: AccountRec };
     present: { [id: string]: nkruntime.Presence | null };
+    /** A HELLO that came before the matchJoin of its socket, by socket session id. matchJoin answers it. */
+    earlyHellos: { [sessionId: string]: { userId: string; msg: { [key: string]: unknown } } };
     inbox: { [frame: string]: { [accountId: string]: { [key: string]: unknown } } };
     lastFacts: CoopFacts | null;
     forceCheckpoint: boolean;
@@ -209,6 +211,7 @@ namespace CoopMatch {
       session: null,
       accounts: {},
       present: {},
+      earlyHellos: {},
       inbox: {},
       lastFacts: null,
       forceCheckpoint: false,
@@ -249,6 +252,7 @@ namespace CoopMatch {
     if (!state.pendingWeaponClears) state.pendingWeaponClears = {};
     if (!state.payDay) state.payDay = {};
     if (!state.deltaPeers) state.deltaPeers = {};
+    if (!state.earlyHellos) state.earlyHellos = {};
     if (typeof state.deltaBytes !== "number") state.deltaBytes = 0;
     if (typeof state.deltaCount !== "number") state.deltaCount = 0;
   }
@@ -874,6 +878,14 @@ namespace CoopMatch {
     };
   }
 
+  /** Forgets the HELLOs that wait for this user, and keeps `msg` as the one of this socket. Always a new map. */
+  function keepHello(state: State, userId: string, sessionId: string, msg: { [key: string]: unknown } | null): void {
+    var kept: State["earlyHellos"] = {};
+    for (var sid in state.earlyHellos) if (msg ? sid !== sessionId : state.earlyHellos[sid].userId !== userId) kept[sid] = state.earlyHellos[sid];
+    if (msg) kept[sessionId] = { userId: userId, msg: msg };
+    state.earlyHellos = kept;
+  }
+
   function onHello(d: nkruntime.MatchDispatcher, logger: nkruntime.Logger, nk: nkruntime.Nakama, state: State, presence: nkruntime.Presence, msg: { [key: string]: unknown }, tick: number): void {
     var session = state.session;
     if (!session || state.phase === "done") {
@@ -881,9 +893,14 @@ namespace CoopMatch {
       return;
     }
     // matchJoin maps the user to their newest socket; a HELLO still in flight from a replaced
-    // socket must not take the account back from it.
+    // socket must not take the account back from it. A HELLO can also come before the matchJoin of its own
+    // socket: Nakama answers the join first, and a loop that was already queued runs before matchJoin. Nakama
+    // sends nothing to a socket before its matchJoin, so the HELLO waits for that.
     var current = state.present[presence.userId];
-    if (current && current.sessionId !== presence.sessionId) return;
+    if ((!current || current.sessionId !== presence.sessionId) && rosterAllows(state, presence.userId)) {
+      keepHello(state, presence.userId, presence.sessionId, msg);
+      return;
+    }
     if (!CoopProto.versionsMatch(msg["protocol"], msg["fingerprint"])) {
       reject(d, presence, "version_mismatch");
       return;
@@ -1831,8 +1848,9 @@ namespace CoopMatch {
       return { state: ret(state).state, accept: true };
     },
 
-    matchJoin: function (_ctx, _logger, nk, d, _tick, state, presences) {
+    matchJoin: function (_ctx, logger, nk, d, tick, state, presences) {
       thaw(state);
+      maps(state);
       for (var i = 0; i < presences.length; i++) {
         var presence = presences[i];
         // A drop can land between the accepted attempt and this join.
@@ -1850,6 +1868,9 @@ namespace CoopMatch {
         state.present[presence.userId] = presence;
         if (!state.names[presence.userId]) state.names[presence.userId] = HubMatch.cleanName(presence.username, 16);
         CoopMm.setLive(nk, presence.userId, _ctx.matchId || "");
+        var early = state.earlyHellos[presence.sessionId];
+        keepHello(state, presence.userId, "", null);
+        if (early) onHello(d, logger, nk, state, presence, early.msg, tick);
       }
       return ret(state);
     },
@@ -1866,6 +1887,7 @@ namespace CoopMatch {
           state.deltaPeers = kept;
         }
         forgetPeer(state, presence.sessionId);
+        if (state.earlyHellos[presence.sessionId]) keepHello(state, presence.userId, "", null);
         var current = state.present[presence.userId];
         if (!current || current.sessionId !== presence.sessionId) continue;
         state.present[presence.userId] = null;
