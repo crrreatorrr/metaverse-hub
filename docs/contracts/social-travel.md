@@ -949,6 +949,7 @@ Rules for every private room:
 | `rosterAllows` | a party room checks the roster in the join check, in `matchJoin` and in every HELLO. A known account passes without it only while it holds a seat |
 | `tryStart` | a party room waits up to `waitS` after its creation until every roster account has joined and claimed a place. Then it starts when everyone there is ready. All there and ready: at once. After `waitS`, someone without a seat does not hold the others up, and a seat whose owner is away is free again |
 | `onHello` | places belong to local devices, and one account can claim several. In a party room, in the lobby, before `waitS` is over: refuse an account's extra devices when fewer places would stay free than there are live roster accounts without one. Otherwise one member with four controllers locks the friends out. The extra device alone gets `match_full` |
+| `onHello`, `matchJoin` | in every Coop room: Nakama answers a join before it calls `matchJoin`, and sends the socket nothing until then. A HELLO that comes in between is kept, and `matchJoin` answers it. The page needs to say it only once |
 | `matchSignal` | `drop:<userId>` takes the account off the roster, and a running match writes a checkpoint on its next loop. When the account is not present, its seats are freed and `state.accounts[userId]` is deleted. Mid-run, seats in the 15 s grace stay until it ends |
 | `saveCheckpoint`, `matchInit` | save and restore `party`. Otherwise a resumed party room lets anyone in |
 
