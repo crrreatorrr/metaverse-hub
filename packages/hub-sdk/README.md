@@ -2,6 +2,14 @@
 
 Client for a game page that was opened from the hub. The hub puts a one-time ticket in the URL fragment (`#t=`). `redeemTicket` strips that fragment immediately and exchanges it for a Nakama session using the server key only. Later calls use that session. With no ticket and no saved session, every method no-ops, so the game still runs on its own.
 
+Version 0.17.1 repairs what 0.17.0 left open. No method, type or option changes, and a game's code stays as it is.
+- **More than one `init` on a page.** After an ending, a second `init` that opens no session leaves the state `ended` and `exit()` working. Calls that overlap keep what was known, and name each new item once. A look that the hub has confirmed is in `init().worn`, also when `init` gets no answer.
+- **A waiting reward that finds the session over** while the login is renewed on the way: the state is `ended` at once. It stayed `live` before. This one can also happen with one `init` for each page load.
+- **Another player's session on its way** (the browser's Back). Until that `init` is through, `submitScore`, `getInventory`, `equipItem`, `setMatureOk` and `recordImport` reject with `session_closed` and `details.arriving: true`, as saves do. A progress store that is attached early waits, and says `error` when no session of its player comes.
+- **The import question.** When the device's progress is emptied while it is open, `accept()` answers `failed`, and the question can come again.
+- **A device clock that is hours off** no longer delays the one repeat of a waiting reward that was `too_soon`.
+- **The mock hub** has ghosts of best runs, and asks a page that arrives with a party for the versions that the server asks for, in every game that has a room. It refuses a `courseId` for a trip to Sproto Racer, as the server does.
+
 Version 0.17.0 adds accounts, items and touch, and the client for friends and parties, which are still switched off on the hub. Everything new is optional, and a game's code compiles and runs as on 0.16.1. Against an older hub every new feature is off. What each game does to upgrade: `docs/sdk-0.17.0-upgrade.md` in the hub's repository.
 
 What changes without a change in the game:
@@ -375,7 +383,7 @@ The mock speaks the same envelopes as Nakama through the real client, applies th
 
 ### Testing with a mock hub
 
-`createMockHub()` (0.17.0) is a hub without a server: portal tickets, sessions, Tickets, Relics, Verse, saves, scores, items, friends and parties, with the hub's own refusals. The game uses the real SDK on it.
+`createMockHub()` (0.17.0) is a hub without a server: portal tickets, sessions, Tickets, Relics, Verse, saves, scores, items, friends, parties and ghosts of best runs, with the hub's own refusals. The game uses the real SDK on it.
 
 ```ts
 import { createHubSdk } from '@metaverse/hub-sdk/core';

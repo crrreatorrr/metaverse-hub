@@ -11,7 +11,7 @@ Agreed 2026-12-23. The registry, migration 0090 and the touch helpers are in `ma
 | The RPCs behind each feature | `identity.v1`, `import.v1`, `items.v1`, `rewards.v1`: built. `friends.v1`, `party.v1`: built, and switched off until the owner turns them on ([social.md](../social.md)) | `hub-identity`, `hub-inventory`, `hub-social`, Phase 2 |
 | Vendor command, size check, the test against 0.16.1, the 0.17.0 release | built (§2.2, §7) | the integrating session, end of Phase 2 |
 
-The last SDK release is 0.17.0. On 2026-12-23 all nine games still had 0.16.1, from hub commit `b67ac08`. They change over one by one ([sdk-0.17.0-upgrade.md](../sdk-0.17.0-upgrade.md)).
+The last SDK release is 0.17.1. On 2026-12-24 seven games had 0.17.0 on their `main`. HPOS10I and Sproto Open World still had 0.16.1, from hub commit `b67ac08`. They change over one by one ([sdk-0.17.0-upgrade.md](../sdk-0.17.0-upgrade.md)).
 
 The other contracts are [sign-in-import.md](sign-in-import.md), [items-rewards.md](items-rewards.md) and [social-travel.md](social-travel.md).
 
@@ -230,7 +230,7 @@ await sdk.init('nobu');
 | Same key, same body | the first answer again |
 | Same key, other body | `idempotency_mismatch` |
 | Unknown RPC, or one of a feature that is not in `features` and has no flag | HTTP 404 `rpc_failed`, as on a hub that does not have it |
-| An RPC of `friends.v1` or `party.v1`, when `features` lists others but not that one | `unsupported`, as on a hub whose flag is off (§3.1) |
+| An RPC of `friends.v1`, `party.v1` or `ghosts.v1`, when `features` lists others but not that one | `unsupported`, as on a hub whose flag is off (§3.1) |
 | `features: []` | a hub from before 0.17.0: no `features` field, and 404 for all the new RPCs. An event over a Ticket cap grants its Relic but not its items |
 | Who is calling | the token's player and game, never the body's |
 | A body over the limits of §2.1 rule 8 | `bad_json`, as on the server |
@@ -262,7 +262,7 @@ The plaza, its logins and `enter()` still reach the hub, so a test can change so
 
 ### 5.2 Areas
 
-An area is one `MockArea` in `src/mock/<area>.ts`: `identity.ts`, `items.ts` and `social.ts`. `core.ts` holds the RPCs of today's hub that the SDK calls. An area adds its RPCs under the feature they belong to, its fields to `profile.get`, and its own state through `ctx.hub.state(area, make)`.
+An area is one `MockArea` in `src/mock/<area>.ts`: `identity.ts`, `items.ts`, `social.ts` and `ghosts.ts`. `core.ts` holds the RPCs of today's hub that the SDK calls. An area adds its RPCs under the feature they belong to, its fields to `profile.get`, and its own state through `ctx.hub.state(area, make)`.
 
 `player.give(itemId)` hands over a Relic or an item as the hub's server would. It is the only way to get an item that only the server may grant.
 
@@ -299,7 +299,7 @@ A test that passes here shows that the game is right about the contract, not tha
 
 ## 6. Contract samples
 
-`packages/hub-sdk/contract/<area>.json`: `core.json` for today's RPCs, then `identity.json`, `items.json` and `social.json`. Each is an array of cases.
+`packages/hub-sdk/contract/<area>.json`: `core.json` for today's RPCs, then `identity.json`, `items.json`, `social.json` and `ghosts.json`. Each is an array of cases.
 
 | Field | Meaning |
 |---|---|

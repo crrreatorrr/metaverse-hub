@@ -88,10 +88,11 @@ namespace HubParty {
   /** The rules that depend on time: a new leader, members who are gone, trips that are over. */
   export function sweep(at: SocialCall.Server, partyId: string): void {
     var nk = at.nk;
-    // A match that ended closes its trip, so that nobody is told to come to it.
-    var trips = nk.sqlQuery("SELECT travel_id::text AS id, match_id FROM game.party_travel WHERE party_id = $1::uuid AND closed_at IS NULL AND match_id IS NOT NULL", [partyId]) || [];
+    // A match that ended closes its trip, so that nobody is told to come to it. A trip into a world goes on with the world.
+    var trips = nk.sqlQuery("SELECT travel_id::text AS id, leader_id::text AS leader, game_id, match_id FROM game.party_travel WHERE party_id = $1::uuid AND closed_at IS NULL AND match_id IS NOT NULL", [partyId]) || [];
     for (var t = 0; t < trips.length; t++) {
-      if (!nk.matchGet(String(trips[t].match_id))) PartyTravel.gone(at, String(trips[t].id), String(trips[t].match_id));
+      var trip = { travelId: String(trips[t].id), leaderId: String(trips[t].leader), game: String(trips[t].game_id) };
+      if (!nk.matchGet(String(trips[t].match_id))) PartyTravel.gone(at, trip, String(trips[t].match_id));
     }
     // Only for someone who has been silent for half an hour does a socket decide.
     var silent = nk.sqlQuery("SELECT user_id::text AS id FROM game.party_member WHERE party_id = $1::uuid AND seen_at < now() - interval '30 minutes'", [partyId]) || [];
@@ -136,9 +137,10 @@ namespace HubParty {
       members.push(member);
       if (one.userId === me && one.blockedCode) blocked = { game: one.blockedGame, code: one.blockedCode };
     }
-    // Without an open trip: the newest one whose room still runs, to offer "Rejoin".
+    // Without an open trip: the newest one whose room still runs, to offer "Rejoin". Not one into a world, which runs
+    // on until the next restart, also when everybody is back.
     var trip = party.trip;
-    for (var c = 0; !trip && c < party.closed.length; c++) if (isAlive(nk, party.closed[c])) trip = party.closed[c];
+    for (var c = 0; !trip && c < party.closed.length; c++) if (party.closed[c].room !== "world" && isAlive(nk, party.closed[c])) trip = party.closed[c];
     var out: SocialCall.Json = {
       partyId: party.partyId,
       rev: party.rev,

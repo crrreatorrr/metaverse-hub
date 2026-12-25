@@ -12,6 +12,7 @@ import { memoryKeyValue, type KeyValue } from '../storage';
 import { bytesToBase64Url } from '../ticket';
 import { canonicalGameId, isRelicId, type GameId, type SaveResult } from '../types';
 import { coreRpcs, type CoreHost } from './core';
+import { GHOST_BODY_MAX, ghostsArea } from './ghosts';
 import { identityArea } from './identity';
 import { bossesOf, catalogOf, itemsArea, ownedItems } from './items';
 import { refuse, sized } from './refuse';
@@ -88,7 +89,7 @@ const copy = <T>(value: T): T => (value === undefined ? value : (JSON.parse(JSON
 export function createMockHub(options: MockHubOptions = {}): MockHub {
   const features: readonly HubFeature[] = options.features ?? HUB_FEATURES;
   const clock = options.now ?? (() => Date.now());
-  const areas: readonly MockArea[] = [identityArea, itemsArea, socialArea];
+  const areas: readonly MockArea[] = [identityArea, itemsArea, socialArea, ghostsArea];
   const catalog = catalogOf(options.items);
   const mainId = options.player?.id ?? 'player-1';
   const scripts = globalThis as { HubSDK?: { HubSdkError?: typeof HubSdkError } };
@@ -282,7 +283,7 @@ export function createMockHub(options: MockHubOptions = {}): MockHub {
         if (!rpcs || !Object.prototype.hasOwnProperty.call(rpcs, id)) continue;
         if (core.has(feature)) {
           return (ctx, body) => {
-            sized(body);
+            sized(body, id === 'ghosts.put' ? GHOST_BODY_MAX : undefined);
             return rpcs[id]!(ctx, body);
           };
         }

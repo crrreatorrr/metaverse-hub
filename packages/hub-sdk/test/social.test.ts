@@ -598,8 +598,13 @@ async function tripsThatDoNotHappen(): Promise<void> {
   travel = await trip(FIGHTER);
   const alone = await open(await enter(hub, 'ann', FIGHTER, travel), FIGHTER);
   await at('bob').party.stay(travel);
-  assert.deepEqual(await runPartyArrival(alone.social, game({})), { result: 'failed', code: 'party_too_small' });
-  assert.equal(await codeOf(at('ann').party.travel('sproto-racer', { options: { courseId: 'reef' } })), 'ok');
+  // The server compares the version that the page's HELLO carries, so a page has to name it.
+  assert.deepEqual(await runPartyArrival(alone.social, game({})), { result: 'failed', code: 'version_mismatch' });
+  assert.deepEqual(await runPartyArrival(alone.social, game({ sim: '7' })), { result: 'failed', code: 'party_too_small' });
+  // The plaza cannot choose a circuit, so the server takes none. Arcade's level is the only option there is.
+  assert.equal(await codeOf(at('ann').party.travel('sproto-racer', { options: { courseId: 'reef' } })), 'bad_options');
+  assert.equal(await codeOf(at('ann').party.travel('sproto-arcade', { options: { level: 15 } })), 'bad_options');
+  assert.equal(await codeOf(at('ann').party.travel('sproto-arcade', { options: { level: 14 } })), 'ok');
   await at('bob').party.leave();
   assert.equal(await codeOf(at('ann').party.travel(FIGHTER)), 'party_too_small');
 
@@ -616,7 +621,8 @@ async function eighteenPlus(): Promise<void> {
   assert.equal(await codeOf(hub.enter(SERVER_ONLY_GAME, { player: 'ann', travel })), 'mature_required');
   hub.player('ann').matureOk = true;
   const { social } = await open(await enter(hub, 'ann', SERVER_ONLY_GAME, travel), SERVER_ONLY_GAME);
-  assert.equal((await social.arrival())!.room, 'world');
+  assert.equal(await codeOf(social.arrival()), 'version_mismatch', 'a world has versions too');
+  assert.equal((await social.arrival({ proto: '1', sim: 'abc' }))!.room, 'world');
   social.start();
   await settle();
   social.stop();

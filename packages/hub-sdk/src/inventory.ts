@@ -342,8 +342,14 @@ export interface InventoryClientOptions {
 /** A read waits at most this long for the changes under way. */
 const READ_WAIT_MS = 5_000;
 
+/** For the SDK itself, not part of `InventoryClient`. */
+interface HiddenItems {
+  /** Is it an 18+ item, which the hub hides from a player who has not said yes? Also true when its catalog row is not here. */
+  mayHide(itemId: string): boolean;
+}
+
 /** `inventory.get` and `loadout.equip`. Keeps the catalog, so it is sent once per version. */
-export function createInventoryClient(options: InventoryClientOptions): InventoryClient {
+export function createInventoryClient(options: InventoryClientOptions): InventoryClient & HiddenItems {
   let version = '';
   let defs: ReadonlyMap<string, ItemDef> = new Map();
   let targetNames: Readonly<Record<string, string>> = {};
@@ -501,6 +507,8 @@ export function createInventoryClient(options: InventoryClientOptions): Inventor
       queue = sent.catch(() => undefined);
       return sent;
     },
+
+    mayHide: (itemId) => defs.get(itemId)?.mature !== false,
 
     forget() {
       visit += 1;

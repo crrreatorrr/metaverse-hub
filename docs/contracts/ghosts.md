@@ -64,7 +64,12 @@ Two of Nakama's storage objects per ghost, in one write: `ghost_info` (time, cou
 |---|---|
 | `server/test/unit/hub_ghosts.test.ts` | every refusal and rule above, and every part of a text that the hub looks at |
 | `server/test/pg/ghosts.test.ts` | the board's rows, sessions, friends and blocks on Postgres, with times from `score.submit` |
+| `packages/hub-sdk/contract/ghosts.json` | contract samples, played on the mock hub (`npm run test:contracts`) and on the server (`server/test/pg/ghosts_samples.test.ts`) |
 | `server/test/rt/ghosts.test.ts` | Nakama's own storage: the longest text of each game, stored, listed, fetched, blocked in both directions, and gone with the account; two ghosts of one player at the same moment |
+
+The samples add one key to `given`: `ghosts`, by player and track, `{ "<player id>": { "<track>": { course, time, format?, text?, board? } } }`. `board` is the player's time on the board: the ghost's own when it is left out, no row when it is null. HPOS10I's stand on the open board. On the mock hub, `seedGhosts(hub, given.ghosts)` puts them in place.
+
+The mock hub knows `ghosts.v1` (`packages/hub-sdk/src/mock/ghosts.ts`). It counts no calls a minute.
 
 Measured on 2026-12-24 in Nakama 3.41, on a busy development Mac: the script reads the longest HPOS10I text in 22.4 ms and that of a real run in 1.8 ms, the longest NOBU text in 2.4 ms and that of a real run in 0.1 ms (medians of 200 groups; the slowest group took 64.6 ms for each of the longest HPOS10I texts).
 
