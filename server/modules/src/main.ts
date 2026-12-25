@@ -620,6 +620,7 @@ function InitModule(
   initializer.registerRpc("fighter.record", rpcFighterRecord);
   initializer.registerRpc("fighter.room_create", rpcFighterRoomCreate);
   initializer.registerRpc("fighter.room_join", rpcFighterRoomJoin);
+  initializer.registerRpc("fighter.ranked_check", rpcFighterRankedCheck);
   // <<< game: sproto-fighter
   // ----
   // >>> game: sproto-racer registrations

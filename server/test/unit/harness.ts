@@ -423,6 +423,12 @@ function exported<T>(value: T): T {
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, exported(v)])) as unknown as T;
 }
 
+/** Arrays that a callback read out of its match state. Nakama's SQL functions refuse them as the list of parameters. */
+const stateArrays = new WeakSet<object>();
+function checkParams(args: unknown): void {
+  if (args !== null && typeof args === 'object' && stateArrays.has(args)) throw new TypeError('expects array of query params');
+}
+
 /**
  * Match state as a goja callback sees it. Nakama exports the returned state to Go maps and slices
  * after every callback and wraps those again for the next one. Reads and nested writes reach the Go
@@ -432,7 +438,7 @@ function exported<T>(value: T): T {
  */
 export function gojaView<T>(value: T): T {
   if (value === null || typeof value !== 'object') return value;
-  return new Proxy(value as unknown as object, {
+  const view = new Proxy(value as unknown as object, {
     get(target, key, receiver) {
       const v = Reflect.get(target, key, receiver) as unknown;
       return typeof key === 'string' && v !== null && typeof v === 'object' ? gojaView(v) : v;
@@ -440,7 +446,9 @@ export function gojaView<T>(value: T): T {
     set(target, key, v) {
       return Reflect.set(target, key, exported(v));
     },
-  }) as unknown as T;
+  });
+  if (Array.isArray(value)) stateArrays.add(view);
+  return view as unknown as T;
 }
 
 export function loadModule(opts: LoadOptions = {}): LoadedModule {
@@ -600,10 +608,12 @@ export function loadModule(opts: LoadOptions = {}): LoadedModule {
     signals: [],
     listLagMs: 0,
     sqlQuery(sql: string, args: unknown[]) {
+      checkParams(args);
       nk.sqlCalls.push({ sql, args, kind: 'query' });
       return answer(sql, args);
     },
     sqlExec(sql: string, args: unknown[]) {
+      checkParams(args);
       nk.sqlCalls.push({ sql, args, kind: 'exec' });
       const rows = answer(sql, args);
       return { rowsAffected: rows.length };

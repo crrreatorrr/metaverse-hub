@@ -50,15 +50,16 @@ namespace SprotoDuel {
 
   // ---- Match protocol (opcodes are shared with src/net/hubDuel.ts in Sproto-Fighter) ----
   export var OP_HELLO = 1;    // client: {fighter, stage, sim}
-  export var OP_START = 2;    // server: {seat, fighters, stage, names, wager}
+  export var OP_START = 2;    // server: {seat, fighters, stage, names, wager, ranked?}
   export var OP_SIGNAL = 3;   // client <-> client via server: WebRTC offer/answer/ICE (opaque)
   export var OP_RELAY = 4;    // client <-> client via server: input packets when WebRTC fails (base64)
   // 5 was a client result upload in an earlier draft; the server's own simulation decides now.
   export var OP_INPUTS = 8;   // client: {start, masks} this player's own inputs, every few frames
-  export var OP_OUTCOME = 6;  // server: {status, winnerSeat, reason, deltas}
-  export var OP_CANCEL = 7;   // server: {reason, seat?}
+  export var OP_OUTCOME = 6;  // server: {status, winnerSeat, reason, deltas, record?}
+  export var OP_CANCEL = 7;   // server: {reason, seat?, record?}
   export var OP_ACK = 9;      // server: {have} how many of this seat's frames the server holds (resend from there)
   export var OP_DESYNC = 10;  // client: {frame, local, remote} the peers' state checksums differ
+  export var OP_RATING = 11;  // server: {record} of a ranked duel whose OUTCOME said that it follows
 
   export var STAKE = 10;
   /** Wagered matches per pair of players per UTC day. */
@@ -207,6 +208,8 @@ namespace SprotoDuel {
     outcome: { [key: string]: unknown } | null;
     /** What a private room adds (games/fighter_rooms.ts). Null for a matchmade duel. */
     room: FighterRooms.Room | null;
+    /** What a ranked duel adds (games/fighter_ranked.ts). Null for every other duel. */
+    ranked: FighterRanked.Ranked | null;
   }
 
   function seatOf(state: DuelState, userId: string): number {
@@ -242,11 +245,18 @@ namespace SprotoDuel {
     return (typeof value === "string" ? JSON.parse(value) : value) as { [key: string]: unknown };
   }
 
-  function finish(dispatcher: nkruntime.MatchDispatcher, tick: number, state: DuelState, outcome: { [key: string]: unknown }): void {
+  function finish(dispatcher: nkruntime.MatchDispatcher, tick: number, state: DuelState, outcome: { [key: string]: unknown }, ratings: FighterRanked.Rating[] | null): void {
     state.phase = "done";
     state.doneTick = tick;
     state.outcome = outcome;
-    broadcast(dispatcher, state, OP_OUTCOME, outcome);
+    if (!ratings) {
+      broadcast(dispatcher, state, OP_OUTCOME, outcome);
+      return;
+    }
+    for (var s = 0; s < 2; s++) {
+      outcome.record = ratings[s];
+      sendTo(dispatcher, state, state.players[s], OP_OUTCOME, outcome);
+    }
   }
 
   /** Close the match: pay the verified winner, or refund. `winnerSeat` null means refund. */
@@ -266,11 +276,21 @@ namespace SprotoDuel {
       if (shown.wagerError) outcome.wagerError = true;
       if (shown.status !== expected || shown.wagerError) logOutcome(logger, ctx, state, "wager " + shown.status, "error=" + String(shown.wagerError));
     }
-    finish(dispatcher, tick, state, outcome);
-    // After the result, so the title can neither delay nor change it or the wager.
-    if (winnerSeat !== null) awardDuelist(nk, logger, ctx, state, winnerSeat, reason);
+    // Only a ranked duel writes before the result, because the result says what the rating is now.
+    var ratings = state.ranked ? FighterRanked.settle(nk, logger, String(ctx.matchId), tick, state, TICK_RATE, winnerSeat, reason) : null;
+    finish(dispatcher, tick, state, outcome, ratings);
+    // After the result, so the title can neither delay nor change it or the wager. Ranked gives no items.
+    if (winnerSeat !== null && !state.ranked) awardDuelist(nk, logger, ctx, state, winnerSeat, reason);
     // Last: the match stands still during a write, and nothing the players get may wait for this one.
-    FighterRecords.write(nk, logger, String(ctx.matchId), state, winnerSeat, reason);
+    if (!FighterRanked.rated(state)) FighterRecords.write(nk, logger, String(ctx.matchId), state, winnerSeat, reason);
+  }
+
+  /** The rating of a finished ranked duel is still owed: writes it, and tells the players once it is settled. */
+  function settleLate(nk: nkruntime.Nakama, logger: nkruntime.Logger, dispatcher: nkruntime.MatchDispatcher, ctx: nkruntime.Context, tick: number, state: DuelState): void {
+    var ratings = FighterRanked.again(nk, logger, String(ctx.matchId), tick, state, TICK_RATE);
+    if (!ratings) return;
+    state.doneTick = tick;
+    for (var s = 0; s < 2; s++) sendTo(dispatcher, state, state.players[s], OP_RATING, { record: ratings[s] });
   }
 
   /**
@@ -327,6 +347,7 @@ namespace SprotoDuel {
     state.doneTick = tick;
     state.outcome = { status: "cancelled", reason: reason, seat: seat };
     if (expected) state.outcome.expected = expected;
+    if (state.ranked) state.outcome.record = FighterRanked.cancelled(nk, logger, String(ctx.matchId), state, reason, seat);
     FighterRooms.releaseCode(nk, state);
     broadcast(dispatcher, state, OP_CANCEL, state.outcome);
   }
@@ -341,7 +362,7 @@ namespace SprotoDuel {
   export var MAX_INPUT_MASK = 8191;
 
   /** Frames of `seat`'s stream the server holds: the client resends from here. */
-  function heldFrames(state: DuelState, seat: number): number {
+  export function heldFrames(state: DuelState, seat: number): number {
     return state.inputBase + state.inputs[seat].length;
   }
 
@@ -364,11 +385,20 @@ namespace SprotoDuel {
       added++;
     }
     if (added > 0) state.streamTick[seat] = tick;
+    // The fight begins with the first frame of both: whoever loaded faster has waited until now (see standing).
+    if (added > 0 && have === 0 && FighterRanked.rated(state)) state.streamTick[1 - seat] = tick;
   }
 
   /** A seat's stream advanced within STALL, or it has sent every frame the server takes (then it waits for the other). */
   function streamAlive(state: DuelState, seat: number, tick: number): boolean {
     return tick - state.streamTick[seat] <= STALL || heldFrames(state, seat) >= INPUT_CAP;
+  }
+
+  /** For a rated duel: the seats whose stream stands still. Until its first frame a page may take as long as for joining. */
+  function standing(state: DuelState, tick: number): number[] {
+    var loading = [0, 1].filter(function (seat) { return heldFrames(state, seat) === 0; });
+    if (loading.length) return tick - state.startedTick > JOIN_TIMEOUT ? loading : [];
+    return [0, 1].filter(function (seat) { return !streamAlive(state, seat, tick); });
   }
 
   /** Keep a seat's reported input-log checks ([frame, hash], at most 4) for comparison after the next step. */
@@ -455,7 +485,7 @@ namespace SprotoDuel {
         present: {}, hello: {}, phase: "joining", createdTick: 0, startedTick: -1, leftTick: {},
         inputs: [[], []], inputBase: 0, streamTick: [0, 0], game: null, simFrame: 0, logHash: FNV_START, checks: {},
         claims: [[], []], checking: [false, false], checked: [-1, -1], verdict: null, msgCount: [0, 0], msgWindow: 0, ackDue: [false, false],
-        doneTick: -1, outcome: null, room: room,
+        doneTick: -1, outcome: null, room: room, ranked: FighterRanked.fromParams(params),
       };
       return { state: state, tickRate: TICK_RATE, label: JSON.stringify({ game: GAME_ID, wager: state.wager }) };
     },
@@ -490,7 +520,11 @@ namespace SprotoDuel {
       return { state: state };
     },
     matchLoop: function (ctx, logger, nk, dispatcher, tick, state, messages) {
-      if (state.phase === "done") return tick - state.doneTick > LINGER ? null : { state: state };
+      if (state.phase === "done") {
+        if (state.ranked && state.ranked.owed) settleLate(nk, logger, dispatcher, ctx, tick, state);
+        else if (tick - state.doneTick > LINGER) return null;
+        return { state: state };
+      }
       if (tick - state.msgWindow >= TICK_RATE) { state.msgWindow = tick; state.msgCount = [0, 0]; }
       var tickCount = [0, 0];
       for (var m = 0; m < messages.length; m++) {
@@ -527,6 +561,8 @@ namespace SprotoDuel {
         }
       }
       if (state.phase === "joining") {
+        var elsewhere = state.ranked ? FighterRanked.elsewhere(nk, String(ctx.matchId), state) : -1;
+        if (elsewhere >= 0) { cancel(nk, logger, dispatcher, ctx, tick, state, "other_duel", elsewhere); return { state: state }; }
         if (state.hello[state.players[0]] && state.hello[state.players[1]] && state.present[state.players[0]] && state.present[state.players[1]]) {
           // Before any stake: a fighter another game's Relic unlocks needs that Relic on the account.
           for (var p = 0; p < 2; p++) {
@@ -554,6 +590,7 @@ namespace SprotoDuel {
               return { state: state };
             }
           }
+          var terms = state.ranked ? FighterRanked.terms(nk, logger, String(ctx.matchId), state) : null;
           state.phase = "playing";
           state.startedTick = tick;
           state.streamTick = [tick, tick];
@@ -561,11 +598,13 @@ namespace SprotoDuel {
           state.game = JSON.stringify(SprotoSim.createState(fighters[0], "versus", fighters[1]));
           state.simFrame = 0;
           for (var s = 0; s < 2; s++) {
-            sendTo(dispatcher, state, state.players[s], OP_START, {
+            var start: { [key: string]: unknown } = {
               seat: s, fighters: fighters, stage: state.hello[state.players[0]].stage,
               names: [state.names[state.players[0]] || "Player 1", state.names[state.players[1]] || "Player 2"],
               wager: state.wager ? { stake: STAKE, pot: STAKE * 2 } : null,
-            });
+            };
+            if (terms) start.ranked = terms[s];
+            sendTo(dispatcher, state, state.players[s], OP_START, start);
           }
         } else {
           var over = state.room ? FighterRooms.over(nk, state, tick, TICK_RATE) : tick - state.createdTick > JOIN_TIMEOUT ? "join_timeout" : "";
@@ -594,18 +633,29 @@ namespace SprotoDuel {
         state.ackDue[k] = false;
       }
       var gone: number[] = [];
+      var rated = FighterRanked.rated(state);
       for (var g = 0; g < 2; g++) {
         var left = state.leftTick[state.players[g]];
-        var stalled = !streamAlive(state, g, tick) && streamAlive(state, 1 - g, tick);
+        var stalled = !rated && !streamAlive(state, g, tick) && streamAlive(state, 1 - g, tick);
         if ((left !== undefined && tick - left > RECONNECT) || stalled) gone.push(g);
       }
       if (gone.length === 2) { close(nk, logger, dispatcher, ctx, tick, state, null, "both_left"); return { state: state }; }
       if (gone.length === 1) { close(nk, logger, dispatcher, ctx, tick, state, 1 - gone[0], "forfeit"); return { state: state }; }
+      if (rated && presences(state).length === 2) {
+        // Both are here and the fight stands still. The hub cannot see on which side the trouble is, so no rating changes.
+        var still = standing(state, tick);
+        if (still.length) { cancel(nk, logger, dispatcher, ctx, tick, state, "stalled", still.length === 1 ? still[0] : null); return { state: state }; }
+      }
       if (tick - state.startedTick > MAX_PLAY) close(nk, logger, dispatcher, ctx, tick, state, null, "timeout");
       return { state: state };
     },
-    matchTerminate: function (ctx, logger, nk, dispatcher, tick, state) {
+    matchTerminate: function (ctx, logger, nk, dispatcher, tick, state, graceSeconds) {
       if (state.phase !== "done") cancel(nk, logger, dispatcher, ctx, tick, state, "server_shutdown", null);
+      else if (state.ranked && state.ranked.owed) {
+        // The match goes on until that time is up.
+        FighterRanked.stopping(state, tick, TICK_RATE, graceSeconds);
+        settleLate(nk, logger, dispatcher, ctx, tick, state);
+      }
       return { state: state };
     },
     matchSignal: function (ctx, logger, nk, dispatcher, tick, state, data) {

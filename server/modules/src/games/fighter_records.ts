@@ -1,14 +1,15 @@
 // Sproto Fighter: a player's own online record (docs/sproto-online-duels.md, Records).
 //
 // One row for every duel that ended with a winner or a draw, written by one SQL function once per
-// match id. sproto_duel.ts calls `write` when it closes a duel. A cancelled duel has no row, and
-// neither has one without a result: both players gone, or no result in time.
+// match id. sproto_duel.ts calls `write` when it closes a duel. A rated duel is written together with the
+// two ratings instead (fighter_ranked.ts). A cancelled duel has no row, and neither has one without a
+// result: both players gone, or no result in time.
 //
 // Rows are kept when an account is deleted, as win_record is (docs/contracts/sign-in-import.md §4.10).
 // They hold account ids and no names: a name is read from `users` when somebody looks at the list.
 namespace FighterRecords {
   /** The reasons that are a result (SprotoDuel's close). */
-  var RESULTS = ["verified", "draw", "time_up", "forfeit"];
+  export var RESULTS = ["verified", "draw", "time_up", "forfeit"];
   /** Duels in the list behind the totals. */
   export var LAST = 10;
   var READS_PER_MINUTE = 30;
@@ -24,7 +25,7 @@ namespace FighterRecords {
       var a = state.players[0], b = state.players[1];
       nk.sqlQuery(
         "SELECT game.fighter_duel_record($1::text, $2::uuid, $3::uuid, $4::uuid, $5::text, $6::text, $7::text, $8::text, $9::integer)::text AS result",
-        [matchId, a, b, winnerSeat === null ? null : state.players[winnerSeat], reason, state.wager ? "wager" : state.room ? "room" : "quick",
+        [matchId, a, b, winnerSeat === null ? null : state.players[winnerSeat], reason, state.ranked ? "ranked" : state.wager ? "wager" : state.room ? "room" : "quick",
           state.hello[a].fighter, state.hello[b].fighter, state.simFrame],
       );
     } catch (e) {

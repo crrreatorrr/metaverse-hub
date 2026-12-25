@@ -127,7 +127,7 @@
       "trust": "verified",
       "wallet": true,
       "relic": "tidebreaker_belt",
-      "boards": [],
+      "boards": [{ "id": "fighter_rating", "mode": "desc", "writer": "server", "sdk": false, "feedsMeta": false }],
       "feedbackPrefix": "FIGHTER",
       "menu": {
         "order": 8,

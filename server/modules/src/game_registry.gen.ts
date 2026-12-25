@@ -21,6 +21,7 @@ namespace GameRegistry {
     { id: "nobu_trial_time", game: "nobu", live: true, mode: "asc", server: false, feedsMeta: true },
     { id: "pb_total_xp", game: "peoples-bitcoin", live: true, mode: "desc", server: false, feedsMeta: true },
     { id: "sproto_wins", game: "sproto", live: true, mode: "incr", server: true, feedsMeta: true },
+    { id: "fighter_rating", game: "sproto-fighter", live: true, mode: "desc", server: true, feedsMeta: false },
     { id: "shooter_story_clear_ms_v1", game: "sproto-shooter", live: false, mode: "", server: true, feedsMeta: false },
     { id: "coop_stage_clear_ms_v1", game: "sproto-coop-battle", live: true, mode: "asc", server: true, feedsMeta: false },
   ];

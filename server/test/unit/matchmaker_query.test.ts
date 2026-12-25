@@ -35,6 +35,32 @@ assert.equal(added('+properties.game:sproto'), '+properties.game:sproto-fighter 
 assert.equal(added('+properties.game:sproto-fighter-x'), '+properties.game:sproto-fighter +properties.game:sproto-fighter-x');
 assert.equal(added('"+properties.game:sproto-fighter"'), '+properties.game:sproto-fighter "+properties.game:sproto-fighter"');
 
+// A text between quotes or slashes, or with an escaped space, is one value, whatever it looks like: the term counts
+// when it comes first, or when nothing else in the query can hold it. To Nakama only a plain space ends a term: a tab and
+// a line end belong to the value (live in server/test/rt/realtime.test.ts).
+for (const query of [
+  '+properties.wager:0 "a +properties.game:sproto-fighter b"',
+  '+properties.wager:0 properties.x:"a +properties.game:sproto-fighter b"',
+  '+properties.wager:/0| +properties.game:sproto-fighter |1/',
+  '+properties.wager:0 properties.x:a\\ +properties.game:sproto-fighter',
+  '+properties.wager:0\u00a0 +properties.game:sproto-fighter',
+  '+properties.wager:0\u2003+properties.game:sproto-fighter',
+  '+properties.wager:0\v+properties.game:sproto-fighter',
+  '+properties.game:sproto-fighter\u00a0+properties.wager:0',
+  '+properties.game:sproto-fighter\t+properties.wager:0',
+  '+properties.wager:0 x\t+properties.game:sproto-fighter',
+  '+properties.wager:0 x\n+properties.game:sproto-fighter',
+  '+properties.wager:0 x\r+properties.game:sproto-fighter',
+  '+properties.wager:0\r\n+properties.game:sproto-fighter',
+  '+properties.wager:0\t1 +properties.game:sproto-fighter',
+]) assert.equal(added(query), `+properties.game:sproto-fighter ${query}`, query);
+for (const query of [
+  '+properties.game:sproto-fighter +properties.rematch:"a tag" properties.x:/a|b/ properties.y:c\\ d',
+  '+properties.game:sproto-fighter   +properties.wager:0',
+  '+properties.wager:0  +properties.game:sproto-fighter',
+  '+properties.wager:0 +properties.rating:>=900 -properties.region:eu_1 +properties.game:sproto-fighter',
+]) assert.equal(added(query), query, query);
+
 // The scope checks still run first.
 assert.throws(() => added('*', 'sproto'), /wrong_scope/);
 assert.throws(() => added('*', ''), /bad_game/);
